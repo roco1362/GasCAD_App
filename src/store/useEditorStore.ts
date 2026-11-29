@@ -20,7 +20,7 @@ interface GridPrefs {
 
 function loadGridPrefs(): GridPrefs {
   const fallback: GridPrefs = {
-    showGrid: true,
+    showGrid: false,
     gridStyle: 'TRI_AXIS',
     gridSpacingCm: 1.0,
     gridOpacity: 0.6,
@@ -30,7 +30,8 @@ function loadGridPrefs(): GridPrefs {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<GridPrefs>;
     return {
-      showGrid: typeof parsed.showGrid === 'boolean' ? parsed.showGrid : fallback.showGrid,
+      // 起始網格預設為關閉，但保留使用者慣用的格式、間距與透明度
+      showGrid: false,
       gridStyle: parsed.gridStyle || fallback.gridStyle,
       gridSpacingCm: Math.min(10, Math.max(0.2, Number(parsed.gridSpacingCm) || fallback.gridSpacingCm)),
       gridOpacity: Math.min(1, Math.max(0.05, Number(parsed.gridOpacity) || fallback.gridOpacity)),

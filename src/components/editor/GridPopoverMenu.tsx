@@ -63,6 +63,7 @@ export function GridPopoverMenu() {
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
 
+  const toggleGrid = useEditorStore((s) => s.toggleGrid);
   const setShowGrid = useEditorStore((s) => s.setShowGrid);
   const setGridStyle = useEditorStore((s) => s.setGridStyle);
   const setGridSpacingCm = useEditorStore((s) => s.setGridSpacingCm);
@@ -85,38 +86,49 @@ export function GridPopoverMenu() {
   const currentMeta = GRID_STYLE_OPTIONS.find((o) => o.id === gridStyle) || GRID_STYLE_OPTIONS[0];
   const realMetersPerGrid = pxToMeters(gridSpacingCm * PX_PER_CM, { scaleCm, scaleM });
 
-  const handleMainButtonClick = () => {
-    if (!showGrid) {
-      // 啟動格線時自動展開格式與間距選擇面板
-      setShowGrid(true);
-      setOpen(true);
-    } else {
-      setOpen((prev) => !prev);
-    }
-  };
-
   return (
     <div className="relative" ref={wrapperRef}>
-      <button
-        type="button"
-        onClick={handleMainButtonClick}
-        title={
+      {/* 分離式網格按鈕：點左側網格圖示啟動/關閉，點右側向下箭頭展開全部設定 */}
+      <div
+        className={`inline-flex items-stretch rounded-lg border overflow-hidden transition ${
           showGrid
-            ? `格線設定：${currentMeta.label} (${gridSpacingCm}cm) — 點擊切換格式或調整間距`
-            : '啟動格線並選擇格線格式與間距'
-        }
-        className={`px-2 py-1 text-xs font-medium rounded-lg border flex items-center gap-1 transition ${
-          showGrid
-            ? 'border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100/80'
-            : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+            ? 'border-blue-300 bg-blue-50 text-blue-700'
+            : 'border-slate-200 bg-white text-slate-500'
         }`}
       >
-        <Grid3X3 className="w-3.5 h-3.5" />
-        <span className="hidden xl:inline">
-          {showGrid ? `${currentMeta.label} ${gridSpacingCm}cm` : '格線'}
-        </span>
-        <ChevronDown className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
+        <button
+          type="button"
+          onClick={toggleGrid}
+          title={
+            showGrid
+              ? `點擊關閉格線（目前：${currentMeta.label} ${gridSpacingCm}cm）`
+              : `點擊啟動格線（${currentMeta.label} ${gridSpacingCm}cm）`
+          }
+          aria-pressed={showGrid}
+          className={`px-2 py-1 text-xs font-medium flex items-center gap-1 transition ${
+            showGrid ? 'hover:bg-blue-100/80' : 'hover:bg-slate-50'
+          }`}
+        >
+          <Grid3X3 className="w-3.5 h-3.5" />
+          <span className="hidden xl:inline">
+            {showGrid ? `${currentMeta.label} ${gridSpacingCm}cm` : '格線'}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          title="展開格線格式、間距與透明度設定"
+          aria-expanded={open}
+          aria-label="展開格線設定"
+          className={`px-1 py-1 border-l flex items-center justify-center transition ${
+            showGrid
+              ? 'border-blue-200 hover:bg-blue-100/80'
+              : 'border-slate-200 hover:bg-slate-100'
+          } ${open ? (showGrid ? 'bg-blue-100' : 'bg-slate-100 text-slate-700') : ''}`}
+        >
+          <ChevronDown className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+      </div>
 
       {open && (
         <div className="absolute left-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 z-50 text-xs">
