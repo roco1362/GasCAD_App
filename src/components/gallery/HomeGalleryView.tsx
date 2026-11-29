@@ -1,13 +1,15 @@
 import {
   ArrowLeft,
   ChevronRight,
+  FilePlus2,
+  FileUp,
   Folder,
   FolderPlus,
   Home,
   Plus,
   Search,
 } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useUiStore } from '../../store/useUiStore';
@@ -64,9 +66,11 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
 
   const [isExternalDragOver, setIsExternalDragOver] = useState(false);
   const [dragOverCrumbId, setDragOverCrumbId] = useState<string | '__ROOT__' | null>(null);
+  const [fabOpen, setFabOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const isSearching = searchQuery.trim() !== '';
 
@@ -195,20 +199,8 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               </div>
             </div>
 
-            {/* 排序、搜尋與建立多層資料夾 */}
+            {/* 排序與搜尋（所有新增功能整合至右下角「＋」按鈕） */}
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setNewFolderName('');
-                  setNewFolderOpen(true);
-                }}
-                className="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-600/80 text-xs font-semibold text-amber-300 flex items-center gap-1.5 transition"
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-                <span>新增資料夾</span>
-              </button>
-
               <select
                 value={sort}
                 onChange={(e) => setSort(e.target.value as GallerySort)}
@@ -326,40 +318,6 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               {visibleFolders.length} 夾 · {visibleProjects.length} 檔
             </span>
           </nav>
-
-          {/* 快速建立資料夾內嵌表單 */}
-          {newFolderOpen && (
-            <form
-              onSubmit={handleCreateFolderSubmit}
-              className="mt-2.5 flex items-center gap-2 bg-zinc-800/90 border border-amber-500/40 rounded-xl px-3 py-2"
-            >
-              <FolderPlus className="w-4 h-4 text-amber-400 shrink-0" />
-              <span className="text-xs text-zinc-400 shrink-0 hidden sm:inline">
-                建立於「{getFolderPathText(currentFolderId)}」：
-              </span>
-              <input
-                autoFocus
-                type="text"
-                value={newFolderName}
-                onChange={(e) => setNewFolderName(e.target.value)}
-                placeholder="輸入資料夾名稱（如：115年工程、西屯區、崇德路...）"
-                className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-400"
-              />
-              <button
-                type="submit"
-                className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition"
-              >
-                建立
-              </button>
-              <button
-                type="button"
-                onClick={() => setNewFolderOpen(false)}
-                className="px-2.5 py-1 rounded-lg border border-zinc-600 text-zinc-300 hover:bg-zinc-700 text-xs transition"
-              >
-                取消
-              </button>
-            </form>
-          )}
         </div>
       </header>
 
@@ -557,16 +515,143 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         </div>
       )}
 
-      {/* 右下角快速新增浮動圓鈕 (+)：直接於目前資料夾建立新空白檔案 */}
-      <button
-        type="button"
-        onClick={onCreateBlankProject}
-        title={`於「${getFolderPathText(currentFolderId)}」新增空白竣工圖`}
-        aria-label="新增空白竣工圖"
-        className="fixed bottom-6 right-6 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-500 active:scale-95 border border-blue-400/40 text-white shadow-2xl shadow-black/50 flex items-center justify-center transition z-50"
-      >
-        <Plus className="w-7 h-7 stroke-[2.2]" />
-      </button>
+      {/* 新增資料夾對話視窗 */}
+      {newFolderOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNewFolderOpen(false);
+          }}
+        >
+          <form
+            onSubmit={handleCreateFolderSubmit}
+            className="w-full max-w-sm rounded-2xl bg-[#2c2e33] border border-zinc-600 shadow-2xl p-5"
+          >
+            <div className="flex items-center gap-2 mb-1">
+              <FolderPlus className="w-4 h-4 text-amber-400" />
+              <h3 className="text-sm font-bold text-white">新增資料夾</h3>
+            </div>
+            <p className="text-[11px] text-zinc-400 mb-3 truncate">
+              位置：{getFolderPathText(currentFolderId)}
+            </p>
+            <input
+              autoFocus
+              type="text"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              placeholder="輸入資料夾名稱（如：115年工程、西屯區...）"
+              className="w-full bg-zinc-900 border border-zinc-600 rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-400 mb-4"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setNewFolderOpen(false)}
+                className="px-3 py-1.5 rounded-xl border border-zinc-600 text-zinc-300 hover:bg-zinc-700 text-xs transition"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition"
+              >
+                建立資料夾
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 點擊「＋」展開後的背景遮罩 */}
+      {fabOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px]"
+          onClick={() => setFabOpen(false)}
+        />
+      )}
+
+      {/* 右下角快速新增浮動圓鈕 (+) 與展開功能選單 */}
+      <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-2.5">
+        {fabOpen && (
+          <div className="flex flex-col items-end gap-2 mb-1">
+            <button
+              type="button"
+              onClick={() => {
+                setFabOpen(false);
+                importInputRef.current?.click();
+              }}
+              className="flex items-center gap-2.5 pl-3.5 pr-3 py-2 rounded-2xl bg-[#2d3036] hover:bg-zinc-700 border border-zinc-600/90 text-zinc-100 text-xs font-semibold shadow-xl transition"
+            >
+              <span>匯入 .giso 檔案</span>
+              <span className="w-7 h-7 rounded-full bg-emerald-600/20 text-emerald-400 flex items-center justify-center">
+                <FileUp className="w-4 h-4" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFabOpen(false);
+                setNewFolderName('');
+                setNewFolderOpen(true);
+              }}
+              className="flex items-center gap-2.5 pl-3.5 pr-3 py-2 rounded-2xl bg-[#2d3036] hover:bg-zinc-700 border border-zinc-600/90 text-zinc-100 text-xs font-semibold shadow-xl transition"
+            >
+              <span>新增資料夾</span>
+              <span className="w-7 h-7 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                <FolderPlus className="w-4 h-4" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFabOpen(false);
+                onCreateBlankProject();
+              }}
+              className="flex items-center gap-2.5 pl-3.5 pr-3 py-2 rounded-2xl bg-[#2d3036] hover:bg-zinc-700 border border-zinc-600/90 text-zinc-100 text-xs font-semibold shadow-xl transition"
+            >
+              <span>新增檔案</span>
+              <span className="w-7 h-7 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center">
+                <FilePlus2 className="w-4 h-4" />
+              </span>
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setFabOpen((o) => !o)}
+          title={fabOpen ? '收合選單' : '新增檔案 / 新增資料夾 / 匯入'}
+          aria-expanded={fabOpen}
+          aria-label="新增功能選單"
+          className={`w-14 h-14 rounded-full border text-white shadow-2xl shadow-black/50 flex items-center justify-center transition-all duration-200 ${
+            fabOpen
+              ? 'bg-zinc-700 hover:bg-zinc-600 border-zinc-500 rotate-45'
+              : 'bg-blue-600 hover:bg-blue-500 active:scale-95 border-blue-400/40'
+          }`}
+        >
+          <Plus className="w-7 h-7 stroke-[2.2]" />
+        </button>
+      </div>
+
+      {/* 隱藏 .giso 匯入選擇器 */}
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".giso,application/json"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files;
+          if (files && files.length > 0) {
+            void importGisoFiles(Array.from(files), currentFolderId).then((count) => {
+              if (count > 0) showToast(`已匯入 ${count} 份 .giso 檔案至目前資料夾`);
+              else showToast('未偵測到有效的 .giso 檔案');
+            });
+          }
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 }
