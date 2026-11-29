@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: 'Inter', 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+}
+
+.lib-card-square {
+  aspect-ratio: 1 / 1;
+  width: 100%;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.no-scrollbar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+.no-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dark-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.dark-scrollbar::-webkit-scrollbar-thumb {
+  background: #52525b;
+  border-radius: 9999px;
+}
+.dark-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 拖曳物件至右側圖塊區時的平滑上下讓位動畫 */
+.lib-card-item {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.lib-drop-slot {
+  height: 56px;
+  border: 2px dashed #2563eb;
+  background: rgba(37, 99, 235, 0.09);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #2563eb;
+  font-weight: 700;
+  font-size: 16px;
+  flex-shrink: 0;
+  animation: slotPop 0.16s ease-out;
+}
+
+@keyframes slotPop {
+  from {
+    height: 6px;
+    opacity: 0.25;
+  }
+  to {
+    height: 56px;
+    opacity: 1;
+  }
+}
+
+/* 工程列印 / PDF 輸出專用樣式 */
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body,
+  #root,
+  #editor-workspace,
+  #editor-main,
+  #canvas-container {
+    width: 100vw !important;
+    height: 100vh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+}

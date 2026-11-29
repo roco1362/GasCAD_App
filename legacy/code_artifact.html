@@ -1,0 +1,3757 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>瓦斯竣工圖三向圖庫貼圖軟體</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', 'Noto Sans TC', sans-serif;
+    }
+    .lib-card-square {
+      aspect-ratio: 1 / 1;
+      width: 100%;
+    }
+    .no-scrollbar::-webkit-scrollbar { width: 5px; height: 5px; }
+    .no-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    .no-scrollbar::-webkit-scrollbar-track { background: transparent; }
+    .dark-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+    .dark-scrollbar::-webkit-scrollbar-thumb { background: #52525b; border-radius: 9999px; }
+    .dark-scrollbar::-webkit-scrollbar-track { background: transparent; }
+    /* 拖曳物件至右側圖塊區時的平滑讓位動畫 */
+    .lib-card-item {
+      transition: transform 0.16s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .lib-drop-slot {
+      height: 54px;
+      border: 2px dashed #2563eb;
+      background: rgba(37, 99, 235, 0.08);
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #2563eb;
+      font-weight: 700;
+      font-size: 16px;
+      flex-shrink: 0;
+      animation: slotPop 0.14s ease-out;
+    }
+    @keyframes slotPop {
+      from { height: 6px; opacity: 0.3; }
+      to { height: 54px; opacity: 1; }
+    }
+    @media print {
+      #home-gallery-view, header, #left-draw-toolbar, #floating-prop-bar, #right-library-panel, footer, #toast-box, #bom-modal, #clear-modal, #settings-modal, #save-modal, #lib-context-menu {
+        display: none !important;
+      }
+      #editor-workspace { display: flex !important; }
+      main, #canvas-container {
+        width: 100vw !important;
+        height: 100vh !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+      }
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden bg-slate-100 text-slate-800 select-none">
+
+  <!-- ==================== 啟始畫面：已儲存檔案縮圖預覽牆 ==================== -->
+  <div id="home-gallery-view" class="fixed inset-0 z-50 bg-[#232426] text-zinc-100 flex flex-col overflow-hidden">
+    <!-- 頂部狀態與工具列 -->
+    <div class="shrink-0 px-4 sm:px-8 pt-5 pb-3 border-b border-zinc-700/60 bg-[#232426]/95">
+      <div class="max-w-6xl mx-auto">
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-red-600 text-white font-bold text-sm flex items-center justify-center shadow">瓦</div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">瓦斯竣工圖專案牆</h1>
+                <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-zinc-800 border border-zinc-600 text-amber-300">三向圖庫</span>
+              </div>
+              <input id="gallery-note-input" type="text" placeholder="在此處添加備註或案件資料夾描述..."
+                     oninput="saveGalleryNote(this.value)"
+                     class="mt-0.5 bg-transparent text-xs text-zinc-400 hover:text-zinc-200 focus:text-white focus:outline-none w-64 sm:w-96" />
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 sm:gap-2">
+            <button type="button" onclick="scanFolderGisoFiles()" title="掃描電腦資料夾內所有 .giso 檔並產生預覽"
+                    class="px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
+              📁 掃描資料夾
+            </button>
+            <button type="button" onclick="pickGisoFiles()" title="選取電腦中的 .giso 檔匯入預覽"
+                    class="px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
+              📄 匯入 .giso
+            </button>
+            <button type="button" onclick="createNewBlankProject()"
+                    class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white shadow transition">
+              ＋ 新增圖檔
+            </button>
+          </div>
+        </div>
+
+        <!-- 篩選、分組、排序與搜尋列 -->
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <div class="flex items-center bg-zinc-800/90 border border-zinc-700/80 rounded-xl p-0.5 text-xs">
+            <button type="button" id="gal-tab-all" onclick="setGalleryFilter('ALL')"
+                    class="px-2.5 py-1 rounded-lg font-semibold bg-zinc-700 text-white">全部案件</button>
+            <button type="button" id="gal-tab-pending" onclick="setGalleryFilter('PENDING')"
+                    class="px-2.5 py-1 rounded-lg font-medium text-zinc-400 hover:text-zinc-200">未施作案件</button>
+            <button type="button" id="gal-tab-done" onclick="setGalleryFilter('DONE')"
+                    class="px-2.5 py-1 rounded-lg font-medium text-zinc-400 hover:text-zinc-200">已竣工案件</button>
+          </div>
+
+          <select id="gallery-sort-select" onchange="renderGalleryGrid()"
+                  class="px-2.5 py-1.5 rounded-xl bg-zinc-800 border border-zinc-700 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
+            <option value="updated_desc">↕ 依最新修改排序</option>
+            <option value="name_asc">↕ 依案件名稱排序</option>
+          </select>
+
+          <div class="relative flex-1 min-w-[160px] max-w-xs ml-auto">
+            <input id="gallery-search-input" type="text" placeholder="搜尋案號、路名或檔名..."
+                   oninput="renderGalleryGrid()"
+                   class="w-full pl-3 pr-7 py-1.5 rounded-xl bg-zinc-800/90 border border-zinc-700 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500" />
+            <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 text-xs">⌕</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 檔案縮圖預覽卡片網格（支援拖曳 .giso 檔案進入） -->
+    <div id="gallery-drop-zone" class="flex-1 overflow-y-auto px-4 sm:px-8 py-5 dark-scrollbar">
+      <div class="max-w-6xl mx-auto">
+        <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center gap-2">
+            <h2 id="gallery-section-title" class="text-sm sm:text-base font-bold text-white">全部案件</h2>
+            <span id="gallery-count-pill" class="px-2 py-0.5 text-[11px] rounded-full bg-zinc-800 text-zinc-400 font-mono">0</span>
+          </div>
+          <span class="text-[11px] text-zinc-400 hidden sm:inline">點擊任一張預覽圖即可直接開啟編輯 · 支援直接拖曳 .giso 檔案到此預覽</span>
+        </div>
+
+        <div id="gallery-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 pb-20"></div>
+      </div>
+    </div>
+
+    <!-- 右下角快速新增浮動圓鈕 (+) -->
+    <button type="button" onclick="createNewBlankProject()" title="新增空白竣工圖"
+            class="fixed bottom-6 right-6 w-13 h-13 w-12 h-12 rounded-full bg-zinc-900/95 hover:bg-blue-600 border border-zinc-600 text-white text-2xl font-light shadow-xl flex items-center justify-center transition z-50">
+      ＋
+    </button>
+  </div>
+
+  <!-- ==================== 編輯器主工作畫面 ==================== -->
+  <div id="editor-workspace" class="hidden h-screen w-screen overflow-hidden flex-col bg-slate-100 text-slate-800">
+
+    <!-- ==================== 頂部主工具列 ==================== -->
+    <header class="shrink-0 bg-white border-b border-slate-200 px-2 py-1.5 flex flex-wrap items-center gap-1.5 z-30 shadow-xs">
+      <!-- 返回啟始檔案預覽牆 -->
+      <button type="button" onclick="returnToGallery()" title="返回已儲存檔案預覽牆（自動保存目前進度）"
+              class="px-2 py-1 text-xs font-bold rounded-lg bg-slate-800 text-white hover:bg-slate-700 flex items-center gap-1">
+        <span>🏠</span><span class="hidden sm:inline">檔案總覽</span>
+      </button>
+
+      <!-- 品牌與目前專案名 -->
+      <div class="flex items-center gap-1.5 mr-0.5">
+        <div class="w-6 h-6 rounded-md bg-red-600 text-white font-bold text-[11px] flex items-center justify-center">瓦</div>
+        <div class="leading-tight hidden md:block">
+          <div id="header-project-name" class="text-xs font-bold text-slate-800 max-w-[160px] truncate cursor-pointer hover:text-blue-600"
+               onclick="openSaveModal(false)" title="點擊重新命名專案">未命名竣工圖</div>
+          <div id="header-scale-subtitle" class="text-[10px] text-slate-400">1:100 (1cm=1m) · 三向圖庫</div>
+        </div>
+      </div>
+
+      <div class="h-5 w-px bg-slate-200"></div>
+
+      <!-- 畫布尺寸選單 -->
+      <select id="select-canvas-size" onchange="setCanvasSize(this.value)" title="切換畫布尺寸"
+              class="px-1.5 py-1 text-xs font-semibold rounded-lg border border-slate-300 bg-slate-50 text-slate-700 focus:outline-none focus:border-blue-400">
+        <option value="A4" selected>A4 (210×297mm)</option>
+        <option value="A3">A3 (297×420mm)</option>
+        <option value="INFINITE">無限畫布</option>
+      </select>
+
+      <!-- 無限縮放與恢復視角 -->
+      <div class="flex items-center gap-0.5 bg-slate-50 border border-slate-200 rounded-lg p-0.5">
+        <button type="button" onclick="zoomCanvas(0.8)" title="縮小" class="w-6 h-6 text-xs font-bold rounded hover:bg-white text-slate-700">−</button>
+        <span id="zoom-display" class="px-1 text-[11px] font-mono font-semibold text-slate-700 min-w-[42px] text-center">70%</span>
+        <button type="button" onclick="zoomCanvas(1.25)" title="放大" class="w-6 h-6 text-xs font-bold rounded hover:bg-white text-slate-700">＋</button>
+      </div>
+
+      <button type="button" onclick="resetView()" title="恢復最適視角 (0 / Home)"
+              class="px-2 py-1 text-xs font-semibold rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100">
+        🎯 恢復視角
+      </button>
+
+      <!-- 畫布角度調整與鎖定 -->
+      <div class="hidden lg:flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-0.5">
+        <button type="button" id="btn-angle-ccw" onclick="adjustCanvasAngle(-15)" title="逆時針 15° ([)" class="w-5 h-5 text-xs rounded hover:bg-white text-slate-700 disabled:opacity-40">↺</button>
+        <input id="range-canvas-angle" type="range" min="-180" max="180" step="1" value="0"
+               oninput="setCanvasAngle(parseFloat(this.value))"
+               class="w-14 accent-blue-600 cursor-pointer disabled:opacity-40" />
+        <input id="input-canvas-angle" type="number" min="-180" max="180" step="1" value="0"
+               onchange="setCanvasAngle(parseFloat(this.value) || 0)"
+               class="w-10 px-1 py-0.5 text-[11px] font-mono text-center border border-slate-200 rounded bg-white disabled:bg-slate-100" />
+        <button type="button" id="btn-angle-cw" onclick="adjustCanvasAngle(15)" title="順時針 15° (])" class="w-5 h-5 text-xs rounded hover:bg-white text-slate-700 disabled:opacity-40">↻</button>
+        <button type="button" id="btn-angle-zero" onclick="setCanvasAngle(0)" title="角度歸零" class="px-1 py-0.5 text-[10px] font-semibold rounded hover:bg-white text-slate-600 disabled:opacity-40">0°</button>
+        <button type="button" id="btn-angle-lock" onclick="toggleAngleLock()" title="鎖定/解鎖畫布角度"
+                class="px-1.5 py-0.5 text-[11px] font-semibold rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100">
+          🔓 未鎖
+        </button>
+      </div>
+
+      <div class="h-5 w-px bg-slate-200"></div>
+
+      <!-- 回上一步 / 復原 -->
+      <div class="flex items-center gap-0.5">
+        <button type="button" id="btn-undo" onclick="undo()" title="回上一步 (Ctrl+Z / 畫布左鍵快點2下)"
+                class="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+          ↶ 回上一步
+        </button>
+        <button type="button" id="btn-redo" onclick="redo()" title="復原 (Ctrl+Y / 畫布左鍵快點3下)"
+                class="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+          ↷ 復原
+        </button>
+      </div>
+
+      <button type="button" id="btn-grid" onclick="toggleGrid()"
+              class="px-2 py-1 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-700">
+        三向網格
+      </button>
+      <button type="button" id="btn-snap" onclick="toggleSnap()"
+              class="px-2 py-1 text-xs font-medium rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700">
+        端點吸附
+      </button>
+      <button type="button" onclick="openBomModal()"
+              class="px-2 py-1 text-xs font-medium rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100">
+        材料統計
+      </button>
+
+      <!-- 儲存 / 另存 / 開啟 / 匯出 / 設定 -->
+      <div class="flex items-center gap-1">
+        <button type="button" onclick="quickSaveProject()" title="儲存專案 (Ctrl+S)"
+                class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs">
+          💾 儲存
+        </button>
+        <button type="button" onclick="openSaveModal(true)" title="另存新檔 (.giso)"
+                class="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">
+          另存新檔
+        </button>
+        <button type="button" onclick="openSettingsModal()" title="設定畫布比例與永久圖庫"
+                class="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">
+          ⚙️ 設定
+        </button>
+      </div>
+
+      <!-- 匯出選單 -->
+      <div class="relative">
+        <button type="button" onclick="toggleExportMenu(event)"
+                class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-800 text-white hover:bg-slate-700">
+          匯出 ▾
+        </button>
+        <div id="export-menu" class="hidden absolute right-0 mt-1 w-40 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+          <button type="button" onclick="exportGisoDownload()" class="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700">下載 .giso 專案檔</button>
+          <button type="button" onclick="exportPNG()" class="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700">匯出 PNG 圖檔</button>
+          <button type="button" onclick="exportSVG()" class="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700">匯出 SVG 向量</button>
+          <button type="button" onclick="window.print()" class="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700">直接列印 / PDF</button>
+        </div>
+      </div>
+
+      <button type="button" onclick="openClearModal()"
+              class="px-2 py-1 text-xs font-medium rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 ml-auto">
+        清空
+      </button>
+    </header>
+
+    <!-- ==================== 主工作區 (左側繪圖工具 + 中央畫布 + 右側1/2窄版圖塊區) ==================== -->
+    <main class="flex-1 flex min-h-0 overflow-hidden relative">
+
+      <!-- 左側繪圖工具列 -->
+      <aside id="left-draw-toolbar"
+             class="w-12 sm:w-14 shrink-0 bg-white border-r border-slate-200 flex flex-col items-center py-2 gap-1 overflow-y-auto no-scrollbar z-20">
+        <span class="text-[9px] font-bold text-slate-400 tracking-wider mb-0.5">工具</span>
+
+        <button type="button" id="tool-select" onclick="setActiveTool('SELECT')" title="選取 / 移動 / 框選 (V)"
+                class="tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold bg-blue-600 text-white shadow-xs">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-7 2-3 7z"/></svg>
+          <span>選取</span>
+        </button>
+
+        <button type="button" id="tool-pan" onclick="setActiveTool('PAN')" title="抓手平移畫布 (H)"
+                class="tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10V5a2 2 0 0 0-4 0v9l-1.5-1.5a2 2 0 0 0-2.8 2.8L7 21h9a4 4 0 0 0 4-4v-6a2 2 0 0 0-2-2z"/></svg>
+          <span>平移</span>
+        </button>
+
+        <button type="button" id="tool-line" onclick="setActiveTool('LINE')" title="三向直線繪製 (L)"
+                class="tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="19" x2="19" y2="5"/><circle cx="5" cy="19" r="2" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="currentColor"/></svg>
+          <span>直線</span>
+        </button>
+
+        <button type="button" id="tool-freehand" onclick="setActiveTool('FREEHAND')" title="手繪線條 (P)"
+                class="tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17c3-6 6 6 9 0s6-6 9 0"/></svg>
+          <span>手繪</span>
+        </button>
+
+        <button type="button" id="tool-rect" onclick="setActiveTool('RECT')" title="矩形 (R)"
+                class="tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="1.5"/></svg>
+          <span>矩形</span>
+        </button>
+
+        <button type="button" id="tool-circle" onclick="setActiveTool('CIRCLE')" title="圓形 (C)"
+                class="tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg>
+          <span>圓形</span>
+        </button>
+
+        <button type="button" id="tool-text" onclick="setActiveTool('TEXT')" title="文字標註 (T)"
+                class="tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 6h14M12 6v13"/></svg>
+          <span>文字</span>
+        </button>
+
+        <button type="button" id="tool-eraser" onclick="setActiveTool('ERASER')" title="點擊刪除物件 (E)"
+                class="tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 20H7L3 16a2 2 0 0 1 0-2.8L13.2 3a2 2 0 0 1 2.8 0L21 8a2 2 0 0 1 0 2.8L13 19"/></svg>
+          <span>橡皮</span>
+        </button>
+
+        <div class="w-8 h-px bg-slate-200 my-1"></div>
+
+        <!-- 三向角度鎖定 (僅左右、上下、左下↔右上，排除右下↔左上) -->
+        <button type="button" id="btn-tri-axis" onclick="toggleTriAxisLock()" title="切換三向角度鎖定（僅左右、上下、左下↔右上）或自由角度"
+                class="w-10 py-1 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-[9px] font-bold leading-tight text-center">
+          三向<br>─│╱
+        </button>
+
+        <!-- 實線 / 虛線 -->
+        <button type="button" id="btn-stroke-dash" onclick="toggleStrokeDash()" title="切換實線 / 虛線"
+                class="w-10 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 text-[10px] font-semibold">
+          實線
+        </button>
+
+        <!-- 線寬循環 -->
+        <button type="button" id="btn-stroke-width" onclick="cycleStrokeWidth()" title="切換線寬"
+                class="w-10 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 text-[10px] font-mono font-semibold">
+          2.2px
+        </button>
+
+        <!-- 快速色票 -->
+        <div class="grid grid-cols-2 gap-1 pt-1">
+          <button type="button" onclick="setDrawColor('#dc2626')" data-color="#dc2626" class="draw-color-swatch w-4 h-4 rounded-full bg-red-600 ring-2 ring-offset-1 ring-slate-800" title="紅色 (新設)"></button>
+          <button type="button" onclick="setDrawColor('#1d4ed8')" data-color="#1d4ed8" class="draw-color-swatch w-4 h-4 rounded-full bg-blue-700 border border-slate-200" title="藍色 (既設)"></button>
+          <button type="button" onclick="setDrawColor('#0ea5e9')" data-color="#0ea5e9" class="draw-color-swatch w-4 h-4 rounded-full bg-sky-500 border border-slate-200" title="淺藍 (基準線)"></button>
+          <button type="button" onclick="setDrawColor('#334155')" data-color="#334155" class="draw-color-swatch w-4 h-4 rounded-full bg-slate-700 border border-slate-200" title="深灰"></button>
+        </div>
+      </aside>
+
+      <!-- 中央繪圖畫布 -->
+      <section id="canvas-container" class="flex-1 relative overflow-hidden bg-slate-200/80 min-w-0">
+        <svg id="main-svg" class="w-full h-full block cursor-default" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <pattern id="iso-grid-pattern" width="69.282" height="40" patternUnits="userSpaceOnUse">
+              <path d="M 0 20 L 34.641 0 L 69.282 20 L 34.641 40 Z M 34.641 0 L 34.641 40"
+                    fill="none" stroke="#cbd5e1" stroke-width="0.6" stroke-opacity="0.7" />
+            </pattern>
+            <filter id="paper-shadow" x="-10%" y="-10%" width="120%" height="120%">
+              <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.16" />
+            </filter>
+          </defs>
+
+          <g id="viewport-group">
+            <rect id="infinite-grid-rect" x="-50000" y="-50000" width="100000" height="100000" fill="url(#iso-grid-pattern)" />
+            <g id="paper-layer"></g>
+            <g id="layer-elements"></g>
+            <g id="layer-overlay"></g>
+          </g>
+        </svg>
+
+        <!-- ==================== 極簡圖示浮動功能列（不影響版面跳動） ==================== -->
+        <div id="floating-prop-bar" class="hidden absolute z-30 flex-col items-center pointer-events-auto" style="left:50%;top:16px;transform:translateX(-50%);">
+          <!-- 主極簡圖示膠囊列（依情境只出現需要的圖示） -->
+          <div id="float-icon-strip" class="flex items-center bg-white/96 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-lg px-1.5 py-1 gap-0.5">
+            <!-- 群組鎖定 / 解除群組（僅多選或群組時出現） -->
+            <button type="button" id="fbtn-group" onclick="toggleGroupSelected()" title="鎖定群組 (Ctrl+G)"
+                    class="hidden w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 transition">
+              <svg id="ficon-group" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+                <path d="M10 6.5h4.5a3 3 0 0 1 3 3V14M14 17.5H9.5a3 3 0 0 1-3-3V10"/>
+              </svg>
+            </button>
+
+            <!-- 複製 -->
+            <button type="button" id="fbtn-dup" onclick="duplicateSelected()" title="複製"
+                    class="w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 transition">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+            </button>
+
+            <div id="fsep-1" class="w-px h-4 bg-slate-200 mx-0.5"></div>
+
+            <!-- 鎖定 / 解鎖（鎖定時鎖頭封閉且實心反黑） -->
+            <button type="button" id="fbtn-lock" onclick="toggleLockSelected()" title="鎖定位置"
+                    class="w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 transition">
+              <span id="ficon-lock-wrap"></span>
+            </button>
+
+            <!-- 刪除 -->
+            <button type="button" id="fbtn-del" onclick="deleteSelected()" title="刪除 (Del)"
+                    class="w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-rose-50 hover:text-rose-600 transition">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M3 6h18M8 6V4h8v2M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14"/>
+              </svg>
+            </button>
+
+            <div id="fsep-2" class="w-px h-4 bg-slate-200 mx-0.5"></div>
+
+            <!-- 左右鏡像反轉 -->
+            <button type="button" id="fbtn-flip-x" onclick="mirrorSelected('X')" title="左右鏡像反轉"
+                    class="w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 transition">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="12" y1="3" x2="12" y2="21" stroke-dasharray="2.5 2"/>
+                <polygon points="9,6 4,18 9,18" fill="currentColor"/>
+                <polygon points="15,6 20,18 15,18" fill="none"/>
+              </svg>
+            </button>
+
+            <!-- 上下反轉 -->
+            <button type="button" id="fbtn-flip-y" onclick="mirrorSelected('Y')" title="上下反轉"
+                    class="w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 transition">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="2.5 2"/>
+                <polygon points="6,9 18,4 18,9" fill="currentColor"/>
+                <polygon points="6,15 18,20 18,15" fill="none"/>
+              </svg>
+            </button>
+
+            <div id="fsep-3" class="w-px h-4 bg-slate-200 mx-0.5"></div>
+
+            <!-- 按需展開詳細屬性（平時隱藏） -->
+            <button type="button" id="fbtn-details" onclick="toggleFloatDetails()" title="展開 / 收合詳細屬性"
+                    class="w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 transition">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2" fill="white"/>
+                <line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2" fill="white"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- 按需展開的精簡詳細屬性氣泡（點擊 🎚️ 才顯示） -->
+          <div id="float-detail-drawer" class="hidden mt-1.5 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-2.5 text-xs max-w-[92vw] sm:max-w-xl">
+            <!-- 單選詳細欄位 -->
+            <div id="detail-single-area" class="hidden flex-wrap items-center gap-2">
+              <span id="prop-name-badge" class="font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200 text-[11px]"></span>
+
+              <div id="prop-pipe-spec" class="hidden items-center gap-1">
+                <select id="prop-material" onchange="updateSelectedProp('material', this.value)"
+                        class="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs font-semibold">
+                  <option value="PE">PE</option>
+                  <option value="BPE">BPE</option>
+                  <option value="GIP">GIP</option>
+                  <option value="VI">VI</option>
+                  <option value="CIP">CIP</option>
+                  <option value="PVC">PVC</option>
+                  <option value="">無</option>
+                </select>
+                <input id="prop-diameter" type="text" placeholder="Ø25"
+                       oninput="updateSelectedProp('diameter', this.value)"
+                       class="w-16 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono" />
+              </div>
+
+              <div id="prop-length-group" class="hidden items-center gap-1 bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-200">
+                <span class="text-[11px] text-slate-500">長度(M)</span>
+                <input id="prop-length" type="number" step="0.05" min="0.05" max="500"
+                       oninput="updateSelectedProp('lengthM', Math.max(0.05, parseFloat(this.value) || 0.05))"
+                       class="w-14 px-1 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center" />
+                <span id="prop-length-cm" class="text-[10px] font-mono text-blue-700 font-semibold"></span>
+                <label class="flex items-center gap-1 text-[11px] text-slate-600 ml-1 cursor-pointer">
+                  <input id="prop-omit-draw" type="checkbox" onchange="updateSelectedProp('omitDraw', this.checked)" class="accent-blue-600" />
+                  省略繪製
+                </label>
+              </div>
+
+              <div id="prop-label-group" class="hidden items-center gap-1 bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-200">
+                <span class="text-[11px] text-slate-500">文字</span>
+                <input id="prop-custom-text" type="text" placeholder="自動/自訂"
+                       oninput="updateSelectedProp('customText', this.value)"
+                       class="w-28 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs" />
+                <button type="button" id="btn-toggle-label" onclick="toggleSelectedLabelVisibility()"
+                        class="px-1.5 py-0.5 rounded text-[11px] font-semibold border border-emerald-300 bg-emerald-50 text-emerald-700">
+                  👁️ 顯示
+                </button>
+                <button type="button" onclick="setLabelAngle(0)" class="px-1 py-0.5 text-[10px] rounded bg-white border border-slate-200 hover:bg-blue-50">0°</button>
+                <button type="button" onclick="setLabelAngle(-45)" class="px-1 py-0.5 text-[10px] rounded bg-white border border-slate-200 hover:bg-blue-50">-45°</button>
+                <button type="button" onclick="setLabelAngle(-90)" class="px-1 py-0.5 text-[10px] rounded bg-white border border-slate-200 hover:bg-blue-50">-90°</button>
+                <button type="button" onclick="alignLabelToBlock()" class="px-1.5 py-0.5 text-[10px] rounded bg-blue-100 text-blue-700 font-semibold">跟隨</button>
+              </div>
+
+              <div id="prop-frame-group" class="hidden flex-wrap items-center gap-1.5">
+                <input id="frame-zone" type="text" placeholder="區別" oninput="updateFrameField('zone', this.value)" class="w-16 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs" />
+                <input id="frame-date" type="text" placeholder="施工日期" oninput="updateFrameField('date', this.value)" class="w-20 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs" />
+                <input id="frame-permit" type="text" placeholder="挖路許可證號" oninput="updateFrameField('permitNo', this.value)" class="w-28 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs" />
+                <input id="frame-dispatch" type="text" placeholder="派工編號" oninput="updateFrameField('dispatchNo', this.value)" class="w-28 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs" />
+                <input id="frame-job" type="text" placeholder="工程編號" oninput="updateFrameField('jobNo', this.value)" class="w-28 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs" />
+                <input id="frame-address" type="text" placeholder="工程位置" oninput="updateFrameField('address', this.value)" class="w-36 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs" />
+                <input id="frame-contractor" type="text" placeholder="承裝商" oninput="updateFrameField('contractor', this.value)" class="w-20 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs" />
+              </div>
+            </div>
+
+            <!-- 多選位移欄位 -->
+            <div id="detail-multi-area" class="hidden flex-wrap items-center gap-2">
+              <span id="prop-multi-badge" class="font-bold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-200 text-[11px]"></span>
+              <span class="text-[11px] text-slate-500">位移(cm) ΔX</span>
+              <input id="input-group-dx" type="number" step="0.5" value="0" class="w-12 px-1 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center" />
+              <span class="text-[11px] text-slate-500">ΔY</span>
+              <input id="input-group-dy" type="number" step="0.5" value="0" class="w-12 px-1 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center" />
+              <button type="button" onclick="applyGroupMoveInput()" class="px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700">移動</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 左下角互動提示 HUD -->
+        <div id="canvas-hud" class="hidden absolute bottom-3 left-3 px-2.5 py-1 rounded-lg bg-slate-900/85 text-white text-xs font-mono shadow-md pointer-events-none z-10"></div>
+      </section>
+
+      <!-- 右側 1/2 窄版管件圖塊區（支援框選物件拖入上下讓位永久新增 & 右鍵長按刪除） -->
+      <aside id="right-library-panel"
+             class="w-16 sm:w-[72px] md:w-20 shrink-0 bg-white border-l border-slate-200 flex flex-col min-h-0 z-20 relative">
+        <div class="p-1 border-b border-slate-200 bg-slate-50/90 flex flex-col gap-1 shrink-0">
+          <div class="flex items-center justify-between px-0.5">
+            <span class="text-[10px] font-bold text-slate-700 truncate">圖塊</span>
+            <span id="lib-count-badge" class="text-[9px] px-1 rounded-full bg-slate-200 text-slate-600 font-semibold">0</span>
+          </div>
+          <select id="select-lib-cat" onchange="switchLibrary(this.value)" title="選擇圖塊分類"
+                  class="w-full px-0.5 py-0.5 text-[10px] font-semibold border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-400">
+          </select>
+          <input id="input-lib-search" type="text" placeholder="搜尋"
+                 oninput="renderLibraryGrid()"
+                 class="w-full px-1 py-0.5 text-[10px] border border-slate-200 rounded-md bg-white focus:outline-none focus:border-blue-400" />
+        </div>
+
+        <!-- 1:1 正方形純圖塊清單 -->
+        <div id="library-grid" class="flex-1 overflow-y-auto p-1 flex flex-col gap-1.5 no-scrollbar"></div>
+
+        <!-- 永久圖塊庫備份 / 還原精簡列 -->
+        <div class="p-1 border-t border-slate-200 bg-slate-50/90 flex items-center gap-1 shrink-0">
+          <button type="button" onclick="exportLibraryFile()" title="匯出永久範本圖庫 (.gisolib)"
+                  class="flex-1 py-0.5 text-[10px] font-semibold rounded border border-slate-200 bg-white text-slate-600 hover:bg-blue-50 hover:text-blue-700">
+            💾
+          </button>
+          <button type="button" onclick="pickLibraryFile()" title="匯入範本圖庫 (.gisolib)"
+                  class="flex-1 py-0.5 text-[10px] font-semibold rounded border border-slate-200 bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-700">
+            📥
+          </button>
+        </div>
+      </aside>
+    </main>
+
+    <!-- ==================== 下方常駐「圖面概況」狀態列 ==================== -->
+    <footer class="shrink-0 h-8 bg-white border-t border-slate-200 px-3 flex items-center justify-between text-[11px] text-slate-600 z-20 gap-2">
+      <div class="flex items-center gap-2.5 overflow-hidden whitespace-nowrap">
+        <span class="font-bold text-slate-800">圖面概況</span>
+        <button type="button" onclick="openSettingsModal()" class="text-blue-700 font-semibold hover:underline" id="footer-scale-text">比例 1:100 (1cm=1m)</button>
+        <span>圖塊：<strong id="stat-count" class="text-blue-700">0</strong></span>
+        <span>管長：<strong id="stat-length" class="text-red-600">0.00</strong> M</span>
+        <span class="hidden xl:inline text-slate-400">| 左鍵2下回上一步 · 3下復原 · 框選拖至右側永久加圖塊 · 右鍵長按刪圖塊</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0 font-mono text-[11px]">
+        <span id="coord-display" class="text-slate-500">X: 0.0 cm, Y: 0.0 cm</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ==================== 右鍵長按刪除圖塊選單 ==================== -->
+  <div id="lib-context-menu" class="hidden fixed z-50 bg-white border border-slate-200 rounded-xl shadow-xl py-1 w-36 text-xs">
+    <div id="lib-ctx-name" class="px-3 py-1 text-[10px] font-bold text-slate-400 truncate border-b border-slate-100"></div>
+    <button type="button" onclick="confirmDeleteContextBlock()" class="w-full text-left px-3 py-1.5 text-rose-600 font-semibold hover:bg-rose-50">🗑 刪除該圖塊</button>
+    <button type="button" onclick="closeLibContextMenu()" class="w-full text-left px-3 py-1.5 text-slate-500 hover:bg-slate-50">取消</button>
+  </div>
+
+  <!-- ==================== Toast 提示訊息 ==================== -->
+  <div id="toast-box"
+       class="fixed bottom-11 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-xl bg-slate-900/92 text-white text-xs font-medium shadow-lg pointer-events-none opacity-0 transition-opacity duration-200 z-50">
+  </div>
+
+  <!-- ==================== 隱藏檔案選擇器 ==================== -->
+  <input id="hidden-giso-file-input" type="file" accept=".giso,application/json" multiple class="hidden" />
+  <input id="hidden-folder-input" type="file" webkitdirectory directory multiple class="hidden" />
+  <input id="hidden-lib-file-input" type="file" accept=".gisolib,application/json" class="hidden" />
+
+  <!-- ==================== 畫布與實際比例設定 + 永久圖塊庫視窗 ==================== -->
+  <div id="settings-modal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 items-center justify-center p-4"
+       onclick="if(event.target===this) closeSettingsModal()">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-bold text-slate-800">⚙️ 畫布與實際比例設定</h3>
+        <button type="button" onclick="closeSettingsModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+      </div>
+
+      <div class="grid grid-cols-3 gap-1.5 mb-3">
+        <button type="button" onclick="setScalePreset(1, 0.05)" class="scale-preset-btn px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-blue-50">1:5</button>
+        <button type="button" onclick="setScalePreset(10, 1)" class="scale-preset-btn px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-blue-50">1:10</button>
+        <button type="button" onclick="setScalePreset(5, 1)" class="scale-preset-btn px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-blue-50">1:20</button>
+        <button type="button" onclick="setScalePreset(2, 1)" class="scale-preset-btn px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-blue-50">1:50</button>
+        <button type="button" onclick="setScalePreset(1, 1)" class="scale-preset-btn px-2 py-1.5 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 text-xs font-bold">1:100 (預設)</button>
+        <button type="button" onclick="setScalePreset(0.5, 1)" class="scale-preset-btn px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-blue-50">1:200</button>
+      </div>
+
+      <div class="flex items-center gap-2 mb-3 bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs">
+        <span class="font-semibold text-slate-600">畫布</span>
+        <input id="input-scale-cm" type="number" step="0.1" min="0.05" value="1" oninput="updateScalePreview()"
+               class="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-mono text-center" />
+        <span class="font-semibold text-slate-600">cm ＝ 實際</span>
+        <input id="input-scale-m" type="number" step="0.1" min="0.05" value="1" oninput="updateScalePreview()"
+               class="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-mono text-center" />
+        <span class="font-semibold text-slate-600">m</span>
+      </div>
+
+      <div id="scale-preview-info" class="text-[11px] text-slate-600 bg-blue-50/70 border border-blue-100 rounded-xl p-2.5 mb-4 leading-relaxed"></div>
+
+      <!-- 永久範本圖庫保存與備份 -->
+      <div class="border-t border-slate-200 pt-3 mb-4">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-xs font-bold text-slate-700">📚 永久範本圖塊保存</span>
+          <span id="storage-status-badge" class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600">檢測中...</span>
+        </div>
+        <p id="storage-status-desc" class="text-[11px] text-slate-500 leading-relaxed mb-2"></p>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" onclick="exportLibraryFile()" class="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-[11px] font-semibold hover:bg-slate-50">💾 匯出圖庫 (.gisolib)</button>
+          <button type="button" onclick="pickLibraryFile()" class="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-[11px] font-semibold hover:bg-slate-50">📥 匯入圖庫 (.gisolib)</button>
+          <button type="button" onclick="downloadSelfWithBlocks()" class="col-span-2 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-bold hover:bg-indigo-100">
+            📦 下載本機版軟體 (.html，永久內建目前所有新增圖塊)
+          </button>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeSettingsModal()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs">取消</button>
+        <button type="button" onclick="applyScaleSettings()" class="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700">套用比例</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 儲存 / 另存新檔視窗 ==================== -->
+  <div id="save-modal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 items-center justify-center p-4"
+       onclick="if(event.target===this) closeSaveModal()">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm p-5">
+      <h3 id="save-modal-title" class="text-sm font-bold text-slate-800 mb-3">💾 儲存專案檔</h3>
+      <div class="space-y-2.5 mb-4">
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">案件名稱 / 檔名</label>
+          <input id="save-name-input" type="text" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs focus:outline-none focus:border-blue-500" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">案件分類</label>
+          <select id="save-status-select" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white">
+            <option value="PENDING">未施作案件</option>
+            <option value="DONE">已竣工案件</option>
+          </select>
+        </div>
+        <label class="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer pt-1">
+          <input id="save-also-download" type="checkbox" class="accent-emerald-600" />
+          同時下載 .giso 專案檔案至電腦
+        </label>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeSaveModal()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs">取消</button>
+        <button type="button" onclick="confirmSaveProject()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">確定儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 材料統計 (BOM) 視窗 ==================== -->
+  <div id="bom-modal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 items-center justify-center p-4"
+       onclick="if(event.target===this) closeBomModal()">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[80vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <h3 class="text-sm font-bold text-slate-800">竣工圖材料統計表 (BOM)</h3>
+        <button type="button" onclick="closeBomModal()" class="text-slate-400 hover:text-slate-700 text-sm font-bold">✕</button>
+      </div>
+      <div id="bom-body" class="p-4 overflow-y-auto text-xs space-y-3"></div>
+      <div class="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+        <button type="button" onclick="copyBomText()" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700">複製文字清單</button>
+        <button type="button" onclick="closeBomModal()" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 清空畫布確認視窗 ==================== -->
+  <div id="clear-modal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 items-center justify-center p-4"
+       onclick="if(event.target===this) closeClearModal()">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm p-5">
+      <div class="flex items-center gap-2.5 mb-2">
+        <div class="w-8 h-8 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-sm">!</div>
+        <h3 class="text-base font-bold text-slate-800">確認清空畫布？</h3>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed mb-4">
+        此操作會移除畫布上所有管線、接頭與圖框元件（清空後仍可使用 <strong>Ctrl + Z</strong> 或左鍵快點2下復原）。
+      </p>
+      <div class="flex items-center justify-end gap-2">
+        <button type="button" onclick="closeClearModal()" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">取消</button>
+        <button type="button" onclick="confirmClearCanvas()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 text-white hover:bg-rose-700">確定清空</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==================== 1. 常數、儲存鍵與比例計算 ====================
+    const PX_PER_CM = 96 / 2.54; // 37.79527559 px/cm
+    const LIB_STORAGE_KEY = 'giso_permanent_library_v3';
+    const PROJECTS_STORAGE_KEY = 'giso_saved_projects_v3';
+    const GALLERY_NOTE_KEY = 'giso_gallery_note_v3';
+    const IDB_NAME = 'giso_permanent_db_v2';
+    const IDB_STORE = 'kv';
+    // 下載本機版軟體時自動封裝自訂圖塊
+    const EMBEDDED_LIBRARY_DATA = /*__EMBEDDED_LIB_START__*/null/*__EMBEDDED_LIB_END__*/;
+    let storagePersistentOk = false;
+
+    const CANVAS_SIZES = {
+      A4: { label: 'A4 (210×297mm)', width: Math.round(21.0 * PX_PER_CM), height: Math.round(29.7 * PX_PER_CM) },
+      A3: { label: 'A3 (297×420mm)', width: Math.round(29.7 * PX_PER_CM), height: Math.round(42.0 * PX_PER_CM) },
+      INFINITE: { label: '無限畫布', width: 0, height: 0 }
+    };
+
+    const LIBRARY_CATEGORIES = [
+      { id: 'FAVORITES', label: '☆ 常用' },
+      { id: 'PE', label: '1. PE管' },
+      { id: 'GIP', label: '2. GIP管' },
+      { id: 'CIP', label: '3. CIP管' },
+      { id: 'REGULATOR', label: '4. 整壓器' },
+      { id: 'GPS', label: '5. GPS' },
+      { id: 'FRAME_BLOCK', label: '6. 圖表' }
+    ];
+
+    function escXml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function getPxPerMeter() {
+      const cm = Math.max(0.01, Number(state.scaleCm) || 1);
+      const m = Math.max(0.01, Number(state.scaleM) || 1);
+      return (cm / m) * PX_PER_CM;
+    }
+
+    function getScaleRatioText() {
+      const cm = Math.max(0.01, Number(state.scaleCm) || 1);
+      const m = Math.max(0.01, Number(state.scaleM) || 1);
+      const ratio = Math.round((m * 100) / cm);
+      return `1 : ${ratio}`;
+    }
+
+    function getPipeHalfPx(el, isThumb) {
+      if (isThumb) return 32;
+      if (el && el.omitDraw) return 64;
+      const lenM = Math.max(0.05, Number(el?.lengthM) || 1.0);
+      return (lenM * getPxPerMeter()) / 2;
+    }
+
+    // ==================== 2. 欣中天然氣 A4 竣工圖框 SVG ====================
+    function renderSinChungFrameSvg(el, isThumb, isExt) {
+      if (isThumb) {
+        return `
+          <g>
+            <rect x="-32" y="-44" width="64" height="88" fill="#ffffff" stroke="#2563eb" stroke-width="2" />
+            <rect x="-27" y="-39" width="54" height="78" fill="none" stroke="#1e293b" stroke-width="1" />
+            <rect x="-27" y="21" width="54" height="18" fill="#f8fafc" stroke="#1e293b" stroke-width="1" />
+            <line x1="-27" y1="27" x2="27" y2="27" stroke="#1e293b" stroke-width="0.8" />
+            <line x1="-27" y1="33" x2="27" y2="33" stroke="#1e293b" stroke-width="0.8" />
+            <line x1="-10" y1="21" x2="-10" y2="39" stroke="#1e293b" stroke-width="0.8" />
+            <line x1="10" y1="21" x2="10" y2="39" stroke="#1e293b" stroke-width="0.8" />
+            <text x="0" y="-4" text-anchor="middle" font-size="9" fill="#2563eb" font-weight="700">${isExt ? 'A4延伸' : 'A4圖框'}</text>
+          </g>
+        `;
+      }
+      const d = el.frameData || {};
+      const w = 720, h = 1040;
+      const x0 = -w / 2, y0 = -h / 2;
+      const tbH = isExt ? 116 : 92;
+      const tbY = y0 + h - tbH;
+      const ratioTxt = getScaleRatioText();
+
+      return `
+        <g>
+          <rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#ffffff" stroke="#2563eb" stroke-width="2.2" />
+          <rect x="${x0 + 16}" y="${y0 + 16}" width="${w - 32}" height="${h - 32}" fill="none" stroke="#1e293b" stroke-width="1.3" />
+          <text x="${x0 + 24}" y="${tbY - 10}" font-size="13" fill="#2563eb" font-weight="600">${escXml(d.zone || '711區')}</text>
+          <text x="${x0 + 210}" y="${tbY - 10}" font-size="13" fill="#2563eb">施工日期：${escXml(d.date || '115.11.29')}</text>
+          <text x="${x0 + w - 24}" y="${tbY - 26}" text-anchor="end" font-size="12" fill="#2563eb">挖路許可證號：${escXml(d.permitNo || 'U151060173')}</text>
+          <text x="${x0 + w - 24}" y="${tbY - 10}" text-anchor="end" font-size="12" fill="#2563eb">派工編號：${escXml(d.dispatchNo || '第D301020479號')}</text>
+
+          <rect x="${x0 + 16}" y="${tbY}" width="${w - 32}" height="${tbH - 16}" fill="#ffffff" stroke="#1e293b" stroke-width="1.2" />
+          <line x1="${x0 + 16}" y1="${tbY + 25}" x2="${x0 + w - 16}" y2="${tbY + 25}" stroke="#1e293b" stroke-width="1" />
+          <line x1="${x0 + 16}" y1="${tbY + 50}" x2="${x0 + w - 16}" y2="${tbY + 50}" stroke="#1e293b" stroke-width="1" />
+          ${isExt ? `<line x1="${x0 + 16}" y1="${tbY + 75}" x2="${x0 + w - 16}" y2="${tbY + 75}" stroke="#1e293b" stroke-width="1" />` : ''}
+
+          <line x1="${x0 + 100}" y1="${tbY}" x2="${x0 + 100}" y2="${tbY + tbH - 16}" stroke="#1e293b" stroke-width="1" />
+          <line x1="${x0 + 360}" y1="${tbY}" x2="${x0 + 360}" y2="${tbY + tbH - 16}" stroke="#1e293b" stroke-width="1" />
+          <line x1="${x0 + 440}" y1="${tbY}" x2="${x0 + 440}" y2="${tbY + tbH - 16}" stroke="#1e293b" stroke-width="1" />
+          <line x1="${x0 + 540}" y1="${tbY}" x2="${x0 + 540}" y2="${tbY + tbH - 16}" stroke="#1e293b" stroke-width="1" />
+          <line x1="${x0 + 610}" y1="${tbY}" x2="${x0 + 610}" y2="${tbY + tbH - 16}" stroke="#1e293b" stroke-width="1" />
+
+          <text x="${x0 + 58}" y="${tbY + 17}" text-anchor="middle" font-size="12" fill="#0f172a">工程類別</text>
+          <text x="${x0 + 112}" y="${tbY + 17}" font-size="13" fill="#0f172a" font-weight="600">欣中天然氣公司管線竣工圖</text>
+          <text x="${x0 + 400}" y="${tbY + 17}" text-anchor="middle" font-size="12" fill="#0f172a">竣工日期</text>
+          <text x="${x0 + 575}" y="${tbY + 17}" text-anchor="middle" font-size="12" fill="#0f172a">監　工</text>
+
+          <text x="${x0 + 58}" y="${tbY + 42}" text-anchor="middle" font-size="12" fill="#0f172a">工程編號</text>
+          <text x="${x0 + 112}" y="${tbY + 42}" font-size="12" fill="#0f172a">${escXml(d.jobNo || '工 - 15 540344-1')}</text>
+          <text x="${x0 + 400}" y="${tbY + 42}" text-anchor="middle" font-size="12" fill="#0f172a">承裝商</text>
+          <text x="${x0 + 490}" y="${tbY + 42}" text-anchor="middle" font-size="12" fill="#0f172a">${escXml(d.contractor || '相互關懷')}</text>
+          <text x="${x0 + 575}" y="${tbY + 42}" text-anchor="middle" font-size="12" fill="#0f172a">校　核</text>
+
+          <text x="${x0 + 58}" y="${tbY + 67}" text-anchor="middle" font-size="12" fill="#0f172a">工程位置</text>
+          <text x="${x0 + 112}" y="${tbY + 67}" font-size="12" fill="#0f172a">${escXml(d.address || '西屯路二段103-12號')}</text>
+          <text x="${x0 + 400}" y="${tbY + 67}" text-anchor="middle" font-size="12" fill="#0f172a">比　例</text>
+          <text x="${x0 + 490}" y="${tbY + 67}" text-anchor="middle" font-size="12" fill="#0f172a">${ratioTxt}</text>
+          <text x="${x0 + 575}" y="${tbY + 67}" text-anchor="middle" font-size="12" fill="#0f172a">科　長</text>
+
+          ${isExt ? `
+          <text x="${x0 + 58}" y="${tbY + 92}" text-anchor="middle" font-size="12" fill="#0f172a">備　註</text>
+          <text x="${x0 + 112}" y="${tbY + 92}" font-size="11.5" fill="#475569">該案整壓器由內管安裝</text>` : ''}
+        </g>
+      `;
+    }
+
+    // ==================== 3. 內建瓦斯圖塊 + 基礎幾何圖形定義 ====================
+    const BLOCK_DEFS = [
+      // --- 基礎手繪/幾何物件定義 (不出現在右側管件庫，僅供畫布繪圖工具使用) ---
+      {
+        id: 'draw_line', name: '三向直線', category: '_DRAW_', isDrawShape: true,
+        renderSvg(el) {
+          const x1 = el.x1 ?? -40, y1 = el.y1 ?? 0, x2 = el.x2 ?? 40, y2 = el.y2 ?? 0;
+          const col = el.strokeColor || '#dc2626';
+          const sw = el.strokeWidth || 2.2;
+          const dash = el.strokeDash ? 'stroke-dasharray="6 4"' : '';
+          return `
+            <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="16" />
+            <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="${sw}" ${dash} stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'draw_freehand', name: '手繪線條', category: '_DRAW_', isDrawShape: true,
+        renderSvg(el) {
+          const pts = (el.points || []).map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+          const col = el.strokeColor || '#dc2626';
+          const sw = el.strokeWidth || 2.2;
+          const dash = el.strokeDash ? 'stroke-dasharray="6 4"' : '';
+          return `
+            <polyline points="${pts}" fill="none" stroke="transparent" stroke-width="14" />
+            <polyline points="${pts}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} stroke-linecap="round" stroke-linejoin="round" />
+          `;
+        }
+      },
+      {
+        id: 'draw_rect', name: '矩形框', category: '_DRAW_', isDrawShape: true,
+        renderSvg(el) {
+          const w = el.w || 60, h = el.h || 40;
+          const col = el.strokeColor || '#dc2626';
+          const sw = el.strokeWidth || 2.2;
+          const dash = el.strokeDash ? 'stroke-dasharray="6 4"' : '';
+          return `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" fill="rgba(255,255,255,0.01)" stroke="${col}" stroke-width="${sw}" ${dash} />`;
+        }
+      },
+      {
+        id: 'draw_circle', name: '圓形', category: '_DRAW_', isDrawShape: true,
+        renderSvg(el) {
+          const r = el.r || 24;
+          const col = el.strokeColor || '#dc2626';
+          const sw = el.strokeWidth || 2.2;
+          const dash = el.strokeDash ? 'stroke-dasharray="6 4"' : '';
+          return `<circle cx="0" cy="0" r="${r}" fill="rgba(255,255,255,0.01)" stroke="${col}" stroke-width="${sw}" ${dash} />`;
+        }
+      },
+      {
+        id: 'draw_text', name: '文字標註', category: '_DRAW_', isDrawShape: true,
+        renderSvg(el) {
+          const txt = el.customText || '文字標註';
+          const col = el.strokeColor || '#334155';
+          return `
+            <rect x="-36" y="-14" width="72" height="24" fill="transparent" />
+            <text x="0" y="5" text-anchor="middle" font-size="14" font-weight="600" fill="${col}">${escXml(txt)}</text>
+          `;
+        }
+      },
+
+      // --- 1. PE 管 / 接頭 ---
+      {
+        id: 'pe_pipe_iso', name: 'PE 斜向直管', category: 'PE',
+        material: 'PE', diameter: 'Ø25', defaultLengthM: 2.0, defaultAngle: -45, isScalablePipe: true,
+        renderSvg(el, isThumb) {
+          const half = getPipeHalfPx(el, isThumb);
+          return `
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="16" />
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'pe_pipe_vert', name: 'PE 垂直直管', category: 'PE',
+        material: 'PE', diameter: 'Ø25', defaultLengthM: 1.5, defaultAngle: -90, isScalablePipe: true,
+        renderSvg(el, isThumb) {
+          const half = getPipeHalfPx(el, isThumb);
+          return `
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="16" />
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'pe_pipe_omit', name: 'PE 雙波浪省略管', category: 'PE',
+        material: 'PE', diameter: 'Ø25', defaultLengthM: 4.0, defaultAngle: -45, defaultOmit: true, isScalablePipe: true,
+        renderSvg(el, isThumb) {
+          const half = getPipeHalfPx(el, isThumb);
+          return `
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="18" />
+            <line x1="${-half}" y1="0" x2="-4" y2="0" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" />
+            <line x1="4" y1="0" x2="${half}" y2="0" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" />
+            <path d="M -4 -11 Q -8 -5 -4 0 Q 0 5 -4 11 M 4 -11 Q 0 -5 4 0 Q 8 5 4 11"
+                  fill="none" stroke="#dc2626" stroke-width="1.8" stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'pe_existing_pipe', name: '既設 PE 管 (藍線)', category: 'PE',
+        material: 'PE', diameter: 'Ø100', defaultLengthM: 3.0, defaultAngle: 0, isScalablePipe: true,
+        renderSvg(el, isThumb) {
+          const half = getPipeHalfPx(el, isThumb);
+          return `
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="16" />
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#1d4ed8" stroke-width="2.4" stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'pe_socket', name: 'PE 電融套管 (直接)', category: 'PE',
+        material: 'PE', diameter: 'Ø25', defaultAngle: -45,
+        ports: [{ x: -16, y: 0 }, { x: 16, y: 0 }],
+        renderSvg() {
+          return `
+            <rect x="-18" y="-10" width="36" height="20" fill="transparent" />
+            <path d="M -16 -6 L -6 -6 L -6 6 L -16 6 M 16 -6 L 6 -6 L 6 6 L 16 6 M -6 0 L 6 0"
+                  fill="none" stroke="#dc2626" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'pe_elbow_90', name: 'PE 90° 電融彎頭', category: 'PE',
+        material: 'PE', diameter: 'Ø25', defaultAngle: 0,
+        ports: [{ x: 0, y: -18 }, { x: 18, y: 0 }],
+        renderSvg() {
+          return `
+            <rect x="-12" y="-22" width="34" height="34" fill="transparent" />
+            <path d="M -6 -18 L -6 -8 L 6 -8 L 6 -18 M 0 -8 L 0 0 L 8 0 M 18 -6 L 8 -6 L 8 6 L 18 6"
+                  fill="none" stroke="#dc2626" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'pe_elbow_45', name: 'PE 45° 電融彎頭', category: 'PE',
+        material: 'PE', diameter: 'Ø25', defaultAngle: 0,
+        ports: [{ x: -18, y: 0 }, { x: 14, y: -14 }],
+        renderSvg() {
+          return `
+            <rect x="-22" y="-20" width="42" height="32" fill="transparent" />
+            <path d="M -18 -5 L -9 -5 L -9 5 L -18 5 M -9 0 L 0 0 L 8 -8 M 4 -12 L 11 -19 M 12 -4 L 19 -11 M 4 -12 L 12 -4"
+                  fill="none" stroke="#dc2626" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'pe_tee_saddle', name: 'PE 鞍型分歧', category: 'PE',
+        material: 'PE', diameter: 'Ø100×25', defaultAngle: 0,
+        ports: [{ x: 0, y: 14 }, { x: 16, y: -10 }],
+        renderSvg() {
+          return `
+            <rect x="-14" y="-20" width="36" height="38" fill="transparent" />
+            <path d="M -8 14 L 8 14 M 0 14 L 0 -10 M -6 -10 L 6 -10 L 6 -2 L -6 -2 Z M 6 -6 L 16 -12"
+                  fill="none" stroke="#dc2626" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'pe_reducer', name: 'PE 異徑接頭', category: 'PE',
+        material: 'PE', diameter: 'Ø63×25', defaultAngle: -45,
+        ports: [{ x: -16, y: 0 }, { x: 16, y: 0 }],
+        renderSvg() {
+          return `
+            <rect x="-18" y="-12" width="36" height="24" fill="transparent" />
+            <path d="M -16 -7 L -8 -7 L -8 7 L -16 7 M -8 -6 L 8 -3 L 8 3 L -8 6 M 16 -5 L 8 -5 L 8 5 L 16 5"
+                  fill="none" stroke="#dc2626" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+          `;
+        }
+      },
+      {
+        id: 'pe_ball_valve', name: 'PE 球塞閥 (英制開關)', category: 'PE',
+        material: 'PE', diameter: 'Ø25', defaultAngle: -45,
+        ports: [{ x: -20, y: 0 }, { x: 20, y: 0 }],
+        renderSvg() {
+          return `
+            <rect x="-22" y="-14" width="44" height="28" fill="transparent" />
+            <path d="M -20 -5 L -12 -5 L -12 5 L -20 5 M 20 -5 L 12 -5 L 12 5 L 20 5 M -12 0 L -8 0 M 8 0 L 12 0"
+                  fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linejoin="round" />
+            <polygon points="-8,-7 0,0 -8,7" fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linejoin="round" />
+            <polygon points="8,-7 0,0 8,7" fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linejoin="round" />
+            <line x1="0" y1="0" x2="0" y2="-11" stroke="#dc2626" stroke-width="1.9" />
+            <line x1="-5" y1="-11" x2="5" y2="-11" stroke="#dc2626" stroke-width="2" />
+          `;
+        }
+      },
+
+      // --- 2. GIP / VI 管件 ---
+      {
+        id: 'vi_ditch_sleeve', name: 'VI 跨水溝雙線保護套管', category: 'GIP',
+        material: 'VI', diameter: 'Ø50', defaultLengthM: 1.5, defaultAngle: -45, isScalablePipe: true,
+        renderSvg(el, isThumb) {
+          const half = getPipeHalfPx(el, isThumb);
+          const sHalf = Math.max(12, half - 8);
+          return `
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="20" />
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#dc2626" stroke-width="2" />
+            <line x1="${-sHalf}" y1="-5" x2="${sHalf}" y2="-5" stroke="#dc2626" stroke-width="1.6" />
+            <line x1="${-sHalf}" y1="5" x2="${sHalf}" y2="5" stroke="#dc2626" stroke-width="1.6" />
+          `;
+        }
+      },
+      {
+        id: 'gip_flange_trans', name: 'PE/GIP 轉換接頭', category: 'GIP',
+        material: 'GIP', diameter: 'Ø25', defaultAngle: -90,
+        ports: [{ x: -16, y: 0 }, { x: 16, y: 0 }],
+        renderSvg() {
+          return `
+            <rect x="-18" y="-12" width="36" height="24" fill="transparent" />
+            <path d="M -16 -6 L -7 -6 L -7 6 L -16 6 M -7 0 L 7 0" fill="none" stroke="#dc2626" stroke-width="2" />
+            <path d="M 7 -7 A 7 7 0 0 1 7 7 M 16 0 L 11 0" fill="none" stroke="#dc2626" stroke-width="2" />
+          `;
+        }
+      },
+      {
+        id: 'gip_riser_valve', name: '表前立管末端閥門組', category: 'GIP',
+        material: 'VI', diameter: 'Ø25', defaultLengthM: 1.5, defaultAngle: -90, isScalablePipe: true,
+        renderSvg(el, isThumb) {
+          const half = getPipeHalfPx(el, isThumb);
+          return `
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="20" />
+            <line x1="${-half}" y1="0" x2="${half - 14}" y2="0" stroke="#dc2626" stroke-width="2.1" />
+            <polygon points="${half - 14},-6 ${half - 6},0 ${half - 14},6" fill="none" stroke="#dc2626" stroke-width="1.8" />
+            <polygon points="${half + 2},-6 ${half - 6},0 ${half + 2},6" fill="none" stroke="#dc2626" stroke-width="1.8" />
+            <path d="M ${half + 4} -5 L ${half + 9} 0 L ${half + 4} 5" fill="none" stroke="#dc2626" stroke-width="1.8" />
+          `;
+        }
+      },
+      {
+        id: 'gip_screw_tee', name: 'GIP 螺紋三通', category: 'GIP',
+        material: 'GIP', diameter: 'Ø50', defaultAngle: 0,
+        ports: [{ x: -18, y: 0 }, { x: 18, y: 0 }, { x: 0, y: -18 }],
+        renderSvg() {
+          return `
+            <rect x="-20" y="-20" width="40" height="32" fill="transparent" />
+            <line x1="-18" y1="0" x2="18" y2="0" stroke="#dc2626" stroke-width="2" />
+            <line x1="0" y1="0" x2="0" y2="-18" stroke="#dc2626" stroke-width="2" />
+            <path d="M -12 -6 A 6 6 0 0 1 -12 6 M 12 -6 A 6 6 0 0 0 12 6 M -6 -12 A 6 6 0 0 0 6 -12"
+                  fill="none" stroke="#dc2626" stroke-width="1.8" />
+          `;
+        }
+      },
+
+      // --- 3. CIP 鑄鐵管 ---
+      {
+        id: 'cip_main_pipe', name: 'CIP 鑄鐵既設幹管', category: 'CIP',
+        material: 'CIP', diameter: 'Ø100', defaultLengthM: 3.0, defaultAngle: 0, isScalablePipe: true,
+        renderSvg(el, isThumb) {
+          const half = getPipeHalfPx(el, isThumb);
+          return `
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="18" />
+            <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#1d4ed8" stroke-width="2.6" />
+          `;
+        }
+      },
+      {
+        id: 'cip_saddle_branch', name: 'CIP 鑄鐵鞍帶分歧', category: 'CIP',
+        material: 'CIP', diameter: 'Ø100×25', defaultAngle: 0,
+        ports: [{ x: -16, y: 0 }, { x: 16, y: 0 }, { x: 0, y: -16 }],
+        renderSvg() {
+          return `
+            <rect x="-18" y="-18" width="36" height="30" fill="transparent" />
+            <line x1="-16" y1="0" x2="16" y2="0" stroke="#1d4ed8" stroke-width="2.4" />
+            <path d="M -7 -4 A 7 7 0 0 1 7 -4 M 0 -4 L 0 -16" fill="none" stroke="#dc2626" stroke-width="2" />
+          `;
+        }
+      },
+
+      // --- 4. 整壓器 / 閥箱 ---
+      {
+        id: 'valve_box_small', name: '小閥箱 (含PVC立管套筒)', category: 'REGULATOR',
+        material: 'PVC', diameter: '小閥箱', defaultAngle: 0, defaultText: '小閥箱',
+        ports: [{ x: 0, y: 28 }],
+        renderSvg() {
+          return `
+            <g>
+              <polygon points="-18,-26 14,-26 22,-10 -10,-10" fill="#ffffff" stroke="#dc2626" stroke-width="1.8" />
+              <polygon points="-10,-10 22,-10 22,-5 -10,-5" fill="#ffffff" stroke="#dc2626" stroke-width="1.6" />
+              <ellipse cx="2" cy="-18" rx="9" ry="5.5" fill="none" stroke="#dc2626" stroke-width="1.5" />
+              <line x1="-4" y1="-22" x2="8" y2="-14" stroke="#dc2626" stroke-width="1.4" />
+              <line x1="8" y1="-22" x2="-4" y2="-14" stroke="#dc2626" stroke-width="1.4" />
+              <line x1="2" y1="-5" x2="2" y2="12" stroke="#7f1d1d" stroke-width="1.4" stroke-dasharray="3 2.5" />
+              <ellipse cx="2" cy="14" rx="11" ry="4.5" fill="#ffffff" stroke="#64748b" stroke-width="1.2" />
+              <path d="M -9 14 L -9 30 A 11 4.5 0 0 0 13 30 L 13 14" fill="none" stroke="#64748b" stroke-width="1.2" />
+            </g>
+          `;
+        }
+      },
+      {
+        id: 'regulator_r1', name: '整壓器 (R1/R2)', category: 'REGULATOR',
+        material: '', diameter: 'R1', defaultAngle: 0, defaultText: 'R1',
+        ports: [{ x: -16, y: 0 }, { x: 16, y: 0 }],
+        renderSvg() {
+          return `
+            <g>
+              <line x1="-16" y1="0" x2="-10" y2="0" stroke="#dc2626" stroke-width="2" />
+              <line x1="10" y1="0" x2="16" y2="0" stroke="#dc2626" stroke-width="2" />
+              <circle cx="0" cy="0" r="10" fill="#fef08a" stroke="#ca8a04" stroke-width="1.8" />
+              <text x="0" y="3.5" text-anchor="middle" font-size="9" font-weight="700" fill="#854d0e">R</text>
+            </g>
+          `;
+        }
+      },
+
+      // --- 5. GPS / 建築線引線 ---
+      {
+        id: 'building_line', name: '建築線', category: 'GPS',
+        material: '', diameter: '', defaultAngle: 0, defaultText: '建築線',
+        ports: [{ x: -110, y: 0 }, { x: 110, y: 0 }],
+        renderSvg(el, isThumb) {
+          const half = isThumb ? 34 : 110;
+          const txt = el?.customText || '建築線';
+          const show = el?.showLabel !== false;
+          return `
+            <g>
+              <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="16" />
+              <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#0284c7" stroke-width="1.5" />
+              ${show ? `<text x="${half - 4}" y="-6" text-anchor="end" font-size="${isThumb ? 11 : 14}" fill="#64748b" font-weight="500">${escXml(txt)}</text>` : ''}
+            </g>
+          `;
+        }
+      },
+      {
+        id: 'ditch_line', name: '水溝線', category: 'GPS',
+        material: '', diameter: '', defaultAngle: 0, defaultText: '水溝',
+        ports: [{ x: -110, y: 0 }, { x: 110, y: 0 }],
+        renderSvg(el, isThumb) {
+          const half = isThumb ? 34 : 110;
+          const txt = el?.customText || '水溝';
+          const show = el?.showLabel !== false;
+          return `
+            <g>
+              <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="16" />
+              <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#0ea5e9" stroke-width="1.6" />
+              ${show ? `<text x="${half - 4}" y="-6" text-anchor="end" font-size="${isThumb ? 11 : 14}" fill="#dc2626" font-weight="600">${escXml(txt)}</text>` : ''}
+            </g>
+          `;
+        }
+      },
+      {
+        id: 'spec_leader', name: '規格引線標註', category: 'GPS',
+        material: '', diameter: '', defaultAngle: 0, defaultText: 'Ø100x25',
+        ports: [{ x: 0, y: 0 }, { x: -64, y: -22 }],
+        renderSvg(el, isThumb) {
+          const txt = el?.customText || 'Ø100x25';
+          const show = el?.showLabel !== false;
+          return `
+            <g>
+              <polyline points="0,0 -22,-22 -64,-22" fill="none" stroke="#94a3b8" stroke-width="1.5" />
+              <circle cx="0" cy="0" r="2.5" fill="#94a3b8" />
+              ${show ? `<text x="-62" y="-26" font-size="${isThumb ? 10 : 12.5}" fill="#64748b" font-weight="500">${escXml(txt)}</text>` : ''}
+            </g>
+          `;
+        }
+      },
+      {
+        id: 'gps_of_dp', name: 'OF / DP 偏移深度標註', category: 'GPS',
+        material: '', diameter: '', defaultAngle: 0, defaultText: 'OF:1.1 / DP:0.2',
+        renderSvg(el, isThumb) {
+          const raw = el?.customText || 'OF:1.1 / DP:0.2';
+          const parts = raw.split('/').map(s => s.trim());
+          const l1 = parts[0] || 'OF:1.1';
+          const l2 = parts[1] || 'DP:0.2';
+          const show = el?.showLabel !== false;
+          return `
+            <g>
+              <rect x="-32" y="-18" width="64" height="36" fill="transparent" />
+              ${show ? `
+                <text x="0" y="-3" text-anchor="middle" font-size="${isThumb ? 11 : 13}" fill="#0284c7" font-weight="600">${escXml(l1)}</text>
+                <text x="0" y="13" text-anchor="middle" font-size="${isThumb ? 11 : 13}" fill="#0284c7" font-weight="600">${escXml(l2)}</text>
+              ` : '<circle cx="0" cy="0" r="3" fill="#0284c7" />'}
+            </g>
+          `;
+        }
+      },
+      {
+        id: 'compass_north', name: '指北針', category: 'GPS',
+        material: '', diameter: '', defaultAngle: 0,
+        renderSvg() {
+          return `
+            <g>
+              <circle cx="0" cy="0" r="24" fill="#ffffff" stroke="#fde68a" stroke-width="5" />
+              <line x1="-14" y1="-12" x2="14" y2="12" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round" />
+              <line x1="-14" y1="12" x2="14" y2="-12" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round" />
+              <polygon points="0,-21 -6,0 6,0" fill="#f87171" />
+              <polygon points="0,21 -6,0 6,0" fill="#cbd5e1" />
+              <circle cx="0" cy="0" r="3.5" fill="#475569" opacity="0.7" />
+            </g>
+          `;
+        }
+      },
+
+      // --- 6. 圖表 (竣工圖框) ---
+      {
+        id: 'frame_sinchung_std', name: '欣中 A4 標準竣工圖框', category: 'FRAME_BLOCK',
+        material: '', diameter: '', isFrame: true, defaultAngle: 0,
+        renderSvg(el, isThumb) { return renderSinChungFrameSvg(el, isThumb, false); }
+      },
+      {
+        id: 'frame_sinchung_ext', name: '欣中 A4 延伸竣工圖框', category: 'FRAME_BLOCK',
+        material: '', diameter: '', isFrame: true, defaultAngle: 0,
+        renderSvg(el, isThumb) { return renderSinChungFrameSvg(el, isThumb, true); }
+      }
+    ];
+
+    // ==================== 4. 應用程式狀態 ====================
+    const state = {
+      currentView: 'GALLERY', // 'GALLERY' | 'EDITOR'
+      galleryFilter: 'ALL',   // 'ALL' | 'PENDING' | 'DONE'
+      savedProjects: [],      // [{ id, name, status, updatedAt, payload }]
+      currentProjectId: null,
+      currentProjectName: '未命名竣工圖',
+      currentProjectStatus: 'PENDING',
+
+      canvasSize: 'A4',
+      scaleCm: 1,   // 初始比例：畫布 1cm = 實際 1m (1:100)
+      scaleM: 1,
+      zoom: 0.72,
+      panX: 0,
+      panY: 0,
+      canvasAngle: 0,
+      angleLocked: false,
+      gridEnabled: true,
+      snapEnabled: true,
+
+      activeTool: 'SELECT', // SELECT | PAN | LINE | FREEHAND | RECT | CIRCLE | TEXT | ERASER
+      triAxisLock: true,    // 三向角度鎖定：僅左右(0/180)、上下(±90)、左下↔右上(-45/135)
+      drawColor: '#dc2626',
+      drawStrokeWidth: 2.2,
+      drawStrokeDash: false,
+
+      activeCategory: 'PE',
+      customBlocks: [],
+      hiddenBlockIds: new Set(),
+      blockOrder: {},
+      favorites: new Set(['pe_pipe_iso', 'pe_pipe_omit', 'pe_elbow_90', 'pe_ball_valve', 'valve_box_small', 'building_line', 'frame_sinchung_std']),
+
+      elements: [],
+      selectedIds: [],
+      marqueeMode: null,
+      floatDetailsOpen: false,
+      history: [],
+      redoStack: [],
+      nextId: 1,
+      nextGroupId: 1
+    };
+
+    const interaction = {
+      mode: null, // 'PAN' | 'DRAG_EL' | 'DRAG_GROUP' | 'MARQUEE' | 'RESIZE_PIPE' | 'RESIZE_LINE' | 'DRAW_LINE' | 'DRAW_FREEHAND' | 'DRAW_RECT' | 'DRAW_CIRCLE'
+      startClient: null,
+      startWorld: null,
+      startPan: null,
+      dragOrigPositions: null,
+      dragMoved: false,
+      dragAnchorLocalOffset: null, // 按住節點移動時：該基準節點相對於 startWorld 的偏移
+      dragAnchorNodeKind: null,
+      activeAnchorWorld: null,
+      nearbyNodes: [],             // 移動或畫線時周圍可吸附的鄰近節點
+      activeSnapNode: null,        // 正在吸附中的目標節點
+      hoverNode: null,             // 游標移至物件顯示的最近節點
+      marqueeStart: null,
+      marqueeCurrent: null,
+      resizeElId: null,
+      resizeSide: 1,
+      draftShape: null,
+      libDropActive: false,
+      libInsertIndex: -1
+    };
+
+    // 滑鼠左鍵 2 下回上一步 / 3 下復原 智慧計時器
+    const clickUndoTracker = {
+      count: 0,
+      lastTime: 0,
+      lastX: 0,
+      lastY: 0,
+      timer: null
+    };
+
+    function getAllBlockDefs() {
+      return [...state.customBlocks, ...BLOCK_DEFS];
+    }
+
+    function getDef(defId) {
+      return state.customBlocks.find(d => d.id === defId) || BLOCK_DEFS.find(d => d.id === defId) || null;
+    }
+
+    function getBlockSvgContent(def, el, isThumb) {
+      if (!def) return '';
+      if (def.isCustomBlock && def.svgInner) return def.svgInner;
+      if (typeof def.renderSvg === 'function') return def.renderSvg(el, isThumb);
+      return '';
+    }
+
+    // ==================== 5. 永久儲存層 (localStorage + IndexedDB) ====================
+    function openIdb() {
+      return new Promise((resolve, reject) => {
+        try {
+          if (!window.indexedDB) { reject(new Error('no idb')); return; }
+          const req = indexedDB.open(IDB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        } catch (err) { reject(err); }
+      });
+    }
+
+    async function idbSet(key, val) {
+      try {
+        const db = await openIdb();
+        await new Promise((res, rej) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(val, key);
+          tx.oncomplete = () => res();
+          tx.onerror = () => rej(tx.error);
+        });
+        db.close();
+        return true;
+      } catch (e) { return false; }
+    }
+
+    async function idbGet(key) {
+      try {
+        const db = await openIdb();
+        const result = await new Promise((res, rej) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).get(key);
+          req.onsuccess = () => res(req.result);
+          req.onerror = () => rej(req.error);
+        });
+        db.close();
+        return result;
+      } catch (e) { return null; }
+    }
+
+    function checkStoragePersistence() {
+      try {
+        localStorage.setItem('__giso_chk__', '1');
+        localStorage.removeItem('__giso_chk__');
+        const isOpaque = !window.location.origin || window.location.origin === 'null' || window.location.protocol === 'about:';
+        storagePersistentOk = !isOpaque;
+      } catch (e) {
+        storagePersistentOk = false;
+      }
+    }
+
+    function buildLibraryPayload() {
+      return {
+        format: 'GISO_LIBRARY',
+        version: '3.0',
+        savedAt: new Date().toISOString(),
+        customBlocks: state.customBlocks,
+        favorites: Array.from(state.favorites),
+        hiddenBlockIds: Array.from(state.hiddenBlockIds),
+        blockOrder: state.blockOrder
+      };
+    }
+
+    function applyLibraryData(data, merge = false) {
+      if (!data || typeof data !== 'object') return;
+      if (Array.isArray(data.customBlocks)) {
+        if (merge) {
+          data.customBlocks.forEach(cb => {
+            if (cb && cb.id && !state.customBlocks.some(x => x.id === cb.id)) state.customBlocks.unshift(cb);
+          });
+        } else {
+          state.customBlocks = data.customBlocks;
+        }
+      }
+      if (Array.isArray(data.favorites)) {
+        if (merge) data.favorites.forEach(id => state.favorites.add(id));
+        else state.favorites = new Set(data.favorites);
+      }
+      if (Array.isArray(data.hiddenBlockIds)) {
+        if (merge) data.hiddenBlockIds.forEach(id => state.hiddenBlockIds.add(id));
+        else state.hiddenBlockIds = new Set(data.hiddenBlockIds);
+      }
+      if (data.blockOrder && typeof data.blockOrder === 'object') {
+        state.blockOrder = merge ? { ...state.blockOrder, ...data.blockOrder } : data.blockOrder;
+      }
+    }
+
+    function updateStorageStatusUI() {
+      const badge = document.getElementById('storage-status-badge');
+      const desc = document.getElementById('storage-status-desc');
+      if (!badge || !desc) return;
+      if (storagePersistentOk) {
+        badge.textContent = '✅ 本機自動永久保存';
+        badge.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700';
+        desc.textContent = `已永久儲存 ${state.customBlocks.length} 個自訂範本圖塊，下次開啟不會消失。亦可匯出 .gisolib 共用。`;
+      } else {
+        badge.textContent = '⚠️ 預覽沙盒受限';
+        badge.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800';
+        desc.textContent = '線上預覽沙盒關閉重開時會重置瀏覽器暫存；請點「💾 匯出圖庫 (.gisolib)」或「📦 下載本機版軟體 (.html)」永久保存自訂圖塊。';
+      }
+    }
+
+    function saveLibraryToLocal() {
+      const data = buildLibraryPayload();
+      try { localStorage.setItem(LIB_STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
+      idbSet(LIB_STORAGE_KEY, data);
+      updateStorageStatusUI();
+    }
+
+    async function loadLibraryFromLocal() {
+      checkStoragePersistence();
+      if (EMBEDDED_LIBRARY_DATA && typeof EMBEDDED_LIBRARY_DATA === 'object') {
+        applyLibraryData(EMBEDDED_LIBRARY_DATA, false);
+      }
+      let loaded = false;
+      try {
+        const raw = localStorage.getItem(LIB_STORAGE_KEY);
+        if (raw) { applyLibraryData(JSON.parse(raw), !!EMBEDDED_LIBRARY_DATA); loaded = true; }
+      } catch (e) {}
+      const idbData = await idbGet(LIB_STORAGE_KEY);
+      if (idbData && typeof idbData === 'object') {
+        applyLibraryData(idbData, loaded || !!EMBEDDED_LIBRARY_DATA);
+      }
+      updateStorageStatusUI();
+    }
+
+    function exportLibraryFile() {
+      const blob = new Blob([JSON.stringify(buildLibraryPayload(), null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `瓦斯範本圖庫_${state.customBlocks.length}件.gisolib`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已匯出永久範本圖庫 (.gisolib)');
+    }
+
+    function pickLibraryFile() {
+      const inp = document.getElementById('hidden-lib-file-input');
+      if (inp) { inp.value = ''; inp.click(); }
+    }
+
+    async function importLibraryFiles(files) {
+      let count = 0;
+      for (const f of files) {
+        try {
+          const parsed = JSON.parse(await f.text());
+          if (parsed && (parsed.format === 'GISO_LIBRARY' || Array.isArray(parsed.customBlocks))) {
+            applyLibraryData(parsed, true);
+            count += (parsed.customBlocks || []).length;
+          }
+        } catch (e) {}
+      }
+      if (count > 0) {
+        saveLibraryToLocal();
+        renderLibraryGrid();
+        showToast(`已成功匯入 ${count} 個範本圖塊`);
+      } else {
+        showToast('檔案中沒有可匯入的圖塊');
+      }
+    }
+
+    function downloadSelfWithBlocks() {
+      try {
+        const libJson = JSON.stringify(buildLibraryPayload()).replace(/<\/script/gi, '<\\/script');
+        let html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        html = html.replace(
+          /\/\*__EMBEDDED_LIB_START__\*\/[\s\S]*?\/\*__EMBEDDED_LIB_END__\*\//,
+          `/*__EMBEDDED_LIB_START__*/${libJson}/*__EMBEDDED_LIB_END__*/`
+        );
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = '瓦斯竣工圖貼圖軟體.html';
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('已下載本機版軟體 (.html)，內建所有新增圖塊');
+      } catch (e) {
+        showToast('打包失敗，請改用匯出 .gisolib');
+      }
+    }
+
+    // ==================== 6. 專案牆（啟始檔案預覽）存取與預覽縮圖 ====================
+    function saveProjectsListToLocal() {
+      try { localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(state.savedProjects)); } catch (e) {}
+      idbSet(PROJECTS_STORAGE_KEY, state.savedProjects);
+    }
+
+    function createDemoProjectPayload(cfg) {
+      const els = [];
+      let nid = 1;
+      const mk = (defId, x, y, extra = {}) => {
+        const def = getDef(defId);
+        return {
+          id: 'el_' + (nid++),
+          defId, x, y,
+          angle: extra.angle !== undefined ? extra.angle : (def?.defaultAngle || 0),
+          flipX: !!extra.flipX,
+          flipY: !!extra.flipY,
+          locked: !!extra.locked,
+          groupId: extra.groupId || null,
+          material: extra.material !== undefined ? extra.material : (def?.material || ''),
+          diameter: extra.diameter !== undefined ? extra.diameter : (def?.diameter || ''),
+          lengthM: extra.lengthM !== undefined ? extra.lengthM : (def?.defaultLengthM || 1.0),
+          omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : !!def?.defaultOmit,
+          customText: extra.customText !== undefined ? extra.customText : (def?.defaultText || ''),
+          showLabel: extra.showLabel !== undefined ? extra.showLabel : true,
+          labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : (def?.defaultAngle || 0),
+          frameData: def?.isFrame ? {
+            zone: cfg.zone, date: cfg.date, permitNo: cfg.permitNo,
+            dispatchNo: cfg.dispatchNo, jobNo: cfg.jobNo,
+            address: cfg.address, contractor: '相互關懷'
+          } : undefined
+        };
+      };
+
+      els.push(mk('frame_sinchung_std', 0, 0));
+      els.push(mk('compass_north', -235, -140));
+      if (!cfg.frameOnly) {
+        els.push(mk('pe_existing_pipe', -155, 250, { material: 'PE', diameter: cfg.mainDia || 'Ø100', lengthM: 3.0, angle: 0, labelAngle: 0 }));
+        els.push(mk('pe_tee_saddle', -105, 236, { material: 'PE', diameter: `${cfg.mainDia || 'Ø100'}×25`, angle: 0 }));
+        els.push(mk('spec_leader', -105, 230, { customText: `${cfg.mainDia || 'Ø100'}x25` }));
+        els.push(mk('pe_pipe_omit', -10, 145, { material: 'PE', diameter: 'Ø25', lengthM: cfg.pipeLen || 4.0, angle: -45, labelAngle: -45, omitDraw: true }));
+        els.push(mk('pe_ball_valve', 70, 65, { material: 'PE', diameter: 'Ø25', angle: -45, customText: 'Ø25英制開關', labelAngle: 0 }));
+        els.push(mk('valve_box_small', 70, 10, { customText: '小閥箱', labelAngle: 0 }));
+        els.push(mk('vi_ditch_sleeve', 145, -45, { material: 'VI', diameter: 'Ø50', lengthM: 0.8, angle: -45, labelAngle: -45, omitDraw: true }));
+        els.push(mk('building_line', 145, -80, { customText: '建築線' }));
+        els.push(mk('ditch_line', 145, -25, { customText: '水溝' }));
+        els.push(mk('gip_riser_valve', 205, -145, { material: 'VI', diameter: 'Ø25', lengthM: 0.55, angle: -90, labelAngle: -90, omitDraw: true }));
+        els.push(mk('gps_of_dp', 175, 95, { customText: cfg.ofdp || 'OF:3.1 / DP:1.55' }));
+      }
+      return {
+        format: 'GISO_PROJECT',
+        version: '3.0',
+        canvasSize: 'A4',
+        scaleCm: 1,
+        scaleM: 1,
+        nextId: nid,
+        nextGroupId: 1,
+        elements: els
+      };
+    }
+
+    async function loadSavedProjects() {
+      let list = null;
+      try {
+        const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+        if (raw) list = JSON.parse(raw);
+      } catch (e) {}
+      if (!Array.isArray(list) || list.length === 0) {
+        const idbList = await idbGet(PROJECTS_STORAGE_KEY);
+        if (Array.isArray(idbList) && idbList.length > 0) list = idbList;
+      }
+
+      if (!Array.isArray(list) || list.length === 0) {
+        // 初次開啟預設範例檔案牆，直接可預覽並點選開啟
+        const now = Date.now();
+        list = [
+          {
+            id: 'proj_demo_1',
+            name: '15 540344-1 崇德路一段503巷45號',
+            status: 'PENDING',
+            updatedAt: new Date(now - 3600 * 1000 * 2).toISOString(),
+            payload: createDemoProjectPayload({
+              zone: '311區', date: '115.11.28', permitNo: 'U152050001',
+              dispatchNo: '第D302020011號', jobNo: '工 - 15 540344-1',
+              address: '崇德路一段503巷45號', mainDia: 'Ø100', pipeLen: 3.5, ofdp: 'OF:3.1 / DP:1.55'
+            })
+          },
+          {
+            id: 'proj_demo_2',
+            name: '14 397429-1 西屯路二段103-12號',
+            status: 'DONE',
+            updatedAt: new Date(now - 3600 * 1000 * 26).toISOString(),
+            payload: createDemoProjectPayload({
+              zone: '711區', date: '115.11.11', permitNo: 'U151060173',
+              dispatchNo: '第D301020479號', jobNo: '工 - 14 397429-1',
+              address: '西屯路二段103-12號', mainDia: 'Ø50', pipeLen: 4.0, ofdp: 'OF:1.1 / DP:0.2'
+            })
+          },
+          {
+            id: 'proj_demo_3',
+            name: '15 568952-1 安順東八街26號',
+            status: 'PENDING',
+            updatedAt: new Date(now - 3600 * 1000 * 50).toISOString(),
+            payload: createDemoProjectPayload({
+              zone: '605區', date: '115.11.25', permitNo: 'U152060060',
+              dispatchNo: '第D302020179號', jobNo: '工 - 15 568952-1',
+              address: '安順東八街26號', mainDia: 'Ø100', pipeLen: 2.6, ofdp: 'OF:2.5 / DP:1.1'
+            })
+          },
+          {
+            id: 'proj_demo_4',
+            name: '14 571979-1 敦仁街近敦和一街 (空白圖框)',
+            status: 'PENDING',
+            updatedAt: new Date(now - 3600 * 1000 * 75).toISOString(),
+            payload: createDemoProjectPayload({
+              zone: '708區', date: '115.11.26', permitNo: 'U152080113',
+              dispatchNo: '第D302020188號', jobNo: '工 - 14 571979-1',
+              address: '敦仁街近敦和一街', frameOnly: true
+            })
+          }
+        ];
+        state.savedProjects = list;
+        saveProjectsListToLocal();
+      } else {
+        state.savedProjects = list;
+      }
+
+      try {
+        const note = localStorage.getItem(GALLERY_NOTE_KEY) || '';
+        const noteInp = document.getElementById('gallery-note-input');
+        if (noteInp) noteInp.value = note;
+      } catch (e) {}
+    }
+
+    function saveGalleryNote(val) {
+      try { localStorage.setItem(GALLERY_NOTE_KEY, val); } catch (e) {}
+    }
+
+    // 產生專案縮圖的完整 SVG（用於啟始檔案預覽牆）
+    function buildProjectThumbnailSvg(payload) {
+      const elements = Array.isArray(payload?.elements) ? payload.elements : [];
+      const prevCm = state.scaleCm, prevM = state.scaleM;
+      state.scaleCm = payload?.scaleCm || 1;
+      state.scaleM = payload?.scaleM || 1;
+
+      const ordered = [
+        ...elements.filter(e => getDef(e.defId)?.isFrame),
+        ...elements.filter(e => !getDef(e.defId)?.isFrame)
+      ];
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const parts = [];
+
+      for (const el of ordered) {
+        const def = getDef(el.defId);
+        if (!def) continue;
+        const b = getElementWorldBounds(el);
+        if (b.minX < minX) minX = b.minX;
+        if (b.minY < minY) minY = b.minY;
+        if (b.maxX > maxX) maxX = b.maxX;
+        if (b.maxY > maxY) maxY = b.maxY;
+
+        const flip = (el.flipX || el.flipY) ? ` scale(${el.flipX ? -1 : 1}, ${el.flipY ? -1 : 1})` : '';
+        const bodySvg = getBlockSvgContent(def, el, false);
+        const labelTxt = el.showLabel !== false ? getElementLabelText(el, def) : '';
+        const labelHtml = labelTxt ? `
+          <g transform="translate(${el.x}, ${el.y}) rotate(${el.labelAngle || 0})">
+            <text x="0" y="-12" text-anchor="middle" font-size="13" font-weight="600"
+                  fill="${el.defId === 'pe_existing_pipe' || el.defId === 'cip_main_pipe' ? '#1d4ed8' : '#9d174d'}">${escXml(labelTxt)}</text>
+          </g>` : '';
+
+        parts.push(`
+          <g transform="translate(${el.x}, ${el.y}) rotate(${el.angle || 0})${flip}">${bodySvg}</g>
+          ${labelHtml}
+        `);
+      }
+
+      state.scaleCm = prevCm;
+      state.scaleM = prevM;
+
+      if (!isFinite(minX)) {
+        return `<svg viewBox="-200 -150 400 300" class="w-full h-full"><rect x="-120" y="-160" width="240" height="320" fill="#fff" stroke="#cbd5e1" stroke-width="2"/><text x="0" y="6" text-anchor="middle" font-size="18" fill="#94a3b8">空白畫布</text></svg>`;
+      }
+      const pad = Math.max(40, Math.max(maxX - minX, maxY - minY) * 0.08);
+      const vx = minX - pad, vy = minY - pad;
+      const vw = Math.max(120, (maxX - minX) + pad * 2);
+      const vh = Math.max(90, (maxY - minY) + pad * 2);
+      return `<svg viewBox="${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}" class="w-full h-full" preserveAspectRatio="xMidYMid meet">${parts.join('')}</svg>`;
+    }
+
+    function formatShortDate(iso) {
+      try {
+        const d = new Date(iso);
+        return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+      } catch (e) { return ''; }
+    }
+
+    function computePayloadPipeTotal(payload) {
+      let sum = 0;
+      for (const el of (payload?.elements || [])) {
+        const def = getDef(el.defId);
+        if (def?.isScalablePipe && el.defId !== 'pe_existing_pipe' && el.defId !== 'cip_main_pipe') {
+          sum += Number(el.lengthM) || 0;
+        }
+      }
+      return sum;
+    }
+
+    function setGalleryFilter(mode) {
+      state.galleryFilter = mode;
+      ['ALL', 'PENDING', 'DONE'].forEach(k => {
+        const btn = document.getElementById(`gal-tab-${k.toLowerCase()}`);
+        if (!btn) return;
+        btn.className = k === mode
+          ? 'px-2.5 py-1 rounded-lg font-semibold bg-zinc-700 text-white'
+          : 'px-2.5 py-1 rounded-lg font-medium text-zinc-400 hover:text-zinc-200';
+      });
+      const titleMap = { ALL: '全部案件', PENDING: '未施作案件', DONE: '已竣工案件' };
+      const t = document.getElementById('gallery-section-title');
+      if (t) t.textContent = titleMap[mode] || '全部案件';
+      renderGalleryGrid();
+    }
+
+    function renderGalleryGrid() {
+      const grid = document.getElementById('gallery-grid');
+      const pill = document.getElementById('gallery-count-pill');
+      if (!grid) return;
+
+      const query = (document.getElementById('gallery-search-input')?.value || '').trim().toLowerCase();
+      const sortBy = document.getElementById('gallery-sort-select')?.value || 'updated_desc';
+
+      let list = state.savedProjects.filter(p => {
+        if (state.galleryFilter !== 'ALL' && p.status !== state.galleryFilter) return false;
+        if (query) {
+          const nameHit = (p.name || '').toLowerCase().includes(query);
+          const frame = (p.payload?.elements || []).find(e => getDef(e.defId)?.isFrame)?.frameData || {};
+          const metaStr = `${frame.jobNo || ''} ${frame.address || ''} ${frame.zone || ''}`.toLowerCase();
+          return nameHit || metaStr.includes(query);
+        }
+        return true;
+      });
+
+      if (sortBy === 'name_asc') {
+        list.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-Hant'));
+      } else {
+        list.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+      }
+
+      if (pill) pill.textContent = list.length;
+
+      if (list.length === 0) {
+        grid.innerHTML = `
+          <div class="col-span-full py-16 text-center border-2 border-dashed border-zinc-700 rounded-2xl text-zinc-400">
+            <div class="text-sm font-semibold mb-2">目前沒有符合條件的專案檔案</div>
+            <button type="button" onclick="createNewBlankProject()" class="px-4 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500">＋ 建立新竣工圖</button>
+          </div>`;
+        return;
+      }
+
+      grid.innerHTML = list.map(proj => {
+        const thumbSvg = buildProjectThumbnailSvg(proj.payload);
+        const totalM = computePayloadPipeTotal(proj.payload).toFixed(1);
+        const dateStr = formatShortDate(proj.updatedAt);
+        const isDone = proj.status === 'DONE';
+        return `
+          <div onclick="openProjectById('${proj.id}')"
+               class="group cursor-pointer flex flex-col">
+            <div class="relative aspect-[4/3] w-full rounded-xl bg-[#e5e7eb] overflow-hidden border-2 border-transparent group-hover:border-blue-500 shadow-md transition p-2 flex items-center justify-center">
+              ${thumbSvg}
+              <!-- 狀態角標 -->
+              <span class="absolute top-2 left-2 px-1.5 py-0.5 rounded-md text-[10px] font-bold shadow-xs ${isDone ? 'bg-emerald-600/90 text-white' : 'bg-amber-500/90 text-white'}">
+                ${isDone ? '已竣工' : '未施作'}
+              </span>
+              <!-- 懸停快捷操作 -->
+              <div class="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
+                <button type="button" onclick="toggleProjectStatus(event, '${proj.id}')" title="切換未施作/已竣工"
+                        class="w-6 h-6 rounded-lg bg-zinc-900/80 hover:bg-emerald-600 text-white text-[11px] flex items-center justify-center">✓</button>
+                <button type="button" onclick="duplicateProjectInGallery(event, '${proj.id}')" title="複製案件"
+                        class="w-6 h-6 rounded-lg bg-zinc-900/80 hover:bg-blue-600 text-white text-[11px] flex items-center justify-center">⧉</button>
+                <button type="button" onclick="deleteProjectInGallery(event, '${proj.id}')" title="刪除檔案"
+                        class="w-6 h-6 rounded-lg bg-zinc-900/80 hover:bg-rose-600 text-white text-[11px] flex items-center justify-center">✕</button>
+              </div>
+              <!-- 開啟提示 -->
+              <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-900/60 to-transparent px-2.5 py-1.5 opacity-0 group-hover:opacity-100 transition flex items-center justify-between text-[10px] text-white font-semibold">
+                <span>點擊開啟編輯</span>
+                <span class="font-mono">${totalM} M</span>
+              </div>
+            </div>
+            <div class="mt-2 px-0.5">
+              <div class="text-xs sm:text-[13px] font-semibold text-zinc-100 group-hover:text-blue-400 leading-snug line-clamp-2 transition">${escXml(proj.name)}</div>
+              <div class="text-[11px] text-zinc-400 mt-0.5 flex items-center justify-between">
+                <span>${dateStr}</span>
+                <span class="font-mono text-zinc-500">${(proj.payload?.elements || []).length} 件 · ${totalM}M</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function showGalleryView() {
+      state.currentView = 'GALLERY';
+      document.getElementById('home-gallery-view').classList.remove('hidden');
+      document.getElementById('editor-workspace').classList.add('hidden');
+      document.getElementById('editor-workspace').classList.remove('flex');
+      renderGalleryGrid();
+    }
+
+    function showEditorView() {
+      state.currentView = 'EDITOR';
+      document.getElementById('home-gallery-view').classList.add('hidden');
+      document.getElementById('editor-workspace').classList.remove('hidden');
+      document.getElementById('editor-workspace').classList.add('flex');
+      requestAnimationFrame(() => {
+        updatePaperFrame();
+        syncScaleDisplay();
+        renderCanvas();
+        resetView();
+        autoFitLibraryThumbnails();
+      });
+    }
+
+    function buildCurrentPayload() {
+      return {
+        format: 'GISO_PROJECT',
+        version: '3.0',
+        savedAt: new Date().toISOString(),
+        canvasSize: state.canvasSize,
+        scaleCm: state.scaleCm,
+        scaleM: state.scaleM,
+        nextId: state.nextId,
+        nextGroupId: state.nextGroupId,
+        elements: JSON.parse(JSON.stringify(state.elements))
+      };
+    }
+
+    function loadPayloadIntoEditor(proj) {
+      const p = proj.payload || {};
+      state.currentProjectId = proj.id;
+      state.currentProjectName = proj.name || '未命名竣工圖';
+      state.currentProjectStatus = proj.status || 'PENDING';
+      state.canvasSize = CANVAS_SIZES[p.canvasSize] ? p.canvasSize : 'A4';
+      state.scaleCm = Number(p.scaleCm) > 0 ? Number(p.scaleCm) : 1;
+      state.scaleM = Number(p.scaleM) > 0 ? Number(p.scaleM) : 1;
+      state.elements = JSON.parse(JSON.stringify(p.elements || []));
+      state.nextId = p.nextId || (state.elements.length + 10);
+      state.nextGroupId = p.nextGroupId || 1;
+      state.selectedIds = [];
+      state.floatDetailsOpen = false;
+      state.history = [];
+      state.redoStack = [];
+
+      const selSize = document.getElementById('select-canvas-size');
+      if (selSize) selSize.value = state.canvasSize;
+      const hdrName = document.getElementById('header-project-name');
+      if (hdrName) hdrName.textContent = state.currentProjectName;
+
+      updateHistoryButtons();
+      syncFloatPropBar();
+      showEditorView();
+      showToast(`已開啟：${state.currentProjectName}`);
+    }
+
+    function openProjectById(projId) {
+      const proj = state.savedProjects.find(p => p.id === projId);
+      if (!proj) return;
+      loadPayloadIntoEditor(proj);
+    }
+
+    function createNewBlankProject() {
+      const now = new Date();
+      const pad2 = n => String(n).padStart(2, '0');
+      const name = `新建瓦斯竣工圖_${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+      const newProj = {
+        id: 'proj_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        name,
+        status: 'PENDING',
+        updatedAt: now.toISOString(),
+        payload: {
+          format: 'GISO_PROJECT',
+          version: '3.0',
+          canvasSize: 'A4',
+          scaleCm: 1,
+          scaleM: 1,
+          nextId: 1,
+          nextGroupId: 1,
+          elements: []
+        }
+      };
+      state.savedProjects.unshift(newProj);
+      saveProjectsListToLocal();
+      loadPayloadIntoEditor(newProj);
+    }
+
+    function upsertCurrentProjectToSaved(silent = false) {
+      const nowIso = new Date().toISOString();
+      const payload = buildCurrentPayload();
+      let proj = state.savedProjects.find(p => p.id === state.currentProjectId);
+      if (!proj) {
+        proj = {
+          id: state.currentProjectId || ('proj_' + Date.now()),
+          name: state.currentProjectName,
+          status: state.currentProjectStatus,
+          updatedAt: nowIso,
+          payload
+        };
+        state.currentProjectId = proj.id;
+        state.savedProjects.unshift(proj);
+      } else {
+        proj.name = state.currentProjectName;
+        proj.status = state.currentProjectStatus;
+        proj.updatedAt = nowIso;
+        proj.payload = payload;
+      }
+      saveProjectsListToLocal();
+      const hdrName = document.getElementById('header-project-name');
+      if (hdrName) hdrName.textContent = state.currentProjectName;
+      if (!silent) showToast(`已儲存至檔案預覽牆：${state.currentProjectName}`);
+    }
+
+    function quickSaveProject() {
+      upsertCurrentProjectToSaved(false);
+    }
+
+    function returnToGallery() {
+      upsertCurrentProjectToSaved(true);
+      showGalleryView();
+      showToast('已自動儲存並返回檔案預覽總覽');
+    }
+
+    let saveAsMode = false;
+    function openSaveModal(isSaveAs = false) {
+      saveAsMode = isSaveAs;
+      document.getElementById('save-modal-title').textContent = isSaveAs ? '📄 另存新專案檔' : '💾 儲存 / 重新命名專案';
+      document.getElementById('save-name-input').value = isSaveAs ? `${state.currentProjectName}_複本` : state.currentProjectName;
+      document.getElementById('save-status-select').value = state.currentProjectStatus || 'PENDING';
+      document.getElementById('save-also-download').checked = isSaveAs;
+      const m = document.getElementById('save-modal');
+      m.classList.remove('hidden'); m.classList.add('flex');
+    }
+
+    function closeSaveModal() {
+      const m = document.getElementById('save-modal');
+      m.classList.add('hidden'); m.classList.remove('flex');
+    }
+
+    function confirmSaveProject() {
+      const name = (document.getElementById('save-name-input').value || '').trim() || '未命名竣工圖';
+      const status = document.getElementById('save-status-select').value || 'PENDING';
+      const alsoDl = document.getElementById('save-also-download').checked;
+      if (saveAsMode) {
+        state.currentProjectId = 'proj_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+      }
+      state.currentProjectName = name;
+      state.currentProjectStatus = status;
+      upsertCurrentProjectToSaved(false);
+      if (alsoDl) exportGisoDownload();
+      closeSaveModal();
+    }
+
+    function exportGisoDownload() {
+      const blob = new Blob([JSON.stringify(buildCurrentPayload(), null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${state.currentProjectName.replace(/[\\/:*?"<>|]/g, '_')}.giso`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已下載 .giso 專案檔');
+    }
+
+    function toggleProjectStatus(e, projId) {
+      e.stopPropagation();
+      const proj = state.savedProjects.find(p => p.id === projId);
+      if (!proj) return;
+      proj.status = proj.status === 'DONE' ? 'PENDING' : 'DONE';
+      saveProjectsListToLocal();
+      renderGalleryGrid();
+    }
+
+    function duplicateProjectInGallery(e, projId) {
+      e.stopPropagation();
+      const proj = state.savedProjects.find(p => p.id === projId);
+      if (!proj) return;
+      const copy = JSON.parse(JSON.stringify(proj));
+      copy.id = 'proj_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+      copy.name = `${proj.name} (複本)`;
+      copy.updatedAt = new Date().toISOString();
+      state.savedProjects.unshift(copy);
+      saveProjectsListToLocal();
+      renderGalleryGrid();
+      showToast('已複製案件');
+    }
+
+    function deleteProjectInGallery(e, projId) {
+      e.stopPropagation();
+      state.savedProjects = state.savedProjects.filter(p => p.id !== projId);
+      saveProjectsListToLocal();
+      renderGalleryGrid();
+      showToast('已移除該預覽專案');
+    }
+
+    function pickGisoFiles() {
+      const inp = document.getElementById('hidden-giso-file-input');
+      if (inp) { inp.value = ''; inp.click(); }
+    }
+
+    function scanFolderGisoFiles() {
+      const inp = document.getElementById('hidden-folder-input');
+      if (inp) { inp.value = ''; inp.click(); }
+    }
+
+    async function handleImportedFiles(files) {
+      const libFiles = files.filter(f => f.name.toLowerCase().endsWith('.gisolib'));
+      if (libFiles.length > 0) await importLibraryFiles(libFiles);
+
+      let added = 0;
+      for (const f of files) {
+        if (!f.name.toLowerCase().endsWith('.giso')) continue;
+        try {
+          const payload = JSON.parse(await f.text());
+          const baseName = f.name.replace(/\.giso$/i, '');
+          const proj = {
+            id: 'proj_' + Date.now() + '_' + Math.floor(Math.random() * 10000),
+            name: baseName,
+            status: 'PENDING',
+            updatedAt: new Date(f.lastModified || Date.now()).toISOString(),
+            payload
+          };
+          state.savedProjects.unshift(proj);
+          added++;
+        } catch (e) {}
+      }
+      if (added > 0) {
+        saveProjectsListToLocal();
+        if (state.currentView === 'GALLERY') {
+          renderGalleryGrid();
+        } else {
+          showGalleryView();
+        }
+        showToast(`已匯入 ${added} 份 .giso 檔至預覽牆，點擊即可開啟`);
+      }
+    }
+
+    // ==================== 7. Toast、Undo/Redo 與選取群組 ====================
+    let toastTimer = null;
+    function showToast(msg) {
+      const box = document.getElementById('toast-box');
+      if (!box) return;
+      box.textContent = msg;
+      box.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => box.classList.add('opacity-0'), 2200);
+    }
+
+    function updateHistoryButtons() {
+      const bUndo = document.getElementById('btn-undo');
+      const bRedo = document.getElementById('btn-redo');
+      if (bUndo) bUndo.disabled = state.history.length === 0;
+      if (bRedo) bRedo.disabled = state.redoStack.length === 0;
+    }
+
+    function pushHistory() {
+      state.history.push(JSON.stringify({
+        elements: state.elements,
+        selectedIds: state.selectedIds,
+        nextId: state.nextId,
+        nextGroupId: state.nextGroupId
+      }));
+      if (state.history.length > 80) state.history.shift();
+      state.redoStack = [];
+      updateHistoryButtons();
+    }
+
+    function undo() {
+      if (state.history.length === 0) {
+        showToast('沒有可回上一步的紀錄');
+        return;
+      }
+      state.redoStack.push(JSON.stringify({
+        elements: state.elements,
+        selectedIds: state.selectedIds,
+        nextId: state.nextId,
+        nextGroupId: state.nextGroupId
+      }));
+      const prev = JSON.parse(state.history.pop());
+      state.elements = prev.elements || [];
+      state.selectedIds = prev.selectedIds || [];
+      state.nextId = prev.nextId || state.nextId;
+      state.nextGroupId = prev.nextGroupId || state.nextGroupId;
+      state.marqueeMode = null;
+      updateHistoryButtons();
+      renderCanvas();
+      syncFloatPropBar();
+      showToast('↶ 已回上一步');
+    }
+
+    function redo() {
+      if (state.redoStack.length === 0) {
+        showToast('沒有可復原的紀錄');
+        return;
+      }
+      state.history.push(JSON.stringify({
+        elements: state.elements,
+        selectedIds: state.selectedIds,
+        nextId: state.nextId,
+        nextGroupId: state.nextGroupId
+      }));
+      const next = JSON.parse(state.redoStack.pop());
+      state.elements = next.elements || [];
+      state.selectedIds = next.selectedIds || [];
+      state.nextId = next.nextId || state.nextId;
+      state.nextGroupId = next.nextGroupId || state.nextGroupId;
+      state.marqueeMode = null;
+      updateHistoryButtons();
+      renderCanvas();
+      syncFloatPropBar();
+      showToast('↷ 已復原');
+    }
+
+    function getSelectedElements() {
+      const idSet = new Set(state.selectedIds);
+      return state.elements.filter(el => idSet.has(el.id));
+    }
+
+    function getSelectedElement() {
+      if (state.selectedIds.length !== 1) return null;
+      return state.elements.find(el => el.id === state.selectedIds[0]) || null;
+    }
+
+    // 展開群組選取：若點選的物件屬於某群組，自動選取同群組全部成員
+    function expandSelectionWithGroups(ids) {
+      const result = new Set(ids);
+      const groupIds = new Set();
+      ids.forEach(id => {
+        const el = state.elements.find(x => x.id === id);
+        if (el && el.groupId) groupIds.add(el.groupId);
+      });
+      if (groupIds.size > 0) {
+        state.elements.forEach(el => {
+          if (el.groupId && groupIds.has(el.groupId)) result.add(el.id);
+        });
+      }
+      return Array.from(result);
+    }
+
+    function areSelectedInSingleGroup() {
+      const sel = getSelectedElements();
+      if (sel.length < 2) return false;
+      const gid = sel[0].groupId;
+      return !!gid && sel.every(el => el.groupId === gid);
+    }
+
+    function toggleGroupSelected() {
+      const sel = getSelectedElements();
+      if (sel.length < 2) return;
+      pushHistory();
+      if (areSelectedInSingleGroup()) {
+        sel.forEach(el => { el.groupId = null; });
+        showToast('已解除群組');
+      } else {
+        const gid = 'grp_' + (state.nextGroupId++);
+        sel.forEach(el => { el.groupId = gid; });
+        showToast(`已鎖定群組（${sel.length} 件）`);
+      }
+      renderCanvas();
+      syncFloatPropBar();
+    }
+
+    // ==================== 8. 繪圖工具與三向角度鎖定 (僅 ─ │ ╱) ====================
+    function setActiveTool(tool) {
+      state.activeTool = tool;
+      const map = {
+        SELECT: 'tool-select', PAN: 'tool-pan', LINE: 'tool-line',
+        FREEHAND: 'tool-freehand', RECT: 'tool-rect', CIRCLE: 'tool-circle',
+        TEXT: 'tool-text', ERASER: 'tool-eraser'
+      };
+      Object.entries(map).forEach(([k, id]) => {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.className = k === tool
+          ? 'tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold bg-blue-600 text-white shadow-xs'
+          : 'tool-btn w-10 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100';
+      });
+      const svg = document.getElementById('main-svg');
+      if (svg) {
+        svg.style.cursor = tool === 'PAN' ? 'grab' : (tool === 'SELECT' ? 'default' : 'crosshair');
+      }
+    }
+
+    function toggleTriAxisLock() {
+      state.triAxisLock = !state.triAxisLock;
+      const btn = document.getElementById('btn-tri-axis');
+      if (btn) {
+        btn.innerHTML = state.triAxisLock ? '三向<br>─│╱' : '自由<br>角度';
+        btn.className = state.triAxisLock
+          ? 'w-10 py-1 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-[9px] font-bold leading-tight text-center'
+          : 'w-10 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 text-[9px] font-bold leading-tight text-center';
+      }
+      showToast(state.triAxisLock ? '已鎖定三向角度（左右 ─、上下 │、左下↔右上 ╱）' : '已切換為自由角度');
+    }
+
+    function toggleStrokeDash() {
+      state.drawStrokeDash = !state.drawStrokeDash;
+      const btn = document.getElementById('btn-stroke-dash');
+      if (btn) btn.textContent = state.drawStrokeDash ? '虛線' : '實線';
+    }
+
+    function cycleStrokeWidth() {
+      const widths = [1.5, 2.2, 3.2, 4.5];
+      const idx = widths.indexOf(state.drawStrokeWidth);
+      state.drawStrokeWidth = widths[(idx + 1) % widths.length];
+      const btn = document.getElementById('btn-stroke-width');
+      if (btn) btn.textContent = `${state.drawStrokeWidth}px`;
+    }
+
+    function setDrawColor(hex) {
+      state.drawColor = hex;
+      document.querySelectorAll('.draw-color-swatch').forEach(btn => {
+        const active = btn.getAttribute('data-color') === hex;
+        btn.classList.toggle('ring-2', active);
+        btn.classList.toggle('ring-offset-1', active);
+        btn.classList.toggle('ring-slate-800', active);
+      });
+    }
+
+    // 三向角度約束：僅允許 0°, 180° (左右), -90°, 90° (上下), -45°, 135° (左下↔右上)，排除 45° / -135° (右下↔左上)
+    const ALLOWED_TRI_ANGLES = [0, 180, -180, 90, -90, -45, 135];
+    function constrainTriAxisEndpoint(startPt, endPt, stepCm = 0.5) {
+      const dx = endPt.x - startPt.x;
+      const dy = endPt.y - startPt.y;
+      const rawDist = Math.hypot(dx, dy);
+      if (rawDist < 1) return { x: startPt.x, y: startPt.y, angleDeg: 0, distPx: 0 };
+
+      let angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (state.triAxisLock) {
+        let best = 0, bestDiff = Infinity;
+        for (const cand of ALLOWED_TRI_ANGLES) {
+          let diff = Math.abs(angleDeg - cand);
+          if (diff > 180) diff = 360 - diff;
+          if (diff < bestDiff) { bestDiff = diff; best = cand; }
+        }
+        angleDeg = best;
+      }
+
+      const stepPx = stepCm * PX_PER_CM;
+      const snappedDist = Math.max(stepPx, Math.round(rawDist / stepPx) * stepPx);
+      const rad = (angleDeg * Math.PI) / 180;
+      return {
+        x: startPt.x + Math.cos(rad) * snappedDist,
+        y: startPt.y + Math.sin(rad) * snappedDist,
+        angleDeg,
+        distPx: snappedDist
+      };
+    }
+
+    // ==================== 9. 畫布視角、無限縮放、角度與比例設定 ====================
+    function applyCanvasTransform() {
+      const svg = document.getElementById('main-svg');
+      const vp = document.getElementById('viewport-group');
+      if (!svg || !vp) return;
+      const rect = svg.getBoundingClientRect();
+      const cx = rect.width / 2 + state.panX;
+      const cy = rect.height / 2 + state.panY;
+      vp.setAttribute('transform', `translate(${cx}, ${cy}) rotate(${state.canvasAngle}) scale(${state.zoom})`);
+
+      const zDisp = document.getElementById('zoom-display');
+      if (zDisp) {
+        const pct = state.zoom * 100;
+        zDisp.textContent = pct >= 1000 ? `${Math.round(pct).toLocaleString()}%` : (pct >= 10 ? `${Math.round(pct)}%` : `${pct.toFixed(1)}%`);
+      }
+      positionFloatingBar();
+    }
+
+    function clientToWorld(clientX, clientY) {
+      const svg = document.getElementById('main-svg');
+      const vp = document.getElementById('viewport-group');
+      if (!svg || !vp) return { x: 0, y: 0 };
+      const ctm = vp.getScreenCTM();
+      if (ctm) {
+        const pt = svg.createSVGPoint();
+        pt.x = clientX; pt.y = clientY;
+        const inv = pt.matrixTransform(ctm.inverse());
+        return { x: inv.x, y: inv.y };
+      }
+      const rect = svg.getBoundingClientRect();
+      return {
+        x: (clientX - rect.left - rect.width / 2 - state.panX) / state.zoom,
+        y: (clientY - rect.top - rect.height / 2 - state.panY) / state.zoom
+      };
+    }
+
+    function worldToContainerClient(wx, wy) {
+      const svg = document.getElementById('main-svg');
+      const vp = document.getElementById('viewport-group');
+      const cont = document.getElementById('canvas-container');
+      if (!svg || !vp || !cont) return { x: 200, y: 80 };
+      const ctm = vp.getScreenCTM();
+      const cRect = cont.getBoundingClientRect();
+      if (ctm) {
+        const pt = svg.createSVGPoint();
+        pt.x = wx; pt.y = wy;
+        const sc = pt.matrixTransform(ctm);
+        return { x: sc.x - cRect.left, y: sc.y - cRect.top };
+      }
+      return { x: cRect.width / 2, y: 60 };
+    }
+
+    function zoomAtClient(factor, clientX, clientY) {
+      const svg = document.getElementById('main-svg');
+      if (!svg) return;
+      const oldZoom = state.zoom;
+      const newZoom = Math.min(1000, Math.max(0.001, oldZoom * factor));
+      if (newZoom === oldZoom) return;
+      const rect = svg.getBoundingClientRect();
+      const mx = clientX - rect.left - rect.width / 2;
+      const my = clientY - rect.top - rect.height / 2;
+      const ratio = newZoom / oldZoom;
+      state.panX = mx - (mx - state.panX) * ratio;
+      state.panY = my - (my - state.panY) * ratio;
+      state.zoom = newZoom;
+      applyCanvasTransform();
+    }
+
+    function zoomCanvas(factor) {
+      const svg = document.getElementById('main-svg');
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      zoomAtClient(factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    }
+
+    function updatePaperFrame() {
+      const paperLayer = document.getElementById('paper-layer');
+      const infGrid = document.getElementById('infinite-grid-rect');
+      if (!paperLayer) return;
+      if (infGrid) infGrid.style.display = state.gridEnabled ? '' : 'none';
+
+      const cfg = CANVAS_SIZES[state.canvasSize] || CANVAS_SIZES.A4;
+      if (state.canvasSize === 'INFINITE') {
+        paperLayer.innerHTML = `<line x1="-18" y1="0" x2="18" y2="0" stroke="#94a3b8" stroke-width="1.2" /><line x1="0" y1="-18" x2="0" y2="18" stroke="#94a3b8" stroke-width="1.2" />`;
+      } else {
+        const w = cfg.width, h = cfg.height;
+        paperLayer.innerHTML = `
+          <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2" filter="url(#paper-shadow)" />
+          ${state.gridEnabled ? `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" fill="url(#iso-grid-pattern)" opacity="0.6" pointer-events="none" />` : ''}
+        `;
+      }
+    }
+
+    function resetView() {
+      const svg = document.getElementById('main-svg');
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      const cfg = CANVAS_SIZES[state.canvasSize] || CANVAS_SIZES.A4;
+      state.panX = 0; state.panY = 0;
+      if (!state.angleLocked) { state.canvasAngle = 0; syncAngleControls(); }
+      if (state.canvasSize === 'INFINITE' || rect.width < 10 || rect.height < 10) {
+        state.zoom = 0.72;
+      } else {
+        state.zoom = Math.min(1.5, Math.max(0.2, Math.min((rect.width - 56) / cfg.width, (rect.height - 56) / cfg.height)));
+      }
+      applyCanvasTransform();
+    }
+
+    function setCanvasSize(sizeKey) {
+      if (!CANVAS_SIZES[sizeKey]) return;
+      state.canvasSize = sizeKey;
+      updatePaperFrame();
+      resetView();
+      showToast(`已切換畫布尺寸：${CANVAS_SIZES[sizeKey].label}`);
+    }
+
+    function syncAngleControls() {
+      const r = document.getElementById('range-canvas-angle');
+      const i = document.getElementById('input-canvas-angle');
+      const b1 = document.getElementById('btn-angle-ccw');
+      const b2 = document.getElementById('btn-angle-cw');
+      const b3 = document.getElementById('btn-angle-zero');
+      const bl = document.getElementById('btn-angle-lock');
+      if (r) { r.value = state.canvasAngle; r.disabled = state.angleLocked; }
+      if (i) { i.value = Math.round(state.canvasAngle); i.disabled = state.angleLocked; }
+      if (b1) b1.disabled = state.angleLocked;
+      if (b2) b2.disabled = state.angleLocked;
+      if (b3) b3.disabled = state.angleLocked;
+      if (bl) {
+        bl.textContent = state.angleLocked ? '🔒 已鎖' : '🔓 未鎖';
+        bl.className = state.angleLocked
+          ? 'px-1.5 py-0.5 text-[11px] font-semibold rounded border border-amber-300 bg-amber-100 text-amber-800'
+          : 'px-1.5 py-0.5 text-[11px] font-semibold rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100';
+      }
+    }
+
+    function setCanvasAngle(deg) {
+      if (state.angleLocked) { syncAngleControls(); showToast('畫布角度已鎖定'); return; }
+      state.canvasAngle = Math.round((((deg + 180) % 360 + 360) % 360 - 180) * 10) / 10;
+      syncAngleControls();
+      applyCanvasTransform();
+    }
+
+    function adjustCanvasAngle(delta) { setCanvasAngle(state.canvasAngle + delta); }
+    function toggleAngleLock() { state.angleLocked = !state.angleLocked; syncAngleControls(); }
+
+    function toggleGrid() {
+      state.gridEnabled = !state.gridEnabled;
+      const btn = document.getElementById('btn-grid');
+      if (btn) btn.className = state.gridEnabled
+        ? 'px-2 py-1 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-700'
+        : 'px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-600';
+      updatePaperFrame();
+    }
+
+    function toggleSnap() {
+      state.snapEnabled = !state.snapEnabled;
+      const btn = document.getElementById('btn-snap');
+      if (btn) btn.className = state.snapEnabled
+        ? 'px-2 py-1 text-xs font-medium rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700'
+        : 'px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-600';
+    }
+
+    function syncScaleDisplay() {
+      const ratioTxt = getScaleRatioText();
+      const sub = document.getElementById('header-scale-subtitle');
+      if (sub) sub.textContent = `${ratioTxt} (${state.scaleCm}cm=${state.scaleM}m) · 三向圖庫`;
+      const ft = document.getElementById('footer-scale-text');
+      if (ft) ft.textContent = `比例 ${ratioTxt} (${state.scaleCm}cm=${state.scaleM}m)`;
+    }
+
+    function openSettingsModal() {
+      document.getElementById('input-scale-cm').value = state.scaleCm;
+      document.getElementById('input-scale-m').value = state.scaleM;
+      updateScalePreview();
+      updateStorageStatusUI();
+      const m = document.getElementById('settings-modal');
+      m.classList.remove('hidden'); m.classList.add('flex');
+    }
+
+    function closeSettingsModal() {
+      const m = document.getElementById('settings-modal');
+      m.classList.add('hidden'); m.classList.remove('flex');
+    }
+
+    function setScalePreset(cm, m) {
+      document.getElementById('input-scale-cm').value = cm;
+      document.getElementById('input-scale-m').value = m;
+      updateScalePreview();
+    }
+
+    function updateScalePreview() {
+      const cm = Math.max(0.05, parseFloat(document.getElementById('input-scale-cm')?.value) || 1);
+      const m = Math.max(0.05, parseFloat(document.getElementById('input-scale-m')?.value) || 1);
+      const ratio = Math.round((m * 100) / cm);
+      const a4W = ((21.0 / cm) * m).toFixed(1);
+      const a4H = ((29.7 / cm) * m).toFixed(1);
+      const info = document.getElementById('scale-preview-info');
+      if (info) {
+        info.innerHTML = `標準比例尺：<strong>1 : ${ratio}</strong>（畫布 ${cm} cm ＝ 現場 ${m} m）<br>A4 畫布實際涵蓋範圍：約 <strong>${a4W} m × ${a4H} m</strong>`;
+      }
+    }
+
+    function applyScaleSettings() {
+      state.scaleCm = Math.max(0.05, parseFloat(document.getElementById('input-scale-cm')?.value) || 1);
+      state.scaleM = Math.max(0.05, parseFloat(document.getElementById('input-scale-m')?.value) || 1);
+      syncScaleDisplay();
+      renderCanvas();
+      syncFloatPropBar();
+      closeSettingsModal();
+      showToast(`已套用比例：${getScaleRatioText()} (畫布 ${state.scaleCm}cm = 實際 ${state.scaleM}m)`);
+    }
+
+    // ==================== 10. 右側 1/2 窄版圖塊庫、精準置中、拖曳讓位新增 & 右鍵長按刪除 ====================
+    function renderLibraryTabs() {
+      const sel = document.getElementById('select-lib-cat');
+      if (!sel) return;
+      sel.innerHTML = LIBRARY_CATEGORIES.map(c =>
+        `<option value="${c.id}" ${c.id === state.activeCategory ? 'selected' : ''}>${c.label}</option>`
+      ).join('');
+    }
+
+    function switchLibrary(catId) {
+      state.activeCategory = catId;
+      renderLibraryGrid();
+    }
+
+    function toggleFavorite(e, defId) {
+      e.stopPropagation();
+      if (state.favorites.has(defId)) state.favorites.delete(defId);
+      else state.favorites.add(defId);
+      saveLibraryToLocal();
+      renderLibraryGrid();
+    }
+
+    function getVisibleLibraryList() {
+      const query = (document.getElementById('input-lib-search')?.value || '').trim().toLowerCase();
+      let list = getAllBlockDefs().filter(def => {
+        if (def.category === '_DRAW_') return false;
+        if (state.hiddenBlockIds.has(def.id)) return false;
+        if (query) {
+          return (def.name || '').toLowerCase().includes(query) ||
+                 (def.material || '').toLowerCase().includes(query) ||
+                 (def.diameter || '').toLowerCase().includes(query);
+        }
+        if (state.activeCategory === 'FAVORITES') return state.favorites.has(def.id);
+        return def.category === state.activeCategory;
+      });
+
+      const orderArr = state.blockOrder[state.activeCategory];
+      if (!query && Array.isArray(orderArr) && orderArr.length > 0) {
+        const rank = new Map(orderArr.map((id, idx) => [id, idx]));
+        list.sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 9999) - (rank.has(b.id) ? rank.get(b.id) : 9999));
+      }
+      return list;
+    }
+
+    // 雙層 <g> 精準幾何置中 (旋轉放在內層，外層量測旋轉後真實 BBox 再置中於 50,50)
+    function autoFitLibraryThumbnails() {
+      document.querySelectorAll('#library-grid .thumb-outer-group').forEach(outerG => {
+        try {
+          outerG.removeAttribute('transform');
+          const bbox = outerG.getBBox();
+          const bw = Math.max(bbox.width, 10);
+          const bh = Math.max(bbox.height, 10);
+          const cx = bbox.x + bbox.width / 2;
+          const cy = bbox.y + bbox.height / 2;
+          const scale = Math.min(72 / bw, 72 / bh, 2.4);
+          const tx = 50 - cx * scale;
+          const ty = 50 - cy * scale;
+          outerG.setAttribute('transform', `translate(${tx.toFixed(2)}, ${ty.toFixed(2)}) scale(${scale.toFixed(3)})`);
+        } catch (err) {}
+      });
+    }
+
+    function renderLibraryGrid() {
+      const grid = document.getElementById('library-grid');
+      const badge = document.getElementById('lib-count-badge');
+      if (!grid) return;
+
+      const list = getVisibleLibraryList();
+      if (badge) badge.textContent = list.length;
+
+      if (list.length === 0 && !interaction.libDropActive) {
+        grid.innerHTML = `<div class="text-center text-[9px] text-slate-400 py-4 leading-tight">無圖塊</div>`;
+        return;
+      }
+
+      const cardsHtml = [];
+      const insIdx = interaction.libDropActive ? Math.max(0, Math.min(list.length, interaction.libInsertIndex)) : -1;
+
+      list.forEach((def, idx) => {
+        if (idx === insIdx) cardsHtml.push(`<div class="lib-drop-slot">＋</div>`);
+        const isFav = state.favorites.has(def.id);
+        const dummy = { defId: def.id, lengthM: def.defaultLengthM || 1.0, customText: def.defaultText || '', showLabel: true };
+        const previewRot = (def.id === 'pe_pipe_iso' || def.id === 'pe_pipe_omit' || def.id === 'vi_ditch_sleeve') ? -45 : 0;
+
+        cardsHtml.push(`
+          <div draggable="true"
+               data-def-id="${def.id}"
+               title="${escXml(def.name)}（點擊或拖曳至畫布 · 右鍵長按刪除）"
+               ondragstart="handleLibraryDragStart(event, '${def.id}')"
+               onclick="addElementToCanvasCenter('${def.id}')"
+               class="lib-card-item lib-card-square relative rounded-lg border ${def.isCustomBlock ? 'border-indigo-200 bg-indigo-50/20' : 'border-slate-200 bg-white'} hover:border-blue-400 hover:shadow-xs cursor-pointer flex items-center justify-center p-1 shrink-0">
+            <button type="button" onclick="toggleFavorite(event, '${def.id}')"
+                    class="absolute top-0.5 left-0.5 text-[10px] leading-none z-10 ${isFav ? 'text-amber-400' : 'text-slate-300 hover:text-amber-400'}">
+              ${isFav ? '★' : '☆'}
+            </button>
+            <svg viewBox="0 0 100 100" class="w-full h-full pointer-events-none">
+              <g class="thumb-outer-group">
+                <g ${previewRot ? `transform="rotate(${previewRot})"` : ''}>
+                  ${getBlockSvgContent(def, dummy, true)}
+                </g>
+              </g>
+            </svg>
+          </div>
+        `);
+      });
+
+      if (insIdx === list.length) cardsHtml.push(`<div class="lib-drop-slot">＋</div>`);
+
+      grid.innerHTML = cardsHtml.join('');
+      requestAnimationFrame(() => autoFitLibraryThumbnails());
+    }
+
+    function handleLibraryDragStart(e, defId) {
+      e.dataTransfer.setData('text/plain', defId);
+    }
+
+    // 框選/單選物件拖曳進右側圖塊區 -> 計算插入位置與平滑讓位
+    function updateLibraryDropIndicator(clientX, clientY) {
+      const panel = document.getElementById('right-library-panel');
+      const grid = document.getElementById('library-grid');
+      if (!panel || !grid) return false;
+      const pRect = panel.getBoundingClientRect();
+      const inside = clientX >= pRect.left - 8 && clientX <= pRect.right && clientY >= pRect.top && clientY <= pRect.bottom;
+
+      if (!inside) {
+        if (interaction.libDropActive) {
+          interaction.libDropActive = false;
+          interaction.libInsertIndex = -1;
+          panel.classList.remove('ring-2', 'ring-blue-500', 'bg-blue-50/40');
+          renderLibraryGrid();
+        }
+        return false;
+      }
+
+      // 靠近上下緣自動捲動
+      const gRect = grid.getBoundingClientRect();
+      if (clientY < gRect.top + 36) grid.scrollTop -= 12;
+      else if (clientY > gRect.bottom - 36) grid.scrollTop += 12;
+
+      const cards = Array.from(grid.querySelectorAll('.lib-card-item'));
+      let insertIdx = cards.length;
+      for (let i = 0; i < cards.length; i++) {
+        const r = cards[i].getBoundingClientRect();
+        if (clientY < r.top + r.height / 2) { insertIdx = i; break; }
+      }
+
+      if (!interaction.libDropActive || interaction.libInsertIndex !== insertIdx) {
+        interaction.libDropActive = true;
+        interaction.libInsertIndex = insertIdx;
+        panel.classList.add('ring-2', 'ring-blue-500', 'bg-blue-50/40');
+        renderLibraryGrid();
+      }
+      return true;
+    }
+
+    function clearLibraryDropIndicator() {
+      const panel = document.getElementById('right-library-panel');
+      if (panel) panel.classList.remove('ring-2', 'ring-blue-500', 'bg-blue-50/40');
+      const idx = interaction.libInsertIndex;
+      const wasActive = interaction.libDropActive;
+      interaction.libDropActive = false;
+      interaction.libInsertIndex = -1;
+      if (wasActive) renderLibraryGrid();
+      return wasActive ? idx : -1;
+    }
+
+    function saveSelectionAsPermanentCustomBlock(insertIndex = 0) {
+      const sel = getSelectedElements().filter(e => !getDef(e.defId)?.isFrame);
+      if (sel.length === 0) return;
+
+      const ub = getUnionBounds(sel);
+      if (!ub) return;
+      const cx = (ub.minX + ub.maxX) / 2;
+      const cy = (ub.minY + ub.maxY) / 2;
+
+      const svgParts = [];
+      const ports = [];
+      for (const el of sel) {
+        const def = getDef(el.defId);
+        if (!def) continue;
+        const rx = el.x - cx, ry = el.y - cy;
+        const flip = (el.flipX || el.flipY) ? ` scale(${el.flipX ? -1 : 1}, ${el.flipY ? -1 : 1})` : '';
+        svgParts.push(`<g transform="translate(${rx.toFixed(2)}, ${ry.toFixed(2)}) rotate(${el.angle || 0})${flip}">${getBlockSvgContent(def, el, false)}</g>`);
+        getElementNodes(el).forEach(n => {
+          if (n.kind === 'endpoint') ports.push({ x: Number((n.x - cx).toFixed(1)), y: Number((n.y - cy).toFixed(1)) });
+        });
+      }
+
+      // 去除重複端口
+      const uniqPorts = [];
+      ports.forEach(p => {
+        if (!uniqPorts.some(u => Math.hypot(u.x - p.x, u.y - p.y) < 3)) uniqPorts.push(p);
+      });
+
+      const targetCat = state.activeCategory === 'FAVORITES' ? 'PE' : state.activeCategory;
+      const newDef = {
+        id: 'custom_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        name: `自訂圖塊 ${state.customBlocks.length + 1}`,
+        category: targetCat,
+        isCustomBlock: true,
+        material: sel[0]?.material || '',
+        diameter: sel[0]?.diameter || '',
+        defaultAngle: 0,
+        halfW: Math.max(16, ub.width / 2),
+        halfH: Math.max(16, ub.height / 2),
+        ports: uniqPorts.slice(0, 12),
+        svgInner: svgParts.join('')
+      };
+
+      state.customBlocks.unshift(newDef);
+      if (state.activeCategory === 'FAVORITES') state.favorites.add(newDef.id);
+
+      const curList = getVisibleLibraryList().map(d => d.id).filter(id => id !== newDef.id);
+      const safeIdx = Math.max(0, Math.min(curList.length, insertIndex));
+      curList.splice(safeIdx, 0, newDef.id);
+      state.blockOrder[state.activeCategory] = curList;
+
+      saveLibraryToLocal();
+      renderLibraryGrid();
+      showToast(storagePersistentOk ? `已永久新增圖塊：${newDef.name}` : `已新增「${newDef.name}」（可點右下 💾 匯出備份）`);
+    }
+
+    // 右鍵長按刪除圖塊
+    let ctxTargetDefId = null;
+    let rightHoldTimer = null;
+    function initRightHoldDelete() {
+      const grid = document.getElementById('library-grid');
+      if (!grid) return;
+      grid.addEventListener('contextmenu', (e) => {
+        if (e.target.closest('.lib-card-item')) e.preventDefault();
+      });
+      grid.addEventListener('pointerdown', (e) => {
+        if (e.button !== 2) return;
+        const card = e.target.closest('.lib-card-item');
+        if (!card) return;
+        const defId = card.getAttribute('data-def-id');
+        clearTimeout(rightHoldTimer);
+        rightHoldTimer = setTimeout(() => {
+          openLibContextMenu(defId, e.clientX, e.clientY);
+        }, 420);
+      });
+      window.addEventListener('pointerup', () => clearTimeout(rightHoldTimer));
+      window.addEventListener('pointercancel', () => clearTimeout(rightHoldTimer));
+    }
+
+    function openLibContextMenu(defId, x, y) {
+      const def = getDef(defId);
+      if (!def) return;
+      ctxTargetDefId = defId;
+      const menu = document.getElementById('lib-context-menu');
+      document.getElementById('lib-ctx-name').textContent = def.name;
+      menu.style.left = Math.min(window.innerWidth - 150, Math.max(8, x - 70)) + 'px';
+      menu.style.top = Math.min(window.innerHeight - 100, Math.max(8, y)) + 'px';
+      menu.classList.remove('hidden');
+    }
+
+    function closeLibContextMenu() {
+      ctxTargetDefId = null;
+      document.getElementById('lib-context-menu')?.classList.add('hidden');
+    }
+
+    function confirmDeleteContextBlock() {
+      if (!ctxTargetDefId) return;
+      const def = getDef(ctxTargetDefId);
+      if (def?.isCustomBlock) {
+        state.customBlocks = state.customBlocks.filter(d => d.id !== ctxTargetDefId);
+      } else {
+        state.hiddenBlockIds.add(ctxTargetDefId);
+      }
+      state.favorites.delete(ctxTargetDefId);
+      saveLibraryToLocal();
+      renderLibraryGrid();
+      closeLibContextMenu();
+      showToast(`已刪除圖塊：${def?.name || ''}`);
+    }
+
+    // ==================== 11. 元件建立、世界座標幾何、端點＋中點節點系統 ====================
+    function createElementInstance(defId, x, y, extra = {}) {
+      const def = getDef(defId);
+      if (!def) return null;
+      return {
+        id: 'el_' + (state.nextId++),
+        defId, x, y,
+        angle: extra.angle !== undefined ? extra.angle : (def.defaultAngle || 0),
+        flipX: !!extra.flipX,
+        flipY: !!extra.flipY,
+        locked: !!extra.locked,
+        groupId: extra.groupId || null,
+        material: extra.material !== undefined ? extra.material : (def.material || ''),
+        diameter: extra.diameter !== undefined ? extra.diameter : (def.diameter || ''),
+        lengthM: extra.lengthM !== undefined ? extra.lengthM : (def.defaultLengthM || 1.0),
+        omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : !!def.defaultOmit,
+        customText: extra.customText !== undefined ? extra.customText : (def.defaultText || ''),
+        showLabel: extra.showLabel !== undefined ? extra.showLabel : true,
+        labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : (def.defaultAngle || 0),
+        x1: extra.x1, y1: extra.y1, x2: extra.x2, y2: extra.y2,
+        w: extra.w, h: extra.h, r: extra.r,
+        points: extra.points,
+        strokeColor: extra.strokeColor || state.drawColor,
+        strokeWidth: extra.strokeWidth || state.drawStrokeWidth,
+        strokeDash: extra.strokeDash !== undefined ? extra.strokeDash : state.drawStrokeDash,
+        frameData: def.isFrame ? {
+          zone: '711區', date: '115.11.29', permitNo: 'U151060173',
+          dispatchNo: '第D301020479號', jobNo: '工 - 15 540344-1',
+          address: '西屯路二段103-12號', contractor: '相互關懷',
+          ...(extra.frameData || {})
+        } : undefined
+      };
+    }
+
+    function addElementToCanvasCenter(defId) {
+      const svg = document.getElementById('main-svg');
+      const rect = svg.getBoundingClientRect();
+      const center = clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      const def = getDef(defId);
+      const pos = def && def.isFrame ? { x: 0, y: 0 } : center;
+      pushHistory();
+      const el = createElementInstance(defId, pos.x, pos.y);
+      if (!el) return;
+      state.elements.push(el);
+      state.selectedIds = [el.id];
+      state.floatDetailsOpen = false;
+      renderCanvas();
+      syncFloatPropBar();
+      showToast(`已加入「${def.name}」`);
+    }
+
+    function localToWorld(el, lx, ly) {
+      const fx = el.flipX ? -lx : lx;
+      const fy = el.flipY ? -ly : ly;
+      const rad = ((el.angle || 0) * Math.PI) / 180;
+      const cos = Math.cos(rad), sin = Math.sin(rad);
+      return {
+        x: el.x + fx * cos - fy * sin,
+        y: el.y + fx * sin + fy * cos
+      };
+    }
+
+    // 取得元件的所有節點（端點 endpoint + 中點 midpoint）
+    function getElementNodes(el) {
+      const def = getDef(el.defId);
+      if (!def || def.isFrame) return [];
+
+      if (el.defId === 'draw_line') {
+        const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+        const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+        return [
+          { x: p1.x, y: p1.y, kind: 'endpoint', elId: el.id },
+          { x: p2.x, y: p2.y, kind: 'endpoint', elId: el.id },
+          { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2, kind: 'midpoint', elId: el.id }
+        ];
+      }
+
+      if (el.defId === 'draw_rect') {
+        const hw = (el.w || 60) / 2, hh = (el.h || 40) / 2;
+        const pts = [
+          { lx: -hw, ly: -hh, k: 'endpoint' }, { lx: hw, ly: -hh, k: 'endpoint' },
+          { lx: hw, ly: hh, k: 'endpoint' },   { lx: -hw, ly: hh, k: 'endpoint' },
+          { lx: 0, ly: -hh, k: 'midpoint' },   { lx: hw, ly: 0, k: 'midpoint' },
+          { lx: 0, ly: hh, k: 'midpoint' },    { lx: -hw, ly: 0, k: 'midpoint' },
+          { lx: 0, ly: 0, k: 'midpoint' }
+        ];
+        return pts.map(p => ({ ...localToWorld(el, p.lx, p.ly), kind: p.k, elId: el.id }));
+      }
+
+      if (el.defId === 'draw_circle') {
+        const r = el.r || 24;
+        return [
+          { ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id },
+          { ...localToWorld(el, r, 0), kind: 'endpoint', elId: el.id },
+          { ...localToWorld(el, -r, 0), kind: 'endpoint', elId: el.id },
+          { ...localToWorld(el, 0, r), kind: 'endpoint', elId: el.id },
+          { ...localToWorld(el, 0, -r), kind: 'endpoint', elId: el.id }
+        ];
+      }
+
+      if (el.defId === 'draw_freehand' && Array.isArray(el.points) && el.points.length >= 2) {
+        const first = el.points[0];
+        const mid = el.points[Math.floor(el.points.length / 2)];
+        const last = el.points[el.points.length - 1];
+        return [
+          { ...localToWorld(el, first.x, first.y), kind: 'endpoint', elId: el.id },
+          { ...localToWorld(el, last.x, last.y), kind: 'endpoint', elId: el.id },
+          { ...localToWorld(el, mid.x, mid.y), kind: 'midpoint', elId: el.id }
+        ];
+      }
+
+      if (def.isScalablePipe) {
+        const half = getPipeHalfPx(el, false);
+        return [
+          { ...localToWorld(el, -half, 0), kind: 'endpoint', elId: el.id },
+          { ...localToWorld(el, half, 0), kind: 'endpoint', elId: el.id },
+          { ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id }
+        ];
+      }
+
+      const nodes = (def.ports || []).map(p => ({ ...localToWorld(el, p.x, p.y), kind: 'endpoint', elId: el.id }));
+      nodes.push({ ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id });
+      return nodes;
+    }
+
+    function findNearestNodeOnElement(el, worldPt) {
+      const nodes = getElementNodes(el);
+      if (nodes.length === 0) return null;
+      let best = null, bestDist = Infinity;
+      for (const n of nodes) {
+        const d = Math.hypot(n.x - worldPt.x, n.y - worldPt.y);
+        if (d < bestDist) { bestDist = d; best = n; }
+      }
+      return best ? { ...best, dist: bestDist } : null;
+    }
+
+    // 尋找點附近的所有目標節點（用於按住節點移動時顯示周圍節點與自動吸附）
+    function findNearbyAndSnapNode(worldPt, excludeIds = new Set()) {
+      const snapRadius = 18 / Math.max(0.25, state.zoom);
+      const showRadius = 90 / Math.max(0.25, state.zoom);
+      let bestSnap = null, bestSnapDist = snapRadius;
+      const nearby = [];
+
+      for (const other of state.elements) {
+        if (excludeIds.has(other.id)) continue;
+        for (const n of getElementNodes(other)) {
+          const d = Math.hypot(n.x - worldPt.x, n.y - worldPt.y);
+          if (d <= showRadius) nearby.push(n);
+          if (state.snapEnabled && d < bestSnapDist) {
+            bestSnapDist = d;
+            bestSnap = n;
+          }
+        }
+      }
+      return { snap: bestSnap, nearby };
+    }
+
+    function getElementWorldBounds(el) {
+      const def = getDef(el.defId);
+      if (!def) return { minX: el.x - 20, minY: el.y - 20, maxX: el.x + 20, maxY: el.y + 20 };
+
+      if (el.defId === 'draw_line') {
+        const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+        const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+        return {
+          minX: Math.min(p1.x, p2.x) - 6, minY: Math.min(p1.y, p2.y) - 6,
+          maxX: Math.max(p1.x, p2.x) + 6, maxY: Math.max(p1.y, p2.y) + 6
+        };
+      }
+      if (el.defId === 'draw_rect') {
+        const hw = (el.w || 60) / 2, hh = (el.h || 40) / 2;
+        const pts = [localToWorld(el, -hw, -hh), localToWorld(el, hw, -hh), localToWorld(el, hw, hh), localToWorld(el, -hw, hh)];
+        return {
+          minX: Math.min(...pts.map(p => p.x)), minY: Math.min(...pts.map(p => p.y)),
+          maxX: Math.max(...pts.map(p => p.x)), maxY: Math.max(...pts.map(p => p.y))
+        };
+      }
+      if (el.defId === 'draw_circle') {
+        const r = el.r || 24;
+        return { minX: el.x - r, minY: el.y - r, maxX: el.x + r, maxY: el.y + r };
+      }
+      if (el.defId === 'draw_freehand' && Array.isArray(el.points) && el.points.length > 0) {
+        const wPts = el.points.map(p => localToWorld(el, p.x, p.y));
+        return {
+          minX: Math.min(...wPts.map(p => p.x)) - 6, minY: Math.min(...wPts.map(p => p.y)) - 6,
+          maxX: Math.max(...wPts.map(p => p.x)) + 6, maxY: Math.max(...wPts.map(p => p.y)) + 6
+        };
+      }
+      if (def.isScalablePipe) {
+        const half = getPipeHalfPx(el, false);
+        const pts = [localToWorld(el, -half, -10), localToWorld(el, half, 10), localToWorld(el, -half, 10), localToWorld(el, half, -10)];
+        return {
+          minX: Math.min(...pts.map(p => p.x)), minY: Math.min(...pts.map(p => p.y)),
+          maxX: Math.max(...pts.map(p => p.x)), maxY: Math.max(...pts.map(p => p.y))
+        };
+      }
+      if (def.isFrame) return { minX: el.x - 360, minY: el.y - 520, maxX: el.x + 360, maxY: el.y + 520 };
+      if (def.isCustomBlock) {
+        const hw = def.halfW || 28, hh = def.halfH || 28;
+        return { minX: el.x - hw, minY: el.y - hh, maxX: el.x + hw, maxY: el.y + hh };
+      }
+      const r = (def.id === 'building_line' || def.id === 'ditch_line') ? 88 : 28;
+      return { minX: el.x - r, minY: el.y - r, maxX: el.x + r, maxY: el.y + r };
+    }
+
+    function getUnionBounds(els) {
+      if (!els || els.length === 0) return null;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const el of els) {
+        const b = getElementWorldBounds(el);
+        if (b.minX < minX) minX = b.minX;
+        if (b.minY < minY) minY = b.minY;
+        if (b.maxX > maxX) maxX = b.maxX;
+        if (b.maxY > maxY) maxY = b.maxY;
+      }
+      return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
+    }
+
+    // ==================== 12. 畫布向量渲染（含淺灰半透明動態公尺標示與節點標記） ====================
+    function getElementLabelText(el, def) {
+      if (!def || def.isFrame) return '';
+      if (['building_line', 'ditch_line', 'spec_leader', 'gps_of_dp', 'draw_text'].includes(def.id)) return '';
+      if (el.customText && el.customText.trim() !== '') return el.customText.trim();
+      if (def.isScalablePipe) {
+        const mat = el.material ? `${el.material} ` : '';
+        const dia = el.diameter || '';
+        const len = el.lengthM ? `-${Number(el.lengthM)}` : '';
+        return `${mat}${dia}${len}`.trim();
+      }
+      return '';
+    }
+
+    // 繪製單一節點圖示（端點=綠色圓圈，中點=CAD綠色三角形）
+    function renderNodeMarkerSvg(node, color = '#10b981', isStrong = false) {
+      const invZ = 1 / Math.max(0.2, state.zoom);
+      const r = (isStrong ? 5.2 : 4.2) * invZ;
+      const sw = (isStrong ? 2.0 : 1.5) * invZ;
+      if (node.kind === 'midpoint') {
+        const h = r * 1.25;
+        const pts = `${node.x},${node.y - h} ${node.x - h * 0.9},${node.y + h * 0.72} ${node.x + h * 0.9},${node.y + h * 0.72}`;
+        return `<polygon points="${pts}" fill="${isStrong ? color : '#ffffff'}" fill-opacity="${isStrong ? '0.92' : '0.88'}" stroke="${color}" stroke-width="${sw}" pointer-events="none" />`;
+      }
+      return `<circle cx="${node.x}" cy="${node.y}" r="${r}" fill="${isStrong ? color : '#ffffff'}" fill-opacity="${isStrong ? '0.92' : '0.88'}" stroke="${color}" stroke-width="${sw}" pointer-events="none" />`;
+    }
+
+    // 繪製直線的淺灰半透明尺寸標示 (依目前比例尺換算公尺)
+    function renderLineDimTagSvg(p1, p2) {
+      const distPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (distPx < 8) return '';
+      const meters = (distPx / getPxPerMeter()).toFixed(2);
+      const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+      let deg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
+      if (deg > 90 || deg < -90) deg += 180;
+      const rad = ((deg - 90) * Math.PI) / 180;
+      const off = 14;
+      const tx = mx + Math.cos(rad) * off;
+      const ty = my + Math.sin(rad) * off;
+      return `
+        <g transform="translate(${tx.toFixed(1)}, ${ty.toFixed(1)}) rotate(${deg.toFixed(1)})" opacity="0.65" pointer-events="none">
+          <text x="0" y="0" text-anchor="middle" font-size="11.5" font-family="Inter, monospace" font-weight="600" fill="#64748b">${meters} M</text>
+        </g>
+      `;
+    }
+
+    function renderCanvas() {
+      const elLayer = document.getElementById('layer-elements');
+      const overlayLayer = document.getElementById('layer-overlay');
+      if (!elLayer || !overlayLayer) return;
+
+      const selectedSet = new Set(state.selectedIds);
+      const ordered = [
+        ...state.elements.filter(e => getDef(e.defId)?.isFrame),
+        ...state.elements.filter(e => !getDef(e.defId)?.isFrame)
+      ];
+
+      let totalLen = 0;
+      const elParts = [];
+
+      for (const el of ordered) {
+        const def = getDef(el.defId);
+        if (!def) continue;
+
+        if (def.isScalablePipe && el.defId !== 'pe_existing_pipe' && el.defId !== 'cip_main_pipe') {
+          totalLen += Number(el.lengthM) || 0;
+        }
+
+        const isSel = selectedSet.has(el.id);
+        const flip = (el.flipX || el.flipY) ? ` scale(${el.flipX ? -1 : 1}, ${el.flipY ? -1 : 1})` : '';
+        const bodySvg = getBlockSvgContent(def, el, false);
+
+        const labelTxt = el.showLabel !== false ? getElementLabelText(el, def) : '';
+        const labelHtml = labelTxt ? `
+          <g transform="translate(${el.x}, ${el.y}) rotate(${el.labelAngle || 0})">
+            <text x="0" y="-12" text-anchor="middle" font-size="13" font-weight="600"
+                  fill="${el.defId === 'pe_existing_pipe' || el.defId === 'cip_main_pipe' ? '#1d4ed8' : '#9d174d'}"
+                  pointer-events="none">${escXml(labelTxt)}</text>
+          </g>` : '';
+
+        // 選取直線時顯示淺灰半透明尺寸標示
+        let lineDimSvg = '';
+        if (isSel && el.defId === 'draw_line') {
+          const lp1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+          const lp2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+          lineDimSvg = renderLineDimTagSvg(lp1, lp2);
+        }
+
+        elParts.push(`
+          <g class="canvas-el ${el.locked ? 'cursor-not-allowed' : 'cursor-move'}" data-el-id="${el.id}">
+            <g transform="translate(${el.x}, ${el.y}) rotate(${el.angle || 0})${flip}">
+              ${bodySvg}
+            </g>
+            ${labelHtml}
+            ${lineDimSvg}
+            ${isSel && !def.isFrame && state.selectedIds.length === 1 ? (() => {
+              const b = getElementWorldBounds(el);
+              return `<rect x="${b.minX - 4}" y="${b.minY - 4}" width="${b.maxX - b.minX + 8}" height="${b.maxY - b.minY + 8}"
+                            fill="none" stroke="${el.locked ? '#0f172a' : '#2563eb'}" stroke-width="1.2" stroke-dasharray="4 3" rx="3" pointer-events="none" />`;
+            })() : ''}
+          </g>
+        `);
+      }
+
+      elLayer.innerHTML = elParts.join('');
+
+      // Overlay 圖層
+      const ovParts = [];
+      const invZ = 1 / Math.max(0.2, state.zoom);
+
+      // 1) 單選可伸縮管線或直線 -> 精細 1/4 尺寸伸縮端點手把
+      if (state.selectedIds.length === 1) {
+        const selEl = getSelectedElement();
+        const def = selEl && getDef(selEl.defId);
+        if (selEl && !selEl.locked) {
+          if (def && def.isScalablePipe && !selEl.omitDraw) {
+            const half = getPipeHalfPx(selEl, false);
+            const pL = localToWorld(selEl, -half, 0);
+            const pR = localToWorld(selEl, half, 0);
+            const hr = 4.2 * invZ;
+            ovParts.push(`
+              <circle class="pipe-resize-handle cursor-pointer" data-resize-side="-1" cx="${pL.x}" cy="${pL.y}" r="${hr}" fill="#ffffff" stroke="#10b981" stroke-width="${1.6 * invZ}" />
+              <circle class="pipe-resize-handle cursor-pointer" data-resize-side="1" cx="${pR.x}" cy="${pR.y}" r="${hr}" fill="#ffffff" stroke="#10b981" stroke-width="${1.6 * invZ}" />
+            `);
+          } else if (selEl.defId === 'draw_line') {
+            const p1 = localToWorld(selEl, selEl.x1 ?? -40, selEl.y1 ?? 0);
+            const p2 = localToWorld(selEl, selEl.x2 ?? 40, selEl.y2 ?? 0);
+            const hr = 4.2 * invZ;
+            ovParts.push(`
+              <circle class="line-resize-handle cursor-pointer" data-resize-side="1" cx="${p1.x}" cy="${p1.y}" r="${hr}" fill="#ffffff" stroke="#10b981" stroke-width="${1.6 * invZ}" />
+              <circle class="line-resize-handle cursor-pointer" data-resize-side="2" cx="${p2.x}" cy="${p2.y}" r="${hr}" fill="#ffffff" stroke="#10b981" stroke-width="${1.6 * invZ}" />
+            `);
+          }
+        }
+      }
+
+      // 2) 多選 / 群組聯合外框
+      if (state.selectedIds.length >= 2) {
+        const selEls = getSelectedElements().filter(e => !getDef(e.defId)?.isFrame);
+        const ub = getUnionBounds(selEls);
+        if (ub) {
+          const pad = 8;
+          const bx = ub.minX - pad, by = ub.minY - pad;
+          const bw = ub.width + pad * 2, bh = ub.height + pad * 2;
+          const isGrouped = areSelectedInSingleGroup();
+          const strokeCol = isGrouped ? '#4338ca' : (state.marqueeMode === 'CROSSING' ? '#10b981' : '#2563eb');
+          const fillCol = isGrouped ? 'rgba(67,56,202,0.06)' : 'rgba(37,99,235,0.06)';
+          ovParts.push(`
+            <g class="group-drag-zone cursor-move">
+              <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="${fillCol}" stroke="${strokeCol}"
+                    stroke-width="${1.5 * invZ}" ${isGrouped ? '' : `stroke-dasharray="${6 * invZ} ${4 * invZ}"`} rx="4" />
+              ${isGrouped ? `
+                <g transform="translate(${bx}, ${by - 20 * invZ})">
+                  <rect x="0" y="0" width="${68 * invZ}" height="${17 * invZ}" rx="${4 * invZ}" fill="#4338ca" />
+                  <text x="${6 * invZ}" y="${12 * invZ}" font-size="${10 * invZ}" fill="#ffffff" font-weight="700" pointer-events="none">群組 (${selEls.length})</text>
+                </g>` : ''}
+            </g>
+          `);
+        }
+      }
+
+      // 3) 正在繪製中的草稿圖形
+      if (interaction.draftShape) {
+        const ds = interaction.draftShape;
+        const dash = state.drawStrokeDash ? 'stroke-dasharray="6 4"' : '';
+        if (ds.type === 'LINE') {
+          ovParts.push(`
+            <line x1="${ds.x1}" y1="${ds.y1}" x2="${ds.x2}" y2="${ds.y2}" stroke="${state.drawColor}" stroke-width="${state.drawStrokeWidth}" ${dash} stroke-linecap="round" pointer-events="none" />
+            ${renderLineDimTagSvg({ x: ds.x1, y: ds.y1 }, { x: ds.x2, y: ds.y2 })}
+          `);
+        } else if (ds.type === 'FREEHAND' && ds.points.length >= 2) {
+          const pStr = ds.points.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+          ovParts.push(`<polyline points="${pStr}" fill="none" stroke="${state.drawColor}" stroke-width="${state.drawStrokeWidth}" ${dash} stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`);
+        } else if (ds.type === 'RECT') {
+          const rx = Math.min(ds.x1, ds.x2), ry = Math.min(ds.y1, ds.y2);
+          ovParts.push(`<rect x="${rx}" y="${ry}" width="${Math.abs(ds.x2 - ds.x1)}" height="${Math.abs(ds.y2 - ds.y1)}" fill="none" stroke="${state.drawColor}" stroke-width="${state.drawStrokeWidth}" ${dash} pointer-events="none" />`);
+        } else if (ds.type === 'CIRCLE') {
+          const r = Math.hypot(ds.x2 - ds.x1, ds.y2 - ds.y1);
+          ovParts.push(`<circle cx="${ds.x1}" cy="${ds.y1}" r="${r}" fill="none" stroke="${state.drawColor}" stroke-width="${state.drawStrokeWidth}" ${dash} pointer-events="none" />`);
+        }
+      }
+
+      // 4) AutoCAD 雙向框選矩形
+      if (interaction.mode === 'MARQUEE' && interaction.marqueeStart && interaction.marqueeCurrent) {
+        const s = interaction.marqueeStart, c = interaction.marqueeCurrent;
+        const isCrossing = c.x < s.x;
+        ovParts.push(`
+          <rect x="${Math.min(s.x, c.x)}" y="${Math.min(s.y, c.y)}" width="${Math.abs(c.x - s.x)}" height="${Math.abs(c.y - s.y)}"
+                fill="${isCrossing ? 'rgba(16,185,129,0.12)' : 'rgba(37,99,235,0.12)'}"
+                stroke="${isCrossing ? '#10b981' : '#2563eb'}" stroke-width="${1.4 * invZ}"
+                stroke-dasharray="${isCrossing ? `${6 * invZ} ${4 * invZ}` : 'none'}" pointer-events="none" />
+        `);
+      }
+
+      // 5) 游標懸停最近節點 / 拖曳中基準節點 / 鄰近可吸附節點
+      if (interaction.hoverNode && !interaction.mode) {
+        ovParts.push(renderNodeMarkerSvg(interaction.hoverNode, '#10b981', false));
+      }
+      if (interaction.nearbyNodes && interaction.nearbyNodes.length > 0) {
+        interaction.nearbyNodes.forEach(n => {
+          ovParts.push(renderNodeMarkerSvg(n, '#10b981', false));
+        });
+      }
+      if (interaction.activeAnchorWorld) {
+        ovParts.push(renderNodeMarkerSvg({ x: interaction.activeAnchorWorld.x, y: interaction.activeAnchorWorld.y, kind: interaction.dragAnchorNodeKind || 'endpoint' }, '#2563eb', true));
+      }
+      if (interaction.activeSnapNode) {
+        ovParts.push(renderNodeMarkerSvg(interaction.activeSnapNode, '#10b981', true));
+      }
+
+      overlayLayer.innerHTML = ovParts.join('');
+
+      // 更新統計與浮動列位置
+      const statCount = document.getElementById('stat-count');
+      const statLen = document.getElementById('stat-length');
+      if (statCount) statCount.textContent = state.elements.length;
+      if (statLen) statLen.textContent = totalLen.toFixed(2);
+      positionFloatingBar();
+    }
+
+    // ==================== 13. 極簡圖示浮動功能列（緊貼選取物件、鎖定封閉反黑鎖頭） ====================
+    function positionFloatingBar() {
+      const bar = document.getElementById('floating-prop-bar');
+      const cont = document.getElementById('canvas-container');
+      if (!bar || !cont || bar.classList.contains('hidden')) return;
+      if (state.selectedIds.length === 0) return;
+
+      const sel = getSelectedElements();
+      const ub = getUnionBounds(sel);
+      if (!ub) return;
+
+      const topCenter = worldToContainerClient((ub.minX + ub.maxX) / 2, ub.minY);
+      const cW = cont.clientWidth;
+      const barW = bar.offsetWidth || 240;
+      const clampedX = Math.max(barW / 2 + 10, Math.min(cW - barW / 2 - 10, topCenter.x));
+      const clampedY = Math.max(12, Math.min(cont.clientHeight - 64, topCenter.y - 54));
+
+      bar.style.left = `${clampedX}px`;
+      bar.style.top = `${clampedY}px`;
+      bar.style.transform = 'translateX(-50%)';
+    }
+
+    function toggleFloatDetails() {
+      state.floatDetailsOpen = !state.floatDetailsOpen;
+      syncFloatPropBar();
+    }
+
+    function syncFloatPropBar() {
+      const bar = document.getElementById('floating-prop-bar');
+      const drawer = document.getElementById('float-detail-drawer');
+      const singleArea = document.getElementById('detail-single-area');
+      const multiArea = document.getElementById('detail-multi-area');
+      if (!bar) return;
+
+      const isDragging = ['DRAG_EL', 'DRAG_GROUP', 'RESIZE_PIPE', 'RESIZE_LINE', 'MARQUEE', 'DRAW_LINE', 'DRAW_FREEHAND', 'DRAW_RECT', 'DRAW_CIRCLE'].includes(interaction.mode);
+      if (state.selectedIds.length === 0 || isDragging) {
+        bar.classList.add('hidden');
+        bar.classList.remove('flex');
+        return;
+      }
+
+      bar.classList.remove('hidden');
+      bar.classList.add('flex');
+
+      const sel = getSelectedElements();
+      const isMulti = sel.length >= 2;
+      const singleEl = sel.length === 1 ? sel[0] : null;
+      const singleDef = singleEl ? getDef(singleEl.defId) : null;
+      const allLocked = sel.length > 0 && sel.every(e => !!e.locked);
+      const isFrameOnly = singleDef && singleDef.isFrame;
+
+      // 1. 群組鎖定 / 解除群組（僅選取 >= 2 個物件時出現）
+      const fGroup = document.getElementById('fbtn-group');
+      if (fGroup) {
+        const showGroup = isMulti && !sel.some(e => getDef(e.defId)?.isFrame);
+        fGroup.classList.toggle('hidden', !showGroup);
+        fGroup.classList.toggle('flex', showGroup);
+        const grouped = areSelectedInSingleGroup();
+        fGroup.title = grouped ? '解除群組 (Ctrl+Shift+G)' : '鎖定群組 (Ctrl+G)';
+        fGroup.className = showGroup
+          ? (grouped
+              ? 'w-8 h-8 rounded-xl flex items-center justify-center bg-indigo-600 text-white shadow-xs transition'
+              : 'w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 transition')
+          : 'hidden';
+      }
+
+      // 2. 鎖定圖示：鎖定時封閉且實心反黑；解鎖時開啟空心
+      const fLock = document.getElementById('fbtn-lock');
+      const fLockWrap = document.getElementById('ficon-lock-wrap');
+      if (fLock && fLockWrap) {
+        fLock.title = allLocked ? '解除鎖定' : '鎖定物件';
+        fLock.className = allLocked
+          ? 'w-8 h-8 rounded-xl flex items-center justify-center bg-slate-900 text-white shadow-xs transition'
+          : 'w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 transition';
+        fLockWrap.innerHTML = allLocked
+          ? `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+               <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2Zm-7-3a2 2 0 1 1 4 0v3h-4V7Z"/>
+             </svg>`
+          : `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+               <rect x="5" y="11" width="14" height="10" rx="2"/>
+               <path d="M8 11V7a4 4 0 0 1 7.4-2"/>
+             </svg>`;
+      }
+
+      // 3. 依情境隱藏不需要的圖示（鎖定或竣工圖框時不顯示翻轉）
+      const showFlip = !allLocked && !isFrameOnly;
+      ['fbtn-flip-x', 'fbtn-flip-y', 'fsep-2'].forEach(id => {
+        const node = document.getElementById(id);
+        if (node) node.classList.toggle('hidden', !showFlip);
+      });
+
+      const showDup = !allLocked;
+      document.getElementById('fbtn-dup')?.classList.toggle('hidden', !showDup);
+      document.getElementById('fsep-1')?.classList.toggle('hidden', !showDup);
+
+      // 4. 詳細屬性展開抽屜（平時隱藏，點擊 🎚️ 才出現）
+      const showDetailBtn = !allLocked;
+      const fDetails = document.getElementById('fbtn-details');
+      document.getElementById('fsep-3')?.classList.toggle('hidden', !showDetailBtn);
+      if (fDetails) {
+        fDetails.classList.toggle('hidden', !showDetailBtn);
+        fDetails.className = showDetailBtn
+          ? (state.floatDetailsOpen
+              ? 'w-8 h-8 rounded-xl flex items-center justify-center bg-blue-600 text-white transition'
+              : 'w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 transition')
+          : 'hidden';
+      }
+
+      if (!showDetailBtn || !state.floatDetailsOpen) {
+        drawer.classList.add('hidden');
+      } else {
+        drawer.classList.remove('hidden');
+        if (isMulti) {
+          singleArea.classList.add('hidden'); singleArea.classList.remove('flex');
+          multiArea.classList.remove('hidden'); multiArea.classList.add('flex');
+          document.getElementById('prop-multi-badge').textContent = `已選 ${sel.length} 件`;
+        } else if (singleEl && singleDef) {
+          multiArea.classList.add('hidden'); multiArea.classList.remove('flex');
+          singleArea.classList.remove('hidden'); singleArea.classList.add('flex');
+
+          document.getElementById('prop-name-badge').textContent = singleDef.name;
+
+          const pipeSpec = document.getElementById('prop-pipe-spec');
+          const showSpec = !singleDef.isFrame && !singleDef.isDrawShape && !['building_line', 'ditch_line', 'spec_leader', 'gps_of_dp', 'compass_north'].includes(singleDef.id);
+          pipeSpec.classList.toggle('hidden', !showSpec);
+          pipeSpec.classList.toggle('flex', showSpec);
+          if (showSpec) {
+            document.getElementById('prop-material').value = singleEl.material || '';
+            document.getElementById('prop-diameter').value = singleEl.diameter || '';
+          }
+
+          const lenGroup = document.getElementById('prop-length-group');
+          lenGroup.classList.toggle('hidden', !singleDef.isScalablePipe);
+          lenGroup.classList.toggle('flex', !!singleDef.isScalablePipe);
+          if (singleDef.isScalablePipe) {
+            document.getElementById('prop-length').value = singleEl.lengthM;
+            const cmVal = ((singleEl.lengthM * getPxPerMeter()) / PX_PER_CM).toFixed(1);
+            document.getElementById('prop-length-cm').textContent = `(${cmVal}cm)`;
+            document.getElementById('prop-omit-draw').checked = !!singleEl.omitDraw;
+          }
+
+          const labelGroup = document.getElementById('prop-label-group');
+          const showLabelCtrl = !singleDef.isFrame && singleDef.id !== 'compass_north' && !['draw_line', 'draw_rect', 'draw_circle', 'draw_freehand'].includes(singleDef.id);
+          labelGroup.classList.toggle('hidden', !showLabelCtrl);
+          labelGroup.classList.toggle('flex', showLabelCtrl);
+          if (showLabelCtrl) {
+            document.getElementById('prop-custom-text').value = singleEl.customText || '';
+            const btnVis = document.getElementById('btn-toggle-label');
+            const vis = singleEl.showLabel !== false;
+            btnVis.textContent = vis ? '👁️ 顯示' : '🙈 隱藏';
+          }
+
+          const frameGroup = document.getElementById('prop-frame-group');
+          frameGroup.classList.toggle('hidden', !singleDef.isFrame);
+          frameGroup.classList.toggle('flex', !!singleDef.isFrame);
+          if (singleDef.isFrame && singleEl.frameData) {
+            document.getElementById('frame-zone').value = singleEl.frameData.zone || '';
+            document.getElementById('frame-date').value = singleEl.frameData.date || '';
+            document.getElementById('frame-permit').value = singleEl.frameData.permitNo || '';
+            document.getElementById('frame-dispatch').value = singleEl.frameData.dispatchNo || '';
+            document.getElementById('frame-job').value = singleEl.frameData.jobNo || '';
+            document.getElementById('frame-address').value = singleEl.frameData.address || '';
+            document.getElementById('frame-contractor').value = singleEl.frameData.contractor || '';
+          }
+        }
+      }
+
+      requestAnimationFrame(() => positionFloatingBar());
+    }
+
+    function toggleLockSelected() {
+      const sel = getSelectedElements();
+      if (sel.length === 0) return;
+      pushHistory();
+      const targetLock = !sel.every(e => !!e.locked);
+      sel.forEach(e => { e.locked = targetLock; });
+      if (targetLock) state.floatDetailsOpen = false;
+      renderCanvas();
+      syncFloatPropBar();
+      showToast(targetLock ? '🔒 已鎖定物件位置' : '🔓 已解除鎖定');
+    }
+
+    // 世界座標軸左右鏡像反轉 ('X') / 上下反轉 ('Y')，支援單選與多選群組
+    function mirrorSelected(axis = 'X') {
+      const sel = getSelectedElements().filter(e => !e.locked && !getDef(e.defId)?.isFrame);
+      if (sel.length === 0) return;
+      pushHistory();
+
+      const ub = getUnionBounds(sel);
+      const cx = (ub.minX + ub.maxX) / 2;
+      const cy = (ub.minY + ub.maxY) / 2;
+
+      sel.forEach(el => {
+        if (axis === 'X') {
+          el.x = 2 * cx - el.x;
+          if (el.defId === 'draw_line') {
+            el.x1 = -(el.x1 ?? 0);
+            el.x2 = -(el.x2 ?? 0);
+            el.angle = -(el.angle || 0);
+          } else {
+            el.angle = -(el.angle || 0);
+            el.flipX = !el.flipX;
+          }
+        } else {
+          el.y = 2 * cy - el.y;
+          if (el.defId === 'draw_line') {
+            el.y1 = -(el.y1 ?? 0);
+            el.y2 = -(el.y2 ?? 0);
+            el.angle = -(el.angle || 0);
+          } else {
+            el.angle = -(el.angle || 0);
+            el.flipY = !el.flipY;
+          }
+        }
+      });
+
+      renderCanvas();
+      syncFloatPropBar();
+      showToast(axis === 'X' ? '已左右鏡像反轉' : '已上下反轉');
+    }
+
+    function duplicateSelected() {
+      const sel = getSelectedElements();
+      if (sel.length === 0) return;
+      pushHistory();
+      const newIds = [];
+      const groupMap = new Map();
+      sel.forEach(el => {
+        const clone = JSON.parse(JSON.stringify(el));
+        clone.id = 'el_' + (state.nextId++);
+        clone.locked = false;
+        clone.x += 24;
+        clone.y += 24;
+        if (clone.groupId) {
+          if (!groupMap.has(clone.groupId)) groupMap.set(clone.groupId, 'grp_' + (state.nextGroupId++));
+          clone.groupId = groupMap.get(clone.groupId);
+        }
+        state.elements.push(clone);
+        newIds.push(clone.id);
+      });
+      state.selectedIds = newIds;
+      renderCanvas();
+      syncFloatPropBar();
+      showToast(`已複製 ${newIds.length} 個物件`);
+    }
+
+    function deleteSelected() {
+      if (state.selectedIds.length === 0) return;
+      pushHistory();
+      const delSet = new Set(state.selectedIds);
+      state.elements = state.elements.filter(el => !delSet.has(el.id));
+      state.selectedIds = [];
+      state.floatDetailsOpen = false;
+      renderCanvas();
+      syncFloatPropBar();
+      showToast('已刪除選取物件');
+    }
+
+    function clearSelection() {
+      state.selectedIds = [];
+      state.marqueeMode = null;
+      state.floatDetailsOpen = false;
+      renderCanvas();
+      syncFloatPropBar();
+    }
+
+    function updateSelectedProp(key, val) {
+      const el = getSelectedElement();
+      if (!el) return;
+      el[key] = val;
+      renderCanvas();
+      if (key === 'lengthM') {
+        const cmVal = ((el.lengthM * getPxPerMeter()) / PX_PER_CM).toFixed(1);
+        document.getElementById('prop-length-cm').textContent = `(${cmVal}cm)`;
+      }
+    }
+
+    function toggleSelectedLabelVisibility() {
+      const el = getSelectedElement();
+      if (!el) return;
+      pushHistory();
+      el.showLabel = el.showLabel === false ? true : false;
+      renderCanvas();
+      syncFloatPropBar();
+    }
+
+    function setLabelAngle(deg) {
+      const el = getSelectedElement();
+      if (!el) return;
+      el.labelAngle = deg;
+      renderCanvas();
+    }
+
+    function alignLabelToBlock() {
+      const el = getSelectedElement();
+      if (!el) return;
+      let a = ((el.angle || 0) % 360 + 360) % 360;
+      if (a > 90 && a < 270) a -= 180;
+      if (a > 180) a -= 360;
+      setLabelAngle(Math.round(a));
+    }
+
+    function updateFrameField(field, val) {
+      const el = getSelectedElement();
+      if (!el || !el.frameData) return;
+      el.frameData[field] = val;
+      renderCanvas();
+    }
+
+    function nudgeSelected(dxPx, dyPx) {
+      const sel = getSelectedElements().filter(e => !e.locked);
+      if (sel.length === 0) return;
+      sel.forEach(el => { el.x += dxPx; el.y += dyPx; });
+      renderCanvas();
+    }
+
+    function applyGroupMoveInput() {
+      const dxCm = parseFloat(document.getElementById('input-group-dx')?.value) || 0;
+      const dyCm = parseFloat(document.getElementById('input-group-dy')?.value) || 0;
+      if (dxCm === 0 && dyCm === 0) return;
+      pushHistory();
+      nudgeSelected(dxCm * PX_PER_CM, dyCm * PX_PER_CM);
+      showToast(`已移動 (${dxCm}cm, ${dyCm}cm)`);
+    }
+
+    // ==================== 14. 畫布互動事件（左鍵2下Undo/3下Redo、節點懸停與拖曳吸附、繪圖） ====================
+    function registerCanvasLeftClick(clientX, clientY) {
+      const now = Date.now();
+      const dist = Math.hypot(clientX - clickUndoTracker.lastX, clientY - clickUndoTracker.lastY);
+      if (now - clickUndoTracker.lastTime < 340 && dist < 18) {
+        clickUndoTracker.count += 1;
+      } else {
+        clickUndoTracker.count = 1;
+      }
+      clickUndoTracker.lastTime = now;
+      clickUndoTracker.lastX = clientX;
+      clickUndoTracker.lastY = clientY;
+      clearTimeout(clickUndoTracker.timer);
+
+      if (clickUndoTracker.count === 2) {
+        clickUndoTracker.timer = setTimeout(() => {
+          if (clickUndoTracker.count === 2) undo();
+          clickUndoTracker.count = 0;
+        }, 250);
+      } else if (clickUndoTracker.count >= 3) {
+        clickUndoTracker.count = 0;
+        redo();
+      }
+    }
+
+    function initCanvasInteractions() {
+      const svg = document.getElementById('main-svg');
+      const hud = document.getElementById('canvas-hud');
+      if (!svg) return;
+
+      // 拖曳右側圖塊或外部 .giso/.gisolib 檔案到畫布
+      svg.addEventListener('dragover', (e) => e.preventDefault());
+      svg.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          handleImportedFiles(Array.from(e.dataTransfer.files));
+          return;
+        }
+        const defId = e.dataTransfer.getData('text/plain');
+        if (!defId || !getDef(defId)) return;
+        const pt = clientToWorld(e.clientX, e.clientY);
+        const res = findNearbyAndSnapNode(pt);
+        const pos = res.snap || pt;
+        pushHistory();
+        const el = createElementInstance(defId, pos.x, pos.y);
+        state.elements.push(el);
+        state.selectedIds = [el.id];
+        state.floatDetailsOpen = false;
+        renderCanvas();
+        syncFloatPropBar();
+      });
+
+      // 滾輪無限縮放 (Shift+滾輪旋轉)
+      svg.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        if (e.shiftKey) { adjustCanvasAngle(e.deltaY > 0 ? 5 : -5); return; }
+        zoomAtClient(e.deltaY < 0 ? 1.12 : 0.89, e.clientX, e.clientY);
+      }, { passive: false });
+
+      svg.addEventListener('pointerdown', (e) => {
+        closeLibContextMenu();
+        const worldPt = clientToWorld(e.clientX, e.clientY);
+
+        // 中鍵、Alt+左鍵 或 平移工具
+        if (e.button === 1 || (e.button === 0 && (e.altKey || state.activeTool === 'PAN'))) {
+          interaction.mode = 'PAN';
+          interaction.startClient = { x: e.clientX, y: e.clientY };
+          interaction.startPan = { x: state.panX, y: state.panY };
+          svg.setPointerCapture(e.pointerId);
+          return;
+        }
+        if (e.button !== 0) return;
+
+        // 橡皮擦工具
+        if (state.activeTool === 'ERASER') {
+          const elNode = e.target.closest?.('.canvas-el');
+          if (elNode) {
+            const id = elNode.getAttribute('data-el-id');
+            pushHistory();
+            state.elements = state.elements.filter(x => x.id !== id);
+            state.selectedIds = state.selectedIds.filter(x => x !== id);
+            renderCanvas();
+            syncFloatPropBar();
+          }
+          return;
+        }
+
+        // 文字工具
+        if (state.activeTool === 'TEXT') {
+          pushHistory();
+          const el = createElementInstance('draw_text', worldPt.x, worldPt.y, { customText: '新標註文字' });
+          state.elements.push(el);
+          state.selectedIds = [el.id];
+          state.floatDetailsOpen = true;
+          setActiveTool('SELECT');
+          renderCanvas();
+          syncFloatPropBar();
+          return;
+        }
+
+        // 繪圖工具：直線 / 手繪 / 矩形 / 圓形
+        if (['LINE', 'FREEHAND', 'RECT', 'CIRCLE'].includes(state.activeTool)) {
+          const snapInfo = findNearbyAndSnapNode(worldPt);
+          const start = snapInfo.snap || worldPt;
+          interaction.startWorld = start;
+          interaction.startClient = { x: e.clientX, y: e.clientY };
+          interaction.dragMoved = false;
+          if (state.activeTool === 'LINE') {
+            interaction.mode = 'DRAW_LINE';
+            interaction.draftShape = { type: 'LINE', x1: start.x, y1: start.y, x2: start.x, y2: start.y };
+          } else if (state.activeTool === 'FREEHAND') {
+            interaction.mode = 'DRAW_FREEHAND';
+            interaction.draftShape = { type: 'FREEHAND', points: [{ x: start.x, y: start.y }] };
+          } else if (state.activeTool === 'RECT') {
+            interaction.mode = 'DRAW_RECT';
+            interaction.draftShape = { type: 'RECT', x1: start.x, y1: start.y, x2: start.x, y2: start.y };
+          } else if (state.activeTool === 'CIRCLE') {
+            interaction.mode = 'DRAW_CIRCLE';
+            interaction.draftShape = { type: 'CIRCLE', x1: start.x, y1: start.y, x2: start.x, y2: start.y };
+          }
+          svg.setPointerCapture(e.pointerId);
+          renderCanvas();
+          syncFloatPropBar();
+          return;
+        }
+
+        // A. 可伸縮管線端點手把
+        const pipeHandle = e.target.closest?.('.pipe-resize-handle');
+        if (pipeHandle && state.selectedIds.length === 1) {
+          interaction.mode = 'RESIZE_PIPE';
+          interaction.resizeElId = state.selectedIds[0];
+          interaction.resizeSide = parseInt(pipeHandle.getAttribute('data-resize-side') || '1', 10);
+          interaction.dragMoved = false;
+          svg.setPointerCapture(e.pointerId);
+          syncFloatPropBar();
+          return;
+        }
+
+        // B. 直線端點手把（伸縮與旋轉）
+        const lineHandle = e.target.closest?.('.line-resize-handle');
+        if (lineHandle && state.selectedIds.length === 1) {
+          interaction.mode = 'RESIZE_LINE';
+          interaction.resizeElId = state.selectedIds[0];
+          interaction.resizeSide = parseInt(lineHandle.getAttribute('data-resize-side') || '2', 10);
+          interaction.dragMoved = false;
+          svg.setPointerCapture(e.pointerId);
+          syncFloatPropBar();
+          return;
+        }
+
+        // C. 多選群組外框熱區拖曳
+        const groupZone = e.target.closest?.('.group-drag-zone');
+        if (groupZone && state.selectedIds.length >= 2) {
+          const movable = getSelectedElements().filter(el => !el.locked);
+          if (movable.length === 0) return;
+          interaction.mode = 'DRAG_GROUP';
+          interaction.startWorld = worldPt;
+          interaction.startClient = { x: e.clientX, y: e.clientY };
+          interaction.dragMoved = false;
+          interaction.dragOrigPositions = new Map();
+          movable.forEach(el => interaction.dragOrigPositions.set(el.id, { x: el.x, y: el.y }));
+          // 偵測是否按住群組中某節點作為吸附基準
+          let bestAnchor = null, bestD = 20 / Math.max(0.25, state.zoom);
+          movable.forEach(el => {
+            const nn = findNearestNodeOnElement(el, worldPt);
+            if (nn && nn.dist < bestD) { bestD = nn.dist; bestAnchor = nn; }
+          });
+          interaction.dragAnchorLocalOffset = bestAnchor ? { x: bestAnchor.x - worldPt.x, y: bestAnchor.y - worldPt.y } : null;
+          interaction.dragAnchorNodeKind = bestAnchor ? bestAnchor.kind : null;
+          svg.setPointerCapture(e.pointerId);
+          syncFloatPropBar();
+          return;
+        }
+
+        // D. 點選單一物件（自動展開所屬群組）
+        const elNode = e.target.closest?.('.canvas-el');
+        if (elNode) {
+          const elId = elNode.getAttribute('data-el-id');
+          if (e.shiftKey) {
+            if (state.selectedIds.includes(elId)) {
+              state.selectedIds = state.selectedIds.filter(id => id !== elId);
+            } else {
+              state.selectedIds = expandSelectionWithGroups([...state.selectedIds, elId]);
+            }
+          } else if (!state.selectedIds.includes(elId)) {
+            state.selectedIds = expandSelectionWithGroups([elId]);
+            state.floatDetailsOpen = false;
+          }
+          state.marqueeMode = null;
+
+          const movable = getSelectedElements().filter(el => !el.locked);
+          if (movable.length > 0) {
+            interaction.mode = movable.length >= 2 ? 'DRAG_GROUP' : 'DRAG_EL';
+            interaction.startWorld = worldPt;
+            interaction.startClient = { x: e.clientX, y: e.clientY };
+            interaction.dragMoved = false;
+            interaction.dragOrigPositions = new Map();
+            movable.forEach(el => interaction.dragOrigPositions.set(el.id, { x: el.x, y: el.y }));
+
+            // 檢查是否按住此物件/群組上的某個節點 (端點或中點)
+            let bestAnchor = null, bestD = 22 / Math.max(0.25, state.zoom);
+            movable.forEach(el => {
+              const nn = findNearestNodeOnElement(el, worldPt);
+              if (nn && nn.dist < bestD) { bestD = nn.dist; bestAnchor = nn; }
+            });
+            interaction.dragAnchorLocalOffset = bestAnchor ? { x: bestAnchor.x - worldPt.x, y: bestAnchor.y - worldPt.y } : null;
+            interaction.dragAnchorNodeKind = bestAnchor ? bestAnchor.kind : null;
+            svg.setPointerCapture(e.pointerId);
+          }
+          renderCanvas();
+          syncFloatPropBar();
+          return;
+        }
+
+        // E. 空白處左鍵 -> 框選 (AutoCAD 雙向)
+        if (!e.shiftKey) {
+          state.selectedIds = [];
+          state.floatDetailsOpen = false;
+          syncFloatPropBar();
+        }
+        interaction.mode = 'MARQUEE';
+        interaction.startClient = { x: e.clientX, y: e.clientY };
+        interaction.dragMoved = false;
+        interaction.marqueeStart = worldPt;
+        interaction.marqueeCurrent = worldPt;
+        svg.setPointerCapture(e.pointerId);
+        renderCanvas();
+      });
+
+      svg.addEventListener('pointermove', (e) => {
+        const worldPt = clientToWorld(e.clientX, e.clientY);
+        const coordEl = document.getElementById('coord-display');
+        if (coordEl) coordEl.textContent = `X: ${(worldPt.x / PX_PER_CM).toFixed(1)} cm, Y: ${(worldPt.y / PX_PER_CM).toFixed(1)} cm`;
+
+        // 1) 未按住滑鼠時：游標移至物件顯示最近節點 (端點圓圈 / 中點三角形)
+        if (!interaction.mode) {
+          const elNode = e.target.closest?.('.canvas-el');
+          let nextHover = null;
+          if (elNode) {
+            const el = state.elements.find(x => x.id
