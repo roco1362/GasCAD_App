@@ -8,7 +8,6 @@ import {
   Redo2,
   RotateCcw,
   RotateCw,
-  Save,
   Settings,
   Trash2,
   Undo2,
@@ -24,7 +23,6 @@ import { GridPopoverMenu } from './GridPopoverMenu';
 
 interface TopToolbarProps {
   onReturnToGallery: () => void;
-  onQuickSave: () => void;
   onResetView: () => void;
   onZoomStep: (factor: number) => void;
   onExportGiso: () => void;
@@ -35,7 +33,6 @@ interface TopToolbarProps {
 
 export function TopToolbar({
   onReturnToGallery,
-  onQuickSave,
   onResetView,
   onZoomStep,
   onExportGiso,
@@ -280,35 +277,16 @@ export function TopToolbar({
         <span>材料統計</span>
       </button>
 
-      {/* 儲存 / 另存 / 設定 */}
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          onClick={onQuickSave}
-          title="儲存專案至本機 (Ctrl+S)"
-          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs flex items-center gap-1 transition"
-        >
-          <Save className="w-3.5 h-3.5" />
-          <span>儲存</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => openSaveModal(true)}
-          title="另存新檔 (.giso)"
-          className="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-        >
-          另存
-        </button>
-        <button
-          type="button"
-          onClick={openSettingsModal}
-          title="設定畫布比例與永久圖庫"
-          className="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1"
-        >
-          <Settings className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">設定</span>
-        </button>
-      </div>
+      {/* 設定（已採用全自動即時儲存，無需手動儲存/另存鍵） */}
+      <button
+        type="button"
+        onClick={openSettingsModal}
+        title="設定畫布比例與永久圖庫"
+        className="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1"
+      >
+        <Settings className="w-3.5 h-3.5" />
+        <span className="hidden md:inline">設定</span>
+      </button>
 
       {/* 匯出選單 */}
       <div className="relative" ref={exportRef}>

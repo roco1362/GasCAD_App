@@ -32,6 +32,7 @@ export function EditorWorkspace() {
 
   const [cursorWorld, setCursorWorld] = useState<Point>({ x: 0, y: 0 });
   const [containerSize, setContainerSize] = useState({ width: 960, height: 680 });
+  const [autoSaveState, setAutoSaveState] = useState<'saved' | 'saving'>('saved');
 
   const projectId = useEditorStore((s) => s.projectId);
   const elements = useEditorStore((s) => s.elements);
@@ -82,22 +83,48 @@ export function EditorWorkspace() {
         payload: st.buildPayload(),
       };
       upsertProject(saved);
+      setAutoSaveState('saved');
       if (!silent) {
-        showToast(`已永久儲存至本機：${name}`);
+        showToast(`已自動儲存至本機：${name}`);
       }
       return saved;
     },
     [upsertProject, showToast]
   );
 
-  // 防抖動自動本機保存（確保任何異動重開軟體都不會消失）
+  // 1) 開啟檔案進入編輯器即刻自動存檔
   useEffect(() => {
     if (!projectId) return;
+    persistCurrentProject(true);
+  }, [projectId, persistCurrentProject]);
+
+  // 2) 新增物件或任何更動後即時自動儲存（150ms 防抖動，兼顧拖曳順暢與即時落盤）
+  useEffect(() => {
+    if (!projectId) return;
+    setAutoSaveState('saving');
     const t = setTimeout(() => {
       persistCurrentProject(true);
-    }, 600);
+    }, 150);
     return () => clearTimeout(t);
   }, [projectId, elements, canvasSize, scaleCm, scaleM, projectName, projectStatus, persistCurrentProject]);
+
+  // 3) 關閉頁面、切換分頁或離開編輯器前強制立即同步落盤
+  useEffect(() => {
+    if (!projectId) return;
+    const flushSave = () => {
+      persistCurrentProject(true);
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    window.addEventListener('beforeunload', flushSave);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('beforeunload', flushSave);
+      document.removeEventListener('visibilitychange', onVisChange);
+      flushSave();
+    };
+  }, [projectId, persistCurrentProject]);
 
   // 全域快捷鍵
   useEffect(() => {
@@ -281,7 +308,6 @@ export function EditorWorkspace() {
     <div id="editor-workspace" className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 text-slate-800">
       <TopToolbar
         onReturnToGallery={handleReturnToGallery}
-        onQuickSave={() => persistCurrentProject(false)}
         onResetView={() => canvasRef.current?.resetViewToFit()}
         onZoomStep={(factor) => canvasRef.current?.zoomByCenter(factor)}
         onExportGiso={() => {
@@ -349,7 +375,7 @@ export function EditorWorkspace() {
         />
       </main>
 
-      <StatusFooter cursorWorld={cursorWorld} />
+      <StatusFooter cursorWorld={cursorWorld} autoSaveState={autoSaveState} />
 
       {/* 彈窗模組 */}
       <SettingsModal

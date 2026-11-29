@@ -9,9 +9,10 @@ import type { Point } from '../../types/element';
 
 interface StatusFooterProps {
   cursorWorld: Point;
+  autoSaveState?: 'saved' | 'saving';
 }
 
-export function StatusFooter({ cursorWorld }: StatusFooterProps) {
+export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFooterProps) {
   const elements = useEditorStore((s) => s.elements);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
@@ -52,7 +53,15 @@ export function StatusFooter({ cursorWorld }: StatusFooterProps) {
           | 左鍵快點2下回上一步 · 3下復原 · 框選拖至右側永久加圖塊 · 右鍵長按刪圖塊
         </span>
       </div>
-      <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
+      <div className="flex items-center gap-2.5 shrink-0 font-mono text-[11px]">
+        <span
+          className={`font-sans text-[10.5px] font-semibold ${
+            autoSaveState === 'saving' ? 'text-amber-600' : 'text-emerald-600'
+          }`}
+        >
+          {autoSaveState === 'saving' ? '● 自動儲存中...' : '✓ 已自動儲存'}
+        </span>
+        <span className="text-slate-300">|</span>
         <span className="text-slate-500">
           X: {(cursorWorld.x / PX_PER_CM).toFixed(1)} cm, Y: {(cursorWorld.y / PX_PER_CM).toFixed(1)} cm
         </span>
