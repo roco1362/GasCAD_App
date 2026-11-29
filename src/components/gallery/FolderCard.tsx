@@ -181,13 +181,23 @@ export function FolderCard({
         </div>
       </div>
 
-      {/* 資料夾名稱與數量統計 */}
-      <div className="p-3 flex flex-col gap-1">
+      {/* 資料夾名稱與數量統計（點擊名稱直接原地改名） */}
+      <div
+        className="p-3 flex flex-col gap-1"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!editing) {
+            setDraftName(folder.name);
+            setEditing(true);
+          }
+        }}
+      >
         {editing ? (
           <input
             autoFocus
             type="text"
             value={draftName}
+            onFocus={(e) => e.currentTarget.select()}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => setDraftName(e.target.value)}
             onBlur={commitRename}
@@ -204,7 +214,10 @@ export function FolderCard({
             className="w-full px-1.5 py-0.5 text-xs font-semibold rounded bg-zinc-900 border border-blue-500 text-white focus:outline-none"
           />
         ) : (
-          <h3 className="text-xs sm:text-[13px] font-semibold text-amber-100 truncate" title={folder.name}>
+          <h3
+            title="點擊修改資料夾名稱"
+            className="text-xs sm:text-[13px] font-semibold text-amber-100 hover:text-amber-300 truncate cursor-text rounded px-1 -mx-1 hover:bg-zinc-700/50 transition"
+          >
             {folder.name}
           </h3>
         )}

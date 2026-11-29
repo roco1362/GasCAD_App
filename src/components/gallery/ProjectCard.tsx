@@ -120,13 +120,23 @@ export function ProjectCard({
         </div>
       </div>
 
-      {/* 卡片資訊列：極簡僅顯示檔名 */}
-      <div className="px-3 py-2.5">
+      {/* 卡片資訊列：極簡僅顯示檔名（點擊檔名直接原地改名） */}
+      <div
+        className="px-3 py-2.5"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!editing) {
+            setDraftName(project.name);
+            setEditing(true);
+          }
+        }}
+      >
         {editing ? (
           <input
             autoFocus
             type="text"
             value={draftName}
+            onFocus={(e) => e.currentTarget.select()}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => setDraftName(e.target.value)}
             onBlur={commitRename}
@@ -143,7 +153,10 @@ export function ProjectCard({
             className="w-full px-1.5 py-0.5 text-xs font-semibold rounded bg-zinc-900 border border-blue-500 text-white focus:outline-none"
           />
         ) : (
-          <h3 className="text-xs sm:text-[13px] font-semibold text-zinc-100 truncate" title={project.name}>
+          <h3
+            title="點擊修改檔名"
+            className="text-xs sm:text-[13px] font-semibold text-zinc-100 hover:text-blue-300 truncate cursor-text rounded px-1 -mx-1 hover:bg-zinc-700/50 transition"
+          >
             {project.name}
           </h3>
         )}
