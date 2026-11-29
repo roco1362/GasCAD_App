@@ -1,10 +1,10 @@
 import { Download, Trash2, Upload } from 'lucide-react';
-import { forwardRef, Fragment, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { LibraryCategoryId } from '../../types/block';
-import { LibraryBlockCard } from './LibraryBlockCard';
+import { LIB_REORDER_MIME, LibraryBlockCard } from './LibraryBlockCard';
 
 export interface RightLibraryPanelHandle {
   updateDropIndicator: (clientX: number, clientY: number) => boolean;
@@ -19,9 +19,10 @@ interface RightLibraryPanelProps {
 }
 
 /**
- * 右側 1/2 精簡窄版管件圖塊區（寬度 76px）：
+ * 右側 1/2 精簡窄版管件圖塊區（寬度 74~78px）：
  * - 單欄 1:1 正方形純圖塊（不顯示說明文字，自動幾何置中）
  * - 下拉選單切換分類：常用(☆)、PE管、GIP管、CIP管、整壓器、GPS、圖表
+ * - 支援在圖塊區內上下拖曳排序（永久記憶排序）
  * - 支援畫布框選物件拖入時平滑上下讓位插入並永久保存
  * - 右鍵長按開啟手動刪除選單
  */
@@ -30,18 +31,28 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const panelRef = useRef<HTMLElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
 
+    // 明確訂閱所有影響圖塊清單與順序的狀態，確保新增、排序、刪除與重開載入即時渲染
     const activeCategory = useLibraryStore((s) => s.activeCategory);
     const searchQuery = useLibraryStore((s) => s.searchQuery);
     const favorites = useLibraryStore((s) => s.favorites);
+    const customBlocks = useLibraryStore((s) => s.customBlocks);
+    const deletedBuiltinIds = useLibraryStore((s) => s.deletedBuiltinIds);
+    const categoryOrder = useLibraryStore((s) => s.categoryOrder);
     const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
     const setSearchQuery = useLibraryStore((s) => s.setSearchQuery);
     const toggleFavorite = useLibraryStore((s) => s.toggleFavorite);
+    const reorderBlock = useLibraryStore((s) => s.reorderBlock);
     const deleteBlock = useLibraryStore((s) => s.deleteBlock);
     const getVisibleBlocks = useLibraryStore((s) => s.getVisibleBlocks);
 
     const showToast = useUiStore((s) => s.showToast);
 
-    const [dropIndex, setDropIndex] = useState<number | null>(null);
+    // 外部畫布物件拖入時的讓位槽位
+    const [canvasDropIndex, setCanvasDropIndex] = useState<number | null>(null);
+    // 圖塊區內部拖曳排序狀態
+    const [draggingBlockId, setDraggingBlockId] = useState<string | null>(null);
+    const [reorderDropIndex, setReorderDropIndex] = useState<number | null>(null);
+
     const [contextMenu, setContextMenu] = useState<{
       defId: string;
       name: string;
@@ -49,16 +60,14 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       y: number;
     } | null>(null);
 
-    const visibleBlocks = getVisibleBlocks();
+    const visibleBlocks = useMemo(
+      () => getVisibleBlocks(),
+      [getVisibleBlocks, activeCategory, searchQuery, favorites, customBlocks, deletedBuiltinIds, categoryOrder]
+    );
 
-    const computeIndexFromClient = (clientX: number, clientY: number): number | null => {
-      const panel = panelRef.current;
+    const computeIndexFromClientY = (clientY: number): number => {
       const list = listRef.current;
-      if (!panel || !list) return null;
-      const rect = panel.getBoundingClientRect();
-      if (clientX < rect.left - 8 || clientX > rect.right + 8 || clientY < rect.top || clientY > rect.bottom) {
-        return null;
-      }
+      if (!list) return visibleBlocks.length;
       const cards = Array.from(list.querySelectorAll<HTMLElement>('[data-lib-card-id]'));
       for (let i = 0; i < cards.length; i++) {
         const cr = cards[i].getBoundingClientRect();
@@ -69,18 +78,28 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       return cards.length;
     };
 
+    const computeIndexFromClient = (clientX: number, clientY: number): number | null => {
+      const panel = panelRef.current;
+      if (!panel) return null;
+      const rect = panel.getBoundingClientRect();
+      if (clientX < rect.left - 8 || clientX > rect.right + 8 || clientY < rect.top || clientY > rect.bottom) {
+        return null;
+      }
+      return computeIndexFromClientY(clientY);
+    };
+
     useImperativeHandle(ref, () => ({
       updateDropIndicator: (clientX, clientY) => {
         const idx = computeIndexFromClient(clientX, clientY);
-        setDropIndex(idx);
+        setCanvasDropIndex(idx);
         return idx !== null;
       },
       commitDropIndex: (clientX, clientY) => {
         const idx = computeIndexFromClient(clientX, clientY);
-        setDropIndex(null);
+        setCanvasDropIndex(null);
         return idx;
       },
-      clearDropIndicator: () => setDropIndex(null),
+      clearDropIndicator: () => setCanvasDropIndex(null),
     }));
 
     useEffect(() => {
@@ -90,13 +109,52 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       return () => window.removeEventListener('click', close);
     }, [contextMenu]);
 
+    const activeDropIndex = canvasDropIndex !== null ? canvasDropIndex : reorderDropIndex;
+    const isReordering = draggingBlockId !== null && reorderDropIndex !== null;
+
+    const handleListDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+      const isInternal =
+        draggingBlockId !== null || e.dataTransfer.types.includes(LIB_REORDER_MIME);
+      if (!isInternal) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const idx = computeIndexFromClientY(e.clientY);
+      setReorderDropIndex(idx);
+    };
+
+    const handleListDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+      const related = e.relatedTarget as Node | null;
+      if (listRef.current && related && listRef.current.contains(related)) return;
+      setReorderDropIndex(null);
+    };
+
+    const handleListDrop = (e: React.DragEvent<HTMLDivElement>) => {
+      const draggedId = draggingBlockId || e.dataTransfer.getData(LIB_REORDER_MIME);
+      if (!draggedId) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const dropIdx = computeIndexFromClientY(e.clientY);
+      setDraggingBlockId(null);
+      setReorderDropIndex(null);
+
+      // 若正在搜尋過濾中，映射回完整清單的目標位置
+      if (searchQuery.trim() !== '') {
+        showToast('請先清空搜尋字詞再拖曳排序圖塊');
+        return;
+      }
+
+      reorderBlock(draggedId, activeCategory, dropIdx);
+      showToast('✓ 已更新圖塊排序（永久保存）');
+    };
+
     return (
       <>
         <aside
           id="right-library-panel"
           ref={panelRef}
           className={`w-[74px] sm:w-[78px] shrink-0 bg-white border-l flex flex-col min-h-0 z-20 relative no-print transition-colors ${
-            dropIndex !== null ? 'border-blue-500 bg-blue-50/40' : 'border-slate-200'
+            activeDropIndex !== null ? 'border-blue-500 bg-blue-50/40' : 'border-slate-200'
           }`}
         >
           {/* 頂部精簡標題、下拉分類與搜尋 */}
@@ -128,12 +186,15 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             />
           </div>
 
-          {/* 單欄 1:1 正方形純圖塊清單（支援拖入時平滑讓位） */}
+          {/* 單欄 1:1 正方形純圖塊清單（支援拖入讓位新增 & 區內上下拖曳排序） */}
           <div
             ref={listRef}
+            onDragOver={handleListDragOver}
+            onDragLeave={handleListDragLeave}
+            onDrop={handleListDrop}
             className="flex-1 overflow-y-auto p-1.5 flex flex-col gap-1.5 no-scrollbar"
           >
-            {visibleBlocks.length === 0 && dropIndex === null && (
+            {visibleBlocks.length === 0 && activeDropIndex === null && (
               <div className="text-[9px] text-slate-400 text-center py-6 leading-relaxed">
                 無圖塊
                 <br />
@@ -143,16 +204,29 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
             {visibleBlocks.map((def, idx) => (
               <Fragment key={def.id}>
-                {dropIndex === idx && (
-                  <div className="lib-drop-slot" title="放開以插入至此">
-                    ＋
+                {activeDropIndex === idx && (
+                  <div
+                    className={
+                      isReordering
+                        ? 'h-2 rounded-full bg-blue-500/80 shadow-xs transition-all shrink-0 my-0.5'
+                        : 'lib-drop-slot'
+                    }
+                    title={isReordering ? '放開以移動至此順序' : '放開以永久插入至此'}
+                  >
+                    {!isReordering && '＋'}
                   </div>
                 )}
                 <LibraryBlockCard
                   def={def}
                   isFavorite={favorites.includes(def.id)}
+                  isDragging={draggingBlockId === def.id}
                   onAddToCenter={onAddBlockToCenter}
                   onToggleFavorite={(id) => toggleFavorite(id)}
+                  onDragStartBlock={(id) => setDraggingBlockId(id)}
+                  onDragEndBlock={() => {
+                    setDraggingBlockId(null);
+                    setReorderDropIndex(null);
+                  }}
                   onOpenContextDelete={(id, x, y) => {
                     const target = visibleBlocks.find((b) => b.id === id);
                     if (!target) return;
@@ -167,9 +241,16 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
               </Fragment>
             ))}
 
-            {dropIndex !== null && dropIndex >= visibleBlocks.length && (
-              <div className="lib-drop-slot" title="放開以插入至底部">
-                ＋
+            {activeDropIndex !== null && activeDropIndex >= visibleBlocks.length && (
+              <div
+                className={
+                  isReordering
+                    ? 'h-2 rounded-full bg-blue-500/80 shadow-xs transition-all shrink-0 my-0.5'
+                    : 'lib-drop-slot'
+                }
+                title={isReordering ? '放開以移動至底部' : '放開以永久插入至底部'}
+              >
+                {!isReordering && '＋'}
               </div>
             )}
           </div>

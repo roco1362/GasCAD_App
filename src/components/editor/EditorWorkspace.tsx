@@ -44,8 +44,6 @@ export function EditorWorkspace() {
   const upsertProject = useProjectStore((s) => s.upsertProject);
   const importGisoFiles = useProjectStore((s) => s.importGisoFiles);
   const customBlocks = useLibraryStore((s) => s.customBlocks);
-  const activeCategory = useLibraryStore((s) => s.activeCategory);
-  const insertCustomBlock = useLibraryStore((s) => s.insertCustomBlock);
   const exportLibPayload = useLibraryStore((s) => s.exportPayload);
   const importLibPayload = useLibraryStore((s) => s.importPayload);
 
@@ -224,19 +222,20 @@ export function EditorWorkspace() {
     if (idx === null || idx === undefined) return false;
 
     const st = useEditorStore.getState();
+    const libSt = useLibraryStore.getState();
     const selSet = new Set(st.selectedIds);
     const selEls = st.elements.filter((el) => selSet.has(el.id));
     if (selEls.length === 0) return false;
 
     const newBlock = buildCustomBlockFromElements(
       selEls,
-      activeCategory,
+      libSt.activeCategory,
       { scaleCm: st.scaleCm, scaleM: st.scaleM },
-      customBlocks
+      libSt.customBlocks
     );
     if (!newBlock) return false;
 
-    insertCustomBlock(newBlock, activeCategory, idx);
+    libSt.insertCustomBlock(newBlock, libSt.activeCategory, idx);
     showToast(`✓ 已永久新增圖塊「${newBlock.name}」至右側圖庫`);
     return true;
   };

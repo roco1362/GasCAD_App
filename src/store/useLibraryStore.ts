@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import { DEFAULT_FAVORITE_BLOCK_IDS } from '../constants/categories';
 import { BUILTIN_BLOCK_DEFS, customRecordToBlockDef } from '../data/blocks';
-import { loadLibraryFromStorage, saveLibraryToStorage } from '../services/storage/persistence';
+import {
+  loadLibraryFromStorage,
+  loadLibrarySyncFromLocalStorage,
+  saveLibraryToStorage,
+} from '../services/storage/persistence';
 import type { BlockDef, CustomBlockRecord, LibraryCategoryId, LibraryStoragePayload } from '../types/block';
 
 interface LibraryState {
@@ -18,10 +22,46 @@ interface LibraryState {
   setSearchQuery: (q: string) => void;
   toggleFavorite: (defId: string) => void;
   insertCustomBlock: (block: CustomBlockRecord, targetCategory: LibraryCategoryId, insertIndex: number) => void;
+  reorderBlock: (draggedId: string, targetCategory: LibraryCategoryId, toIndex: number) => void;
   deleteBlock: (defId: string) => void;
   getVisibleBlocks: () => BlockDef[];
   exportPayload: () => LibraryStoragePayload;
   importPayload: (data: LibraryStoragePayload, merge?: boolean) => void;
+}
+
+function getCategoryOrderedIds(
+  category: LibraryCategoryId,
+  favorites: string[],
+  deletedBuiltinIds: string[],
+  customBlocks: CustomBlockRecord[],
+  categoryOrder: Partial<Record<LibraryCategoryId, string[]>>
+): string[] {
+  const allPublic: BlockDef[] = [
+    ...BUILTIN_BLOCK_DEFS.filter((b) => !b.isDrawShape && !deletedBuiltinIds.includes(b.id)),
+    ...customBlocks.map(customRecordToBlockDef),
+  ];
+
+  let list: BlockDef[];
+  if (category === 'FAVORITES') {
+    list = favorites
+      .map((id) => allPublic.find((b) => b.id === id))
+      .filter((b): b is BlockDef => Boolean(b));
+  } else {
+    list = allPublic.filter((b) => b.category === category);
+  }
+
+  const order = categoryOrder[category];
+  if (order && order.length > 0) {
+    const rank = new Map<string, number>();
+    order.forEach((id, idx) => rank.set(id, idx));
+    list.sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id)! : 99999;
+      const rb = rank.has(b.id) ? rank.get(b.id)! : 99999;
+      return ra - rb;
+    });
+  }
+
+  return list.map((b) => b.id);
 }
 
 function persistState(s: Pick<LibraryState, 'favorites' | 'deletedBuiltinIds' | 'customBlocks' | 'categoryOrder'>) {
@@ -36,14 +76,16 @@ function persistState(s: Pick<LibraryState, 'favorites' | 'deletedBuiltinIds' | 
   });
 }
 
+const syncSeed = loadLibrarySyncFromLocalStorage();
+
 export const useLibraryStore = create<LibraryState>((set, get) => ({
-  loaded: false,
+  loaded: Boolean(syncSeed),
   activeCategory: 'FAVORITES',
   searchQuery: '',
-  favorites: [...DEFAULT_FAVORITE_BLOCK_IDS],
-  deletedBuiltinIds: [],
-  customBlocks: [],
-  categoryOrder: {},
+  favorites: syncSeed ? syncSeed.favorites : [...DEFAULT_FAVORITE_BLOCK_IDS],
+  deletedBuiltinIds: syncSeed ? syncSeed.deletedBuiltinIds : [],
+  customBlocks: syncSeed ? syncSeed.customBlocks : [],
+  categoryOrder: syncSeed ? syncSeed.categoryOrder : {},
 
   hydrate: async () => {
     const data = await loadLibraryFromStorage();
@@ -60,11 +102,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   setSearchQuery: (q) => set({ searchQuery: q }),
 
   toggleFavorite: (defId) => {
-    const { favorites } = get();
-    const exists = favorites.includes(defId);
-    const nextFavorites = exists ? favorites.filter((id) => id !== defId) : [defId, ...favorites];
-    set({ favorites: nextFavorites });
-    persistState({ ...get(), favorites: nextFavorites });
+    const s = get();
+    const exists = s.favorites.includes(defId);
+    const nextFavorites = exists ? s.favorites.filter((id) => id !== defId) : [defId, ...s.favorites];
+    const nextFavOrder = exists
+      ? (s.categoryOrder.FAVORITES || s.favorites).filter((id) => id !== defId)
+      : [defId, ...(s.categoryOrder.FAVORITES || s.favorites).filter((id) => id !== defId)];
+
+    const nextCategoryOrder = {
+      ...s.categoryOrder,
+      FAVORITES: nextFavOrder,
+    };
+
+    set({ favorites: nextFavorites, categoryOrder: nextCategoryOrder });
+    persistState({ ...get(), favorites: nextFavorites, categoryOrder: nextCategoryOrder });
   },
 
   insertCustomBlock: (block, targetCategory, insertIndex) => {
@@ -79,16 +130,34 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       nextFavorites = favCopy;
     }
 
-    // 同步記錄目前分類的顯示順序，確保拖曳讓位插入後位置永久固定
-    const visibleBefore = state.getVisibleBlocks().map((b) => b.id);
-    const nextCatOrderIds = visibleBefore.filter((id) => id !== block.id);
+    // 使用完整分類順序（不受搜尋過濾干擾）計算插入位置並永久記憶
+    const fullBefore = getCategoryOrderedIds(
+      targetCategory,
+      state.favorites,
+      state.deletedBuiltinIds,
+      state.customBlocks,
+      state.categoryOrder
+    );
+    const nextCatOrderIds = fullBefore.filter((id) => id !== block.id);
     const clampedIdx = Math.max(0, Math.min(insertIndex, nextCatOrderIds.length));
     nextCatOrderIds.splice(clampedIdx, 0, block.id);
 
-    const nextCategoryOrder = {
+    const nextCategoryOrder: Partial<Record<LibraryCategoryId, string[]>> = {
       ...state.categoryOrder,
       [targetCategory]: nextCatOrderIds,
     };
+
+    // 若在「☆常用」分類拖入新增，同步把它放在所屬分類頂部，切分類也一定找得到
+    if (targetCategory === 'FAVORITES' && block.category !== 'FRAME_BLOCK') {
+      const subBefore = getCategoryOrderedIds(
+        block.category,
+        state.favorites,
+        state.deletedBuiltinIds,
+        state.customBlocks,
+        state.categoryOrder
+      );
+      nextCategoryOrder[block.category] = [block.id, ...subBefore.filter((id) => id !== block.id)];
+    }
 
     set({
       customBlocks: nextCustomBlocks,
@@ -98,6 +167,45 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     persistState({
       ...get(),
       customBlocks: nextCustomBlocks,
+      favorites: nextFavorites,
+      categoryOrder: nextCategoryOrder,
+    });
+  },
+
+  reorderBlock: (draggedId, targetCategory, toIndex) => {
+    const state = get();
+    const fullIds = getCategoryOrderedIds(
+      targetCategory,
+      state.favorites,
+      state.deletedBuiltinIds,
+      state.customBlocks,
+      state.categoryOrder
+    );
+
+    const fromIndex = fullIds.indexOf(draggedId);
+    if (fromIndex === -1) return;
+
+    const clampedRaw = Math.max(0, Math.min(toIndex, fullIds.length));
+    // 移動到原本相同位置（或緊鄰自身下方）就不需更動
+    if (clampedRaw === fromIndex || clampedRaw === fromIndex + 1) return;
+
+    const nextOrder = [...fullIds];
+    nextOrder.splice(fromIndex, 1);
+    const insertAt = fromIndex < clampedRaw ? clampedRaw - 1 : clampedRaw;
+    nextOrder.splice(insertAt, 0, draggedId);
+
+    const nextCategoryOrder: Partial<Record<LibraryCategoryId, string[]>> = {
+      ...state.categoryOrder,
+      [targetCategory]: nextOrder,
+    };
+    const nextFavorites = targetCategory === 'FAVORITES' ? nextOrder : state.favorites;
+
+    set({
+      favorites: nextFavorites,
+      categoryOrder: nextCategoryOrder,
+    });
+    persistState({
+      ...get(),
       favorites: nextFavorites,
       categoryOrder: nextCategoryOrder,
     });
@@ -141,27 +249,17 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       ...BUILTIN_BLOCK_DEFS.filter((b) => !b.isDrawShape && !deletedBuiltinIds.includes(b.id)),
       ...customBlocks.map(customRecordToBlockDef),
     ];
+    const byId = new Map(allPublic.map((b) => [b.id, b]));
 
-    let list: BlockDef[];
-    if (activeCategory === 'FAVORITES') {
-      list = favorites
-        .map((id) => allPublic.find((b) => b.id === id))
-        .filter((b): b is BlockDef => Boolean(b));
-    } else {
-      list = allPublic.filter((b) => b.category === activeCategory);
-    }
+    const orderedIds = getCategoryOrderedIds(
+      activeCategory,
+      favorites,
+      deletedBuiltinIds,
+      customBlocks,
+      categoryOrder
+    );
 
-    // 依分類自訂排序排列（保留使用者拖曳讓位插入的位置）
-    const order = categoryOrder[activeCategory];
-    if (order && order.length > 0) {
-      const rank = new Map<string, number>();
-      order.forEach((id, idx) => rank.set(id, idx));
-      list.sort((a, b) => {
-        const ra = rank.has(a.id) ? rank.get(a.id)! : 99999;
-        const rb = rank.has(b.id) ? rank.get(b.id)! : 99999;
-        return ra - rb;
-      });
-    }
+    let list = orderedIds.map((id) => byId.get(id)).filter((b): b is BlockDef => Boolean(b));
 
     const q = searchQuery.trim().toLowerCase();
     if (q) {

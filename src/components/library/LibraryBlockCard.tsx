@@ -3,26 +3,34 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { getBlockSvgContent } from '../../data/blocks';
 import type { BlockDef } from '../../types/block';
 
+export const LIB_REORDER_MIME = 'application/x-giso-lib-reorder';
+
 interface LibraryBlockCardProps {
   def: BlockDef;
   isFavorite: boolean;
+  isDragging: boolean;
   onAddToCenter: (defId: string) => void;
   onToggleFavorite: (defId: string) => void;
   onOpenContextDelete: (defId: string, clientX: number, clientY: number) => void;
+  onDragStartBlock: (defId: string) => void;
+  onDragEndBlock: () => void;
 }
 
 /**
  * 1:1 正方形純圖塊卡片：
  * - 不顯示說明文字（僅 tooltip 顯示名稱）
  * - 使用 SVG getBBox() 自動計算精準幾何置中與等比留白
- * - 支援拖曳至畫布、點擊加到畫布、右鍵長按（或右鍵選單）刪除
+ * - 支援：在圖塊區內上下拖曳排序、拖曳至畫布放置、點擊加到畫布、右鍵長按（或右鍵選單）刪除
  */
 export function LibraryBlockCard({
   def,
   isFavorite,
+  isDragging,
   onAddToCenter,
   onToggleFavorite,
   onOpenContextDelete,
+  onDragStartBlock,
+  onDragEndBlock,
 }: LibraryBlockCardProps) {
   const groupRef = useRef<SVGGElement>(null);
   const [viewBox, setViewBox] = useState('-42 -42 84 84');
@@ -60,11 +68,14 @@ export function LibraryBlockCard({
     <div
       data-lib-card-id={def.id}
       draggable
-      title={`${def.name}（拖曳至畫布或點擊放置；右鍵長按可刪除）`}
+      title={`${def.name}（上下拖曳可排序 · 拖至畫布放置 · 右鍵長按可刪除）`}
       onDragStart={(e) => {
         e.dataTransfer.setData('text/plain', def.id);
-        e.dataTransfer.effectAllowed = 'copy';
+        e.dataTransfer.setData(LIB_REORDER_MIME, def.id);
+        e.dataTransfer.effectAllowed = 'copyMove';
+        onDragStartBlock(def.id);
       }}
+      onDragEnd={() => onDragEndBlock()}
       onClick={() => onAddToCenter(def.id)}
       onPointerDown={(e) => {
         if (e.button === 2) {
@@ -83,14 +94,13 @@ export function LibraryBlockCard({
       onContextMenu={(e) => {
         e.preventDefault();
         clearRightHold();
-        // 支援右鍵長按與直接右鍵開啟刪除選單（須手動確認才刪除）
         if (!holdTriggeredRef.current) {
           onOpenContextDelete(def.id, e.clientX, e.clientY);
         }
       }}
       className={`lib-card-item lib-card-square group relative rounded-xl border bg-white hover:border-blue-400 hover:shadow-sm cursor-grab active:cursor-grabbing flex items-center justify-center p-1 overflow-hidden shrink-0 ${
         def.isCustom ? 'border-blue-200 bg-blue-50/20' : 'border-slate-200'
-      }`}
+      } ${isDragging ? 'opacity-40 scale-95 border-blue-400' : ''}`}
     >
       <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="w-full h-full pointer-events-none">
         <g

@@ -58,32 +58,73 @@ export function createDefaultLibraryPayload(): LibraryStoragePayload {
   };
 }
 
-export async function loadLibraryFromStorage(): Promise<LibraryStoragePayload> {
-  const fromIdb = await idbGet<LibraryStoragePayload>(LIB_STORAGE_KEY);
-  if (fromIdb && Array.isArray(fromIdb.customBlocks)) {
-    return {
-      ...createDefaultLibraryPayload(),
-      ...fromIdb,
-      categoryOrder: fromIdb.categoryOrder || {},
-    };
-  }
+function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): LibraryStoragePayload {
+  const def = createDefaultLibraryPayload();
+  return {
+    ...def,
+    ...raw,
+    favorites: Array.isArray(raw.favorites) ? raw.favorites : def.favorites,
+    deletedBuiltinIds: Array.isArray(raw.deletedBuiltinIds) ? raw.deletedBuiltinIds : [],
+    customBlocks: Array.isArray(raw.customBlocks) ? raw.customBlocks : [],
+    categoryOrder: raw.categoryOrder && typeof raw.categoryOrder === 'object' ? raw.categoryOrder : {},
+  };
+}
 
+function parseTimeMs(iso: string | undefined): number {
+  if (!iso) return 0;
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/** 啟動瞬間同步讀取 localStorage，避免非同步載入前的空白或舊值閃爍 */
+export function loadLibrarySyncFromLocalStorage(): LibraryStoragePayload | null {
+  if (typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem(LIB_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as LibraryStoragePayload;
-      if (parsed && Array.isArray(parsed.customBlocks)) {
-        const merged = {
-          ...createDefaultLibraryPayload(),
-          ...parsed,
-          categoryOrder: parsed.categoryOrder || {},
-        };
-        await idbSet(LIB_STORAGE_KEY, merged);
-        return merged;
-      }
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LibraryStoragePayload>;
+    if (parsed && Array.isArray(parsed.customBlocks)) {
+      return normalizeLibraryPayload(parsed);
     }
   } catch {
-    // ignore corrupt localStorage
+    // ignore corrupt JSON
+  }
+  return null;
+}
+
+export async function loadLibraryFromStorage(): Promise<LibraryStoragePayload> {
+  const fromLs = loadLibrarySyncFromLocalStorage();
+  const rawIdb = await idbGet<Partial<LibraryStoragePayload>>(LIB_STORAGE_KEY);
+  const fromIdb = rawIdb && Array.isArray(rawIdb.customBlocks) ? normalizeLibraryPayload(rawIdb) : null;
+
+  if (fromIdb && fromLs) {
+    // 雙層比對最新時間戳，若時間相同優先取包含較多自訂圖塊者，並回寫同步兩端
+    const idbTime = parseTimeMs(fromIdb.updatedAt);
+    const lsTime = parseTimeMs(fromLs.updatedAt);
+    const winner =
+      lsTime > idbTime
+        ? fromLs
+        : idbTime > lsTime
+          ? fromIdb
+          : fromLs.customBlocks.length >= fromIdb.customBlocks.length
+            ? fromLs
+            : fromIdb;
+    await saveLibraryToStorage(winner);
+    return winner;
+  }
+
+  if (fromLs) {
+    await idbSet(LIB_STORAGE_KEY, fromLs);
+    return fromLs;
+  }
+
+  if (fromIdb) {
+    try {
+      localStorage.setItem(LIB_STORAGE_KEY, JSON.stringify(fromIdb));
+    } catch {
+      // ignore quota
+    }
+    return fromIdb;
   }
 
   const initial = createDefaultLibraryPayload();
@@ -96,31 +137,62 @@ export async function saveLibraryToStorage(payload: LibraryStoragePayload): Prom
     ...payload,
     updatedAt: new Date().toISOString(),
   };
-  await idbSet(LIB_STORAGE_KEY, stamped);
+  // 先同步落盤 localStorage（避免使用者剛新增/排序即重整或關閉分頁導致資料來不及寫入）
   try {
-    localStorage.setItem(LIB_STORAGE_KEY, JSON.stringify(stamped));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LIB_STORAGE_KEY, JSON.stringify(stamped));
+    }
   } catch {
     // localStorage quota exceeded — IndexedDB still holds full data
   }
+  await idbSet(LIB_STORAGE_KEY, stamped);
+}
+
+function getLatestProjectTimestamp(list: SavedProject[]): number {
+  let latest = 0;
+  for (const p of list) {
+    const t = parseTimeMs(p.updatedAt);
+    if (t > latest) latest = t;
+  }
+  return latest;
 }
 
 export async function loadProjectsFromStorage(): Promise<SavedProject[]> {
-  const fromIdb = await idbGet<SavedProject[]>(PROJECTS_STORAGE_KEY);
-  if (Array.isArray(fromIdb) && fromIdb.length > 0) {
-    return fromIdb;
-  }
-
+  let fromLs: SavedProject[] | null = null;
   try {
-    const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as SavedProject[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        await idbSet(PROJECTS_STORAGE_KEY, parsed);
-        return parsed;
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as SavedProject[];
+        if (Array.isArray(parsed) && parsed.length > 0) fromLs = parsed;
       }
     }
   } catch {
-    // ignore corrupt JSON
+    // ignore
+  }
+
+  const rawIdb = await idbGet<SavedProject[]>(PROJECTS_STORAGE_KEY);
+  const fromIdb = Array.isArray(rawIdb) && rawIdb.length > 0 ? rawIdb : null;
+
+  if (fromIdb && fromLs) {
+    const winner =
+      getLatestProjectTimestamp(fromLs) > getLatestProjectTimestamp(fromIdb) ? fromLs : fromIdb;
+    await saveProjectsToStorage(winner);
+    return winner;
+  }
+
+  if (fromLs) {
+    await idbSet(PROJECTS_STORAGE_KEY, fromLs);
+    return fromLs;
+  }
+
+  if (fromIdb) {
+    try {
+      localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(fromIdb));
+    } catch {
+      // ignore
+    }
+    return fromIdb;
   }
 
   const demos = createInitialDemoProjects();
@@ -129,17 +201,19 @@ export async function loadProjectsFromStorage(): Promise<SavedProject[]> {
 }
 
 export async function saveProjectsToStorage(projects: SavedProject[]): Promise<void> {
-  await idbSet(PROJECTS_STORAGE_KEY, projects);
   try {
-    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
+    }
   } catch {
     // IndexedDB fallback succeeds even for large projects
   }
+  await idbSet(PROJECTS_STORAGE_KEY, projects);
 }
 
 export function loadGalleryNote(): string {
   try {
-    return localStorage.getItem(GALLERY_NOTE_KEY) || '';
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(GALLERY_NOTE_KEY) || '' : '';
   } catch {
     return '';
   }
@@ -147,7 +221,9 @@ export function loadGalleryNote(): string {
 
 export function saveGalleryNote(note: string): void {
   try {
-    localStorage.setItem(GALLERY_NOTE_KEY, note);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(GALLERY_NOTE_KEY, note);
+    }
   } catch {
     // ignore
   }
