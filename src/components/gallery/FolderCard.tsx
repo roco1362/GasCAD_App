@@ -127,11 +127,22 @@ export function FolderCard({
           </div>
         )}
 
-        {/* 左上角資料夾小識別徽章 */}
-        <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-zinc-900/85 border border-zinc-700/80 text-amber-300 text-[10px] font-semibold flex items-center gap-1 pointer-events-none">
+        {/* 左上角資料夾小識別徽章（點擊可直接修改資料夾名稱） */}
+        <button
+          type="button"
+          draggable={false}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            setDraftName(folder.name);
+            setEditing(true);
+          }}
+          title="點擊修改資料夾名稱"
+          className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-zinc-900/85 hover:bg-amber-500/25 border border-zinc-700/80 hover:border-amber-400/80 text-amber-300 text-[10px] font-semibold flex items-center gap-1 transition cursor-text"
+        >
           <Folder className="w-3 h-3" fill="currentColor" fillOpacity={0.3} />
           <span>資料夾</span>
-        </div>
+        </button>
 
         {/* 拖曳進入提示覆蓋 */}
         {isDragOver && (
