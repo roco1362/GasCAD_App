@@ -247,21 +247,59 @@ export function GridPopoverMenu() {
             </div>
           </div>
 
-          {/* 格線深淺微調 */}
-          <div className="border-t border-slate-100 pt-2 flex items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-500 shrink-0">格線深淺</span>
-            <input
-              type="range"
-              min={0.15}
-              max={1}
-              step={0.05}
-              value={gridOpacity}
-              onChange={(e) => setGridOpacity(parseFloat(e.target.value))}
-              className="flex-1 accent-slate-600 cursor-pointer"
-            />
-            <span className="text-[10.5px] font-mono text-slate-500 w-8 text-right">
-              {Math.round(gridOpacity * 100)}%
-            </span>
+          {/* 格線透明度調整 */}
+          <div className="border-t border-slate-100 pt-2.5">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] font-semibold text-slate-600">格線透明度</span>
+              <span className="text-[10.5px] font-mono text-slate-600 font-semibold">
+                {Math.round(gridOpacity * 100)}%
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1 mb-2">
+              {[0.2, 0.4, 0.6, 1.0].map((val) => {
+                const isSelected = Math.abs(gridOpacity - val) < 0.02;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setGridOpacity(val)}
+                    className={`py-0.5 rounded-lg border text-[10.5px] font-mono font-semibold transition ${
+                      isSelected
+                        ? 'border-slate-700 bg-slate-800 text-white'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {Math.round(val * 100)}%
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={0.05}
+                max={1}
+                step={0.05}
+                value={gridOpacity}
+                onChange={(e) => setGridOpacity(parseFloat(e.target.value))}
+                className="flex-1 accent-blue-600 cursor-pointer"
+              />
+              <div className="flex items-center gap-0.5 shrink-0">
+                <input
+                  type="number"
+                  min={5}
+                  max={100}
+                  step={5}
+                  value={Math.round(gridOpacity * 100)}
+                  onChange={(e) => {
+                    const pct = parseFloat(e.target.value);
+                    if (!Number.isNaN(pct)) setGridOpacity(pct / 100);
+                  }}
+                  className="w-12 px-1 py-0.5 text-[11px] font-mono text-center border border-slate-300 rounded-md bg-white"
+                />
+                <span className="text-[10px] text-slate-500">%</span>
+              </div>
+            </div>
           </div>
         </div>
       )}

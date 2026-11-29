@@ -33,7 +33,7 @@ function loadGridPrefs(): GridPrefs {
       showGrid: typeof parsed.showGrid === 'boolean' ? parsed.showGrid : fallback.showGrid,
       gridStyle: parsed.gridStyle || fallback.gridStyle,
       gridSpacingCm: Math.min(10, Math.max(0.2, Number(parsed.gridSpacingCm) || fallback.gridSpacingCm)),
-      gridOpacity: Math.min(1, Math.max(0.15, Number(parsed.gridOpacity) || fallback.gridOpacity)),
+      gridOpacity: Math.min(1, Math.max(0.05, Number(parsed.gridOpacity) || fallback.gridOpacity)),
     };
   } catch {
     return fallback;
@@ -348,14 +348,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
   setGridOpacity: (opacity) =>
     set((s) => {
-      const gridOpacity = Math.round(Math.min(1, Math.max(0.15, Number(opacity) || 0.6)) * 100) / 100;
+      const gridOpacity = Math.round(Math.min(1, Math.max(0.05, Number(opacity) || 0.6)) * 100) / 100;
       saveGridPrefs({
-        showGrid: s.showGrid,
+        showGrid: true,
         gridStyle: s.gridStyle,
         gridSpacingCm: s.gridSpacingCm,
         gridOpacity,
       });
-      return { gridOpacity };
+      return { gridOpacity, showGrid: true };
     }),
   toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
   toggleTriAxisLock: () => set((s) => ({ triAxisLock: !s.triAxisLock })),
