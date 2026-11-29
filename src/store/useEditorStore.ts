@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { CANVAS_SIZES, STROKE_WIDTH_OPTIONS } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
-import { getUnionBounds } from '../engine/geometry';
+import { getElementLabelPose, getUnionBounds, isLineLikeElement } from '../engine/geometry';
 import { computeZoomAtPoint } from '../engine/viewport';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, FrameData } from '../types/element';
@@ -488,7 +488,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       lengthM: extra.lengthM !== undefined ? extra.lengthM : def?.defaultLengthM || 1.0,
       omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : Boolean(def?.defaultOmit),
       customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
-      showLabel: extra.showLabel !== undefined ? extra.showLabel : true,
+      showLabel: extra.showLabel !== undefined ? extra.showLabel : !isLineLikeElement(defId, def),
       labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
       x1: extra.x1,
       y1: extra.y1,
@@ -516,6 +516,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             }
           : undefined),
     };
+
+    // 確保初始 labelAngle 與線段方向完全平行
+    el.labelAngle = getElementLabelPose(el, def).angleDeg;
 
     set({
       nextId: s.nextId + 1,
@@ -682,6 +685,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           next.flipY = !el.flipY;
           if (el.angle) next.angle = -el.angle;
         }
+        next.labelAngle = getElementLabelPose(next, getDefById(next.defId, customBlocks)).angleDeg;
         return next;
       }),
     });

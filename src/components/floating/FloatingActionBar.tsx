@@ -41,7 +41,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const updateSelectedProp = useEditorStore((s) => s.updateSelectedProp);
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
   const toggleSelectedLabelVisibility = useEditorStore((s) => s.toggleSelectedLabelVisibility);
-  const alignSelectedLabelToBlock = useEditorStore((s) => s.alignSelectedLabelToBlock);
   const nudgeSelected = useEditorStore((s) => s.nudgeSelected);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
@@ -303,7 +302,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 </div>
               )}
 
-              {/* 標註文字方向 / 顯示隱藏 */}
+              {/* 標註文字：方向統一平行於線，預設線段不顯示、可按需開啟 */}
               {!singleDef.isFrame && (
                 <div className="flex items-center gap-1 bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-200">
                   <span className="text-[11px] text-slate-500">文字</span>
@@ -311,19 +310,24 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     type="text"
                     value={singleEl.customText || ''}
                     placeholder="自動 / 自訂"
-                    onChange={(e) => updateSelectedProp('customText', e.target.value)}
+                    onChange={(e) => {
+                      updateSelectedProp('customText', e.target.value);
+                      if (e.target.value.trim() !== '' && singleEl.showLabel === false) {
+                        updateSelectedProp('showLabel', true);
+                      }
+                    }}
                     className="w-28 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
                   />
                   <button
                     type="button"
                     onClick={toggleSelectedLabelVisibility}
                     className={`px-1.5 py-0.5 rounded text-[11px] font-semibold border flex items-center gap-0.5 ${
-                      singleEl.showLabel !== false
+                      singleEl.showLabel === true
                         ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
                         : 'border-slate-300 bg-slate-100 text-slate-500'
                     }`}
                   >
-                    {singleEl.showLabel !== false ? (
+                    {singleEl.showLabel === true ? (
                       <>
                         <Eye className="w-3 h-3" /> 顯示
                       </>
@@ -333,27 +337,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       </>
                     )}
                   </button>
-                  {[0, -45, -90].map((deg) => (
-                    <button
-                      key={deg}
-                      type="button"
-                      onClick={() => updateSelectedProp('labelAngle', deg)}
-                      className={`px-1 py-0.5 text-[10px] rounded border ${
-                        singleEl.labelAngle === deg
-                          ? 'bg-blue-600 text-white border-blue-600'
-                          : 'bg-white border-slate-200 hover:bg-blue-50'
-                      }`}
-                    >
-                      {deg}°
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={alignSelectedLabelToBlock}
-                    className="px-1.5 py-0.5 text-[10px] rounded bg-blue-100 text-blue-700 font-semibold hover:bg-blue-200"
-                  >
-                    跟隨
-                  </button>
+                  <span className="px-1.5 py-0.5 text-[10px] rounded bg-blue-50 text-blue-700 font-semibold border border-blue-100">
+                    平行於線
+                  </span>
                 </div>
               )}
 

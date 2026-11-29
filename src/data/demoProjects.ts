@@ -1,4 +1,5 @@
 import { getDefById } from './blocks';
+import { isLineLikeElement } from '../engine/geometry';
 import type { CanvasElement } from '../types/element';
 import type { ProjectPayload, SavedProject } from '../types/project';
 
@@ -36,7 +37,7 @@ export function createDemoProjectPayload(cfg: DemoConfig): ProjectPayload {
       lengthM: extra.lengthM !== undefined ? extra.lengthM : def?.defaultLengthM || 1.0,
       omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : Boolean(def?.defaultOmit),
       customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
-      showLabel: extra.showLabel !== undefined ? extra.showLabel : true,
+      showLabel: extra.showLabel !== undefined ? extra.showLabel : !isLineLikeElement(defId, def),
       labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
       frameData: def?.isFrame
         ? {

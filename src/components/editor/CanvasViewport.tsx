@@ -2,10 +2,13 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { CANVAS_SIZES, PX_PER_CM } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import {
+  getElementLabelColor,
+  getElementLabelPose,
   getElementLabelText,
   getElementTransformAttr,
   getUnionBounds,
   localToWorld,
+  normalizeReadableLineAngle,
 } from '../../engine/geometry';
 import { buildMarqueeRect, selectElementsByMarquee, type MarqueeRect } from '../../engine/marquee';
 import { findNearbyAndSnapNode, findNearestNodeOnElement } from '../../engine/nodes';
@@ -891,12 +894,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     if (distPx < 8) return null;
     const lenM = pxToMeters(distPx, scaleCtx);
     const mx = (p1.x + p2.x) / 2;
-    const my = (p1.y + p2.y) / 2 - 14;
+    const my = (p1.y + p2.y) / 2;
+    const angleDeg = normalizeReadableLineAngle((Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI);
     const label = `${lenM.toFixed(2)} m`;
     return (
-      <g className="pointer-events-none" transform={`translate(${mx.toFixed(1)}, ${my.toFixed(1)})`}>
-        <rect x={-28} y={-11} width={56} height={20} rx={6} fill="#64748b" fillOpacity={0.22} />
-        <text x={0} y={3} textAnchor="middle" fontSize={11} fontWeight={600} fill="#334155">
+      <g
+        className="pointer-events-none"
+        transform={`translate(${mx.toFixed(1)}, ${my.toFixed(1)}) rotate(${angleDeg.toFixed(2)})`}
+      >
+        <rect x={-28} y={-24} width={56} height={18} rx={6} fill="#64748b" fillOpacity={0.22} />
+        <text x={0} y={-11.5} textAnchor="middle" fontSize={11} fontWeight={600} fill="#334155">
           {label}
         </text>
       </g>
@@ -1068,7 +1075,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               if (!def) return null;
               const isSelected = selectedIds.includes(el.id);
               const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx);
-              const labelText = el.showLabel !== false ? getElementLabelText(el, def) : '';
+              const labelText = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
+              const labelPose = labelText ? getElementLabelPose(el, def) : null;
+              const labelColor = labelText ? getElementLabelColor(el) : '#dc2626';
 
               return (
                 <g key={el.id} data-el-id={el.id} className="canvas-el cursor-pointer">
@@ -1076,16 +1085,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     transform={getElementTransformAttr(el)}
                     dangerouslySetInnerHTML={{ __html: svgMarkup }}
                   />
-                  {labelText && (
+                  {labelText && labelPose && (
                     <g
-                      transform={`translate(${el.x.toFixed(1)}, ${(el.y - 16).toFixed(1)}) rotate(${(el.labelAngle || 0).toFixed(1)})`}
+                      transform={`translate(${labelPose.x.toFixed(1)}, ${labelPose.y.toFixed(1)}) rotate(${labelPose.angleDeg.toFixed(2)})`}
                     >
                       <text
                         x={0}
-                        y={0}
+                        y={labelPose.offsetY}
                         textAnchor="middle"
                         fontSize={12.5}
-                        fill="#dc2626"
+                        fill={labelColor}
                         fontWeight={600}
                         dangerouslySetInnerHTML={{ __html: escXml(labelText) }}
                       />
@@ -1238,13 +1247,10 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
   const def = getDefById(el.defId, customBlocks);
   if (!def) return null;
 
-  // 獨立直線：顯示兩端點手把與中點、淺灰半透明實際公尺標籤
+  // 獨立直線：僅顯示高亮與端點伸縮手把（不強制掛文字，遵守線段文字預設不顯示規則）
   if (el.defId === 'draw_line') {
     const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
     const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
-    const distM = pxToMeters(Math.hypot(p2.x - p1.x, p2.y - p1.y), scaleCtx);
-    const mx = (p1.x + p2.x) / 2;
-    const my = (p1.y + p2.y) / 2 - 14;
     return (
       <g className="no-print">
         <line
@@ -1258,12 +1264,6 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
           strokeLinecap="round"
           className="pointer-events-none"
         />
-        <g className="pointer-events-none" transform={`translate(${mx.toFixed(1)}, ${my.toFixed(1)})`}>
-          <rect x={-26} y={-10} width={52} height={18} rx={5} fill="#64748b" fillOpacity={0.18} />
-          <text x={0} y={2.5} textAnchor="middle" fontSize={10.5} fontWeight={600} fill="#334155">
-            {distM.toFixed(2)}m
-          </text>
-        </g>
         {isSingleSelected && !el.locked && (
           <>
             <circle

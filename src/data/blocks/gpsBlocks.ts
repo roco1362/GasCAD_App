@@ -17,12 +17,12 @@ export const GPS_BLOCK_DEFS: BlockDef[] = [
     renderSvg(el, isThumb) {
       const half = isThumb ? 34 : 110;
       const txt = el?.customText || '建築線';
-      const show = el?.showLabel !== false;
+      // 畫布上改由外層平行標註渲染（避免鏡像反轉倒字且預設不顯示）；圖塊縮圖仍顯示文字方便辨識
       return `
         <g>
           <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="16" />
           <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#0284c7" stroke-width="1.5" />
-          ${show ? `<text x="${half - 4}" y="-6" text-anchor="end" font-size="${isThumb ? 11 : 14}" fill="#64748b" font-weight="500">${escXml(txt)}</text>` : ''}
+          ${isThumb ? `<text x="${half - 4}" y="-6" text-anchor="end" font-size="11" fill="#64748b" font-weight="500">${escXml(txt)}</text>` : ''}
         </g>
       `;
     },
@@ -42,12 +42,11 @@ export const GPS_BLOCK_DEFS: BlockDef[] = [
     renderSvg(el, isThumb) {
       const half = isThumb ? 34 : 110;
       const txt = el?.customText || '水溝';
-      const show = el?.showLabel !== false;
       return `
         <g>
           <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="16" />
           <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#0ea5e9" stroke-width="1.6" />
-          ${show ? `<text x="${half - 4}" y="-6" text-anchor="end" font-size="${isThumb ? 11 : 14}" fill="#dc2626" font-weight="600">${escXml(txt)}</text>` : ''}
+          ${isThumb ? `<text x="${half - 4}" y="-6" text-anchor="end" font-size="11" fill="#dc2626" font-weight="600">${escXml(txt)}</text>` : ''}
         </g>
       `;
     },

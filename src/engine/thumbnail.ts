@@ -1,7 +1,13 @@
 import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type { CustomBlockRecord } from '../types/block';
 import type { ProjectPayload } from '../types/project';
-import { getElementLabelText, getElementTransformAttr, getUnionBounds } from './geometry';
+import {
+  getElementLabelColor,
+  getElementLabelPose,
+  getElementLabelText,
+  getElementTransformAttr,
+  getUnionBounds,
+} from './geometry';
 import { escXml } from './scale';
 
 export function buildProjectThumbnailSvg(
@@ -43,12 +49,15 @@ export function buildProjectThumbnailSvg(
       const def = getDefById(el.defId, customBlocks);
       if (!def) return '';
       const inner = getBlockSvgContent(def, el, false, scaleCtx);
-      const label = el.showLabel !== false ? getElementLabelText(el, def) : '';
-      const labelSvg = label
-        ? `<g transform="translate(${el.x.toFixed(1)}, ${(el.y - 16).toFixed(1)}) rotate(${(el.labelAngle || 0).toFixed(1)})">
-            <text x="0" y="0" text-anchor="middle" font-size="12" fill="#dc2626" font-weight="600">${escXml(label)}</text>
+      const label = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
+      const pose = label ? getElementLabelPose(el, def) : null;
+      const color = label ? getElementLabelColor(el) : '#dc2626';
+      const labelSvg =
+        label && pose
+          ? `<g transform="translate(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)}) rotate(${pose.angleDeg.toFixed(2)})">
+            <text x="0" y="${pose.offsetY}" text-anchor="middle" font-size="12" fill="${color}" font-weight="600">${escXml(label)}</text>
           </g>`
-        : '';
+          : '';
       return `<g transform="${getElementTransformAttr(el)}">${inner}</g>${labelSvg}`;
     })
     .join('');

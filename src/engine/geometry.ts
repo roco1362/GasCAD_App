@@ -2,7 +2,7 @@ import { getDefById } from '../data/blocks';
 import type { BlockDef, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { ProjectPayload } from '../types/project';
-import { getPipeHalfPx } from './scale';
+import { getPipeHalfPx, pxToMeters } from './scale';
 
 export function localToWorld(el: CanvasElement, lx: number, ly: number): Point {
   const sx = el.flipX ? -1 : 1;
@@ -148,11 +148,101 @@ export function getUnionBounds(
   return { minX, minY, maxX, maxY };
 }
 
-export function getElementLabelText(el: CanvasElement, def: BlockDef | undefined): string {
-  if (!def || def.isFrame || def.isDrawShape) return '';
-  if (['building_line', 'ditch_line', 'spec_leader', 'gps_of_dp', 'compass_north'].includes(def.id)) {
+/** 判斷是否為線段類物件（預設文字標示不顯示，開啟後自動平行於線） */
+export function isLineLikeElement(defId: string, def: BlockDef | undefined): boolean {
+  if (defId === 'draw_line' || defId === 'building_line' || defId === 'ditch_line') {
+    return true;
+  }
+  return Boolean(def?.isScalablePipe);
+}
+
+/**
+ * 將線段方向角歸一化為永遠正向可讀且與線平行的文字角度 [-90, 90)：
+ * - 水平線 (0° / 180°) → 0°
+ * - 垂直線 (90° / -90°) → -90°（由下往上平行閱讀）
+ * - 左下↔右上 (-45° / 135°) → -45°
+ * - 右下↔左上 (45° / -135°) → 45°
+ */
+export function normalizeReadableLineAngle(rawDeg: number): number {
+  let deg = ((rawDeg % 360) + 360) % 360; // [0, 360)
+  if (deg > 180) deg -= 360; // (-180, 180]
+  if (deg >= 90) deg -= 180;
+  else if (deg < -90) deg += 180;
+  // 處理 -0 與極小浮點誤差
+  if (Math.abs(deg) < 0.01) return 0;
+  if (Math.abs(deg - 90) < 0.01 || Math.abs(deg + 90) < 0.01) return -90;
+  return Number(deg.toFixed(2));
+}
+
+export interface LabelPose {
+  x: number;
+  y: number;
+  angleDeg: number;
+  offsetY: number;
+}
+
+/**
+ * 計算物件文字標示的世界座標基準點與平行於線的角度：
+ * 無論移動、伸縮端點、旋轉或鏡像反轉，文字標示永遠平行於線且保持正向不倒立。
+ */
+export function getElementLabelPose(el: CanvasElement, def: BlockDef | undefined): LabelPose {
+  if (el.defId === 'draw_line') {
+    const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+    const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+    const rawDeg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
+    return {
+      x: (p1.x + p2.x) / 2,
+      y: (p1.y + p2.y) / 2,
+      angleDeg: normalizeReadableLineAngle(rawDeg),
+      offsetY: -10,
+    };
+  }
+
+  // 以局部 X 軸（管線／物件主軸）在世界座標下的實際向量決定方向，完整相容旋轉與 X/Y 鏡像反轉
+  const p1 = localToWorld(el, -10, 0);
+  const p2 = localToWorld(el, 10, 0);
+  const rawDeg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
+  const offsetY = def?.isScalablePipe || el.defId === 'building_line' || el.defId === 'ditch_line' ? -10 : -16;
+
+  return {
+    x: el.x,
+    y: el.y,
+    angleDeg: normalizeReadableLineAngle(rawDeg),
+    offsetY,
+  };
+}
+
+export function getElementLabelText(
+  el: CanvasElement,
+  def: BlockDef | undefined,
+  scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 }
+): string {
+  if (!def || def.isFrame) return '';
+
+  // 獨立三向直線：開啟顯示時，優先用自訂文字，否則自動顯示實際長度 (M)
+  if (el.defId === 'draw_line') {
+    if (el.customText && el.customText.trim() !== '') {
+      return el.customText.trim();
+    }
+    const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+    const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+    const lenM = pxToMeters(Math.hypot(p2.x - p1.x, p2.y - p1.y), scaleCtx);
+    return `${lenM.toFixed(2).replace(/\.00$/, '')}M`;
+  }
+
+  if (def.isDrawShape) return '';
+
+  if (el.defId === 'building_line') {
+    return el.customText?.trim() || '建築線';
+  }
+  if (el.defId === 'ditch_line') {
+    return el.customText?.trim() || '水溝';
+  }
+
+  if (['spec_leader', 'gps_of_dp', 'compass_north'].includes(def.id)) {
     return '';
   }
+
   if (el.customText && el.customText.trim() !== '') {
     return el.customText.trim();
   }
@@ -164,6 +254,14 @@ export function getElementLabelText(el: CanvasElement, def: BlockDef | undefined
     return [el.material, el.diameter].filter(Boolean).join(' ');
   }
   return '';
+}
+
+export function getElementLabelColor(el: CanvasElement): string {
+  if (el.defId === 'draw_line') return el.strokeColor || '#dc2626';
+  if (el.defId === 'building_line') return '#64748b';
+  if (el.defId === 'ditch_line') return '#dc2626';
+  if (el.defId === 'pe_existing_pipe' || el.defId === 'cip_main_pipe') return '#1d4ed8';
+  return '#dc2626';
 }
 
 export function computePayloadPipeTotal(payload: ProjectPayload, customBlocks: CustomBlockRecord[] = []): number {

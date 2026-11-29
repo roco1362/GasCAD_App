@@ -1,7 +1,13 @@
 import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type { CustomBlockRecord, LibraryCategoryId, ScaleContext } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
-import { getElementLabelText, getElementTransformAttr, getUnionBounds } from './geometry';
+import {
+  getElementLabelColor,
+  getElementLabelPose,
+  getElementLabelText,
+  getElementTransformAttr,
+  getUnionBounds,
+} from './geometry';
 import { getElementNodes } from './nodes';
 import { escXml } from './scale';
 
@@ -36,12 +42,15 @@ export function buildCustomBlockFromElements(
         y: el.y - cy,
       };
       const inner = getBlockSvgContent(def, shifted, false, scaleCtx);
-      const label = shifted.showLabel !== false ? getElementLabelText(shifted, def) : '';
-      const labelSvg = label
-        ? `<g transform="translate(${shifted.x.toFixed(1)}, ${(shifted.y - 16).toFixed(1)}) rotate(${(shifted.labelAngle || 0).toFixed(1)})">
-            <text x="0" y="0" text-anchor="middle" font-size="12" fill="#dc2626" font-weight="600">${escXml(label)}</text>
+      const label = shifted.showLabel === true ? getElementLabelText(shifted, def, scaleCtx) : '';
+      const pose = label ? getElementLabelPose(shifted, def) : null;
+      const color = label ? getElementLabelColor(shifted) : '#dc2626';
+      const labelSvg =
+        label && pose
+          ? `<g transform="translate(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)}) rotate(${pose.angleDeg.toFixed(2)})">
+            <text x="0" y="${pose.offsetY}" text-anchor="middle" font-size="12" fill="${color}" font-weight="600">${escXml(label)}</text>
           </g>`
-        : '';
+          : '';
       return `<g transform="${getElementTransformAttr(shifted)}">${inner}</g>${labelSvg}`;
     })
     .join('');
