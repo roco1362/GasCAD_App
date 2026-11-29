@@ -260,7 +260,6 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         ref={folderInputRef}
         type="file"
         multiple
-        // @ts-expect-error webkitdirectory is supported in Chromium/Edge for folder scanning
         webkitdirectory=""
         className="hidden"
         onChange={(e) => {

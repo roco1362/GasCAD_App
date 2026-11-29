@@ -1,0 +1,111 @@
+import { getDefById } from '../data/blocks';
+import type { CustomBlockRecord, ScaleContext } from '../types/block';
+import type { CanvasElement, Point, WorldBounds } from '../types/element';
+import type { MarqueeMode } from '../types/interaction';
+import { getElementWorldBounds, localToWorld } from './geometry';
+import { getPipeHalfPx } from './scale';
+
+export interface MarqueeRect {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  mode: MarqueeMode;
+}
+
+export function buildMarqueeRect(start: Point, current: Point): MarqueeRect {
+  const mode: MarqueeMode = current.x >= start.x ? 'WINDOW' : 'CROSSING';
+  return {
+    minX: Math.min(start.x, current.x),
+    minY: Math.min(start.y, current.y),
+    maxX: Math.max(start.x, current.x),
+    maxY: Math.max(start.y, current.y),
+    mode,
+  };
+}
+
+function pointInBox(p: Point, box: WorldBounds): boolean {
+  return p.x >= box.minX && p.x <= box.maxX && p.y >= box.minY && p.y <= box.maxY;
+}
+
+function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
+  const ccw = (p1: Point, p2: Point, p3: Point) =>
+    (p3.y - p1.y) * (p2.x - p1.x) > (p2.y - p1.y) * (p3.x - p1.x);
+  return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+}
+
+function segmentIntersectsBox(p1: Point, p2: Point, box: WorldBounds): boolean {
+  if (pointInBox(p1, box) || pointInBox(p2, box)) return true;
+  const tl: Point = { x: box.minX, y: box.minY };
+  const tr: Point = { x: box.maxX, y: box.minY };
+  const br: Point = { x: box.maxX, y: box.maxY };
+  const bl: Point = { x: box.minX, y: box.maxY };
+  return (
+    segmentsIntersect(p1, p2, tl, tr) ||
+    segmentsIntersect(p1, p2, tr, br) ||
+    segmentsIntersect(p1, p2, br, bl) ||
+    segmentsIntersect(p1, p2, bl, tl)
+  );
+}
+
+export function selectElementsByMarquee(
+  elements: CanvasElement[],
+  marquee: MarqueeRect,
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = []
+): string[] {
+  const box: WorldBounds = {
+    minX: marquee.minX,
+    minY: marquee.minY,
+    maxX: marquee.maxX,
+    maxY: marquee.maxY,
+  };
+
+  const hits: string[] = [];
+
+  for (const el of elements) {
+    const def = getDefById(el.defId, customBlocks);
+    const eb = getElementWorldBounds(el, scaleCtx, customBlocks);
+
+    if (marquee.mode === 'WINDOW') {
+      // AutoCAD 藍框窗選（左往右）：完全包覆於選框內才選取
+      const contained =
+        eb.minX >= box.minX && eb.maxX <= box.maxX && eb.minY >= box.minY && eb.maxY <= box.maxY;
+      if (contained) hits.push(el.id);
+    } else {
+      // AutoCAD 綠框交錯框選（右往左）：邊界相交即選取（斜線與直管做精準線段相交判定）
+      const boxesOverlap =
+        eb.minX <= box.maxX && eb.maxX >= box.minX && eb.minY <= box.maxY && eb.maxY >= box.minY;
+      if (!boxesOverlap) continue;
+
+      if (el.defId === 'draw_line') {
+        const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+        const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+        if (segmentIntersectsBox(p1, p2, box)) hits.push(el.id);
+      } else if (def?.isScalablePipe) {
+        const half = getPipeHalfPx(el, false, scaleCtx);
+        const p1 = localToWorld(el, -half, 0);
+        const p2 = localToWorld(el, half, 0);
+        if (segmentIntersectsBox(p1, p2, box)) hits.push(el.id);
+      } else if (def?.isFrame) {
+        // 交錯框選時，除非圖框外框邊線與選框相交，避免誤把背景圖框整張框進來
+        const tl: Point = { x: eb.minX, y: eb.minY };
+        const tr: Point = { x: eb.maxX, y: eb.minY };
+        const br: Point = { x: eb.maxX, y: eb.maxY };
+        const bl: Point = { x: eb.minX, y: eb.maxY };
+        if (
+          segmentIntersectsBox(tl, tr, box) ||
+          segmentIntersectsBox(tr, br, box) ||
+          segmentIntersectsBox(br, bl, box) ||
+          segmentIntersectsBox(bl, tl, box)
+        ) {
+          hits.push(el.id);
+        }
+      } else {
+        hits.push(el.id);
+      }
+    }
+  }
+
+  return hits;
+}

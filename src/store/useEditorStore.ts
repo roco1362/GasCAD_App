@@ -1,0 +1,607 @@
+import { create } from 'zustand';
+import { CANVAS_SIZES, STROKE_WIDTH_OPTIONS } from '../constants/canvas';
+import { getDefById } from '../data/blocks';
+import { getUnionBounds } from '../engine/geometry';
+import { computeZoomAtPoint } from '../engine/viewport';
+import type { CustomBlockRecord, ScaleContext } from '../types/block';
+import type { CanvasElement, FrameData } from '../types/element';
+import type { DrawTool } from '../types/interaction';
+import type { CanvasSizeKey, ProjectPayload, ProjectStatus, SavedProject } from '../types/project';
+
+const MAX_HISTORY = 80;
+
+interface HistorySnapshot {
+  elements: CanvasElement[];
+  selectedIds: string[];
+  nextId: number;
+  nextGroupId: number;
+}
+
+function cloneElements(els: CanvasElement[]): CanvasElement[] {
+  return JSON.parse(JSON.stringify(els)) as CanvasElement[];
+}
+
+export interface EditorState {
+  // 當前專案基本資料
+  projectId: string | null;
+  projectName: string;
+  projectStatus: ProjectStatus;
+  canvasSize: CanvasSizeKey;
+  scaleCm: number;
+  scaleM: number;
+
+  // 視角與畫布設定
+  panX: number;
+  panY: number;
+  zoom: number;
+  canvasAngle: number;
+  angleLocked: boolean;
+  showGrid: boolean;
+  snapEnabled: boolean;
+  triAxisLock: boolean;
+
+  // 左側繪圖工具與樣式
+  activeTool: DrawTool;
+  drawColor: string;
+  strokeWidth: number;
+  strokeDash: boolean;
+
+  // 畫布物件與選取
+  elements: CanvasElement[];
+  selectedIds: string[];
+  nextId: number;
+  nextGroupId: number;
+  floatDetailsOpen: boolean;
+
+  // Undo / Redo 歷史
+  past: HistorySnapshot[];
+  future: HistorySnapshot[];
+
+  // 載入 / 序列化
+  loadProject: (project: SavedProject) => void;
+  buildPayload: () => ProjectPayload;
+  setProjectMeta: (name: string, status: ProjectStatus) => void;
+
+  // 視角與設定控制
+  setCanvasSize: (size: CanvasSizeKey) => void;
+  setScale: (cm: number, m: number) => void;
+  setPan: (panX: number, panY: number) => void;
+  setZoomAt: (factor: number, localX: number, localY: number) => void;
+  resetView: (viewportWidth: number, viewportHeight: number) => void;
+  setCanvasAngle: (deg: number) => void;
+  adjustCanvasAngle: (delta: number) => void;
+  toggleAngleLock: () => void;
+  toggleGrid: () => void;
+  toggleSnap: () => void;
+  toggleTriAxisLock: () => void;
+
+  // 繪圖工具控制
+  setActiveTool: (tool: DrawTool) => void;
+  setDrawColor: (hex: string) => void;
+  cycleStrokeWidth: () => void;
+  toggleStrokeDash: () => void;
+
+  // 歷史控制
+  pushHistory: () => void;
+  undo: () => boolean;
+  redo: () => boolean;
+
+  // 選取與群組
+  setSelectedIds: (ids: string[], expandGroups?: boolean) => void;
+  clearSelection: () => void;
+  setFloatDetailsOpen: (open: boolean) => void;
+  toggleFloatDetails: () => void;
+  areSelectedInSingleGroup: () => boolean;
+  toggleGroupSelected: () => string | null;
+
+  // 物件 CRUD 與變換
+  createAndAddElement: (
+    defId: string,
+    x: number,
+    y: number,
+    customBlocks?: CustomBlockRecord[],
+    extra?: Partial<CanvasElement>,
+    recordHistory?: boolean
+  ) => CanvasElement;
+  replaceElements: (elements: CanvasElement[]) => void;
+  updateElementById: (id: string, patch: Partial<CanvasElement>) => void;
+  updateSelectedProp: <K extends keyof CanvasElement>(key: K, value: CanvasElement[K]) => void;
+  updateSelectedFrameField: (field: keyof FrameData, value: string) => void;
+  toggleSelectedLabelVisibility: () => void;
+  alignSelectedLabelToBlock: () => void;
+  toggleLockSelected: () => boolean;
+  duplicateSelected: () => void;
+  deleteSelected: () => void;
+  deleteElementById: (id: string) => void;
+  mirrorSelected: (axis: 'X' | 'Y', customBlocks?: CustomBlockRecord[]) => void;
+  nudgeSelected: (dxPx: number, dyPx: number, recordHistory?: boolean) => void;
+  clearAllElements: () => void;
+}
+
+function expandIdsWithGroups(elements: CanvasElement[], ids: string[]): string[] {
+  const idSet = new Set(ids);
+  const groupIds = new Set<string>();
+  for (const el of elements) {
+    if (idSet.has(el.id) && el.groupId) {
+      groupIds.add(el.groupId);
+    }
+  }
+  if (groupIds.size > 0) {
+    for (const el of elements) {
+      if (el.groupId && groupIds.has(el.groupId)) {
+        idSet.add(el.id);
+      }
+    }
+  }
+  return Array.from(idSet);
+}
+
+export const useEditorStore = create<EditorState>((set, get) => ({
+  projectId: null,
+  projectName: '未命名竣工圖',
+  projectStatus: 'PENDING',
+  canvasSize: 'A4',
+  scaleCm: 1,
+  scaleM: 1,
+
+  panX: 520,
+  panY: 420,
+  zoom: 0.72,
+  canvasAngle: 0,
+  angleLocked: false,
+  showGrid: true,
+  snapEnabled: true,
+  triAxisLock: true,
+
+  activeTool: 'SELECT',
+  drawColor: '#dc2626',
+  strokeWidth: 2.2,
+  strokeDash: false,
+
+  elements: [],
+  selectedIds: [],
+  nextId: 1,
+  nextGroupId: 1,
+  floatDetailsOpen: false,
+
+  past: [],
+  future: [],
+
+  loadProject: (project) => {
+    const p = project.payload;
+    set({
+      projectId: project.id,
+      projectName: project.name,
+      projectStatus: project.status,
+      canvasSize: p.canvasSize || 'A4',
+      scaleCm: p.scaleCm || 1,
+      scaleM: p.scaleM || 1,
+      elements: cloneElements(p.elements || []),
+      nextId: Math.max(p.nextId || 1, (p.elements?.length || 0) + 1),
+      nextGroupId: p.nextGroupId || 1,
+      selectedIds: [],
+      floatDetailsOpen: false,
+      canvasAngle: 0,
+      past: [],
+      future: [],
+    });
+  },
+
+  buildPayload: () => {
+    const s = get();
+    return {
+      format: 'GISO_PROJECT',
+      version: '3.0',
+      canvasSize: s.canvasSize,
+      scaleCm: s.scaleCm,
+      scaleM: s.scaleM,
+      nextId: s.nextId,
+      nextGroupId: s.nextGroupId,
+      elements: cloneElements(s.elements),
+    };
+  },
+
+  setProjectMeta: (name, status) => set({ projectName: name, projectStatus: status }),
+
+  setCanvasSize: (size) => set({ canvasSize: size }),
+
+  setScale: (cm, m) =>
+    set({
+      scaleCm: Math.max(0.05, Number(cm) || 1),
+      scaleM: Math.max(0.05, Number(m) || 1),
+    }),
+
+  setPan: (panX, panY) => set({ panX, panY }),
+
+  setZoomAt: (factor, localX, localY) => {
+    const s = get();
+    const res = computeZoomAtPoint(
+      { panX: s.panX, panY: s.panY, zoom: s.zoom, canvasAngle: s.canvasAngle },
+      factor,
+      localX,
+      localY
+    );
+    set(res);
+  },
+
+  resetView: (viewportWidth, viewportHeight) => {
+    const s = get();
+    const spec = CANVAS_SIZES[s.canvasSize];
+    let targetZoom = 0.72;
+    if (spec.width > 0 && spec.height > 0 && viewportWidth > 0 && viewportHeight > 0) {
+      const zx = (viewportWidth - 64) / spec.width;
+      const zy = (viewportHeight - 64) / spec.height;
+      targetZoom = Math.min(1.3, Math.max(0.25, Math.min(zx, zy)));
+    }
+    set({
+      zoom: targetZoom,
+      panX: viewportWidth / 2,
+      panY: viewportHeight / 2,
+      canvasAngle: s.angleLocked ? s.canvasAngle : 0,
+    });
+  },
+
+  setCanvasAngle: (deg) => {
+    if (get().angleLocked) return;
+    let normalized = ((deg + 180) % 360 + 360) % 360 - 180;
+    if (Math.abs(normalized) < 0.01) normalized = 0;
+    set({ canvasAngle: Math.round(normalized) });
+  },
+
+  adjustCanvasAngle: (delta) => {
+    if (get().angleLocked) return;
+    get().setCanvasAngle(get().canvasAngle + delta);
+  },
+
+  toggleAngleLock: () => set((s) => ({ angleLocked: !s.angleLocked })),
+  toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
+  toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
+  toggleTriAxisLock: () => set((s) => ({ triAxisLock: !s.triAxisLock })),
+
+  setActiveTool: (tool) => set({ activeTool: tool }),
+  setDrawColor: (hex) => set({ drawColor: hex }),
+  cycleStrokeWidth: () =>
+    set((s) => {
+      const idx = STROKE_WIDTH_OPTIONS.indexOf(s.strokeWidth);
+      const next = STROKE_WIDTH_OPTIONS[(idx + 1) % STROKE_WIDTH_OPTIONS.length];
+      return { strokeWidth: next };
+    }),
+  toggleStrokeDash: () => set((s) => ({ strokeDash: !s.strokeDash })),
+
+  pushHistory: () => {
+    const s = get();
+    const snap: HistorySnapshot = {
+      elements: cloneElements(s.elements),
+      selectedIds: [...s.selectedIds],
+      nextId: s.nextId,
+      nextGroupId: s.nextGroupId,
+    };
+    const nextPast = [...s.past, snap];
+    if (nextPast.length > MAX_HISTORY) nextPast.shift();
+    set({ past: nextPast, future: [] });
+  },
+
+  undo: () => {
+    const s = get();
+    if (s.past.length === 0) return false;
+    const prev = s.past[s.past.length - 1];
+    const currentSnap: HistorySnapshot = {
+      elements: cloneElements(s.elements),
+      selectedIds: [...s.selectedIds],
+      nextId: s.nextId,
+      nextGroupId: s.nextGroupId,
+    };
+    set({
+      elements: prev.elements,
+      selectedIds: prev.selectedIds,
+      nextId: prev.nextId,
+      nextGroupId: prev.nextGroupId,
+      past: s.past.slice(0, -1),
+      future: [currentSnap, ...s.future].slice(0, MAX_HISTORY),
+      floatDetailsOpen: false,
+    });
+    return true;
+  },
+
+  redo: () => {
+    const s = get();
+    if (s.future.length === 0) return false;
+    const next = s.future[0];
+    const currentSnap: HistorySnapshot = {
+      elements: cloneElements(s.elements),
+      selectedIds: [...s.selectedIds],
+      nextId: s.nextId,
+      nextGroupId: s.nextGroupId,
+    };
+    set({
+      elements: next.elements,
+      selectedIds: next.selectedIds,
+      nextId: next.nextId,
+      nextGroupId: next.nextGroupId,
+      past: [...s.past, currentSnap].slice(-MAX_HISTORY),
+      future: s.future.slice(1),
+      floatDetailsOpen: false,
+    });
+    return true;
+  },
+
+  setSelectedIds: (ids, expandGroups = true) => {
+    const elements = get().elements;
+    const finalIds = expandGroups ? expandIdsWithGroups(elements, ids) : ids;
+    set({ selectedIds: finalIds });
+  },
+
+  clearSelection: () => set({ selectedIds: [], floatDetailsOpen: false }),
+  setFloatDetailsOpen: (open) => set({ floatDetailsOpen: open }),
+  toggleFloatDetails: () => set((s) => ({ floatDetailsOpen: !s.floatDetailsOpen })),
+
+  areSelectedInSingleGroup: () => {
+    const s = get();
+    if (s.selectedIds.length < 2) return false;
+    const sel = s.elements.filter((e) => s.selectedIds.includes(e.id));
+    if (sel.length < 2) return false;
+    const gid = sel[0].groupId;
+    return Boolean(gid) && sel.every((e) => e.groupId === gid);
+  },
+
+  toggleGroupSelected: () => {
+    const s = get();
+    if (s.selectedIds.length < 2) return null;
+    s.pushHistory();
+    const isGrouped = s.areSelectedInSingleGroup();
+    if (isGrouped) {
+      const selSet = new Set(s.selectedIds);
+      set({
+        elements: s.elements.map((el) => (selSet.has(el.id) ? { ...el, groupId: null } : el)),
+      });
+      return 'ungrouped';
+    } else {
+      const newGroupId = `grp_${s.nextGroupId}`;
+      const selSet = new Set(s.selectedIds);
+      set({
+        nextGroupId: s.nextGroupId + 1,
+        elements: s.elements.map((el) => (selSet.has(el.id) ? { ...el, groupId: newGroupId } : el)),
+      });
+      return 'grouped';
+    }
+  },
+
+  createAndAddElement: (defId, x, y, customBlocks = [], extra = {}, recordHistory = true) => {
+    const s = get();
+    if (recordHistory) s.pushHistory();
+    const def = getDefById(defId, customBlocks);
+    const id = `el_${s.nextId}`;
+    const el: CanvasElement = {
+      id,
+      defId,
+      x,
+      y,
+      angle: extra.angle !== undefined ? extra.angle : def?.defaultAngle || 0,
+      flipX: Boolean(extra.flipX),
+      flipY: Boolean(extra.flipY),
+      locked: Boolean(extra.locked),
+      groupId: extra.groupId || null,
+      material: extra.material !== undefined ? extra.material : def?.material || '',
+      diameter: extra.diameter !== undefined ? extra.diameter : def?.diameter || '',
+      lengthM: extra.lengthM !== undefined ? extra.lengthM : def?.defaultLengthM || 1.0,
+      omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : Boolean(def?.defaultOmit),
+      customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
+      showLabel: extra.showLabel !== undefined ? extra.showLabel : true,
+      labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
+      x1: extra.x1,
+      y1: extra.y1,
+      x2: extra.x2,
+      y2: extra.y2,
+      w: extra.w,
+      h: extra.h,
+      r: extra.r,
+      points: extra.points,
+      strokeColor: extra.strokeColor,
+      strokeWidth: extra.strokeWidth,
+      strokeDash: extra.strokeDash,
+      fontSize: extra.fontSize,
+      frameData:
+        extra.frameData ||
+        (def?.isFrame
+          ? {
+              zone: '711區',
+              date: '115.11.29',
+              permitNo: 'U151060173',
+              dispatchNo: '第D301020479號',
+              jobNo: '工 - 15 540344-1',
+              address: '西屯路二段103-12號',
+              contractor: '相互關懷',
+            }
+          : undefined),
+    };
+
+    set({
+      nextId: s.nextId + 1,
+      elements: [...s.elements, el],
+      selectedIds: [id],
+      floatDetailsOpen: false,
+    });
+    return el;
+  },
+
+  replaceElements: (elements) => set({ elements }),
+
+  updateElementById: (id, patch) =>
+    set((s) => ({
+      elements: s.elements.map((el) => (el.id === id ? { ...el, ...patch } : el)),
+    })),
+
+  updateSelectedProp: (key, value) => {
+    const s = get();
+    if (s.selectedIds.length !== 1) return;
+    const id = s.selectedIds[0];
+    set({
+      elements: s.elements.map((el) => (el.id === id ? { ...el, [key]: value } : el)),
+    });
+  },
+
+  updateSelectedFrameField: (field, value) => {
+    const s = get();
+    if (s.selectedIds.length !== 1) return;
+    const id = s.selectedIds[0];
+    set({
+      elements: s.elements.map((el) => {
+        if (el.id !== id) return el;
+        const fd: FrameData = el.frameData || {
+          zone: '',
+          date: '',
+          permitNo: '',
+          dispatchNo: '',
+          jobNo: '',
+          address: '',
+          contractor: '',
+        };
+        return { ...el, frameData: { ...fd, [field]: value } };
+      }),
+    });
+  },
+
+  toggleSelectedLabelVisibility: () => {
+    const s = get();
+    if (s.selectedIds.length !== 1) return;
+    s.pushHistory();
+    const id = s.selectedIds[0];
+    set({
+      elements: s.elements.map((el) => (el.id === id ? { ...el, showLabel: el.showLabel === false } : el)),
+    });
+  },
+
+  alignSelectedLabelToBlock: () => {
+    const s = get();
+    if (s.selectedIds.length !== 1) return;
+    const id = s.selectedIds[0];
+    set({
+      elements: s.elements.map((el) => (el.id === id ? { ...el, labelAngle: el.angle || 0 } : el)),
+    });
+  },
+
+  toggleLockSelected: () => {
+    const s = get();
+    if (s.selectedIds.length === 0) return false;
+    s.pushHistory();
+    const selSet = new Set(s.selectedIds);
+    const selEls = s.elements.filter((el) => selSet.has(el.id));
+    const allLocked = selEls.every((el) => el.locked);
+    const nextLocked = !allLocked;
+    set({
+      elements: s.elements.map((el) => (selSet.has(el.id) ? { ...el, locked: nextLocked } : el)),
+    });
+    return nextLocked;
+  },
+
+  duplicateSelected: () => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    s.pushHistory();
+    const selSet = new Set(s.selectedIds);
+    const selEls = s.elements.filter((el) => selSet.has(el.id));
+    let nid = s.nextId;
+    let ngid = s.nextGroupId;
+    const groupMap = new Map<string, string>();
+    const copies: CanvasElement[] = selEls.map((src) => {
+      const cloned = JSON.parse(JSON.stringify(src)) as CanvasElement;
+      cloned.id = `el_${nid++}`;
+      cloned.x += 24;
+      cloned.y += 24;
+      cloned.locked = false;
+      if (cloned.groupId) {
+        if (!groupMap.has(cloned.groupId)) {
+          groupMap.set(cloned.groupId, `grp_${ngid++}`);
+        }
+        cloned.groupId = groupMap.get(cloned.groupId)!;
+      }
+      return cloned;
+    });
+    set({
+      nextId: nid,
+      nextGroupId: ngid,
+      elements: [...s.elements, ...copies],
+      selectedIds: copies.map((c) => c.id),
+    });
+  },
+
+  deleteSelected: () => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    const selSet = new Set(s.selectedIds);
+    const deletableIds = new Set(
+      s.elements.filter((el) => selSet.has(el.id) && !el.locked).map((el) => el.id)
+    );
+    if (deletableIds.size === 0) return;
+    s.pushHistory();
+    set({
+      elements: s.elements.filter((el) => !deletableIds.has(el.id)),
+      selectedIds: s.selectedIds.filter((id) => !deletableIds.has(id)),
+      floatDetailsOpen: false,
+    });
+  },
+
+  deleteElementById: (id) => {
+    const s = get();
+    const target = s.elements.find((el) => el.id === id);
+    if (!target || target.locked) return;
+    s.pushHistory();
+    set({
+      elements: s.elements.filter((el) => el.id !== id),
+      selectedIds: s.selectedIds.filter((sid) => sid !== id),
+    });
+  },
+
+  mirrorSelected: (axis, customBlocks = []) => {
+    const s = get();
+    const selSet = new Set(s.selectedIds);
+    const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked);
+    if (movable.length === 0) return;
+    s.pushHistory();
+
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const union = getUnionBounds(movable, scaleCtx, customBlocks);
+    const cx = union ? (union.minX + union.maxX) / 2 : movable[0].x;
+    const cy = union ? (union.minY + union.maxY) / 2 : movable[0].y;
+    const movableIds = new Set(movable.map((m) => m.id));
+
+    set({
+      elements: s.elements.map((el) => {
+        if (!movableIds.has(el.id)) return el;
+        const next = { ...el };
+        if (movable.length > 1) {
+          if (axis === 'X') next.x = cx - (el.x - cx);
+          else next.y = cy - (el.y - cy);
+        }
+        if (axis === 'X') {
+          next.flipX = !el.flipX;
+          if (el.angle) next.angle = -el.angle;
+        } else {
+          next.flipY = !el.flipY;
+          if (el.angle) next.angle = -el.angle;
+        }
+        return next;
+      }),
+    });
+  },
+
+  nudgeSelected: (dxPx, dyPx, recordHistory = true) => {
+    const s = get();
+    const selSet = new Set(s.selectedIds);
+    const hasMovable = s.elements.some((el) => selSet.has(el.id) && !el.locked);
+    if (!hasMovable) return;
+    if (recordHistory) s.pushHistory();
+    set({
+      elements: s.elements.map((el) =>
+        selSet.has(el.id) && !el.locked ? { ...el, x: el.x + dxPx, y: el.y + dyPx } : el
+      ),
+    });
+  },
+
+  clearAllElements: () => {
+    const s = get();
+    if (s.elements.length === 0) return;
+    s.pushHistory();
+    set({ elements: [], selectedIds: [], floatDetailsOpen: false });
+  },
+}));
