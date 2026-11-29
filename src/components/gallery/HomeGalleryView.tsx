@@ -346,32 +346,11 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
           </div>
 
           {totalItems === 0 ? (
-            <div className="mt-10 rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/40 p-10 text-center">
-              <p className="text-sm font-medium text-zinc-300 mb-1">
-                {isSearching ? '找不到符合關鍵字的資料夾或檔案' : '此資料夾目前為空'}
-              </p>
-              <p className="text-xs text-zinc-500 mb-4">
-                點擊右下角「＋」建立新竣工圖，或點上方「新增資料夾」建立下一層分類
-              </p>
-              {!isSearching && (
-                <div className="flex items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleQuickCreateFolder}
-                    className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-xs font-semibold text-amber-300 transition"
-                  >
-                    ＋ 新增子資料夾
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onCreateBlankProject}
-                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition"
-                  >
-                    ＋ 建立新竣工圖
-                  </button>
-                </div>
-              )}
-            </div>
+            isSearching ? (
+              <div className="mt-16 text-center text-xs text-zinc-500">
+                找不到符合關鍵字的資料夾或檔案
+              </div>
+            ) : null
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 pb-24">
               {/* 多層資料夾卡片置於前方 */}
