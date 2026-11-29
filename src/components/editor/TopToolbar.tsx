@@ -5,6 +5,7 @@ import {
   Lock,
   Magnet,
   Maximize2,
+  Pencil,
   Redo2,
   RotateCcw,
   RotateCw,
@@ -42,6 +43,7 @@ export function TopToolbar({
 }: TopToolbarProps) {
   const {
     projectName,
+    projectStatus,
     canvasSize,
     scaleCm,
     scaleM,
@@ -51,6 +53,7 @@ export function TopToolbar({
     snapEnabled,
     past,
     future,
+    setProjectMeta,
     setCanvasSize,
     setCanvasAngle,
     adjustCanvasAngle,
@@ -60,10 +63,37 @@ export function TopToolbar({
     toggleSnap,
   } = useEditorStore();
 
-  const { openSaveModal, openSettingsModal, openBomModal, openClearModal, showToast } = useUiStore();
+  const { openSettingsModal, openBomModal, openClearModal, showToast } = useUiStore();
 
   const [exportOpen, setExportOpen] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
+
+  // 原地改檔名狀態
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(projectName);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDraftName(projectName);
+  }, [projectName]);
+
+  useEffect(() => {
+    if (editingName) {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    }
+  }, [editingName]);
+
+  const commitRename = () => {
+    const trimmed = draftName.trim();
+    if (trimmed && trimmed !== projectName) {
+      setProjectMeta(trimmed, projectStatus);
+      showToast(`已更名為：${trimmed}`);
+    } else {
+      setDraftName(projectName);
+    }
+    setEditingName(false);
+  };
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -90,20 +120,49 @@ export function TopToolbar({
         <span className="hidden sm:inline">檔案總覽</span>
       </button>
 
-      {/* 品牌與專案名 */}
-      <div className="flex items-center gap-1.5 mr-0.5">
-        <div className="w-6 h-6 rounded-md bg-red-600 text-white font-bold text-[11px] flex items-center justify-center">
+      {/* 品牌與常駐檔名（點擊可直接原地改名並自動儲存） */}
+      <div className="flex items-center gap-1.5 mr-0.5 min-w-0">
+        <div className="w-6 h-6 shrink-0 rounded-md bg-red-600 text-white font-bold text-[11px] flex items-center justify-center">
           瓦
         </div>
-        <div className="leading-tight hidden md:block">
-          <div
-            onClick={() => openSaveModal(false)}
-            title="點擊重新命名專案"
-            className="text-xs font-bold text-slate-800 max-w-[170px] truncate cursor-pointer hover:text-blue-600"
-          >
-            {projectName}
-          </div>
-          <div className="text-[10px] text-slate-400">{scaleSubtitle} · 三向圖庫</div>
+        <div className="leading-tight min-w-0">
+          {editingName ? (
+            <input
+              ref={nameInputRef}
+              type="text"
+              value={draftName}
+              onChange={(e) => setDraftName(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitRename();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setDraftName(projectName);
+                  setEditingName(false);
+                }
+              }}
+              aria-label="修改檔名"
+              className="w-40 sm:w-56 px-1.5 py-0.5 text-xs font-bold text-slate-900 bg-white border border-blue-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-200"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setDraftName(projectName);
+                setEditingName(true);
+              }}
+              title="點擊直接修改檔名（自動儲存）"
+              className="group flex items-center gap-1 max-w-[160px] sm:max-w-[230px] px-1.5 py-0.5 -ml-1 rounded-md hover:bg-slate-100 text-left transition"
+            >
+              <span className="text-xs font-bold text-slate-800 group-hover:text-blue-700 truncate">
+                {projectName}
+              </span>
+              <Pencil className="w-3 h-3 shrink-0 text-slate-400 opacity-60 group-hover:opacity-100 group-hover:text-blue-600" />
+            </button>
+          )}
+          <div className="text-[10px] text-slate-400 hidden md:block pl-0.5">{scaleSubtitle} · 三向圖庫</div>
         </div>
       </div>
 
