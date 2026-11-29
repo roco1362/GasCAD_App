@@ -6,6 +6,7 @@ import {
   Folder,
   FolderPlus,
   Home,
+  Pencil,
   Plus,
   Search,
 } from 'lucide-react';
@@ -67,6 +68,8 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [isExternalDragOver, setIsExternalDragOver] = useState(false);
   const [dragOverCrumbId, setDragOverCrumbId] = useState<string | '__ROOT__' | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
+  const [editingCrumbId, setEditingCrumbId] = useState<string | null>(null);
+  const [crumbDraftName, setCrumbDraftName] = useState('');
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -266,34 +269,81 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               breadcrumb.map((folder, index) => {
                 const isLast = index === breadcrumb.length - 1;
                 const isOver = dragOverCrumbId === folder.id;
+                const isEditingThis = isLast && editingCrumbId === folder.id;
+
+                const commitCrumbRename = () => {
+                  const trimmed = crumbDraftName.trim();
+                  if (trimmed && trimmed !== folder.name) {
+                    renameFolder(folder.id, trimmed);
+                    showToast(`已更名資料夾為「${trimmed}」`);
+                  }
+                  setEditingCrumbId(null);
+                };
+
                 return (
                   <Fragment key={folder.id}>
                     <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
-                    <button
-                      type="button"
-                      onClick={() => setCurrentFolderId(folder.id)}
-                      onDragOver={(e) => {
-                        if (
-                          e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
-                          e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
-                        ) {
-                          e.preventDefault();
-                          setDragOverCrumbId(folder.id);
-                        }
-                      }}
-                      onDragLeave={() => setDragOverCrumbId(null)}
-                      onDrop={(e) => handleDropToTargetFolder(e, folder.id)}
-                      className={`px-2 py-1 rounded-lg flex items-center gap-1 max-w-[180px] transition ${
-                        isOver
-                          ? 'bg-blue-600 text-white ring-2 ring-blue-300 font-semibold'
-                          : isLast
-                            ? 'bg-zinc-700 text-amber-200 font-semibold'
-                            : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                      }`}
-                    >
-                      <Folder className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                      <span className="truncate">{folder.name}</span>
-                    </button>
+                    {isEditingThis ? (
+                      <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-zinc-800 border border-blue-500">
+                        <Folder className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                        <input
+                          autoFocus
+                          type="text"
+                          value={crumbDraftName}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => setCrumbDraftName(e.target.value)}
+                          onBlur={commitCrumbRename}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitCrumbRename();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setEditingCrumbId(null);
+                            }
+                          }}
+                          className="w-36 bg-transparent text-xs font-semibold text-white focus:outline-none"
+                        />
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isLast) {
+                            setCrumbDraftName(folder.name);
+                            setEditingCrumbId(folder.id);
+                          } else {
+                            setEditingCrumbId(null);
+                            setCurrentFolderId(folder.id);
+                          }
+                        }}
+                        title={isLast ? '點擊修改目前資料夾名稱' : `切換至「${folder.name}」`}
+                        onDragOver={(e) => {
+                          if (
+                            e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
+                            e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
+                          ) {
+                            e.preventDefault();
+                            setDragOverCrumbId(folder.id);
+                          }
+                        }}
+                        onDragLeave={() => setDragOverCrumbId(null)}
+                        onDrop={(e) => handleDropToTargetFolder(e, folder.id)}
+                        className={`group px-2 py-1 rounded-lg flex items-center gap-1 max-w-[210px] transition ${
+                          isOver
+                            ? 'bg-blue-600 text-white ring-2 ring-blue-300 font-semibold'
+                            : isLast
+                              ? 'bg-zinc-700 hover:bg-zinc-600 text-amber-200 font-semibold cursor-text'
+                              : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                        }`}
+                      >
+                        <Folder className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                        <span className="truncate">{folder.name}</span>
+                        {isLast && (
+                          <Pencil className="w-3 h-3 shrink-0 text-amber-300/70 group-hover:text-amber-200 ml-0.5" />
+                        )}
+                      </button>
+                    )}
                   </Fragment>
                 );
               })}

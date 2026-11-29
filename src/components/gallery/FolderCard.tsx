@@ -183,6 +183,8 @@ export function FolderCard({
 
       {/* 資料夾名稱與數量統計（點擊名稱直接原地改名） */}
       <div
+        draggable={false}
+        onMouseDown={(e) => e.stopPropagation()}
         className="p-3 flex flex-col gap-1"
         onClick={(e) => {
           e.stopPropagation();

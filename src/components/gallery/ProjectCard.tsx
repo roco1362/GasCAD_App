@@ -122,6 +122,8 @@ export function ProjectCard({
 
       {/* 卡片資訊列：極簡僅顯示檔名（點擊檔名直接原地改名） */}
       <div
+        draggable={false}
+        onMouseDown={(e) => e.stopPropagation()}
         className="px-3 py-2.5"
         onClick={(e) => {
           e.stopPropagation();
