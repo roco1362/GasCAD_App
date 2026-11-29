@@ -44,7 +44,7 @@ interface ProjectState {
   setCurrentFolderId: (folderId: string | null) => void;
 
   // 多層資料夾操作
-  createFolder: (name: string, parentId?: string | null) => ProjectFolder;
+  createFolder: (name?: string, parentId?: string | null) => ProjectFolder;
   renameFolder: (folderId: string, newName: string) => void;
   moveFolder: (folderId: string, targetParentId: string | null) => boolean;
   deleteFolder: (folderId: string) => void;
@@ -141,12 +141,26 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setCurrentFolderId: (folderId) => set({ currentFolderId: folderId }),
 
   createFolder: (name, parentId) => {
-    const trimmed = name.trim() || '未命名資料夾';
-    const now = new Date().toISOString();
     const resolvedParent = parentId !== undefined ? parentId : get().currentFolderId;
+    let finalName = (name || '').trim();
+    if (!finalName) {
+      const siblingNames = new Set(
+        get()
+          .folders.filter((f) => f.parentId === resolvedParent)
+          .map((f) => f.name)
+      );
+      if (!siblingNames.has('未命名資料夾')) {
+        finalName = '未命名資料夾';
+      } else {
+        let n = 2;
+        while (siblingNames.has(`未命名資料夾 ${n}`)) n += 1;
+        finalName = `未命名資料夾 ${n}`;
+      }
+    }
+    const now = new Date().toISOString();
     const folder: ProjectFolder = {
       id: `folder_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      name: trimmed,
+      name: finalName,
       parentId: resolvedParent,
       createdAt: now,
       updatedAt: now,

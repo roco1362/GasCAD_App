@@ -67,8 +67,6 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [isExternalDragOver, setIsExternalDragOver] = useState(false);
   const [dragOverCrumbId, setDragOverCrumbId] = useState<string | '__ROOT__' | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
-  const [newFolderOpen, setNewFolderOpen] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('');
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -101,14 +99,9 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
     return () => window.removeEventListener('click', close);
   }, [moveMenu]);
 
-  const handleCreateFolderSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = newFolderName.trim();
-    if (!name) return;
-    createFolder(name, currentFolderId);
-    setNewFolderName('');
-    setNewFolderOpen(false);
-    showToast(`已建立資料夾「${name}」`);
+  const handleQuickCreateFolder = () => {
+    const created = createFolder(undefined, currentFolderId);
+    showToast(`已建立空白資料夾「${created.name}」`);
   };
 
   const handleDropToTargetFolder = (
@@ -364,10 +357,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 <div className="flex items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setNewFolderName('');
-                      setNewFolderOpen(true);
-                    }}
+                    onClick={handleQuickCreateFolder}
                     className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-xs font-semibold text-amber-300 transition"
                   >
                     ＋ 新增子資料夾
@@ -515,52 +505,6 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         </div>
       )}
 
-      {/* 新增資料夾對話視窗 */}
-      {newFolderOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setNewFolderOpen(false);
-          }}
-        >
-          <form
-            onSubmit={handleCreateFolderSubmit}
-            className="w-full max-w-sm rounded-2xl bg-[#2c2e33] border border-zinc-600 shadow-2xl p-5"
-          >
-            <div className="flex items-center gap-2 mb-1">
-              <FolderPlus className="w-4 h-4 text-amber-400" />
-              <h3 className="text-sm font-bold text-white">新增資料夾</h3>
-            </div>
-            <p className="text-[11px] text-zinc-400 mb-3 truncate">
-              位置：{getFolderPathText(currentFolderId)}
-            </p>
-            <input
-              autoFocus
-              type="text"
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-              placeholder="輸入資料夾名稱（如：115年工程、西屯區...）"
-              className="w-full bg-zinc-900 border border-zinc-600 rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-400 mb-4"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setNewFolderOpen(false)}
-                className="px-3 py-1.5 rounded-xl border border-zinc-600 text-zinc-300 hover:bg-zinc-700 text-xs transition"
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition"
-              >
-                建立資料夾
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {/* 點擊「＋」展開後的背景遮罩 */}
       {fabOpen && (
         <div
@@ -591,8 +535,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               type="button"
               onClick={() => {
                 setFabOpen(false);
-                setNewFolderName('');
-                setNewFolderOpen(true);
+                handleQuickCreateFolder();
               }}
               className="flex items-center gap-2.5 pl-3.5 pr-3 py-2 rounded-2xl bg-[#2d3036] hover:bg-zinc-700 border border-zinc-600/90 text-zinc-100 text-xs font-semibold shadow-xl transition"
             >
