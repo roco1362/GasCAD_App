@@ -1,3 +1,4 @@
+import type { GridOptionMeta } from '../types/interaction';
 import type { CanvasSizeKey } from '../types/project';
 
 /** 標準 CSS 96 DPI 換算：1 cm = 37.79527559 px */
@@ -59,3 +60,16 @@ export const DRAW_COLOR_SWATCHES = [
 ];
 
 export const STROKE_WIDTH_OPTIONS = [1.5, 2.2, 3.0, 4.2];
+
+export const GRID_STYLE_OPTIONS: GridOptionMeta[] = [
+  { id: 'TRI_AXIS', label: '三向格線', desc: '直線＋橫線＋45°斜線' },
+  { id: 'SQUARE', label: '方格線', desc: '直線＋橫線' },
+  { id: 'VERTICAL', label: '直線', desc: '僅垂直格線' },
+  { id: 'HORIZONTAL', label: '橫線', desc: '僅水平格線' },
+  { id: 'DIAGONAL_45', label: '45° 斜線', desc: '左下↔右上斜線' },
+  { id: 'ISO_30', label: '30° 等角', desc: '傳統等角立體網格' },
+  { id: 'DOTS', label: '點陣', desc: '簡約定位圓點' },
+];
+
+export const GRID_SPACING_PRESETS_CM = [0.5, 1, 2, 5];
+

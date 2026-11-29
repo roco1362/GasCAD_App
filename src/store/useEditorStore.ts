@@ -5,10 +5,50 @@ import { getUnionBounds } from '../engine/geometry';
 import { computeZoomAtPoint } from '../engine/viewport';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, FrameData } from '../types/element';
-import type { DrawTool } from '../types/interaction';
+import type { DrawTool, GridStyle } from '../types/interaction';
 import type { CanvasSizeKey, ProjectPayload, ProjectStatus, SavedProject } from '../types/project';
 
 const MAX_HISTORY = 80;
+const GRID_PREFS_KEY = 'giso_grid_prefs_v1';
+
+interface GridPrefs {
+  showGrid: boolean;
+  gridStyle: GridStyle;
+  gridSpacingCm: number;
+  gridOpacity: number;
+}
+
+function loadGridPrefs(): GridPrefs {
+  const fallback: GridPrefs = {
+    showGrid: true,
+    gridStyle: 'TRI_AXIS',
+    gridSpacingCm: 1.0,
+    gridOpacity: 0.6,
+  };
+  try {
+    const raw = localStorage.getItem(GRID_PREFS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<GridPrefs>;
+    return {
+      showGrid: typeof parsed.showGrid === 'boolean' ? parsed.showGrid : fallback.showGrid,
+      gridStyle: parsed.gridStyle || fallback.gridStyle,
+      gridSpacingCm: Math.min(10, Math.max(0.2, Number(parsed.gridSpacingCm) || fallback.gridSpacingCm)),
+      gridOpacity: Math.min(1, Math.max(0.15, Number(parsed.gridOpacity) || fallback.gridOpacity)),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveGridPrefs(prefs: GridPrefs): void {
+  try {
+    localStorage.setItem(GRID_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+const initialGridPrefs = loadGridPrefs();
 
 interface HistorySnapshot {
   elements: CanvasElement[];
@@ -37,6 +77,9 @@ export interface EditorState {
   canvasAngle: number;
   angleLocked: boolean;
   showGrid: boolean;
+  gridStyle: GridStyle;
+  gridSpacingCm: number;
+  gridOpacity: number;
   snapEnabled: boolean;
   triAxisLock: boolean;
 
@@ -72,6 +115,10 @@ export interface EditorState {
   adjustCanvasAngle: (delta: number) => void;
   toggleAngleLock: () => void;
   toggleGrid: () => void;
+  setShowGrid: (show: boolean) => void;
+  setGridStyle: (style: GridStyle) => void;
+  setGridSpacingCm: (cm: number) => void;
+  setGridOpacity: (opacity: number) => void;
   toggleSnap: () => void;
   toggleTriAxisLock: () => void;
 
@@ -149,7 +196,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   zoom: 0.72,
   canvasAngle: 0,
   angleLocked: false,
-  showGrid: true,
+  showGrid: initialGridPrefs.showGrid,
+  gridStyle: initialGridPrefs.gridStyle,
+  gridSpacingCm: initialGridPrefs.gridSpacingCm,
+  gridOpacity: initialGridPrefs.gridOpacity,
   snapEnabled: true,
   triAxisLock: true,
 
@@ -254,7 +304,59 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   toggleAngleLock: () => set((s) => ({ angleLocked: !s.angleLocked })),
-  toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
+  toggleGrid: () =>
+    set((s) => {
+      const showGrid = !s.showGrid;
+      saveGridPrefs({
+        showGrid,
+        gridStyle: s.gridStyle,
+        gridSpacingCm: s.gridSpacingCm,
+        gridOpacity: s.gridOpacity,
+      });
+      return { showGrid };
+    }),
+  setShowGrid: (showGrid) =>
+    set((s) => {
+      saveGridPrefs({
+        showGrid,
+        gridStyle: s.gridStyle,
+        gridSpacingCm: s.gridSpacingCm,
+        gridOpacity: s.gridOpacity,
+      });
+      return { showGrid };
+    }),
+  setGridStyle: (gridStyle) =>
+    set((s) => {
+      saveGridPrefs({
+        showGrid: true,
+        gridStyle,
+        gridSpacingCm: s.gridSpacingCm,
+        gridOpacity: s.gridOpacity,
+      });
+      return { gridStyle, showGrid: true };
+    }),
+  setGridSpacingCm: (cm) =>
+    set((s) => {
+      const gridSpacingCm = Math.round(Math.min(10, Math.max(0.2, Number(cm) || 1)) * 100) / 100;
+      saveGridPrefs({
+        showGrid: s.showGrid,
+        gridStyle: s.gridStyle,
+        gridSpacingCm,
+        gridOpacity: s.gridOpacity,
+      });
+      return { gridSpacingCm };
+    }),
+  setGridOpacity: (opacity) =>
+    set((s) => {
+      const gridOpacity = Math.round(Math.min(1, Math.max(0.15, Number(opacity) || 0.6)) * 100) / 100;
+      saveGridPrefs({
+        showGrid: s.showGrid,
+        gridStyle: s.gridStyle,
+        gridSpacingCm: s.gridSpacingCm,
+        gridOpacity,
+      });
+      return { gridOpacity };
+    }),
   toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
   toggleTriAxisLock: () => set((s) => ({ triAxisLock: !s.triAxisLock })),
 

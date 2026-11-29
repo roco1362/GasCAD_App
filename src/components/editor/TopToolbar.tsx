@@ -1,7 +1,6 @@
 import {
   Download,
   FileText,
-  Grid3X3,
   Home,
   Lock,
   Magnet,
@@ -21,6 +20,7 @@ import { getScaleCompactLabel } from '../../engine/scale';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { CanvasSizeKey } from '../../types/project';
+import { GridPopoverMenu } from './GridPopoverMenu';
 
 interface TopToolbarProps {
   onReturnToGallery: () => void;
@@ -51,7 +51,6 @@ export function TopToolbar({
     zoom,
     canvasAngle,
     angleLocked,
-    showGrid,
     snapEnabled,
     past,
     future,
@@ -61,7 +60,6 @@ export function TopToolbar({
     toggleAngleLock,
     undo,
     redo,
-    toggleGrid,
     toggleSnap,
   } = useEditorStore();
 
@@ -256,19 +254,7 @@ export function TopToolbar({
         </button>
       </div>
 
-      <button
-        type="button"
-        onClick={toggleGrid}
-        title="顯示 / 隱藏三向網格"
-        className={`px-2 py-1 text-xs font-medium rounded-lg border flex items-center gap-1 transition ${
-          showGrid
-            ? 'border-blue-200 bg-blue-50 text-blue-700'
-            : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
-        }`}
-      >
-        <Grid3X3 className="w-3.5 h-3.5" />
-        <span className="hidden xl:inline">網格</span>
-      </button>
+      <GridPopoverMenu />
 
       <button
         type="button"

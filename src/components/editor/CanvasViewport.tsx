@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { CANVAS_SIZES } from '../../constants/canvas';
+import { CANVAS_SIZES, PX_PER_CM } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import {
   getElementLabelText,
@@ -105,6 +105,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const zoom = useEditorStore((s) => s.zoom);
   const canvasAngle = useEditorStore((s) => s.canvasAngle);
   const showGrid = useEditorStore((s) => s.showGrid);
+  const gridStyle = useEditorStore((s) => s.gridStyle);
+  const gridSpacingCm = useEditorStore((s) => s.gridSpacingCm);
+  const gridOpacity = useEditorStore((s) => s.gridOpacity);
   const activeTool = useEditorStore((s) => s.activeTool);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
@@ -844,14 +847,22 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setHudText(null);
   };
 
-  // 圖框排在底層，其餘管件在上層
-  const sortedElements = useMemo(() => {
-    return [...elements].sort((a, b) => {
-      const da = getDefById(a.defId, customBlocks);
-      const db = getDefById(b.defId, customBlocks);
-      return (da?.isFrame ? 0 : 1) - (db?.isFrame ? 0 : 1);
-    });
+  // 圖框排在底層，其餘管件在格線之上，確保 A4 紙張與圖框內皆能清楚看見格線
+  const { frameElements, contentElements } = useMemo(() => {
+    const frames: CanvasElement[] = [];
+    const contents: CanvasElement[] = [];
+    for (const el of elements) {
+      const def = getDefById(el.defId, customBlocks);
+      if (def?.isFrame) frames.push(el);
+      else contents.push(el);
+    }
+    return { frameElements: frames, contentElements: contents };
   }, [elements, customBlocks]);
+
+  const gridStepPx = Math.max(6, gridSpacingCm * PX_PER_CM);
+  const isoW = gridStepPx * Math.sqrt(3);
+  const isoH = gridStepPx;
+  const gridStrokeW = Math.min(1.4, Math.max(0.55, 0.75 / Math.sqrt(Math.max(0.25, zoom))));
 
   const selectedElements = useMemo(() => {
     const selSet = new Set(selectedIds);
@@ -913,15 +924,82 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         }}
       >
         <defs>
-          {/* 三向等角/45度輔助網格 */}
-          <pattern id="tri-grid-pattern" width="37.795" height="37.795" patternUnits="userSpaceOnUse">
-            <path
-              d="M 37.795 0 L 0 0 0 37.795 M 0 37.795 L 37.795 0"
-              fill="none"
-              stroke="#cbd5e1"
-              strokeWidth="0.55"
-              strokeOpacity="0.65"
-            />
+          {/* 多格式可調間距輔助格線（三向 / 方格 / 直線 / 橫線 / 45°斜線 / 30°等角 / 點陣） */}
+          <pattern
+            id="canvas-grid-pattern"
+            width={gridStyle === 'ISO_30' ? isoW : gridStepPx}
+            height={gridStyle === 'ISO_30' ? isoH : gridStepPx}
+            patternUnits="userSpaceOnUse"
+          >
+            {gridStyle === 'TRI_AXIS' && (
+              <path
+                d={`M ${gridStepPx} 0 L 0 0 0 ${gridStepPx} M 0 ${gridStepPx} L ${gridStepPx} 0`}
+                fill="none"
+                stroke="#94a3b8"
+                strokeWidth={gridStrokeW}
+                strokeOpacity={gridOpacity}
+              />
+            )}
+            {gridStyle === 'SQUARE' && (
+              <path
+                d={`M ${gridStepPx} 0 L 0 0 0 ${gridStepPx}`}
+                fill="none"
+                stroke="#94a3b8"
+                strokeWidth={gridStrokeW}
+                strokeOpacity={gridOpacity}
+              />
+            )}
+            {gridStyle === 'VERTICAL' && (
+              <line
+                x1={0}
+                y1={0}
+                x2={0}
+                y2={gridStepPx}
+                stroke="#94a3b8"
+                strokeWidth={gridStrokeW}
+                strokeOpacity={gridOpacity}
+              />
+            )}
+            {gridStyle === 'HORIZONTAL' && (
+              <line
+                x1={0}
+                y1={0}
+                x2={gridStepPx}
+                y2={0}
+                stroke="#94a3b8"
+                strokeWidth={gridStrokeW}
+                strokeOpacity={gridOpacity}
+              />
+            )}
+            {gridStyle === 'DIAGONAL_45' && (
+              <line
+                x1={0}
+                y1={gridStepPx}
+                x2={gridStepPx}
+                y2={0}
+                stroke="#94a3b8"
+                strokeWidth={gridStrokeW}
+                strokeOpacity={gridOpacity}
+              />
+            )}
+            {gridStyle === 'ISO_30' && (
+              <path
+                d={`M 0 ${isoH / 2} L ${isoW / 2} 0 L ${isoW} ${isoH / 2} L ${isoW / 2} ${isoH} Z M ${isoW / 2} 0 L ${isoW / 2} ${isoH}`}
+                fill="none"
+                stroke="#94a3b8"
+                strokeWidth={gridStrokeW}
+                strokeOpacity={gridOpacity}
+              />
+            )}
+            {gridStyle === 'DOTS' && (
+              <circle
+                cx={gridStepPx / 2}
+                cy={gridStepPx / 2}
+                r={Math.max(1.1, gridStrokeW * 1.45)}
+                fill="#64748b"
+                fillOpacity={gridOpacity}
+              />
+            )}
           </pattern>
           <filter id="paper-shadow" x="-10%" y="-10%" width="120%" height="120%">
             <feDropShadow dx="0" dy="4" stdDeviation="8" floodColor="#0f172a" floodOpacity="0.16" />
@@ -929,18 +1007,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         </defs>
 
         <g id="viewport-group" transform={vpTransform}>
-          {/* 無限三向網格 */}
-          {showGrid && (
-            <rect
-              className="no-print"
-              x={-50000}
-              y={-50000}
-              width={100000}
-              height={100000}
-              fill="url(#tri-grid-pattern)"
-            />
-          )}
-
           {/* A4 / A3 紙張底板（無限畫布時隱藏） */}
           {paperSpec.width > 0 && paperSpec.height > 0 && (
             <g id="paper-layer">
@@ -957,9 +1023,47 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             </g>
           )}
 
-          {/* 所有圖面元件層 */}
+          {/* 底層圖框元件 */}
+          <g id="layer-frames">
+            {frameElements.map((el) => {
+              const def = getDefById(el.defId, customBlocks);
+              if (!def) return null;
+              const isSelected = selectedIds.includes(el.id);
+              const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx);
+              return (
+                <g key={el.id} data-el-id={el.id} className="canvas-el cursor-pointer">
+                  <g
+                    transform={getElementTransformAttr(el)}
+                    dangerouslySetInnerHTML={{ __html: svgMarkup }}
+                  />
+                  {isSelected && (
+                    <SingleElementOverlay
+                      el={el}
+                      isSingleSelected={selectedIds.length === 1}
+                      scaleCtx={scaleCtx}
+                      customBlocks={customBlocks}
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </g>
+
+          {/* 輔助格線層（疊於紙張與底圖框之上、管線元件之下；列印時自動隱藏） */}
+          {showGrid && (
+            <rect
+              className="no-print pointer-events-none"
+              x={-50000}
+              y={-50000}
+              width={100000}
+              height={100000}
+              fill="url(#canvas-grid-pattern)"
+            />
+          )}
+
+          {/* 管線、管件與標註元件層 */}
           <g id="layer-elements">
-            {sortedElements.map((el) => {
+            {contentElements.map((el) => {
               const def = getDefById(el.defId, customBlocks);
               if (!def) return null;
               const isSelected = selectedIds.includes(el.id);

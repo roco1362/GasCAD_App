@@ -17,3 +17,19 @@ export type DraftShape =
   | { type: 'FREEHAND'; points: Point[] }
   | { type: 'RECT'; x1: number; y1: number; x2: number; y2: number }
   | { type: 'CIRCLE'; x1: number; y1: number; x2: number; y2: number };
+
+export type GridStyle =
+  | 'TRI_AXIS'
+  | 'SQUARE'
+  | 'VERTICAL'
+  | 'HORIZONTAL'
+  | 'DIAGONAL_45'
+  | 'ISO_30'
+  | 'DOTS';
+
+export interface GridOptionMeta {
+  id: GridStyle;
+  label: string;
+  desc: string;
+}
+
