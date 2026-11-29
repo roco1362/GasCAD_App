@@ -1,6 +1,5 @@
 import { Copy, FolderInput, Pencil, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { computePayloadPipeTotal, formatShortDate } from '../../engine/geometry';
 import { buildProjectThumbnailSvg } from '../../engine/thumbnail';
 import type { CustomBlockRecord } from '../../types/block';
 import type { SavedProject } from '../../types/project';
@@ -34,13 +33,6 @@ export function ProjectCard({
     () => buildProjectThumbnailSvg(project.payload, customBlocks),
     [project.payload, customBlocks]
   );
-
-  const pipeTotal = useMemo(
-    () => computePayloadPipeTotal(project.payload, customBlocks),
-    [project.payload, customBlocks]
-  );
-
-  const elCount = project.payload.elements?.length || 0;
 
   const commitRename = () => {
     const trimmed = draftName.trim();
@@ -128,8 +120,8 @@ export function ProjectCard({
         </div>
       </div>
 
-      {/* 卡片資訊列：案名、日期與摘要 */}
-      <div className="p-3 flex flex-col gap-1">
+      {/* 卡片資訊列：極簡僅顯示檔名 */}
+      <div className="px-3 py-2.5">
         {editing ? (
           <input
             autoFocus
@@ -155,12 +147,6 @@ export function ProjectCard({
             {project.name}
           </h3>
         )}
-        <div className="flex items-center justify-between text-[11px] text-zinc-400">
-          <span className="font-mono">{formatShortDate(project.updatedAt)}</span>
-          <span className="font-mono text-zinc-300">
-            {elCount}件 · {pipeTotal.toFixed(1)}m
-          </span>
-        </div>
       </div>
     </article>
   );
