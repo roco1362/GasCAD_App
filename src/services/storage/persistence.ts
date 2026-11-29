@@ -1,11 +1,12 @@
 import { DEFAULT_FAVORITE_BLOCK_IDS } from '../../constants/categories';
 import { createInitialDemoProjects } from '../../data/demoProjects';
 import type { LibraryStoragePayload } from '../../types/block';
-import type { SavedProject } from '../../types/project';
+import type { ProjectFolder, SavedProject } from '../../types/project';
 import { idbGet, idbSet } from './idb';
 
 export const LIB_STORAGE_KEY = 'giso_permanent_library_v3';
 export const PROJECTS_STORAGE_KEY = 'giso_saved_projects_v3';
+export const FOLDERS_STORAGE_KEY = 'giso_project_folders_v1';
 export const GALLERY_NOTE_KEY = 'giso_gallery_note_v3';
 
 export interface StorageStatusInfo {
@@ -209,6 +210,59 @@ export async function saveProjectsToStorage(projects: SavedProject[]): Promise<v
     // IndexedDB fallback succeeds even for large projects
   }
   await idbSet(PROJECTS_STORAGE_KEY, projects);
+}
+
+export function loadFoldersSyncFromLocalStorage(): ProjectFolder[] | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(FOLDERS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ProjectFolder[];
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function loadFoldersFromStorage(): Promise<ProjectFolder[]> {
+  const fromLs = loadFoldersSyncFromLocalStorage();
+  const rawIdb = await idbGet<ProjectFolder[]>(FOLDERS_STORAGE_KEY);
+  const fromIdb = Array.isArray(rawIdb) ? rawIdb : null;
+
+  if (fromIdb && fromLs) {
+    const lsLatest = fromLs.reduce((m, f) => Math.max(m, parseTimeMs(f.updatedAt)), 0);
+    const idbLatest = fromIdb.reduce((m, f) => Math.max(m, parseTimeMs(f.updatedAt)), 0);
+    const winner = lsLatest >= idbLatest ? fromLs : fromIdb;
+    await saveFoldersToStorage(winner);
+    return winner;
+  }
+
+  if (fromLs) {
+    await idbSet(FOLDERS_STORAGE_KEY, fromLs);
+    return fromLs;
+  }
+
+  if (fromIdb) {
+    try {
+      localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(fromIdb));
+    } catch {
+      // ignore
+    }
+    return fromIdb;
+  }
+
+  return [];
+}
+
+export async function saveFoldersToStorage(folders: ProjectFolder[]): Promise<void> {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders));
+    }
+  } catch {
+    // ignore
+  }
+  await idbSet(FOLDERS_STORAGE_KEY, folders);
 }
 
 export function loadGalleryNote(): string {
