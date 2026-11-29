@@ -1,10 +1,12 @@
 import { create } from 'zustand';
 import { createBlankProjectPayload } from '../data/demoProjects';
 import {
+  hasFoldersAutoMigrated,
   loadFoldersFromStorage,
   loadFoldersSyncFromLocalStorage,
   loadGalleryNote,
   loadProjectsFromStorage,
+  markFoldersAutoMigrated,
   saveFoldersToStorage,
   saveGalleryNote,
   saveProjectsToStorage,
@@ -95,11 +97,33 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   searchQuery: '',
 
   hydrate: async () => {
-    const [projects, folders] = await Promise.all([
+    let [projects, folders] = await Promise.all([
       loadProjectsFromStorage(),
       loadFoldersFromStorage(),
     ]);
     const galleryNote = loadGalleryNote();
+
+    // 首次啟用多層資料夾時：若尚無任何資料夾且已有既有檔案，自動建立專用資料夾並將先前所有檔案歸檔進去
+    if (folders.length === 0 && projects.length > 0 && !hasFoldersAutoMigrated()) {
+      const now = new Date().toISOString();
+      const archiveFolder: ProjectFolder = {
+        id: 'folder_archive_existing',
+        name: '既有竣工圖檔案',
+        parentId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      folders = [archiveFolder];
+      projects = projects.map((p) =>
+        p.folderId ? p : { ...p, folderId: archiveFolder.id }
+      );
+      markFoldersAutoMigrated();
+      await Promise.all([
+        saveFoldersToStorage(folders),
+        saveProjectsToStorage(projects),
+      ]);
+    }
+
     // 確保 currentFolderId 仍存在（避免已被刪除的資料夾殘留）
     const curFid = get().currentFolderId;
     const validCurFid = curFid && folders.some((f) => f.id === curFid) ? curFid : null;

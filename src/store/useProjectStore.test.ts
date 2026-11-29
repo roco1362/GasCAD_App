@@ -85,4 +85,18 @@ describe('多層資料夾管理與專案分類持久化', () => {
     expect(after.folders.some((f) => f.id === f1.id && f.name === '北屯區')).toBe(true);
     expect(after.projects.find((p) => p.id === p1.id)?.folderId).toBe(f1.id);
   });
+
+  it('首次啟用多層資料夾時會自動建立「既有竣工圖檔案」專用資料夾並歸納先前的檔案', async () => {
+    // 模擬僅有舊專案、尚未建立任何資料夾的狀態
+    const legacyProj = useProjectStore.getState().createBlankProject(null);
+    useProjectStore.setState({ loaded: false, projects: [], folders: [], currentFolderId: null });
+
+    await useProjectStore.getState().hydrate();
+
+    const after = useProjectStore.getState();
+    const archiveFolder = after.folders.find((f) => f.id === 'folder_archive_existing');
+    expect(archiveFolder).toBeDefined();
+    expect(archiveFolder?.name).toBe('既有竣工圖檔案');
+    expect(after.projects.find((p) => p.id === legacyProj.id)?.folderId).toBe(archiveFolder?.id);
+  });
 });

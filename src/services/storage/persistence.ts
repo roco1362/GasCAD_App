@@ -7,6 +7,7 @@ import { idbGet, idbSet } from './idb';
 export const LIB_STORAGE_KEY = 'giso_permanent_library_v3';
 export const PROJECTS_STORAGE_KEY = 'giso_saved_projects_v3';
 export const FOLDERS_STORAGE_KEY = 'giso_project_folders_v1';
+export const FOLDERS_MIGRATED_KEY = 'giso_folders_migrated_v1';
 export const GALLERY_NOTE_KEY = 'giso_gallery_note_v3';
 
 export interface StorageStatusInfo {
@@ -263,6 +264,24 @@ export async function saveFoldersToStorage(folders: ProjectFolder[]): Promise<vo
     // ignore
   }
   await idbSet(FOLDERS_STORAGE_KEY, folders);
+}
+
+export function hasFoldersAutoMigrated(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(FOLDERS_MIGRATED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markFoldersAutoMigrated(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(FOLDERS_MIGRATED_KEY, '1');
+    }
+  } catch {
+    // ignore
+  }
 }
 
 export function loadGalleryNote(): string {
