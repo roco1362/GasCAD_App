@@ -1,0 +1,377 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { buildCustomBlockFromElements } from '../../engine/customBlockBuilder';
+import {
+  downloadGisoFile,
+  downloadLibraryFile,
+  downloadPngFile,
+  downloadSvgFile,
+  printStandalonePdf,
+} from '../../engine/exporter';
+import { useEditorStore } from '../../store/useEditorStore';
+import { useLibraryStore } from '../../store/useLibraryStore';
+import { useProjectStore } from '../../store/useProjectStore';
+import { useUiStore } from '../../store/useUiStore';
+import type { LibraryStoragePayload } from '../../types/block';
+import type { Point } from '../../types/element';
+import type { ProjectStatus, SavedProject } from '../../types/project';
+import { FloatingActionBar } from '../floating/FloatingActionBar';
+import { RightLibraryPanel, type RightLibraryPanelHandle } from '../library/RightLibraryPanel';
+import { BomModal } from '../modals/BomModal';
+import { ClearCanvasModal } from '../modals/ClearCanvasModal';
+import { SaveProjectModal } from '../modals/SaveProjectModal';
+import { SettingsModal } from '../modals/SettingsModal';
+import { CanvasViewport, type CanvasViewportHandle } from './CanvasViewport';
+import { LeftDrawToolbar } from './LeftDrawToolbar';
+import { StatusFooter } from './StatusFooter';
+import { TopToolbar } from './TopToolbar';
+
+export function EditorWorkspace() {
+  const canvasRef = useRef<CanvasViewportHandle>(null);
+  const libraryRef = useRef<RightLibraryPanelHandle>(null);
+  const libFileInputRef = useRef<HTMLInputElement>(null);
+
+  const [cursorWorld, setCursorWorld] = useState<Point>({ x: 0, y: 0 });
+  const [containerSize, setContainerSize] = useState({ width: 960, height: 680 });
+
+  const projectId = useEditorStore((s) => s.projectId);
+  const elements = useEditorStore((s) => s.elements);
+  const canvasSize = useEditorStore((s) => s.canvasSize);
+  const scaleCm = useEditorStore((s) => s.scaleCm);
+  const scaleM = useEditorStore((s) => s.scaleM);
+  const projectName = useEditorStore((s) => s.projectName);
+  const projectStatus = useEditorStore((s) => s.projectStatus);
+
+  const upsertProject = useProjectStore((s) => s.upsertProject);
+  const importGisoFiles = useProjectStore((s) => s.importGisoFiles);
+  const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const activeCategory = useLibraryStore((s) => s.activeCategory);
+  const insertCustomBlock = useLibraryStore((s) => s.insertCustomBlock);
+  const exportLibPayload = useLibraryStore((s) => s.exportPayload);
+  const importLibPayload = useLibraryStore((s) => s.importPayload);
+
+  const setActiveView = useUiStore((s) => s.setActiveView);
+  const showToast = useUiStore((s) => s.showToast);
+
+  // 追蹤中央畫布容器尺寸（供浮動功能列邊界 clamp）
+  useEffect(() => {
+    const syncSize = () => {
+      const rect = canvasRef.current?.getContainerRect();
+      if (rect) setContainerSize({ width: rect.width, height: rect.height });
+    };
+    syncSize();
+    const timer = setTimeout(() => {
+      syncSize();
+      canvasRef.current?.resetViewToFit();
+    }, 40);
+    window.addEventListener('resize', syncSize);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', syncSize);
+    };
+  }, [projectId]);
+
+  const persistCurrentProject = useCallback(
+    (silent = true, override?: { id?: string; name?: string; status?: ProjectStatus }) => {
+      const st = useEditorStore.getState();
+      const id = override?.id || st.projectId || `proj_${Date.now()}`;
+      const name = override?.name || st.projectName;
+      const status = override?.status || st.projectStatus;
+      const saved: SavedProject = {
+        id,
+        name,
+        status,
+        updatedAt: new Date().toISOString(),
+        payload: st.buildPayload(),
+      };
+      upsertProject(saved);
+      if (!silent) {
+        showToast(`已永久儲存至本機：${name}`);
+      }
+      return saved;
+    },
+    [upsertProject, showToast]
+  );
+
+  // 防抖動自動本機保存（確保任何異動重開軟體都不會消失）
+  useEffect(() => {
+    if (!projectId) return;
+    const t = setTimeout(() => {
+      persistCurrentProject(true);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [projectId, elements, canvasSize, scaleCm, scaleM, projectName, projectStatus, persistCurrentProject]);
+
+  // 全域快捷鍵
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const st = useEditorStore.getState();
+      const ctrl = e.ctrlKey || e.metaKey;
+
+      if (ctrl && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          if (st.redo()) showToast('已復原 (Redo)');
+        } else {
+          if (st.undo()) showToast('已回上一步 (Undo)');
+        }
+        return;
+      }
+      if (ctrl && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        if (st.redo()) showToast('已復原 (Redo)');
+        return;
+      }
+      if (ctrl && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        persistCurrentProject(false);
+        return;
+      }
+      if (ctrl && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        st.duplicateSelected();
+        return;
+      }
+      if (ctrl && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        const res = st.toggleGroupSelected();
+        if (res === 'grouped') showToast('已鎖定群組');
+        if (res === 'ungrouped') showToast('已解除群組');
+        return;
+      }
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        st.deleteSelected();
+        return;
+      }
+      if (e.key === 'Escape') {
+        st.clearSelection();
+        st.setActiveTool('SELECT');
+        return;
+      }
+      if (e.key === '0' || e.key === 'Home') {
+        e.preventDefault();
+        canvasRef.current?.resetViewToFit();
+        return;
+      }
+      if (e.key === '[') {
+        st.adjustCanvasAngle(-15);
+        return;
+      }
+      if (e.key === ']') {
+        st.adjustCanvasAngle(15);
+        return;
+      }
+
+      const keyMap: Record<string, Parameters<typeof st.setActiveTool>[0]> = {
+        v: 'SELECT',
+        h: 'PAN',
+        l: 'LINE',
+        p: 'FREEHAND',
+        r: 'RECT',
+        c: 'CIRCLE',
+        t: 'TEXT',
+        e: 'ERASER',
+      };
+      const tool = keyMap[e.key.toLowerCase()];
+      if (tool && !ctrl) {
+        st.setActiveTool(tool);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [persistCurrentProject, showToast]);
+
+  const handleReturnToGallery = () => {
+    persistCurrentProject(true);
+    setActiveView('gallery');
+  };
+
+  const handleConfirmSaveModal = (
+    name: string,
+    status: ProjectStatus,
+    isSaveAs: boolean,
+    alsoDownload: boolean
+  ) => {
+    const st = useEditorStore.getState();
+    st.setProjectMeta(name, status);
+    const newId = isSaveAs ? `proj_${Date.now()}_${Math.floor(Math.random() * 1000)}` : st.projectId || undefined;
+    const saved = persistCurrentProject(false, { id: newId, name, status });
+    if (isSaveAs) {
+      useEditorStore.setState({ projectId: saved.id });
+    }
+    if (alsoDownload) {
+      downloadGisoFile(saved.name, saved.status, saved.payload);
+    }
+  };
+
+  const handleAddBlockToCenter = (defId: string) => {
+    const st = useEditorStore.getState();
+    st.createAndAddElement(defId, 0, 0, useLibraryStore.getState().customBlocks, {}, true);
+  };
+
+  // 從畫布拖曳框選物件進入右側窄版圖塊區：計算讓位槽位並於放開時永久寫入
+  const handleLibraryDragHover = (clientX: number, clientY: number) => {
+    return libraryRef.current?.updateDropIndicator(clientX, clientY) ?? false;
+  };
+
+  const handleLibraryDragDrop = (clientX: number, clientY: number) => {
+    const idx = libraryRef.current?.commitDropIndex(clientX, clientY);
+    if (idx === null || idx === undefined) return false;
+
+    const st = useEditorStore.getState();
+    const selSet = new Set(st.selectedIds);
+    const selEls = st.elements.filter((el) => selSet.has(el.id));
+    if (selEls.length === 0) return false;
+
+    const newBlock = buildCustomBlockFromElements(
+      selEls,
+      activeCategory,
+      { scaleCm: st.scaleCm, scaleM: st.scaleM },
+      customBlocks
+    );
+    if (!newBlock) return false;
+
+    insertCustomBlock(newBlock, activeCategory, idx);
+    showToast(`✓ 已永久新增圖塊「${newBlock.name}」至右側圖庫`);
+    return true;
+  };
+
+  const handleLibraryDragEnd = () => {
+    libraryRef.current?.clearDropIndicator();
+  };
+
+  const handleExportLibrary = () => {
+    downloadLibraryFile(exportLibPayload());
+    showToast('已匯出永久範本圖庫 (.gisolib)');
+  };
+
+  const handleImportLibraryFile = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    try {
+      const text = await files[0].text();
+      const parsed = JSON.parse(text) as LibraryStoragePayload;
+      if (parsed.format !== 'GISO_LIBRARY') {
+        showToast('非有效的 .gisolib 圖庫檔案');
+        return;
+      }
+      importLibPayload(parsed, true);
+      showToast(`已成功匯入 ${parsed.customBlocks?.length || 0} 個自訂圖塊`);
+    } catch {
+      showToast('圖庫檔案解析失敗');
+    }
+  };
+
+  const handleImportDroppedFiles = async (files: File[]) => {
+    const libFiles = files.filter((f) => f.name.toLowerCase().endsWith('.gisolib'));
+    if (libFiles.length > 0) {
+      const dt = new DataTransfer();
+      dt.items.add(libFiles[0]);
+      await handleImportLibraryFile(dt.files);
+      return;
+    }
+    const count = await importGisoFiles(files);
+    if (count > 0) showToast(`已匯入 ${count} 份 .giso 專案至檔案總覽`);
+  };
+
+  return (
+    <div id="editor-workspace" className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 text-slate-800">
+      <TopToolbar
+        onReturnToGallery={handleReturnToGallery}
+        onQuickSave={() => persistCurrentProject(false)}
+        onResetView={() => canvasRef.current?.resetViewToFit()}
+        onZoomStep={(factor) => canvasRef.current?.zoomByCenter(factor)}
+        onExportGiso={() => {
+          const st = useEditorStore.getState();
+          downloadGisoFile(st.projectName, st.projectStatus, st.buildPayload());
+          showToast('已下載 .giso 專案檔');
+        }}
+        onExportPng={() => {
+          const st = useEditorStore.getState();
+          void downloadPngFile(
+            st.projectName,
+            st.elements,
+            st.canvasSize,
+            st.scaleCm,
+            st.scaleM,
+            customBlocks
+          )
+            .then(() => showToast('已匯出高解析 PNG 圖檔'))
+            .catch(() => showToast('PNG 匯出失敗'));
+        }}
+        onExportSvg={() => {
+          const st = useEditorStore.getState();
+          downloadSvgFile(
+            st.projectName,
+            st.elements,
+            st.canvasSize,
+            st.scaleCm,
+            st.scaleM,
+            customBlocks
+          );
+          showToast('已匯出 SVG 向量圖檔');
+        }}
+        onPrintPdf={() => {
+          const st = useEditorStore.getState();
+          printStandalonePdf(
+            st.projectName,
+            st.elements,
+            st.canvasSize,
+            st.scaleCm,
+            st.scaleM,
+            customBlocks
+          );
+        }}
+      />
+
+      <main id="editor-main" className="flex-1 flex min-h-0 overflow-hidden relative">
+        <LeftDrawToolbar />
+
+        <CanvasViewport
+          ref={canvasRef}
+          onCursorWorldChange={setCursorWorld}
+          onImportFiles={(files) => void handleImportDroppedFiles(files)}
+          onLibraryDragHover={handleLibraryDragHover}
+          onLibraryDragDrop={handleLibraryDragDrop}
+          onLibraryDragEnd={handleLibraryDragEnd}
+        >
+          <FloatingActionBar containerSize={containerSize} />
+        </CanvasViewport>
+
+        <RightLibraryPanel
+          ref={libraryRef}
+          onAddBlockToCenter={handleAddBlockToCenter}
+          onExportLibrary={handleExportLibrary}
+          onImportLibrary={() => libFileInputRef.current?.click()}
+        />
+      </main>
+
+      <StatusFooter cursorWorld={cursorWorld} />
+
+      {/* 彈窗模組 */}
+      <SettingsModal
+        onExportLibrary={handleExportLibrary}
+        onImportLibrary={() => libFileInputRef.current?.click()}
+      />
+      <SaveProjectModal onConfirmSave={handleConfirmSaveModal} />
+      <BomModal />
+      <ClearCanvasModal />
+
+      {/* 隱藏 .gisolib 匯入器 */}
+      <input
+        ref={libFileInputRef}
+        type="file"
+        accept=".gisolib,application/json"
+        className="hidden"
+        onChange={(e) => {
+          void handleImportLibraryFile(e.target.files);
+          e.target.value = '';
+        }}
+      />
+    </div>
+  );
+}

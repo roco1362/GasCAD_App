@@ -1,7 +1,9 @@
 import { useEffect } from 'react';
 import { ToastBar } from './components/common/ToastBar';
+import { EditorWorkspace } from './components/editor/EditorWorkspace';
 import { HomeGalleryView } from './components/gallery/HomeGalleryView';
 import { requestAndCheckPersistence } from './services/storage/persistence';
+import { useEditorStore } from './store/useEditorStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { useProjectStore } from './store/useProjectStore';
 import { useUiStore } from './store/useUiStore';
@@ -12,6 +14,8 @@ export default function App() {
   const hydrateLibrary = useLibraryStore((s) => s.hydrate);
   const createBlankProject = useProjectStore((s) => s.createBlankProject);
   const setCurrentProjectId = useProjectStore((s) => s.setCurrentProjectId);
+  const loadProjectIntoEditor = useEditorStore((s) => s.loadProject);
+
   const activeView = useUiStore((s) => s.activeView);
   const setActiveView = useUiStore((s) => s.setActiveView);
   const setStorageStatus = useUiStore((s) => s.setStorageStatus);
@@ -27,12 +31,14 @@ export default function App() {
 
   const handleOpenProject = (proj: SavedProject) => {
     setCurrentProjectId(proj.id);
+    loadProjectIntoEditor(proj);
     setActiveView('editor');
     showToast(`已開啟：${proj.name}`);
   };
 
   const handleCreateBlank = () => {
     const proj = createBlankProject();
+    loadProjectIntoEditor(proj);
     setActiveView('editor');
     showToast(`已建立空白圖檔：${proj.name}`);
   };
@@ -45,16 +51,7 @@ export default function App() {
           onCreateBlankProject={handleCreateBlank}
         />
       ) : (
-        <div className="h-full w-full flex flex-col items-center justify-center bg-slate-100 text-slate-700 gap-3">
-          <p className="text-sm font-semibold">編輯器工作區建置中（Phase 3）</p>
-          <button
-            type="button"
-            onClick={() => setActiveView('gallery')}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-semibold"
-          >
-            返回檔案總覽
-          </button>
-        </div>
+        <EditorWorkspace />
       )}
       <ToastBar />
     </>
