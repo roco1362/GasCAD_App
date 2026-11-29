@@ -1,0 +1,19 @@
+import type { Point } from './element';
+
+export type DrawTool =
+  | 'SELECT'
+  | 'PAN'
+  | 'LINE'
+  | 'FREEHAND'
+  | 'RECT'
+  | 'CIRCLE'
+  | 'TEXT'
+  | 'ERASER';
+
+export type MarqueeMode = 'WINDOW' | 'CROSSING';
+
+export type DraftShape =
+  | { type: 'LINE'; x1: number; y1: number; x2: number; y2: number }
+  | { type: 'FREEHAND'; points: Point[] }
+  | { type: 'RECT'; x1: number; y1: number; x2: number; y2: number }
+  | { type: 'CIRCLE'; x1: number; y1: number; x2: number; y2: number };

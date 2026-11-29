@@ -1,0 +1,128 @@
+import { escXml } from '../../engine/scale';
+import type { BlockDef } from '../../types/block';
+
+export const GPS_BLOCK_DEFS: BlockDef[] = [
+  {
+    id: 'building_line',
+    name: '建築線',
+    category: 'GPS',
+    material: '',
+    diameter: '',
+    defaultAngle: 0,
+    defaultText: '建築線',
+    ports: [
+      { x: -110, y: 0 },
+      { x: 110, y: 0 },
+    ],
+    renderSvg(el, isThumb) {
+      const half = isThumb ? 34 : 110;
+      const txt = el?.customText || '建築線';
+      const show = el?.showLabel !== false;
+      return `
+        <g>
+          <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="16" />
+          <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#0284c7" stroke-width="1.5" />
+          ${show ? `<text x="${half - 4}" y="-6" text-anchor="end" font-size="${isThumb ? 11 : 14}" fill="#64748b" font-weight="500">${escXml(txt)}</text>` : ''}
+        </g>
+      `;
+    },
+  },
+  {
+    id: 'ditch_line',
+    name: '水溝線',
+    category: 'GPS',
+    material: '',
+    diameter: '',
+    defaultAngle: 0,
+    defaultText: '水溝',
+    ports: [
+      { x: -110, y: 0 },
+      { x: 110, y: 0 },
+    ],
+    renderSvg(el, isThumb) {
+      const half = isThumb ? 34 : 110;
+      const txt = el?.customText || '水溝';
+      const show = el?.showLabel !== false;
+      return `
+        <g>
+          <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="transparent" stroke-width="16" />
+          <line x1="${-half}" y1="0" x2="${half}" y2="0" stroke="#0ea5e9" stroke-width="1.6" />
+          ${show ? `<text x="${half - 4}" y="-6" text-anchor="end" font-size="${isThumb ? 11 : 14}" fill="#dc2626" font-weight="600">${escXml(txt)}</text>` : ''}
+        </g>
+      `;
+    },
+  },
+  {
+    id: 'spec_leader',
+    name: '規格引線標註',
+    category: 'GPS',
+    material: '',
+    diameter: '',
+    defaultAngle: 0,
+    defaultText: 'Ø100x25',
+    ports: [
+      { x: 0, y: 0 },
+      { x: -64, y: -22 },
+    ],
+    renderSvg(el, isThumb) {
+      const txt = el?.customText || 'Ø100x25';
+      const show = el?.showLabel !== false;
+      return `
+        <g>
+          <polyline points="0,0 -22,-22 -64,-22" fill="none" stroke="#94a3b8" stroke-width="1.5" />
+          <circle cx="0" cy="0" r="2.5" fill="#94a3b8" />
+          ${show ? `<text x="-62" y="-26" font-size="${isThumb ? 10 : 12.5}" fill="#64748b" font-weight="500">${escXml(txt)}</text>` : ''}
+        </g>
+      `;
+    },
+  },
+  {
+    id: 'gps_of_dp',
+    name: 'OF / DP 偏移深度標註',
+    category: 'GPS',
+    material: '',
+    diameter: '',
+    defaultAngle: 0,
+    defaultText: 'OF:1.1 / DP:0.2',
+    renderSvg(el, isThumb) {
+      const raw = el?.customText || 'OF:1.1 / DP:0.2';
+      const parts = raw.split('/').map((s) => s.trim());
+      const l1 = parts[0] || 'OF:1.1';
+      const l2 = parts[1] || 'DP:0.2';
+      const show = el?.showLabel !== false;
+      return `
+        <g>
+          <rect x="-32" y="-18" width="64" height="36" fill="transparent" />
+          ${
+            show
+              ? `
+            <text x="0" y="-3" text-anchor="middle" font-size="${isThumb ? 11 : 13}" fill="#0284c7" font-weight="600">${escXml(l1)}</text>
+            <text x="0" y="13" text-anchor="middle" font-size="${isThumb ? 11 : 13}" fill="#0284c7" font-weight="600">${escXml(l2)}</text>
+          `
+              : '<circle cx="0" cy="0" r="3" fill="#0284c7" />'
+          }
+        </g>
+      `;
+    },
+  },
+  {
+    id: 'compass_north',
+    name: '指北針',
+    category: 'GPS',
+    material: '',
+    diameter: '',
+    defaultAngle: 0,
+    renderSvg() {
+      return `
+        <g>
+          <circle cx="0" cy="0" r="24" fill="#ffffff" stroke="#fde68a" stroke-width="5" />
+          <line x1="-14" y1="-12" x2="14" y2="12" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round" />
+          <line x1="-14" y1="12" x2="14" y2="-12" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round" />
+          <polygon points="0,-21 -6,0 6,0" fill="#f87171" />
+          <polygon points="0,21 -6,0 6,0" fill="#cbd5e1" />
+          <circle cx="0" cy="0" r="3.5" fill="#475569" opacity="0.7" />
+        </g>
+      `;
+    },
+  },
+];
