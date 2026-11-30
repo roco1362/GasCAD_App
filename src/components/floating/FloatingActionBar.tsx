@@ -152,9 +152,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const onPointerDown = (e: PointerEvent) => {
       if (barRef.current && barRef.current.contains(e.target as Node)) return;
       const tool = latestCalcRef.current.activeTool;
-      // 僅在按住滑鼠畫線（繪圖工具左鍵按住，或按住右鍵）時啟用閃避
-      const shouldDodge =
-        (e.button === 0 && isDrawingTool(tool) && tool !== 'TEXT') || e.button === 2;
+      // 僅在按住左鍵畫線（直線／手繪／矩形／圓形）期間啟用浮動列閃避
+      const shouldDodge = e.button === 0 && isDrawingTool(tool) && tool !== 'TEXT';
       if (!shouldDodge) return;
 
       const rect = container.getBoundingClientRect();
