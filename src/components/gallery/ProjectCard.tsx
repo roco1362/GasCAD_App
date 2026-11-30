@@ -194,26 +194,15 @@ export function ProjectCard({
         </div>
       )}
 
-      {/* 下方極簡僅顯示檔名（點擊原地改名） */}
-      <div
-        draggable={false}
-        onPointerDown={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (!editing) {
-            onCloseActions();
-            setDraftName(project.name);
-            setEditing(true);
-          }
-        }}
-        className="pt-2 px-0.5"
-      >
+      {/* 下方極簡僅顯示檔名（改名統一由長按浮動列執行） */}
+      <div className="pt-2 px-0.5">
         {editing ? (
           <input
             autoFocus
             type="text"
             value={draftName}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => setDraftName(e.target.value)}
             onBlur={commitRename}
@@ -231,8 +220,8 @@ export function ProjectCard({
           />
         ) : (
           <h3
-            title="點擊修改檔名 · 長按縮圖開啟選單"
-            className="text-[13px] sm:text-sm font-semibold text-zinc-900 hover:text-blue-700 truncate cursor-text transition"
+            title={`${project.name}（長按顯示操作選單）`}
+            className="text-[13px] sm:text-sm font-semibold text-zinc-900 truncate"
           >
             {project.name}
           </h3>

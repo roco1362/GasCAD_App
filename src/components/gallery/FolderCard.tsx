@@ -263,26 +263,15 @@ export function FolderCard({
         </div>
       )}
 
-      {/* 無外框底部文字：粗體深黑名稱 + 灰色日期 | 空心資料夾小圖示 */}
-      <div
-        draggable={false}
-        onPointerDown={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (!editing) {
-            onCloseActions();
-            setDraftName(folder.name);
-            setEditing(true);
-          }
-        }}
-        className="pt-2 px-0.5 flex flex-col gap-0.5"
-      >
+      {/* 無外框底部文字：粗體深黑名稱 + 灰色日期 | 空心資料夾小圖示（改名統一由長按浮動列執行） */}
+      <div className="pt-2 px-0.5 flex flex-col gap-0.5">
         {editing ? (
           <input
             autoFocus
             type="text"
             value={draftName}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => setDraftName(e.target.value)}
             onBlur={commitRename}
@@ -300,19 +289,13 @@ export function FolderCard({
           />
         ) : (
           <h3
-            title="點擊修改資料夾名稱 · 長按封面開啟選單"
-            className="text-[13px] sm:text-sm font-semibold text-zinc-900 hover:text-blue-700 truncate cursor-text transition"
+            title={`${folder.name}（長按顯示操作選單）`}
+            className="text-[13px] sm:text-sm font-semibold text-zinc-900 truncate"
           >
             {folder.name}
           </h3>
         )}
-        <div
-          onClick={(e) => {
-            e.stopPropagation();
-            if (!editing) onOpen(folder.id);
-          }}
-          className="flex items-center gap-1.5 text-[11.5px] text-zinc-600 cursor-pointer"
-        >
+        <div className="flex items-center gap-1.5 text-[11.5px] text-zinc-600">
           <span className="truncate">{pathHint ? pathHint : formatZhDate(folder.updatedAt)}</span>
           <span className="text-zinc-400">|</span>
           <Folder className="w-3.5 h-3.5 shrink-0 text-zinc-600 stroke-[1.6]" />

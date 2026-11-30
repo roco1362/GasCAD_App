@@ -337,14 +337,35 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               </div>
             )}
 
-            {/* 進入深層資料夾時顯示目前資料夾名稱（點擊可直接改名） */}
+            {/* 進入深層資料夾時顯示純淨標題（長按或右鍵可浮動改名/刪除） */}
             {activeFolder && !isSearching && (
-              <div className="flex items-center gap-1 min-w-0">
+              <div
+                onPointerDown={(e) => {
+                  if (e.button !== 0 || editingSectionId === activeFolder.id) return;
+                  sectionLongPressFiredRef.current = false;
+                  clearSectionLongPress();
+                  sectionPressTimerRef.current = setTimeout(() => {
+                    sectionLongPressFiredRef.current = true;
+                    setActiveActionKey(`header:${activeFolder.id}`);
+                  }, 420);
+                }}
+                onPointerUp={() => clearSectionLongPress()}
+                onPointerCancel={() => clearSectionLongPress()}
+                onPointerLeave={() => clearSectionLongPress()}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  clearSectionLongPress();
+                  setActiveActionKey(`header:${activeFolder.id}`);
+                }}
+                className="relative flex items-center gap-1.5 min-w-0"
+              >
                 {editingSectionId === activeFolder.id ? (
                   <input
                     autoFocus
                     type="text"
                     value={sectionDraftName}
+                    onPointerDown={(e) => e.stopPropagation()}
                     onChange={(e) => setSectionDraftName(e.target.value)}
                     onBlur={() => {
                       const t = sectionDraftName.trim();
@@ -365,27 +386,46 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                     className="px-2.5 py-1 rounded-full bg-white border border-blue-500 text-sm font-bold text-zinc-900 focus:outline-none w-44"
                   />
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSectionDraftName(activeFolder.name);
-                      setEditingSectionId(activeFolder.id);
-                    }}
-                    title="點擊修改目前資料夾名稱"
-                    className="group flex items-center gap-1 px-2.5 py-1 rounded-full hover:bg-white/60 text-sm sm:text-base font-bold text-zinc-900 truncate cursor-text transition"
+                  <span
+                    title="長按顯示改名 / 刪除選單"
+                    className="px-2 py-1 text-sm sm:text-base font-bold text-zinc-900 truncate select-none"
                   >
-                    <span className="truncate">{activeFolder.name}</span>
-                    <Pencil className="w-3.5 h-3.5 text-zinc-500 opacity-50 group-hover:opacity-100 shrink-0" />
-                  </button>
+                    {activeFolder.name}
+                  </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => handleDeleteFolder(activeFolder.id)}
-                  title="刪除目前資料夾"
-                  className="w-7 h-7 rounded-full bg-white/75 hover:bg-rose-500 hover:text-white text-zinc-600 shadow-xs flex items-center justify-center shrink-0 transition"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+
+                {activeActionKey === `header:${activeFolder.id}` &&
+                  editingSectionId !== activeFolder.id && (
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl z-30"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveActionKey(null);
+                          setSectionDraftName(activeFolder.name);
+                          setEditingSectionId(activeFolder.id);
+                        }}
+                        title="重新命名資料夾"
+                        className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveActionKey(null);
+                          handleDeleteFolder(activeFolder.id);
+                        }}
+                        title="刪除目前資料夾"
+                        className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
               </div>
             )}
           </div>
@@ -631,45 +671,29 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                               className="px-2 py-0.5 text-lg font-bold rounded-lg bg-white border border-blue-500 text-zinc-900 focus:outline-none w-48"
                             />
                           ) : (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  if (sectionLongPressFiredRef.current) {
-                                    e.stopPropagation();
-                                    sectionLongPressFiredRef.current = false;
-                                    return;
-                                  }
-                                  setActiveActionKey(null);
-                                  setSectionDraftName(section.name);
-                                  setEditingSectionId(section.id);
-                                }}
-                                title="點擊修改名稱 · 長按顯示操作選單"
-                                className="text-xl font-bold tracking-tight text-zinc-950 hover:text-blue-700 hover:bg-white/60 rounded-lg px-1.5 -ml-1.5 py-0.5 cursor-text transition text-left"
-                              >
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                if (sectionLongPressFiredRef.current) {
+                                  e.stopPropagation();
+                                  sectionLongPressFiredRef.current = false;
+                                  return;
+                                }
+                                setActiveActionKey(null);
+                                toggleSectionExpand(section.id);
+                              }}
+                              title={`${isExpanded ? '點擊收合' : '點擊展開'} · 長按顯示操作選單`}
+                              className="flex items-center gap-1.5 text-left py-0.5"
+                            >
+                              <span className="text-xl font-bold tracking-tight text-zinc-950">
                                 {section.name}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  if (sectionLongPressFiredRef.current) {
-                                    e.stopPropagation();
-                                    sectionLongPressFiredRef.current = false;
-                                    return;
-                                  }
-                                  toggleSectionExpand(section.id);
-                                }}
-                                title={isExpanded ? '收合群組' : '展開群組'}
-                                aria-label={isExpanded ? '收合群組' : '展開群組'}
-                                className="w-7 h-7 rounded-full hover:bg-white/70 flex items-center justify-center transition"
-                              >
-                                {isExpanded ? (
-                                  <ChevronDown className="w-5 h-5 text-zinc-800 stroke-[2]" />
-                                ) : (
-                                  <ChevronRight className="w-5 h-5 text-zinc-800 stroke-[2]" />
-                                )}
-                              </button>
-                            </div>
+                              </span>
+                              {isExpanded ? (
+                                <ChevronDown className="w-5 h-5 text-zinc-800 stroke-[2]" />
+                              ) : (
+                                <ChevronRight className="w-5 h-5 text-zinc-800 stroke-[2]" />
+                              )}
+                            </button>
                           )}
                         </div>
 
