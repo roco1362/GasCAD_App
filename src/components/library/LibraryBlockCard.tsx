@@ -281,14 +281,6 @@ export function LibraryBlockCard({
           <Star className="w-2.5 h-2.5" fill={isFavorite ? 'currentColor' : 'none'} />
         </button>
       )}
-
-      {/* 自訂永久圖塊微標記（純色圓點，不顯示文字） */}
-      {def.isCustom && !isMergeTarget && (
-        <span
-          title="永久自訂圖塊"
-          className="absolute bottom-1 left-1 w-1.5 h-1.5 rounded-full bg-blue-500 pointer-events-none"
-        />
-      )}
     </div>
   );
 }
