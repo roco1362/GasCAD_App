@@ -14,6 +14,17 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { Point } from '../../types/element';
+import type { DrawTool } from '../../types/interaction';
+
+function isDrawingTool(tool: DrawTool): boolean {
+  return (
+    tool === 'LINE' ||
+    tool === 'FREEHAND' ||
+    tool === 'RECT' ||
+    tool === 'CIRCLE' ||
+    tool === 'TEXT'
+  );
+}
 
 interface FloatingActionBarProps {
   containerSize: { width: number; height: number };
@@ -61,6 +72,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const barRef = useRef<HTMLDivElement | null>(null);
   const cursorRef = useRef<Point | null>(null);
   const sideRef = useRef<FloatingBarSide>('top');
+  const isHoveringBarRef = useRef(false);
+  const wasCanvasPointerDownRef = useRef(false);
   sideRef.current = preferredSide;
 
   const selectedElements = useMemo(() => {
@@ -107,7 +120,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     floatDetailsOpen,
   };
 
-  // 追蹤畫布容器內的游標位置與繪製／拖曳狀態：即時閃避游標以免擋住視線
+  // 追蹤畫布容器內的游標位置與繪製／拖曳狀態：
+  // - 僅在「繪圖工具（直線／手繪／矩形／圓形／文字）」下游標接近時即時閃避
+  // - 在「選取模式（SELECT）」下絕不因移動游標靠近而跳開，確保框選／點選後能穩穩點擊功能列按鈕
   useEffect(() => {
     const container = document.getElementById('canvas-container');
     if (!container) return;
@@ -115,14 +130,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const evaluateDodge = (forcePickBest: boolean) => {
       const { selectionBox: box, containerSize: cSize, activeTool: tool, floatDetailsOpen: details } =
         latestCalcRef.current;
-      if (!box || details) return;
+      if (!box || details || isHoveringBarRef.current) return;
 
       const barEl = barRef.current;
       const barSize = {
         width: barEl?.offsetWidth || 240,
         height: 44,
       };
-      const allowLiveDodge = tool !== 'select';
+      const allowLiveDodge = isDrawingTool(tool);
       const next = chooseFloatingBarPlacement({
         selectionBox: box,
         containerSize: cSize,
@@ -144,8 +159,11 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         x: e.clientX - rect.left,
         y: e.clientY - rect.top,
       };
-      // 繪圖模式下（非選取工具）只要游標接近浮動列就立即閃開至對側
-      if (latestCalcRef.current.activeTool !== 'select' && !latestCalcRef.current.floatDetailsOpen) {
+      // 僅在繪圖工具模式下才於游標逼近時即時閃開；選取模式下不動讓使用者點擊
+      if (
+        isDrawingTool(latestCalcRef.current.activeTool) &&
+        !latestCalcRef.current.floatDetailsOpen
+      ) {
         evaluateDodge(false);
       }
     };
@@ -156,8 +174,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         x: e.clientX - rect.left,
         y: e.clientY - rect.top,
       };
-      // 若點擊在畫布（非點擊浮動功能列本身），繪製／拖曳過程中自動淡出閃開視線
-      if (barRef.current && barRef.current.contains(e.target as Node)) return;
+      // 若點擊在浮動功能列本身，保持原位不淡出也不閃避
+      if (barRef.current && barRef.current.contains(e.target as Node)) {
+        wasCanvasPointerDownRef.current = false;
+        return;
+      }
+      wasCanvasPointerDownRef.current = true;
       setIsCanvasPointerDown(true);
     };
 
@@ -167,8 +189,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         x: e.clientX - rect.left,
         y: e.clientY - rect.top,
       };
+      const wasCanvasDown = wasCanvasPointerDownRef.current;
+      wasCanvasPointerDownRef.current = false;
       setIsCanvasPointerDown(false);
-      requestAnimationFrame(() => evaluateDodge(true));
+      // 僅當剛結束畫布操作（畫線／拖曳／框選）時才挑選避開游標的安全方位；點擊功能列按鈕時絕不跳開
+      if (wasCanvasDown) {
+        requestAnimationFrame(() => evaluateDodge(true));
+      }
     };
 
     container.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -184,10 +211,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     };
   }, []);
 
-  // 當選取目標改變（包含剛畫完一條新線）時，主動挑選遠離目前游標的安全方位
+  // 當選取目標改變（包含剛畫完一條新線或框選結束）時，主動挑選遠離目前游標的安全方位；若游標正停在功能列上則保持不動
   const selectedKey = selectedIds.join(',');
   useEffect(() => {
-    if (!selectionBox || floatDetailsOpen) return;
+    if (selectedIds.length === 0) {
+      isHoveringBarRef.current = false;
+      return;
+    }
+    if (!selectionBox || floatDetailsOpen || isHoveringBarRef.current) return;
     const barSize = {
       width: barRef.current?.offsetWidth || 240,
       height: 44,
@@ -258,6 +289,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         left: positionStyle.left,
         top: positionStyle.top,
         transform: 'translateX(-50%)',
+      }}
+      onPointerEnter={() => {
+        isHoveringBarRef.current = true;
+      }}
+      onPointerLeave={() => {
+        isHoveringBarRef.current = false;
       }}
       onPointerDown={(e) => e.stopPropagation()}
     >
