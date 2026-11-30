@@ -337,7 +337,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    st.createAndAddElement(defId, finalPos.x, finalPos.y, cBlocks, {}, true);
+    st.createAndAddElement(defId, finalPos.x, finalPos.y, cBlocks, {}, true, false);
     setActiveSnapNode(null);
     setNearbyNodes([]);
     setGridSnapPoint(null);
@@ -1530,8 +1530,20 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
 
   // 一般圖塊與圖框：外圍選取虛線框
   const pad = def.isFrame ? 6 : 10;
-  const hw = def.isFrame ? 360 : el.defId === 'building_line' || el.defId === 'ditch_line' ? 110 : 28;
-  const hh = def.isFrame ? 520 : el.defId === 'valve_box_small' ? 32 : 24;
+  const hw = def.isFrame
+    ? 360
+    : def.isCustom && def.customBounds
+      ? def.customBounds.width / 2
+      : el.defId === 'building_line' || el.defId === 'ditch_line'
+        ? 110
+        : 28;
+  const hh = def.isFrame
+    ? 520
+    : def.isCustom && def.customBounds
+      ? def.customBounds.height / 2
+      : el.defId === 'valve_box_small'
+        ? 32
+        : 24;
 
   return (
     <g transform={getElementTransformAttr(el)} className="no-print pointer-events-none">

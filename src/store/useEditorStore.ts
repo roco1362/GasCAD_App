@@ -149,7 +149,8 @@ export interface EditorState {
     y: number,
     customBlocks?: CustomBlockRecord[],
     extra?: Partial<CanvasElement>,
-    recordHistory?: boolean
+    recordHistory?: boolean,
+    selectAfterAdd?: boolean
   ) => CanvasElement;
   replaceElements: (elements: CanvasElement[]) => void;
   updateElementById: (id: string, patch: Partial<CanvasElement>) => void;
@@ -470,7 +471,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  createAndAddElement: (defId, x, y, customBlocks = [], extra = {}, recordHistory = true) => {
+  createAndAddElement: (
+    defId,
+    x,
+    y,
+    customBlocks = [],
+    extra = {},
+    recordHistory = true,
+    selectAfterAdd = true
+  ) => {
     const s = get();
     if (recordHistory) s.pushHistory();
     const def = getDefById(defId, customBlocks);
@@ -525,7 +534,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({
       nextId: s.nextId + 1,
       elements: [...s.elements, el],
-      selectedIds: [id],
+      selectedIds: selectAfterAdd ? [id] : [],
       floatDetailsOpen: false,
     });
     return el;

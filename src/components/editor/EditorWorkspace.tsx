@@ -236,7 +236,7 @@ export function EditorWorkspace() {
 
   const handleAddBlockToCenter = (defId: string) => {
     const st = useEditorStore.getState();
-    st.createAndAddElement(defId, 0, 0, useLibraryStore.getState().customBlocks, {}, true);
+    st.createAndAddElement(defId, 0, 0, useLibraryStore.getState().customBlocks, {}, true, false);
   };
 
   // 從畫布拖曳框選物件進入右側窄版圖塊區：計算讓位槽位並於放開時永久寫入
