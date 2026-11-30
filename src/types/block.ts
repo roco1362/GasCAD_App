@@ -1,6 +1,6 @@
 import type { CanvasElement, Point } from './element';
 
-export type LibraryCategoryId =
+export type BuiltinLibraryCategoryId =
   | 'FAVORITES'
   | 'PE'
   | 'GIP'
@@ -8,6 +8,14 @@ export type LibraryCategoryId =
   | 'REGULATOR'
   | 'GPS'
   | 'FRAME_BLOCK';
+
+export type LibraryCategoryId = BuiltinLibraryCategoryId | (string & {});
+
+export interface CustomLibraryCategory {
+  id: string;
+  name: string;
+  createdAt: string;
+}
 
 export type BlockCategory = LibraryCategoryId | '_DRAW_';
 
@@ -85,4 +93,6 @@ export interface LibraryStoragePayload {
   categoryOrder: Partial<Record<LibraryCategoryId, string[]>>;
   /** 圖塊群清單（永久保存並隨 .gisolib 匯出入） */
   blockGroups?: LibraryBlockGroup[];
+  /** 使用者自訂圖塊類別（永久保存並隨 .gisolib 匯出入） */
+  customCategories?: CustomLibraryCategory[];
 }

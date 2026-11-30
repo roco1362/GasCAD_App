@@ -3,6 +3,7 @@ import {
   Layers,
   LogOut,
   PanelLeftOpen,
+  Plus,
   Star,
   Trash2,
   Ungroup,
@@ -13,11 +14,14 @@ import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { LibraryCategoryId, LibraryDisplayEntry } from '../../types/block';
+import { CategoryManagerModal } from './CategoryManagerModal';
 import {
   LIB_GROUP_MEMBER_MIME,
   LIB_REORDER_MIME,
   LibraryBlockCard,
 } from './LibraryBlockCard';
+
+const ADD_CATEGORY_SENTINEL = '__ADD_CATEGORY__';
 
 export type LibraryCanvasDropResult =
   | { mode: 'insert'; index: number }
@@ -84,6 +88,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const deletedBuiltinIds = useLibraryStore((s) => s.deletedBuiltinIds);
     const categoryOrder = useLibraryStore((s) => s.categoryOrder);
     const blockGroups = useLibraryStore((s) => s.blockGroups);
+    const customCategories = useLibraryStore((s) => s.customCategories);
 
     const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
     const toggleFavorite = useLibraryStore((s) => s.toggleFavorite);
@@ -118,6 +123,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const [rowDropIndex, setRowDropIndex] = useState<number | null>(null);
 
     const [contextMenu, setContextMenu] = useState<LibraryContextMenuState | null>(null);
+    const [categoryModalOpen, setCategoryModalOpen] = useState(false);
 
     const visibleEntries = useMemo(
       () => getVisibleEntries(),
@@ -470,19 +476,37 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
         >
           {/* 頂部精簡標題與下拉分類 */}
           <div className="p-1 border-b border-slate-200 bg-slate-50/90 flex flex-col gap-1 shrink-0">
-            <div className="flex items-center justify-between px-0.5">
+            <div className="flex items-center justify-between px-0.5 gap-0.5">
               <span className="text-[10px] font-bold text-slate-700 truncate">圖塊</span>
-              <span className="text-[9px] px-1 rounded-full bg-slate-200 text-slate-600 font-semibold font-mono">
-                {totalBlockCount}
-              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <span className="text-[9px] px-1 rounded-full bg-slate-200 text-slate-600 font-semibold font-mono">
+                  {totalBlockCount}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpandedGroup(null);
+                    setCategoryModalOpen(true);
+                  }}
+                  title="新增或管理圖塊類別"
+                  className="w-4 h-4 rounded flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-100/80 transition"
+                >
+                  <Plus className="w-3 h-3 stroke-[2.5]" />
+                </button>
+              </div>
             </div>
             <select
               value={activeCategory}
               onChange={(e) => {
+                const val = e.target.value;
                 setExpandedGroup(null);
-                setActiveCategory(e.target.value as LibraryCategoryId);
+                if (val === ADD_CATEGORY_SENTINEL) {
+                  setCategoryModalOpen(true);
+                  return;
+                }
+                setActiveCategory(val as LibraryCategoryId);
               }}
-              title="切換管件圖塊分類"
+              title="切換管件圖塊分類（可新增自訂類別）"
               className="w-full px-0.5 py-0.5 text-[10px] font-semibold border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-400"
             >
               {LIBRARY_CATEGORIES.map((cat) => (
@@ -490,6 +514,12 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   {cat.shortLabel}
                 </option>
               ))}
+              {customCategories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+              <option value={ADD_CATEGORY_SENTINEL}>＋ 新增類別...</option>
             </select>
           </div>
 
@@ -871,6 +901,11 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             )}
           </div>
         )}
+
+        <CategoryManagerModal
+          open={categoryModalOpen}
+          onClose={() => setCategoryModalOpen(false)}
+        />
       </>
     );
   }

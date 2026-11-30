@@ -59,6 +59,7 @@ export function createDefaultLibraryPayload(): LibraryStoragePayload {
     customBlocks: [],
     categoryOrder: {},
     blockGroups: [],
+    customCategories: [],
   };
 }
 
@@ -72,6 +73,7 @@ function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): LibrarySt
     customBlocks: Array.isArray(raw.customBlocks) ? raw.customBlocks : [],
     categoryOrder: raw.categoryOrder && typeof raw.categoryOrder === 'object' ? raw.categoryOrder : {},
     blockGroups: Array.isArray(raw.blockGroups) ? raw.blockGroups : [],
+    customCategories: Array.isArray(raw.customCategories) ? raw.customCategories : [],
   };
 }
 

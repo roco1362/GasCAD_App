@@ -35,6 +35,7 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
       customBlocks: [],
       categoryOrder: {},
       blockGroups: [],
+      customCategories: [],
     });
   });
 
@@ -193,5 +194,69 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     useLibraryStore.getState().importPayload(exported, false);
     expect(useLibraryStore.getState().blockGroups).toHaveLength(1);
     expect(useLibraryStore.getState().blockGroups[0].memberIds).toEqual(['pe_pipe_iso', 'custom_mix_1']);
+  });
+
+  it('可新增、改名、刪除自訂圖塊類別，並完整支援置入圖塊、合併成群與永久保存', async () => {
+    const store = useLibraryStore.getState();
+
+    // 不可與內建類別重複或為空白
+    expect(store.addCustomCategory('   ')).toBeNull();
+    expect(store.addCustomCategory('PE管')).toBeNull();
+
+    // 新增自訂類別後自動切換至該類別
+    const cat = store.addCustomCategory('閥類配件');
+    expect(cat).not.toBeNull();
+    expect(useLibraryStore.getState().activeCategory).toBe(cat!.id);
+    expect(useLibraryStore.getState().customCategories).toHaveLength(1);
+    expect(useLibraryStore.getState().addCustomCategory('閥類配件')).toBeNull();
+
+    // 拖入兩顆自訂圖塊至新類別並合併成群
+    const b1: CustomBlockRecord = {
+      id: 'custom_cat_b1',
+      name: '自訂閥1',
+      category: cat!.id,
+      svgTemplate: '<g><circle cx="0" cy="0" r="8" stroke="#dc2626" fill="none" /></g>',
+      createdAt: new Date().toISOString(),
+    };
+    const b2: CustomBlockRecord = {
+      id: 'custom_cat_b2',
+      name: '自訂閥2',
+      category: cat!.id,
+      svgTemplate: '<g><rect x="-8" y="-8" width="16" height="16" stroke="#dc2626" fill="none" /></g>',
+      createdAt: new Date().toISOString(),
+    };
+    useLibraryStore.getState().insertCustomBlock(b1, cat!.id, 0);
+    useLibraryStore.getState().insertCustomBlock(b2, cat!.id, 1);
+    expect(useLibraryStore.getState().getVisibleEntries()).toHaveLength(2);
+
+    const grp = useLibraryStore.getState().mergeIntoGroup(b2.id, b1.id, cat!.id);
+    expect(grp).not.toBeNull();
+    expect(useLibraryStore.getState().getVisibleEntries()).toHaveLength(1);
+
+    // 改名驗證
+    expect(useLibraryStore.getState().renameCustomCategory(cat!.id, '特殊閥類')).toBe(true);
+    expect(useLibraryStore.getState().customCategories[0].name).toBe('特殊閥類');
+
+    // 模擬重開 hydrate 仍完整保留自訂類別、圖塊與群組
+    useLibraryStore.setState({
+      loaded: false,
+      customCategories: [],
+      customBlocks: [],
+      blockGroups: [],
+      categoryOrder: {},
+    });
+    await useLibraryStore.getState().hydrate();
+    expect(useLibraryStore.getState().customCategories).toHaveLength(1);
+    expect(useLibraryStore.getState().customCategories[0].name).toBe('特殊閥類');
+    expect(useLibraryStore.getState().customBlocks).toHaveLength(2);
+    expect(useLibraryStore.getState().blockGroups).toHaveLength(1);
+
+    // 刪除自訂類別會自動切回常用並清理該類別圖塊與群組
+    useLibraryStore.getState().setActiveCategory(cat!.id);
+    useLibraryStore.getState().deleteCustomCategory(cat!.id);
+    expect(useLibraryStore.getState().customCategories).toHaveLength(0);
+    expect(useLibraryStore.getState().activeCategory).toBe('FAVORITES');
+    expect(useLibraryStore.getState().customBlocks).toHaveLength(0);
+    expect(useLibraryStore.getState().blockGroups).toHaveLength(0);
   });
 });
