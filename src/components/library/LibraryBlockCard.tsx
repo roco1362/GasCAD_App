@@ -226,22 +226,14 @@ export function LibraryBlockCard({
         />
       </svg>
 
-      {/* 圖塊群專屬微提示：左側細小向左箭頭（長按向左展開）+ 右下角數量微徽章 */}
+      {/* 圖塊群專屬微提示：左側細小向左箭頭（長按向左展開） */}
       {isGroupCard && !isMergeTarget && (
-        <>
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-indigo-400/80 group-hover:text-indigo-600 transition-colors"
-          >
-            <ChevronLeft className="w-2.5 h-2.5 stroke-[2.5]" />
-          </span>
-          <span
-            aria-label={`圖塊群共 ${groupCount} 個圖塊`}
-            className="pointer-events-none absolute bottom-0.5 right-0.5 min-w-[15px] h-[14px] px-1 rounded-full bg-indigo-600/90 text-white text-[8.5px] font-bold leading-[14px] text-center shadow-xs"
-          >
-            {groupCount}
-          </span>
-        </>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-indigo-400/80 group-hover:text-indigo-600 transition-colors"
+        >
+          <ChevronLeft className="w-2.5 h-2.5 stroke-[2.5]" />
+        </span>
       )}
 
       {/* 拖曳重疊準備合併成圖塊群時的覆蓋提示 */}
