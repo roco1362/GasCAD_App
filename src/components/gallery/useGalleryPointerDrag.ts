@@ -193,11 +193,12 @@ export function useGalleryPointerDrag({
         }
       }
 
-      // 3. 資料夾卡片（支援放開移入 或 左右側邊插入排序）
+      // 3. 資料夾卡片（支援放開移入 或 左右／上下插入排序）
       const folderCards = document.querySelectorAll<HTMLElement>('[data-folder-card]');
       for (const el of folderCards) {
         const rect = el.getBoundingClientRect();
-        if (!pointInRect(x, y, rect, 8)) continue;
+        const isListLayout = el.getAttribute('data-layout') === 'list';
+        if (!pointInRect(x, y, rect, isListLayout ? 0 : 8)) continue;
 
         const fid = el.getAttribute('data-folder-card') || '';
         const parentId = parseParentAttr(el.getAttribute('data-parent-id'));
@@ -218,8 +219,12 @@ export function useGalleryPointerDrag({
         // 拖曳資料夾／大群組時：先確認父層不能是自身子孫
         if (isInvalidFolderTarget(drag, parentId)) return null;
 
-        const relX = (x - rect.left) / Math.max(rect.width, 1);
-        if (relX < 0.25) {
+        const ratio = isListLayout
+          ? (y - rect.top) / Math.max(rect.height, 1)
+          : (x - rect.left) / Math.max(rect.width, 1);
+        const edgeThreshold = isListLayout ? 0.28 : 0.25;
+
+        if (ratio < edgeThreshold) {
           return {
             type: 'reorder-folder',
             parentId,
@@ -228,7 +233,7 @@ export function useGalleryPointerDrag({
             edge: 'before',
           };
         }
-        if (relX > 0.75) {
+        if (ratio > 1 - edgeThreshold) {
           return {
             type: 'reorder-folder',
             parentId,
@@ -246,11 +251,12 @@ export function useGalleryPointerDrag({
         };
       }
 
-      // 4. 圖檔卡片（支援拖曳圖檔至左右插入任意位置，包含跨不同展開群組）
+      // 4. 圖檔卡片（支援拖曳圖檔至左右／上下插入任意位置，包含跨不同展開群組）
       const projectCards = document.querySelectorAll<HTMLElement>('[data-project-card]');
       for (const el of projectCards) {
         const rect = el.getBoundingClientRect();
-        if (!pointInRect(x, y, rect, 8)) continue;
+        const isListLayout = el.getAttribute('data-layout') === 'list';
+        if (!pointInRect(x, y, rect, isListLayout ? 0 : 8)) continue;
 
         const pid = el.getAttribute('data-project-card') || '';
         const parentId = parseParentAttr(el.getAttribute('data-parent-id'));
@@ -258,13 +264,15 @@ export function useGalleryPointerDrag({
 
         if (drag.kind === 'project') {
           if (pid === drag.id) return null;
-          const relX = (x - rect.left) / Math.max(rect.width, 1);
+          const ratio = isListLayout
+            ? (y - rect.top) / Math.max(rect.height, 1)
+            : (x - rect.left) / Math.max(rect.width, 1);
           return {
             type: 'reorder-project',
             parentId,
-            index: relX < 0.5 ? itemIndex : itemIndex + 1,
+            index: ratio < 0.5 ? itemIndex : itemIndex + 1,
             anchorId: pid,
-            edge: relX < 0.5 ? 'before' : 'after',
+            edge: ratio < 0.5 ? 'before' : 'after',
           };
         }
 

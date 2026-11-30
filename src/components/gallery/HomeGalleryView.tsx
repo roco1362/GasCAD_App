@@ -4,10 +4,13 @@ import {
   ChevronRight,
   ChevronUp,
   FilePlus2,
+  FileText,
   FileUp,
   Folder,
   FolderPlus,
   Home,
+  LayoutGrid,
+  List,
   Pencil,
   Plus,
   Search,
@@ -24,6 +27,26 @@ import { ProjectCard } from './ProjectCard';
 import { useGalleryPointerDrag } from './useGalleryPointerDrag';
 
 const EXPANDED_SECTIONS_KEY = 'giso_expanded_sections_v1';
+const VIEW_MODE_KEY = 'giso_gallery_view_mode_v1';
+
+type GalleryViewMode = 'preview' | 'list';
+
+function loadViewMode(): GalleryViewMode {
+  try {
+    const raw = localStorage.getItem(VIEW_MODE_KEY);
+    return raw === 'list' ? 'list' : 'preview';
+  } catch {
+    return 'preview';
+  }
+}
+
+function saveViewMode(mode: GalleryViewMode) {
+  try {
+    localStorage.setItem(VIEW_MODE_KEY, mode);
+  } catch {
+    // ignore
+  }
+}
 
 interface HomeGalleryViewProps {
   onOpenProject: (project: SavedProject) => void;
@@ -112,6 +135,12 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraftName, setSectionDraftName] = useState('');
   const [expandedIds, setExpandedIds] = useState<string[]>(() => loadExpandedIds() ?? []);
+  const [viewMode, setViewModeState] = useState<GalleryViewMode>(() => loadViewMode());
+
+  const setViewMode = (mode: GalleryViewMode) => {
+    setViewModeState(mode);
+    saveViewMode(mode);
+  };
 
   const importInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -556,11 +585,45 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               </div>
             ) : (
               <div className="flex items-center bg-white/80 backdrop-blur-md rounded-full border border-black/5 shadow-xs p-0.5 h-9">
+                <div
+                  role="group"
+                  aria-label="檢視模式"
+                  className="flex items-center rounded-full bg-black/[0.06] p-0.5 mr-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('preview')}
+                    title="預覽模式（縮圖）"
+                    aria-pressed={viewMode === 'preview'}
+                    className={`h-7 px-2 rounded-full text-[11px] font-semibold flex items-center gap-1 transition ${
+                      viewMode === 'preview'
+                        ? 'bg-white text-zinc-900 shadow-xs'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span className="hidden min-[460px]:inline">預覽</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('list')}
+                    title="詳細資料（一列一列僅顯示檔名）"
+                    aria-pressed={viewMode === 'list'}
+                    className={`h-7 px-2 rounded-full text-[11px] font-semibold flex items-center gap-1 transition ${
+                      viewMode === 'list'
+                        ? 'bg-white text-zinc-900 shadow-xs'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    <List className="w-3.5 h-3.5" />
+                    <span className="hidden min-[460px]:inline">詳細資料</span>
+                  </button>
+                </div>
                 <select
                   value={sort}
                   onChange={(e) => setSort(e.target.value as GallerySort)}
                   aria-label="排序方式"
-                  className="bg-transparent pl-2.5 pr-1 text-xs font-semibold text-zinc-700 focus:outline-none cursor-pointer"
+                  className="bg-transparent pl-1.5 pr-1 text-xs font-semibold text-zinc-700 focus:outline-none cursor-pointer"
                 >
                   <option value="manual">自訂位置</option>
                   <option value="updated_desc">最新修改</option>
@@ -646,7 +709,13 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
 
                 {/* 頂端獨立圖檔（未放入資料夾的檔案，類似截圖最上方的「畫作」） */}
                 {visibleProjects.length > 0 && (
-                  <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
+                  <section
+                    className={
+                      viewMode === 'list'
+                        ? 'flex flex-col rounded-xl bg-white/85 backdrop-blur-sm border border-black/[0.06] divide-y divide-black/[0.06] shadow-xs'
+                        : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5'
+                    }
+                  >
                     {visibleProjects.map((proj, projIdx) => {
                       const { isDragging, dropEdge } = getProjectDropProps(proj.id);
                       return (
@@ -655,6 +724,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           project={proj}
                           parentId={null}
                           orderIndex={projIdx}
+                          viewMode={viewMode}
                           customBlocks={customBlocks}
                           actionsOpen={activeActionKey === `project:${proj.id}`}
                           isDragging={isDragging}
@@ -864,12 +934,16 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           )}
                         </div>
 
-                        {/* 展開該群組內容：左大右二小三格拼貼子資料夾 + 圖檔卡片 */}
+                        {/* 展開該群組內容：預覽模式為 3 格拼貼卡片／詳細資料模式為精簡檔名列表 */}
                         {isExpanded && (subFolders.length > 0 || subProjects.length > 0) && (
                           <div
                             data-section-body={section.id}
                             data-section-name={section.name}
-                            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5"
+                            className={
+                              viewMode === 'list'
+                                ? 'flex flex-col rounded-xl bg-white/85 backdrop-blur-sm border border-black/[0.06] divide-y divide-black/[0.06] shadow-xs'
+                                : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5'
+                            }
                           >
                             {subFolders.map((sub, subIdx) => {
                               const stats = getFolderStats(sub.id);
@@ -880,6 +954,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                   folder={sub}
                                   parentId={section.id}
                                   orderIndex={subIdx}
+                                  viewMode={viewMode}
                                   previewProjects={stats.previewProjects}
                                   customBlocks={customBlocks}
                                   actionsOpen={activeActionKey === `folder:${sub.id}`}
@@ -916,6 +991,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                   project={proj}
                                   parentId={section.id}
                                   orderIndex={projIdx}
+                                  viewMode={viewMode}
                                   customBlocks={customBlocks}
                                   actionsOpen={activeActionKey === `project:${proj.id}`}
                                   isDragging={isDragging}
@@ -964,7 +1040,13 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                     </div>
                   ) : null
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
+                  <div
+                    className={
+                      viewMode === 'list'
+                        ? 'flex flex-col rounded-xl bg-white/85 backdrop-blur-sm border border-black/[0.06] divide-y divide-black/[0.06] shadow-xs'
+                        : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5'
+                    }
+                  >
                     {visibleFolders.map((folder, folderIdx) => {
                       const stats = getFolderStats(folder.id);
                       const { isDragging, isDropInside, dropEdge } = getFolderDropProps(folder.id);
@@ -974,6 +1056,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           folder={folder}
                           parentId={isSearching ? folder.parentId : currentFolderId}
                           orderIndex={folderIdx}
+                          viewMode={viewMode}
                           previewProjects={stats.previewProjects}
                           customBlocks={customBlocks}
                           pathHint={isSearching ? getFolderPathText(folder.parentId) : undefined}
@@ -1014,6 +1097,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           project={proj}
                           parentId={isSearching ? proj.folderId ?? null : currentFolderId}
                           orderIndex={projIdx}
+                          viewMode={viewMode}
                           customBlocks={customBlocks}
                           pathHint={isSearching ? getFolderPathText(proj.folderId) : undefined}
                           actionsOpen={activeActionKey === `project:${proj.id}`}
@@ -1058,21 +1142,32 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
           ref={ghostRef}
           className="fixed top-0 left-0 z-[80] pointer-events-none will-change-transform flex flex-col items-center gap-1.5"
         >
-          <div className="w-36 rounded-xl bg-white/96 backdrop-blur-md border border-blue-500/40 shadow-2xl shadow-black/25 p-1.5 rotate-[1.5deg]">
-            {activeDrag.previewSvg ? (
-              <div
-                className="aspect-[4/3] w-full rounded-lg bg-[#f3f4f6] overflow-hidden"
-                dangerouslySetInnerHTML={{ __html: activeDrag.previewSvg }}
-              />
-            ) : (
-              <div className="aspect-[4/3] w-full rounded-lg bg-[#e7e9ec] flex items-center justify-center">
-                <Folder className="w-9 h-9 text-zinc-500 stroke-[1.5]" />
-              </div>
-            )}
-            <div className="mt-1 px-1 text-[11.5px] font-bold text-zinc-900 truncate text-center">
-              {activeDrag.name}
+          {viewMode === 'list' || activeDrag.kind === 'section' ? (
+            <div className="max-w-[240px] px-3.5 py-2 rounded-xl bg-white/96 backdrop-blur-md border border-blue-500/40 shadow-2xl shadow-black/25 flex items-center gap-2 rotate-[1deg]">
+              {activeDrag.kind === 'project' ? (
+                <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+              ) : (
+                <Folder className="w-4 h-4 text-amber-600 shrink-0" />
+              )}
+              <span className="text-xs font-bold text-zinc-900 truncate">{activeDrag.name}</span>
             </div>
-          </div>
+          ) : (
+            <div className="w-36 rounded-xl bg-white/96 backdrop-blur-md border border-blue-500/40 shadow-2xl shadow-black/25 p-1.5 rotate-[1.5deg]">
+              {activeDrag.previewSvg ? (
+                <div
+                  className="aspect-[4/3] w-full rounded-lg bg-[#f3f4f6] overflow-hidden"
+                  dangerouslySetInnerHTML={{ __html: activeDrag.previewSvg }}
+                />
+              ) : (
+                <div className="aspect-[4/3] w-full rounded-lg bg-[#e7e9ec] flex items-center justify-center">
+                  <Folder className="w-9 h-9 text-zinc-500 stroke-[1.5]" />
+                </div>
+              )}
+              <div className="mt-1 px-1 text-[11.5px] font-bold text-zinc-900 truncate text-center">
+                {activeDrag.name}
+              </div>
+            </div>
+          )}
 
           <span
             className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold shadow-md whitespace-nowrap ${
