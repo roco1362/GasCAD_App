@@ -143,24 +143,26 @@ export function findNearbyAndSnapNode(
 }
 
 export interface ObjectEndpointSnapResult {
-  /** 拖曳物件上最接近的端點（吸附前世界座標） */
+  /** 拖曳物件上最接近的節點（端點或中點，吸附前世界座標） */
   sourceNode: SnapNode | null;
-  /** 靜止物件上被結合的目標端點 */
+  /** 靜止物件上被結合的目標節點（端點或中點） */
   targetNode: SnapNode | null;
-  /** 套用至移動物件的平移修正量，使最近兩端點精準重合結合 */
+  /** 套用至移動物件的平移修正量，使最近兩節點精準重合結合 */
   dx: number;
   dy: number;
-  /** 周圍亮起提示的鄰近靜止端點 */
+  /** 周圍亮起提示的鄰近靜止節點（端點圓圈 / 中點三角） */
   nearby: SnapNode[];
-  /** 拖曳物件自身的端點（吸附前座標） */
+  /** 拖曳物件自身靠近別的物件而亮起提示的節點（已加上吸附偏移後座標） */
+  nearbyMoving: SnapNode[];
+  /** 拖曳物件自身的全部節點（吸附前座標） */
   movingNodes: SnapNode[];
 }
 
 /**
- * 物件對物件「最近兩端點」磁性吸附結合演算法：
- * - 收集移動中物件的所有端點（若無端點則退回中心點）與靜止物件的所有端點
- * - 嚴格只取距離最短且在吸附半徑內的唯一一組（最近兩點）進行端點重合結合
- * - 若無端點對端點命中，再以較窄半徑檢查端點對靜止物件中點（支援三通 T 字接管）
+ * 單物件或框選群組移動時的「最近兩節點（端點／中點）」磁性吸附結合演算法：
+ * - 掃描框內每一個移動物件的所有端點與中點，與靜止物件的所有端點與中點配對
+ * - 嚴格只取距離最短且在吸附半徑內的唯一一組（最近兩點）進行重合結合
+ * - 同步回傳雙方靠近的端點／中點供畫布即時亮起提示
  */
 export function findClosestEndpointSnapPair(
   movingElements: CanvasElement[],
@@ -171,44 +173,53 @@ export function findClosestEndpointSnapPair(
   customBlocks: CustomBlockRecord[] = []
 ): ObjectEndpointSnapResult {
   const safeZoom = Math.max(0.2, zoom);
-  const endpointSnapRadius = 18 / safeZoom;
-  const midpointSnapRadius = 12 / safeZoom;
+  const snapRadius = 18 / safeZoom;
   const showRadius = 96 / safeZoom;
+  const midpointTiePenalty = 1.5 / safeZoom;
 
   const movingIds = new Set(movingElements.map((el) => el.id));
-  const movingEndpoints: SnapNode[] = [];
+  const movingNodes: SnapNode[] = [];
   for (const mel of movingElements) {
     const nodes = getElementNodes(mel, scaleCtx, customBlocks);
-    const eps = nodes.filter((n) => n.kind === 'endpoint');
-    if (eps.length > 0) {
-      movingEndpoints.push(...eps);
-    } else {
-      movingEndpoints.push(...nodes);
-    }
+    movingNodes.push(...nodes);
   }
 
-  if (movingEndpoints.length === 0) {
-    return { sourceNode: null, targetNode: null, dx: 0, dy: 0, nearby: [], movingNodes: [] };
+  if (movingNodes.length === 0) {
+    return {
+      sourceNode: null,
+      targetNode: null,
+      dx: 0,
+      dy: 0,
+      nearby: [],
+      nearbyMoving: [],
+      movingNodes: [],
+    };
   }
 
-  const targetEndpoints: SnapNode[] = [];
-  const targetMidpoints: SnapNode[] = [];
+  const targetNodes: SnapNode[] = [];
   for (const other of allElements) {
     if (movingIds.has(other.id)) continue;
     const nodes = getElementNodes(other, scaleCtx, customBlocks);
-    for (const n of nodes) {
-      if (n.kind === 'endpoint') targetEndpoints.push(n);
-      else targetMidpoints.push(n);
+    targetNodes.push(...nodes);
+  }
+
+  // 收集雙方彼此接近（<= showRadius）的靜止節點與移動節點，讓端點與中點都能清楚顯示
+  const nearby: SnapNode[] = [];
+  const rawNearbyMoving: SnapNode[] = [];
+
+  for (const tNode of targetNodes) {
+    for (const mNode of movingNodes) {
+      if (Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y) <= showRadius) {
+        nearby.push(tNode);
+        break;
+      }
     }
   }
 
-  // 收集距離任一移動端點在 showRadius 內的靜止節點（去重顯示）
-  const nearby: SnapNode[] = [];
-  const allTargets = [...targetEndpoints, ...targetMidpoints];
-  for (const tNode of allTargets) {
-    for (const mNode of movingEndpoints) {
+  for (const mNode of movingNodes) {
+    for (const tNode of targetNodes) {
       if (Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y) <= showRadius) {
-        nearby.push(tNode);
+        rawNearbyMoving.push(mNode);
         break;
       }
     }
@@ -221,49 +232,44 @@ export function findClosestEndpointSnapPair(
       dx: 0,
       dy: 0,
       nearby,
-      movingNodes: movingEndpoints,
+      nearbyMoving: rawNearbyMoving,
+      movingNodes,
     };
   }
 
-  // 優先尋找「端點 ↔ 端點」最短距離的唯一配對（最近兩點才吸附）
+  // 掃描所有「移動端點/中點 ↔ 靜止端點/中點」組合，嚴格取吸附半徑內距離最近的唯一配對
   let bestSource: SnapNode | null = null;
   let bestTarget: SnapNode | null = null;
-  let bestDist = endpointSnapRadius;
+  let bestScore = Infinity;
 
-  for (const mNode of movingEndpoints) {
-    for (const tNode of targetEndpoints) {
+  for (const mNode of movingNodes) {
+    for (const tNode of targetNodes) {
       const d = Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y);
-      if (d < bestDist) {
-        bestDist = d;
+      if (d >= snapRadius) continue;
+      const penalty =
+        (mNode.kind === 'midpoint' ? midpointTiePenalty : 0) +
+        (tNode.kind === 'midpoint' ? midpointTiePenalty : 0);
+      const score = d + penalty;
+      if (score < bestScore) {
+        bestScore = score;
         bestSource = mNode;
         bestTarget = tNode;
       }
     }
   }
 
-  // 若無任何端點對端點命中，次要允許移動端點吸附至靜止管線中點（例如 T 字分支）
-  if (!bestTarget) {
-    let bestMidDist = midpointSnapRadius;
-    for (const mNode of movingEndpoints) {
-      for (const tNode of targetMidpoints) {
-        const d = Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y);
-        if (d < bestMidDist) {
-          bestMidDist = d;
-          bestSource = mNode;
-          bestTarget = tNode;
-        }
-      }
-    }
-  }
-
   if (bestSource && bestTarget) {
+    const dx = bestTarget.x - bestSource.x;
+    const dy = bestTarget.y - bestSource.y;
+    const shiftedMoving = rawNearbyMoving.map((n) => ({ ...n, x: n.x + dx, y: n.y + dy }));
     return {
       sourceNode: bestSource,
       targetNode: bestTarget,
-      dx: bestTarget.x - bestSource.x,
-      dy: bestTarget.y - bestSource.y,
+      dx,
+      dy,
       nearby,
-      movingNodes: movingEndpoints,
+      nearbyMoving: shiftedMoving,
+      movingNodes,
     };
   }
 
@@ -273,6 +279,7 @@ export function findClosestEndpointSnapPair(
     dx: 0,
     dy: 0,
     nearby,
-    movingNodes: movingEndpoints,
+    nearbyMoving: rawNearbyMoving,
+    movingNodes,
   };
 }

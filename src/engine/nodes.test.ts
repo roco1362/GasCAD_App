@@ -128,5 +128,29 @@ describe('節點偵測與磁性吸附', () => {
     expect(res.sourceNode?.elId).toBe('g1');
     expect(res.dx).toBeCloseTo(-5);
     expect(res.dy).toBeCloseTo(5);
+    expect(res.nearbyMoving.length).toBeGreaterThan(0);
+  });
+
+  it('框選多物件移動時，框內任一物件的中點接近別的物件端點或中點時亦會顯示並吸附結合', () => {
+    // 靜止水平線段 s1: (0,0)->(100,0)，中點在 (50, 0)
+    const stationary = makeLine('s1', 0, 0, 100, 0);
+    // 框選內有兩個物件：g1 離得很遠，g2 的中點在 (53, 4)，最靠近 s1 的中點 (50, 0)
+    const g1 = makeLine('g1', 300, 300, 400, 300);
+    const g2 = makeLine('g2', 53, -46, 53, 54); // 垂直線，中點 (53, 4)
+
+    const res = findClosestEndpointSnapPair(
+      [g1, g2],
+      [stationary, g1, g2],
+      1.0,
+      true,
+      scaleCtx
+    );
+    expect(res.sourceNode?.elId).toBe('g2');
+    expect(res.sourceNode?.kind).toBe('midpoint');
+    expect(res.targetNode?.elId).toBe('s1');
+    expect(res.targetNode?.kind).toBe('midpoint');
+    expect(res.dx).toBeCloseTo(-3);
+    expect(res.dy).toBeCloseTo(-4);
+    expect(res.nearbyMoving.some((n) => n.elId === 'g2' && n.kind === 'midpoint')).toBe(true);
   });
 });

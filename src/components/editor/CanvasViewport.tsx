@@ -135,9 +135,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const showToast = useUiStore((s) => s.showToast);
 
-  // 即時互動疊層狀態（懸停節點、吸附目標、網格吸附點、框選矩形、繪圖草稿、HUD）
+  // 即時互動疊層狀態（懸停節點、鄰近靜止/移動節點、吸附目標、網格吸附點、框選矩形、繪圖草稿、HUD）
   const [hoverNode, setHoverNode] = useState<SnapNode | null>(null);
   const [nearbyNodes, setNearbyNodes] = useState<SnapNode[]>([]);
+  const [movingSnapNodes, setMovingSnapNodes] = useState<SnapNode[]>([]);
   const [activeSnapNode, setActiveSnapNode] = useState<SnapNode | null>(null);
   const [gridSnapPoint, setGridSnapPoint] = useState<(Point & { strong?: boolean }) | null>(null);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
@@ -613,6 +614,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (isOverLib) {
         setHudText('放開以永久加入右側圖塊庫');
         setNearbyNodes([]);
+        setMovingSnapNodes([]);
         setActiveSnapNode(null);
         return;
       }
@@ -625,7 +627,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       let dx = worldPt.x - inter.startWorld.x;
       let dy = worldPt.y - inter.startWorld.y;
 
-      // 單物件或群組物件拖曳時：以移動物件所有端點與靜止物件所有端點比對，啟動「最近兩端點」吸附結合
+      // 單物件或框選群組移動時：掃描框內任一物件的所有端點與中點，與靜止物件最近兩點吸附結合
       const tentativeMoving: CanvasElement[] = [];
       for (const el of st.elements) {
         const orig = inter.origPositions.get(el.id);
@@ -642,15 +644,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         cBlocks
       );
       setNearbyNodes(pairRes.nearby);
+      setMovingSnapNodes(pairRes.nearbyMoving);
       setActiveSnapNode(pairRes.targetNode);
 
-      if (pairRes.targetNode) {
+      if (pairRes.targetNode && pairRes.sourceNode) {
         dx += pairRes.dx;
         dy += pairRes.dy;
         setGridSnapPoint(null);
-        setHudText(
-          pairRes.targetNode.kind === 'midpoint' ? '🧲 端點吸附中點結合' : '🧲 端點吸附結合'
-        );
+        const srcLabel = pairRes.sourceNode.kind === 'midpoint' ? '中點' : '端點';
+        const dstLabel = pairRes.targetNode.kind === 'midpoint' ? '中點' : '端點';
+        setHudText(`🧲 ${srcLabel} ↔ ${dstLabel} 吸附結合`);
       } else if (gridCfg.showGrid) {
         // 次優先（開啟網格時）：取移動物件上最接近網格交點的端點對齊網格
         let bestG: { x: number; y: number; dist: number; srcX: number; srcY: number } | null = null;
@@ -1014,6 +1017,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setMarquee(null);
     setDraftShape(null);
     setNearbyNodes([]);
+    setMovingSnapNodes([]);
     setActiveSnapNode(null);
     setGridSnapPoint(null);
     setHudText(null);
@@ -1384,9 +1388,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             {/* 懸停最近節點提示（端點圓圈 / 中點三角） */}
             {hoverNode && <NodeMarker node={hoverNode} color="#10b981" />}
 
-            {/* 拖曳時周圍亮起節點 */}
+            {/* 拖曳時周圍亮起的靜止節點（端點圓圈 / 中點三角） */}
             {nearbyNodes.map((n, idx) => (
-              <NodeMarker key={`${n.elId}_${n.kind}_${idx}`} node={n} color="#10b981" />
+              <NodeMarker key={`t_${n.elId}_${n.kind}_${idx}`} node={n} color="#10b981" />
+            ))}
+
+            {/* 框選／移動物件自身靠近他物時亮起的端點與中點 */}
+            {movingSnapNodes.map((n, idx) => (
+              <NodeMarker key={`m_${n.elId}_${n.kind}_${idx}`} node={n} color="#f59e0b" />
             ))}
 
             {/* 網格點磁性吸附標記（僅於開啟網格且進入吸附半徑時顯示） */}
