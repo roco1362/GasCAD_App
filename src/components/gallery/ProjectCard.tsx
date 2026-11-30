@@ -16,6 +16,11 @@ interface ProjectCardProps {
   onOpenMoveMenu: (projectId: string, anchorRect: DOMRect) => void;
 }
 
+/**
+ * Concepts App 風格圖檔卡片：
+ * - 純淨無厚重外殼的白底圓角縮圖
+ * - 下方極簡僅顯示粗體深黑檔名（點擊檔名即可原地改名）
+ */
 export function ProjectCard({
   project,
   customBlocks,
@@ -54,24 +59,24 @@ export function ProjectCard({
       onClick={() => {
         if (!editing) onOpen(project);
       }}
-      className="group relative rounded-2xl bg-[#2d2f33] border border-zinc-700/80 hover:border-blue-500/80 hover:shadow-xl hover:shadow-black/30 overflow-hidden cursor-pointer transition-all duration-150 flex flex-col"
+      className="group relative cursor-pointer flex flex-col select-none"
     >
-      {/* 即時向量縮圖預覽區 */}
-      <div className="relative aspect-[4/3] w-full bg-slate-100 overflow-hidden border-b border-zinc-700/60">
+      {/* 純淨白底圓角縮圖 */}
+      <div className="relative aspect-[4/3] w-full rounded-lg bg-white overflow-hidden shadow-xs group-hover:shadow-md transition-shadow duration-150">
         <div
-          className="w-full h-full pointer-events-none transition-transform duration-200 group-hover:scale-[1.03]"
+          className="w-full h-full pointer-events-none transition-transform duration-200 group-hover:scale-[1.02]"
           dangerouslySetInnerHTML={{ __html: thumbSvg }}
         />
 
-        {/* 全域搜尋時顯示所在資料夾路徑 */}
+        {/* 全域搜尋時低調顯示所在資料夾路徑 */}
         {pathHint && (
-          <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-zinc-900/80 text-zinc-200 text-[10px] font-medium max-w-[65%] truncate pointer-events-none">
-            📁 {pathHint}
+          <div className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-white/90 text-zinc-700 text-[10px] font-medium max-w-[65%] truncate shadow-xs pointer-events-none">
+            {pathHint}
           </div>
         )}
 
-        {/* 右上滑過顯示快捷操作（改名 / 移至資料夾 / 複製 / 刪除） */}
-        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        {/* 右上滑過低調操作圓鈕 */}
+        <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
           <button
             type="button"
             onClick={(e) => {
@@ -80,9 +85,9 @@ export function ProjectCard({
               setEditing(true);
             }}
             title="重新命名檔案"
-            className="w-7 h-7 rounded-lg bg-zinc-900/85 hover:bg-amber-600 text-zinc-100 flex items-center justify-center shadow"
+            className="w-6 h-6 rounded-full bg-white/90 hover:bg-white text-zinc-700 shadow flex items-center justify-center"
           >
-            <Pencil className="w-3.5 h-3.5" />
+            <Pencil className="w-3 h-3" />
           </button>
           <button
             type="button"
@@ -91,9 +96,9 @@ export function ProjectCard({
               onOpenMoveMenu(project.id, e.currentTarget.getBoundingClientRect());
             }}
             title="移動至資料夾"
-            className="w-7 h-7 rounded-lg bg-zinc-900/85 hover:bg-indigo-600 text-zinc-100 flex items-center justify-center shadow"
+            className="w-6 h-6 rounded-full bg-white/90 hover:bg-white text-zinc-700 shadow flex items-center justify-center"
           >
-            <FolderInput className="w-3.5 h-3.5" />
+            <FolderInput className="w-3 h-3" />
           </button>
           <button
             type="button"
@@ -101,10 +106,10 @@ export function ProjectCard({
               e.stopPropagation();
               onDuplicate(project.id);
             }}
-            title="複製專案"
-            className="w-7 h-7 rounded-lg bg-zinc-900/85 hover:bg-blue-600 text-zinc-100 flex items-center justify-center shadow"
+            title="複製檔案"
+            className="w-6 h-6 rounded-full bg-white/90 hover:bg-white text-zinc-700 shadow flex items-center justify-center"
           >
-            <Copy className="w-3.5 h-3.5" />
+            <Copy className="w-3 h-3" />
           </button>
           <button
             type="button"
@@ -112,19 +117,18 @@ export function ProjectCard({
               e.stopPropagation();
               onDelete(project.id);
             }}
-            title="刪除專案"
-            className="w-7 h-7 rounded-lg bg-zinc-900/85 hover:bg-rose-600 text-zinc-100 flex items-center justify-center shadow"
+            title="刪除檔案"
+            className="w-6 h-6 rounded-full bg-white/90 hover:bg-rose-500 hover:text-white text-zinc-700 shadow flex items-center justify-center"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-3 h-3" />
           </button>
         </div>
       </div>
 
-      {/* 卡片資訊列：極簡僅顯示檔名（點擊檔名直接原地改名） */}
+      {/* 下方極簡僅顯示檔名（無外框、點擊原地改名） */}
       <div
         draggable={false}
         onMouseDown={(e) => e.stopPropagation()}
-        className="px-3 py-2.5"
         onClick={(e) => {
           e.stopPropagation();
           if (!editing) {
@@ -132,13 +136,13 @@ export function ProjectCard({
             setEditing(true);
           }
         }}
+        className="pt-2 px-0.5"
       >
         {editing ? (
           <input
             autoFocus
             type="text"
             value={draftName}
-            onFocus={(e) => e.currentTarget.select()}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => setDraftName(e.target.value)}
             onBlur={commitRename}
@@ -152,12 +156,12 @@ export function ProjectCard({
                 setEditing(false);
               }
             }}
-            className="w-full px-1.5 py-0.5 text-xs font-semibold rounded bg-zinc-900 border border-blue-500 text-white focus:outline-none"
+            className="w-full px-1.5 py-0.5 text-[13px] font-semibold rounded-md bg-white border border-blue-500 text-zinc-900 focus:outline-none shadow-xs"
           />
         ) : (
           <h3
             title="點擊修改檔名"
-            className="text-xs sm:text-[13px] font-semibold text-zinc-100 hover:text-blue-300 truncate cursor-text rounded px-1 -mx-1 hover:bg-zinc-700/50 transition"
+            className="text-[13px] sm:text-sm font-semibold text-zinc-900 hover:text-blue-700 truncate cursor-text transition"
           >
             {project.name}
           </h3>

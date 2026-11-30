@@ -1,6 +1,5 @@
 import { Folder, FolderInput, Pencil, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { formatShortDate } from '../../engine/geometry';
 import { buildProjectThumbnailSvg } from '../../engine/thumbnail';
 import type { CustomBlockRecord } from '../../types/block';
 import type { ProjectFolder, SavedProject } from '../../types/project';
@@ -8,10 +7,18 @@ import type { ProjectFolder, SavedProject } from '../../types/project';
 export const GALLERY_DRAG_PROJECT_MIME = 'application/x-giso-project-id';
 export const GALLERY_DRAG_FOLDER_MIME = 'application/x-giso-folder-id';
 
+function formatZhDate(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  } catch {
+    return '';
+  }
+}
+
 interface FolderCardProps {
   folder: ProjectFolder;
-  subFolderCount: number;
-  projectCount: number;
   previewProjects: SavedProject[];
   customBlocks: CustomBlockRecord[];
   pathHint?: string;
@@ -23,10 +30,13 @@ interface FolderCardProps {
   onOpenMoveMenu: (folderId: string, anchorRect: DOMRect) => void;
 }
 
+/**
+ * Concepts App 風格資料夾卡片：
+ * - 左 1 大圖 + 右上下 2 小圖的 3 格白縫拼貼封面（無外框）
+ * - 下方直接浮於淺灰底板：粗體深黑名稱 + 「2026年11月30日 | 📁」
+ */
 export function FolderCard({
   folder,
-  subFolderCount,
-  projectCount,
   previewProjects,
   customBlocks,
   pathHint,
@@ -43,7 +53,7 @@ export function FolderCard({
 
   const previews = useMemo(
     () =>
-      previewProjects.slice(0, 4).map((p) => ({
+      previewProjects.slice(0, 3).map((p) => ({
         id: p.id,
         svg: buildProjectThumbnailSvg(p.payload, customBlocks),
       })),
@@ -59,6 +69,10 @@ export function FolderCard({
     }
     setEditing(false);
   };
+
+  const mainThumb = previews[0];
+  const subTopThumb = previews[1];
+  const subBottomThumb = previews[2];
 
   return (
     <article
@@ -94,67 +108,61 @@ export function FolderCard({
       onClick={() => {
         if (!editing) onOpen(folder.id);
       }}
-      className={`group relative rounded-2xl bg-[#2a2d34] border overflow-hidden cursor-pointer transition-all duration-150 flex flex-col ${
-        isDragOver
-          ? 'border-blue-400 ring-2 ring-blue-500/60 bg-blue-950/40 scale-[1.02]'
-          : 'border-zinc-700/80 hover:border-amber-400/70 hover:shadow-xl hover:shadow-black/30'
-      }`}
+      className="group relative cursor-pointer flex flex-col select-none"
     >
-      {/* 資料夾封面縮圖拼貼 */}
-      <div className="relative aspect-[4/3] w-full bg-[#1e2025] overflow-hidden border-b border-zinc-700/60 p-2.5 flex items-center justify-center">
-        {previews.length > 0 ? (
-          <div className="w-full h-full grid grid-cols-2 grid-rows-2 gap-1.5">
-            {[0, 1, 2, 3].map((slot) => {
-              const item = previews[slot];
-              return item ? (
-                <div
-                  key={item.id}
-                  className="rounded-lg overflow-hidden bg-slate-100 border border-zinc-700/50 pointer-events-none"
-                  dangerouslySetInnerHTML={{ __html: item.svg }}
-                />
-              ) : (
-                <div
-                  key={slot}
-                  className="rounded-lg bg-zinc-800/50 border border-zinc-700/30"
-                />
-              );
-            })}
+      {/* Concepts 招牌：左大 (62%) + 右上下二小 (38%) 三格細縫拼貼封面 */}
+      <div
+        className={`relative aspect-[4/3] w-full rounded-lg overflow-hidden bg-white/80 transition-all duration-150 ${
+          isDragOver
+            ? 'ring-2 ring-blue-500 scale-[1.02] shadow-lg'
+            : 'shadow-xs group-hover:shadow-md'
+        }`}
+      >
+        <div className="w-full h-full grid grid-cols-[1.55fr_1fr] gap-[2px] bg-white">
+          {/* 左側大縮圖 */}
+          <div className="w-full h-full bg-[#e3e5e8] overflow-hidden flex items-center justify-center">
+            {mainThumb ? (
+              <div
+                className="w-full h-full pointer-events-none transition-transform duration-200 group-hover:scale-[1.02]"
+                dangerouslySetInnerHTML={{ __html: mainThumb.svg }}
+              />
+            ) : (
+              <Folder className="w-9 h-9 text-zinc-400/70 stroke-[1.4]" />
+            )}
           </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center gap-1.5 text-amber-400/80">
-            <Folder className="w-12 h-12 stroke-[1.5]" fill="currentColor" fillOpacity={0.18} />
-            <span className="text-[10px] text-zinc-500">空資料夾 · 可拖入檔案</span>
-          </div>
-        )}
 
-        {/* 左上角資料夾小識別徽章（點擊可直接修改資料夾名稱） */}
-        <button
-          type="button"
-          draggable={false}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            setDraftName(folder.name);
-            setEditing(true);
-          }}
-          title="點擊修改資料夾名稱"
-          className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-zinc-900/85 hover:bg-amber-500/25 border border-zinc-700/80 hover:border-amber-400/80 text-amber-300 text-[10px] font-semibold flex items-center gap-1 transition cursor-text"
-        >
-          <Folder className="w-3 h-3" fill="currentColor" fillOpacity={0.3} />
-          <span>資料夾</span>
-        </button>
+          {/* 右側上下兩張小縮圖 */}
+          <div className="w-full h-full grid grid-rows-2 gap-[2px] bg-white">
+            <div className="w-full h-full bg-[#e7e9ec] overflow-hidden">
+              {subTopThumb && (
+                <div
+                  className="w-full h-full pointer-events-none"
+                  dangerouslySetInnerHTML={{ __html: subTopThumb.svg }}
+                />
+              )}
+            </div>
+            <div className="w-full h-full bg-[#e7e9ec] overflow-hidden">
+              {subBottomThumb && (
+                <div
+                  className="w-full h-full pointer-events-none"
+                  dangerouslySetInnerHTML={{ __html: subBottomThumb.svg }}
+                />
+              )}
+            </div>
+          </div>
+        </div>
 
         {/* 拖曳進入提示覆蓋 */}
         {isDragOver && (
-          <div className="absolute inset-0 bg-blue-600/25 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
-            <span className="px-3 py-1 rounded-full bg-blue-600 text-white text-xs font-bold shadow">
-              放開移入此資料夾
+          <div className="absolute inset-0 bg-blue-500/20 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+            <span className="px-2.5 py-1 rounded-full bg-blue-600 text-white text-[11px] font-bold shadow">
+              放開移入
             </span>
           </div>
         )}
 
-        {/* 右上滑過快捷操作：改名 / 移動 / 刪除 */}
-        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        {/* 右上滑過低調操作按鈕 */}
+        <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
           <button
             type="button"
             onClick={(e) => {
@@ -163,9 +171,9 @@ export function FolderCard({
               setEditing(true);
             }}
             title="重新命名資料夾"
-            className="w-7 h-7 rounded-lg bg-zinc-900/85 hover:bg-amber-600 text-zinc-100 flex items-center justify-center shadow"
+            className="w-6 h-6 rounded-full bg-white/90 hover:bg-white text-zinc-700 shadow flex items-center justify-center"
           >
-            <Pencil className="w-3.5 h-3.5" />
+            <Pencil className="w-3 h-3" />
           </button>
           <button
             type="button"
@@ -173,10 +181,10 @@ export function FolderCard({
               e.stopPropagation();
               onOpenMoveMenu(folder.id, e.currentTarget.getBoundingClientRect());
             }}
-            title="移動資料夾至其他層級"
-            className="w-7 h-7 rounded-lg bg-zinc-900/85 hover:bg-blue-600 text-zinc-100 flex items-center justify-center shadow"
+            title="移動資料夾"
+            className="w-6 h-6 rounded-full bg-white/90 hover:bg-white text-zinc-700 shadow flex items-center justify-center"
           >
-            <FolderInput className="w-3.5 h-3.5" />
+            <FolderInput className="w-3 h-3" />
           </button>
           <button
             type="button"
@@ -184,19 +192,18 @@ export function FolderCard({
               e.stopPropagation();
               onDelete(folder.id);
             }}
-            title="刪除資料夾（內部檔案會安全移回上一層）"
-            className="w-7 h-7 rounded-lg bg-zinc-900/85 hover:bg-rose-600 text-zinc-100 flex items-center justify-center shadow"
+            title="刪除資料夾（檔案移回上一層）"
+            className="w-6 h-6 rounded-full bg-white/90 hover:bg-rose-500 hover:text-white text-zinc-700 shadow flex items-center justify-center"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-3 h-3" />
           </button>
         </div>
       </div>
 
-      {/* 資料夾名稱與數量統計（點擊名稱直接原地改名） */}
+      {/* 無外框底部文字：粗體深黑名稱 + 灰色日期 | 空心資料夾小圖示 */}
       <div
         draggable={false}
         onMouseDown={(e) => e.stopPropagation()}
-        className="p-3 flex flex-col gap-1"
         onClick={(e) => {
           e.stopPropagation();
           if (!editing) {
@@ -204,13 +211,13 @@ export function FolderCard({
             setEditing(true);
           }
         }}
+        className="pt-2 px-0.5 flex flex-col gap-0.5"
       >
         {editing ? (
           <input
             autoFocus
             type="text"
             value={draftName}
-            onFocus={(e) => e.currentTarget.select()}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => setDraftName(e.target.value)}
             onBlur={commitRename}
@@ -224,24 +231,26 @@ export function FolderCard({
                 setEditing(false);
               }
             }}
-            className="w-full px-1.5 py-0.5 text-xs font-semibold rounded bg-zinc-900 border border-blue-500 text-white focus:outline-none"
+            className="w-full px-1.5 py-0.5 text-[13px] font-semibold rounded-md bg-white border border-blue-500 text-zinc-900 focus:outline-none shadow-xs"
           />
         ) : (
           <h3
             title="點擊修改資料夾名稱"
-            className="text-xs sm:text-[13px] font-semibold text-amber-100 hover:text-amber-300 truncate cursor-text rounded px-1 -mx-1 hover:bg-zinc-700/50 transition"
+            className="text-[13px] sm:text-sm font-semibold text-zinc-900 hover:text-blue-700 truncate cursor-text transition"
           >
             {folder.name}
           </h3>
         )}
-        <div className="flex items-center justify-between text-[11px] text-zinc-400">
-          <span className="truncate">
-            {pathHint ? pathHint : formatShortDate(folder.updatedAt)}
-          </span>
-          <span className="font-mono text-zinc-300 shrink-0 ml-1">
-            {subFolderCount > 0 ? `${subFolderCount}夾 · ` : ''}
-            {projectCount}檔
-          </span>
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!editing) onOpen(folder.id);
+          }}
+          className="flex items-center gap-1.5 text-[11.5px] text-zinc-600 cursor-pointer"
+        >
+          <span className="truncate">{pathHint ? pathHint : formatZhDate(folder.updatedAt)}</span>
+          <span className="text-zinc-400">|</span>
+          <Folder className="w-3.5 h-3.5 shrink-0 text-zinc-600 stroke-[1.6]" />
         </div>
       </div>
     </article>
