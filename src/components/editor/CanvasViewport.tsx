@@ -67,6 +67,7 @@ interface PointerInteractionRef {
   resizeElId: string | null;
   resizeSide: 1 | 2;
   overLibrary: boolean;
+  startedFromEmptySpace: boolean;
 }
 
 function NodeMarker({ node, color, strong }: { node: SnapNode; color: string; strong?: boolean }) {
@@ -162,6 +163,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     resizeElId: null,
     resizeSide: 2,
     overLibrary: false,
+    startedFromEmptySpace: false,
   });
 
   // 左鍵快點 2 下 Undo / 3 下 Redo 偵測狀態
@@ -477,6 +479,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       inter.dragMoved = false;
       inter.historyPushed = false;
       inter.overLibrary = false;
+      inter.startedFromEmptySpace = false;
       inter.origPositions = new Map(movable.map((el) => [el.id, { x: el.x, y: el.y }]));
 
       // 偵測是否按住某個節點作為吸附基準
@@ -521,6 +524,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.dragMoved = false;
         inter.historyPushed = false;
         inter.overLibrary = false;
+        inter.startedFromEmptySpace = false;
         inter.origPositions = new Map(movable.map((el) => [el.id, { x: el.x, y: el.y }]));
 
         let bestAnchor: SnapNode | null = null;
@@ -538,7 +542,25 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // E. 空白處左鍵：準備 AutoCAD 雙向框選（若未拖曳放開則計入左鍵2/3下 Undo/Redo）
+    // E. 已有選取物件時：無論鼠標在畫布何處，按住左鍵拖曳即可直接移動選取物件（純點擊不拖曳則取消選取）
+    if (!e.shiftKey && st.selectedIds.length > 0) {
+      const movable = st.elements.filter((el) => st.selectedIds.includes(el.id) && !el.locked);
+      if (movable.length > 0) {
+        inter.mode = movable.length >= 2 ? 'DRAG_GROUP' : 'DRAG_EL';
+        inter.startWorld = worldPt;
+        inter.startClient = { x: e.clientX, y: e.clientY };
+        inter.dragMoved = false;
+        inter.historyPushed = false;
+        inter.overLibrary = false;
+        inter.startedFromEmptySpace = true;
+        inter.origPositions = new Map(movable.map((el) => [el.id, { x: el.x, y: el.y }]));
+        inter.anchorOffset = null;
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+
+    // F. 無選取物件（或按住 Shift）時在空白處左鍵：準備 AutoCAD 雙向框選（純點擊則計入左鍵 2/3 下 Undo/Redo）
     if (!e.shiftKey) {
       st.clearSelection();
     }
@@ -546,6 +568,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.startClient = { x: e.clientX, y: e.clientY };
     inter.startWorld = worldPt;
     inter.dragMoved = false;
+    inter.startedFromEmptySpace = false;
     svg.setPointerCapture(e.pointerId);
   };
 
@@ -931,6 +954,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       onLibraryDragEnd();
     } else if (inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') {
       onLibraryDragEnd();
+      // 從空白處點一下未拖曳放開 → 取消選取
+      if (inter.startedFromEmptySpace && !inter.dragMoved) {
+        st.clearSelection();
+      }
     }
 
     // B. AutoCAD 雙向框選結束
@@ -1025,6 +1052,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     // 清理互動暫存狀態
     inter.mode = null;
     inter.overLibrary = false;
+    inter.startedFromEmptySpace = false;
     inter.anchorOffset = null;
     inter.resizeElId = null;
     setMarquee(null);
