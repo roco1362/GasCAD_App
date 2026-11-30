@@ -213,9 +213,7 @@ export function LibraryBlockCard({
               ? 'border-indigo-300/90 shadow-[2px_2px_0_0_rgba(99,102,241,0.22)]'
               : isCoverInRow
                 ? 'border-indigo-300 bg-indigo-50/20'
-                : def.isCustom
-                  ? 'border-blue-200 bg-blue-50/20'
-                  : 'border-slate-200'
+                : 'border-slate-200'
       } ${isDragging ? 'opacity-40 scale-95 border-blue-400' : ''}`}
     >
       <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="w-full h-full pointer-events-none">
