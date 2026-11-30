@@ -298,32 +298,177 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
       {/* 頂部 Concepts 風格毛玻璃浮動列 */}
       <header className="shrink-0 px-4 sm:px-7 pt-4 pb-2.5">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
-          {/* 左側：返回 / 專案庫標題 / 路徑 */}
-          <div className="flex items-center gap-2 min-w-0">
+          {/* 左側：根目錄顯示圖庫標題；進入資料夾時合併為單一列完整路徑（含返回鍵） */}
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
             {currentFolderId && !isSearching ? (
-              <button
-                type="button"
-                onClick={() => setCurrentFolderId(parentFolderId)}
-                onDragOver={(e) => {
-                  if (
-                    e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
-                    e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
-                  ) {
-                    e.preventDefault();
-                    setDragOverTargetId(parentFolderId ?? '__ROOT__');
-                  }
-                }}
-                onDragLeave={() => setDragOverTargetId(null)}
-                onDrop={(e) => handleDropToTargetFolder(e, parentFolderId)}
-                className={`h-9 px-3 rounded-full bg-white/80 hover:bg-white backdrop-blur-md border shadow-xs flex items-center gap-1 text-xs font-semibold text-zinc-800 transition ${
-                  dragOverTargetId === (parentFolderId ?? '__ROOT__')
-                    ? 'border-blue-500 ring-2 ring-blue-300'
-                    : 'border-black/5'
-                }`}
-              >
-                <ChevronLeft className="w-4 h-4 -ml-1" />
-                <span>{parentFolderId ? getFolderPathText(parentFolderId).split(' / ').pop() : '所有圖庫'}</span>
-              </button>
+              <nav aria-label="資料夾路徑" className="flex items-center gap-1 min-w-0 whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={() => setCurrentFolderId(parentFolderId)}
+                  title="返回上一層"
+                  aria-label="返回上一層"
+                  onDragOver={(e) => {
+                    if (
+                      e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
+                      e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
+                    ) {
+                      e.preventDefault();
+                      setDragOverTargetId(parentFolderId ?? '__ROOT__');
+                    }
+                  }}
+                  onDragLeave={() => setDragOverTargetId(null)}
+                  onDrop={(e) => handleDropToTargetFolder(e, parentFolderId)}
+                  className={`w-8 h-8 shrink-0 rounded-full bg-white/85 hover:bg-white backdrop-blur-md border shadow-xs flex items-center justify-center text-zinc-800 transition ${
+                    dragOverTargetId === (parentFolderId ?? '__ROOT__')
+                      ? 'border-blue-500 ring-2 ring-blue-300'
+                      : 'border-black/5'
+                  }`}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCurrentFolderId(null)}
+                  onDragOver={(e) => {
+                    if (
+                      e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
+                      e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
+                    ) {
+                      e.preventDefault();
+                      setDragOverTargetId('__ROOT__');
+                    }
+                  }}
+                  onDragLeave={() => setDragOverTargetId(null)}
+                  onDrop={(e) => handleDropToTargetFolder(e, null)}
+                  className={`px-2 py-1 rounded-full text-xs font-medium text-zinc-700 hover:bg-white/75 flex items-center gap-1 shrink-0 transition ${
+                    dragOverTargetId === '__ROOT__' ? 'bg-blue-600 text-white' : ''
+                  }`}
+                >
+                  <Home className="w-3.5 h-3.5" />
+                  <span>所有圖庫</span>
+                </button>
+
+                {breadcrumb.slice(0, -1).map((f) => (
+                  <Fragment key={f.id}>
+                    <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                    <button
+                      type="button"
+                      onClick={() => setCurrentFolderId(f.id)}
+                      onDragOver={(e) => {
+                        if (
+                          e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
+                          e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
+                        ) {
+                          e.preventDefault();
+                          setDragOverTargetId(f.id);
+                        }
+                      }}
+                      onDragLeave={() => setDragOverTargetId(null)}
+                      onDrop={(e) => handleDropToTargetFolder(e, f.id)}
+                      className={`px-2 py-1 rounded-full text-xs font-medium text-zinc-700 hover:bg-white/75 max-w-[140px] truncate transition ${
+                        dragOverTargetId === f.id ? 'bg-blue-600 text-white' : ''
+                      }`}
+                    >
+                      {f.name}
+                    </button>
+                  </Fragment>
+                ))}
+
+                {activeFolder && (
+                  <>
+                    <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                    <div
+                      onPointerDown={(e) => {
+                        if (e.button !== 0 || editingSectionId === activeFolder.id) return;
+                        sectionLongPressFiredRef.current = false;
+                        clearSectionLongPress();
+                        sectionPressTimerRef.current = setTimeout(() => {
+                          sectionLongPressFiredRef.current = true;
+                          setActiveActionKey(`header:${activeFolder.id}`);
+                        }, 420);
+                      }}
+                      onPointerUp={() => clearSectionLongPress()}
+                      onPointerCancel={() => clearSectionLongPress()}
+                      onPointerLeave={() => clearSectionLongPress()}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        clearSectionLongPress();
+                        setActiveActionKey(`header:${activeFolder.id}`);
+                      }}
+                      className="relative flex items-center gap-1 min-w-0"
+                    >
+                      {editingSectionId === activeFolder.id ? (
+                        <input
+                          autoFocus
+                          type="text"
+                          value={sectionDraftName}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onChange={(e) => setSectionDraftName(e.target.value)}
+                          onBlur={() => {
+                            const t = sectionDraftName.trim();
+                            if (t && t !== activeFolder.name) {
+                              renameFolder(activeFolder.id, t);
+                              showToast(`已更名為「${t}」`);
+                            }
+                            setEditingSectionId(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              setEditingSectionId(null);
+                            }
+                          }}
+                          className="px-2.5 py-0.5 rounded-full bg-white border border-blue-500 text-sm font-bold text-zinc-900 focus:outline-none w-40"
+                        />
+                      ) : (
+                        <span
+                          title="長按顯示改名 / 刪除選單"
+                          className="px-1.5 py-0.5 text-sm sm:text-[15px] font-bold text-zinc-950 truncate select-none"
+                        >
+                          {activeFolder.name}
+                        </span>
+                      )}
+
+                      {activeActionKey === `header:${activeFolder.id}` &&
+                        editingSectionId !== activeFolder.id && (
+                          <div
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                            className="flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl z-30"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveActionKey(null);
+                                setSectionDraftName(activeFolder.name);
+                                setEditingSectionId(activeFolder.id);
+                              }}
+                              title="重新命名資料夾"
+                              className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveActionKey(null);
+                                handleDeleteFolder(activeFolder.id);
+                              }}
+                              title="刪除目前資料夾"
+                              className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                    </div>
+                  </>
+                )}
+              </nav>
             ) : (
               <div className="flex items-center gap-2">
                 <div className="w-9 h-9 rounded-full bg-white/85 backdrop-blur-md border border-black/5 shadow-xs flex items-center justify-center">
@@ -334,98 +479,6 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 <span className="text-[15px] font-bold tracking-tight text-zinc-900">
                   欣中瓦斯圖庫
                 </span>
-              </div>
-            )}
-
-            {/* 進入深層資料夾時顯示純淨標題（長按或右鍵可浮動改名/刪除） */}
-            {activeFolder && !isSearching && (
-              <div
-                onPointerDown={(e) => {
-                  if (e.button !== 0 || editingSectionId === activeFolder.id) return;
-                  sectionLongPressFiredRef.current = false;
-                  clearSectionLongPress();
-                  sectionPressTimerRef.current = setTimeout(() => {
-                    sectionLongPressFiredRef.current = true;
-                    setActiveActionKey(`header:${activeFolder.id}`);
-                  }, 420);
-                }}
-                onPointerUp={() => clearSectionLongPress()}
-                onPointerCancel={() => clearSectionLongPress()}
-                onPointerLeave={() => clearSectionLongPress()}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  clearSectionLongPress();
-                  setActiveActionKey(`header:${activeFolder.id}`);
-                }}
-                className="relative flex items-center gap-1.5 min-w-0"
-              >
-                {editingSectionId === activeFolder.id ? (
-                  <input
-                    autoFocus
-                    type="text"
-                    value={sectionDraftName}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onChange={(e) => setSectionDraftName(e.target.value)}
-                    onBlur={() => {
-                      const t = sectionDraftName.trim();
-                      if (t && t !== activeFolder.name) {
-                        renameFolder(activeFolder.id, t);
-                        showToast(`已更名為「${t}」`);
-                      }
-                      setEditingSectionId(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        setEditingSectionId(null);
-                      }
-                    }}
-                    className="px-2.5 py-1 rounded-full bg-white border border-blue-500 text-sm font-bold text-zinc-900 focus:outline-none w-44"
-                  />
-                ) : (
-                  <span
-                    title="長按顯示改名 / 刪除選單"
-                    className="px-2 py-1 text-sm sm:text-base font-bold text-zinc-900 truncate select-none"
-                  >
-                    {activeFolder.name}
-                  </span>
-                )}
-
-                {activeActionKey === `header:${activeFolder.id}` &&
-                  editingSectionId !== activeFolder.id && (
-                    <div
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => e.stopPropagation()}
-                      className="flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl z-30"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveActionKey(null);
-                          setSectionDraftName(activeFolder.name);
-                          setEditingSectionId(activeFolder.id);
-                        }}
-                        title="重新命名資料夾"
-                        className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveActionKey(null);
-                          handleDeleteFolder(activeFolder.id);
-                        }}
-                        title="刪除目前資料夾"
-                        className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
               </div>
             )}
           </div>
@@ -483,58 +536,6 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
             )}
           </div>
         </div>
-
-        {/* 深層路徑麵包屑（超過 1 層時才顯示，支援拖放搬移） */}
-        {breadcrumb.length >= 2 && !isSearching && (
-          <nav className="max-w-5xl mx-auto flex flex-wrap items-center gap-1 mt-2 text-[11.5px] text-zinc-600">
-            <button
-              type="button"
-              onClick={() => setCurrentFolderId(null)}
-              onDragOver={(e) => {
-                if (
-                  e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
-                  e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
-                ) {
-                  e.preventDefault();
-                  setDragOverTargetId('__ROOT__');
-                }
-              }}
-              onDragLeave={() => setDragOverTargetId(null)}
-              onDrop={(e) => handleDropToTargetFolder(e, null)}
-              className={`px-2 py-0.5 rounded-full hover:bg-white/70 flex items-center gap-1 transition ${
-                dragOverTargetId === '__ROOT__' ? 'bg-blue-600 text-white' : ''
-              }`}
-            >
-              <Home className="w-3 h-3" />
-              <span>所有圖庫</span>
-            </button>
-            {breadcrumb.slice(0, -1).map((f) => (
-              <Fragment key={f.id}>
-                <ChevronRight className="w-3 h-3 text-zinc-400" />
-                <button
-                  type="button"
-                  onClick={() => setCurrentFolderId(f.id)}
-                  onDragOver={(e) => {
-                    if (
-                      e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
-                      e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
-                    ) {
-                      e.preventDefault();
-                      setDragOverTargetId(f.id);
-                    }
-                  }}
-                  onDragLeave={() => setDragOverTargetId(null)}
-                  onDrop={(e) => handleDropToTargetFolder(e, f.id)}
-                  className={`px-2 py-0.5 rounded-full hover:bg-white/70 transition ${
-                    dragOverTargetId === f.id ? 'bg-blue-600 text-white' : ''
-                  }`}
-                >
-                  {f.name}
-                </button>
-              </Fragment>
-            ))}
-          </nav>
-        )}
       </header>
 
       {/* 主捲動內容區 */}
