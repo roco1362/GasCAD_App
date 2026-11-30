@@ -89,8 +89,10 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const categoryOrder = useLibraryStore((s) => s.categoryOrder);
     const blockGroups = useLibraryStore((s) => s.blockGroups);
     const customCategories = useLibraryStore((s) => s.customCategories);
+    const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
 
     const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
+    const deleteCategory = useLibraryStore((s) => s.deleteCategory);
     const toggleFavorite = useLibraryStore((s) => s.toggleFavorite);
     const reorderBlock = useLibraryStore((s) => s.reorderBlock);
     const deleteBlock = useLibraryStore((s) => s.deleteBlock);
@@ -148,6 +150,21 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     );
 
     const allowBlockGroups = activeCategory !== 'FAVORITES';
+
+    const visibleBuiltinCategories = useMemo(
+      () =>
+        LIBRARY_CATEGORIES.filter(
+          (cat) => cat.id === 'FAVORITES' || !deletedBuiltinCategoryIds.includes(cat.id)
+        ),
+      [deletedBuiltinCategoryIds]
+    );
+
+    const activeCategoryLabel = useMemo(() => {
+      const builtin = visibleBuiltinCategories.find((c) => c.id === activeCategory);
+      if (builtin) return builtin.shortLabel;
+      const custom = customCategories.find((c) => c.id === activeCategory);
+      return custom ? custom.name : '';
+    }, [visibleBuiltinCategories, customCategories, activeCategory]);
 
     const existingGroupsInCategory = useMemo(
       () =>
@@ -509,7 +526,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
               title="切換管件圖塊分類（可新增自訂類別）"
               className="w-full px-0.5 py-0.5 text-[10px] font-semibold border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-400"
             >
-              {LIBRARY_CATEGORIES.map((cat) => (
+              {visibleBuiltinCategories.map((cat) => (
                 <option key={cat.id} value={cat.id}>
                   {cat.shortLabel}
                 </option>
@@ -532,10 +549,28 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             className="flex-1 overflow-y-auto p-1.5 flex flex-col gap-1.5 no-scrollbar"
           >
             {visibleEntries.length === 0 && activeDropIndex === null && (
-              <div className="text-[9px] text-slate-400 text-center py-6 leading-relaxed">
-                無圖塊
-                <br />
-                可拖入新增
+              <div className="text-[9px] text-slate-400 text-center py-6 leading-relaxed flex flex-col items-center gap-2">
+                <div>
+                  無圖塊
+                  <br />
+                  可拖入新增
+                </div>
+                {activeCategory !== 'FAVORITES' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const label = activeCategoryLabel || '此類別';
+                      setExpandedGroup(null);
+                      deleteCategory(activeCategory);
+                      showToast(`已刪除類別「${label}」`);
+                    }}
+                    title={`刪除空的「${activeCategoryLabel}」類別`}
+                    className="w-full px-1 py-1 rounded-lg border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-600 font-semibold text-[9px] flex items-center justify-center gap-0.5 transition"
+                  >
+                    <Trash2 className="w-2.5 h-2.5 shrink-0" />
+                    <span>刪除類別</span>
+                  </button>
+                )}
               </div>
             )}
 

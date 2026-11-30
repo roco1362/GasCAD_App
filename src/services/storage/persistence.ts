@@ -60,6 +60,7 @@ export function createDefaultLibraryPayload(): LibraryStoragePayload {
     categoryOrder: {},
     blockGroups: [],
     customCategories: [],
+    deletedBuiltinCategoryIds: [],
   };
 }
 
@@ -74,6 +75,9 @@ function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): LibrarySt
     categoryOrder: raw.categoryOrder && typeof raw.categoryOrder === 'object' ? raw.categoryOrder : {},
     blockGroups: Array.isArray(raw.blockGroups) ? raw.blockGroups : [],
     customCategories: Array.isArray(raw.customCategories) ? raw.customCategories : [],
+    deletedBuiltinCategoryIds: Array.isArray(raw.deletedBuiltinCategoryIds)
+      ? raw.deletedBuiltinCategoryIds
+      : [],
   };
 }
 

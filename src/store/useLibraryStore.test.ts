@@ -36,6 +36,7 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
       categoryOrder: {},
       blockGroups: [],
       customCategories: [],
+      deletedBuiltinCategoryIds: [],
     });
   });
 
@@ -258,5 +259,20 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     expect(useLibraryStore.getState().activeCategory).toBe('FAVORITES');
     expect(useLibraryStore.getState().customBlocks).toHaveLength(0);
     expect(useLibraryStore.getState().blockGroups).toHaveLength(0);
+
+    // 清空並刪除內建類別（例如 GPS）後永久隱藏，自動切回常用，且日後可重新新增同名類別
+    useLibraryStore.getState().setActiveCategory('GPS');
+    useLibraryStore.getState().deleteCategory('GPS');
+    expect(useLibraryStore.getState().deletedBuiltinCategoryIds).toContain('GPS');
+    expect(useLibraryStore.getState().activeCategory).toBe('FAVORITES');
+
+    // 常用區（FAVORITES）不可被刪除
+    useLibraryStore.getState().deleteCategory('FAVORITES');
+    expect(useLibraryStore.getState().deletedBuiltinCategoryIds).not.toContain('FAVORITES');
+
+    // 刪除 GPS 後允許以同名重新建立自訂類別
+    const recreated = useLibraryStore.getState().addCustomCategory('GPS');
+    expect(recreated).not.toBeNull();
+    expect(recreated!.name).toBe('GPS');
   });
 });

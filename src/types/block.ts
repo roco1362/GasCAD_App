@@ -95,4 +95,6 @@ export interface LibraryStoragePayload {
   blockGroups?: LibraryBlockGroup[];
   /** 使用者自訂圖塊類別（永久保存並隨 .gisolib 匯出入） */
   customCategories?: CustomLibraryCategory[];
+  /** 已刪除（隱藏）的內建圖塊類別 ID 清單 */
+  deletedBuiltinCategoryIds?: string[];
 }

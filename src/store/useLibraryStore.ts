@@ -25,12 +25,14 @@ interface LibraryState {
   categoryOrder: Partial<Record<LibraryCategoryId, string[]>>;
   blockGroups: LibraryBlockGroup[];
   customCategories: CustomLibraryCategory[];
+  deletedBuiltinCategoryIds: string[];
 
   hydrate: () => Promise<void>;
   setActiveCategory: (cat: LibraryCategoryId) => void;
   addCustomCategory: (name: string) => CustomLibraryCategory | null;
   renameCustomCategory: (id: string, name: string) => boolean;
   deleteCustomCategory: (id: string) => void;
+  deleteCategory: (id: LibraryCategoryId) => void;
   toggleFavorite: (defId: string) => void;
   insertCustomBlock: (block: CustomBlockRecord, targetCategory: LibraryCategoryId, insertIndex: number) => void;
   reorderBlock: (draggedEntryId: string, targetCategory: LibraryCategoryId, toIndex: number) => void;
@@ -192,13 +194,16 @@ function cleanupGroupsAndOrders(
 function isCategoryNameTaken(
   name: string,
   customCategories: CustomLibraryCategory[],
+  deletedBuiltinCategoryIds: string[],
   excludeId?: string
 ): boolean {
   const norm = name.trim().toLowerCase();
   if (!norm) return true;
   if (
     LIBRARY_CATEGORIES.some(
-      (c) => c.shortLabel.trim().toLowerCase() === norm || c.label.trim().toLowerCase() === norm
+      (c) =>
+        (c.id === 'FAVORITES' || !deletedBuiltinCategoryIds.includes(c.id)) &&
+        (c.shortLabel.trim().toLowerCase() === norm || c.label.trim().toLowerCase() === norm)
     )
   ) {
     return true;
@@ -211,7 +216,13 @@ function isCategoryNameTaken(
 function persistState(
   s: Pick<
     LibraryState,
-    'favorites' | 'deletedBuiltinIds' | 'customBlocks' | 'categoryOrder' | 'blockGroups' | 'customCategories'
+    | 'favorites'
+    | 'deletedBuiltinIds'
+    | 'customBlocks'
+    | 'categoryOrder'
+    | 'blockGroups'
+    | 'customCategories'
+    | 'deletedBuiltinCategoryIds'
   >
 ) {
   void saveLibraryToStorage({
@@ -224,6 +235,7 @@ function persistState(
     categoryOrder: s.categoryOrder,
     blockGroups: s.blockGroups,
     customCategories: s.customCategories,
+    deletedBuiltinCategoryIds: s.deletedBuiltinCategoryIds,
   });
 }
 
@@ -238,10 +250,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   categoryOrder: syncSeed ? syncSeed.categoryOrder : {},
   blockGroups: syncSeed?.blockGroups || [],
   customCategories: syncSeed?.customCategories || [],
+  deletedBuiltinCategoryIds: syncSeed?.deletedBuiltinCategoryIds || [],
 
   hydrate: async () => {
     const data = await loadLibraryFromStorage();
     const nextCustomCategories = Array.isArray(data.customCategories) ? data.customCategories : [];
+    const nextDeletedBuiltinCats = Array.isArray(data.deletedBuiltinCategoryIds)
+      ? data.deletedBuiltinCategoryIds
+      : [];
     const cleaned = cleanupGroupsAndOrders(
       data.blockGroups || [],
       data.categoryOrder || {},
@@ -251,7 +267,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     );
     const curCat = get().activeCategory;
     const isValidCat =
-      LIBRARY_CATEGORIES.some((c) => c.id === curCat) ||
+      (LIBRARY_CATEGORIES.some((c) => c.id === curCat) &&
+        (curCat === 'FAVORITES' || !nextDeletedBuiltinCats.includes(curCat))) ||
       nextCustomCategories.some((c) => c.id === curCat);
     set({
       loaded: true,
@@ -262,6 +279,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       categoryOrder: cleaned.categoryOrder,
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
+      deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
     });
   },
 
@@ -270,7 +288,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   addCustomCategory: (rawName) => {
     const name = rawName.trim();
     const s = get();
-    if (!name || isCategoryNameTaken(name, s.customCategories)) return null;
+    if (!name || isCategoryNameTaken(name, s.customCategories, s.deletedBuiltinCategoryIds)) {
+      return null;
+    }
 
     const created: CustomLibraryCategory = {
       id: `cat_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
@@ -290,7 +310,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const name = rawName.trim();
     const s = get();
     if (!name || !s.customCategories.some((c) => c.id === id)) return false;
-    if (isCategoryNameTaken(name, s.customCategories, id)) return false;
+    if (isCategoryNameTaken(name, s.customCategories, s.deletedBuiltinCategoryIds, id)) {
+      return false;
+    }
 
     const nextCustomCategories = s.customCategories.map((c) =>
       c.id === id ? { ...c, name } : c
@@ -301,20 +323,34 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   deleteCustomCategory: (id) => {
-    const s = get();
-    if (!s.customCategories.some((c) => c.id === id)) return;
+    get().deleteCategory(id);
+  },
 
-    const nextCustomCategories = s.customCategories.filter((c) => c.id !== id);
-    const removedBlockIds = new Set(
+  deleteCategory: (id) => {
+    if (id === 'FAVORITES') return;
+    const s = get();
+    const isCustomCat = s.customCategories.some((c) => c.id === id);
+    const isBuiltinCat = LIBRARY_CATEGORIES.some((c) => c.id === id);
+    if (!isCustomCat && !isBuiltinCat) return;
+
+    const nextCustomCategories = isCustomCat
+      ? s.customCategories.filter((c) => c.id !== id)
+      : s.customCategories;
+    const nextDeletedBuiltinCats =
+      isBuiltinCat && !s.deletedBuiltinCategoryIds.includes(id)
+        ? [...s.deletedBuiltinCategoryIds, id]
+        : s.deletedBuiltinCategoryIds;
+
+    const removedCustomIds = new Set(
       s.customBlocks.filter((b) => b.category === id).map((b) => b.id)
     );
     const nextCustomBlocks = s.customBlocks.filter((b) => b.category !== id);
-    const nextFavorites = s.favorites.filter((fid) => !removedBlockIds.has(fid));
+    const nextFavorites = s.favorites.filter((fid) => !removedCustomIds.has(fid));
     const nextBlockGroups = s.blockGroups.filter((g) => g.category !== id);
     const rawOrders: Partial<Record<LibraryCategoryId, string[]>> = {};
     for (const [k, ids] of Object.entries(s.categoryOrder)) {
       if (k === id || !Array.isArray(ids)) continue;
-      rawOrders[k as LibraryCategoryId] = ids.filter((itemId) => !removedBlockIds.has(itemId));
+      rawOrders[k as LibraryCategoryId] = ids.filter((itemId) => !removedCustomIds.has(itemId));
     }
 
     const cleaned = cleanupGroupsAndOrders(
@@ -328,6 +364,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     set({
       customCategories: nextCustomCategories,
+      deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
       customBlocks: nextCustomBlocks,
       favorites: nextFavorites,
       blockGroups: cleaned.blockGroups,
@@ -337,6 +374,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     persistState({
       ...get(),
       customCategories: nextCustomCategories,
+      deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
       customBlocks: nextCustomBlocks,
       favorites: nextFavorites,
       blockGroups: cleaned.blockGroups,
@@ -780,6 +818,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       categoryOrder: s.categoryOrder,
       blockGroups: s.blockGroups,
       customCategories: s.customCategories,
+      deletedBuiltinCategoryIds: s.deletedBuiltinCategoryIds,
     };
   },
 
@@ -817,6 +856,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       ? [...s.customCategories, ...incomingCats.filter((c) => !existingCatIds.has(c.id))]
       : incomingCats;
 
+    const nextDeletedBuiltinCats = merge
+      ? s.deletedBuiltinCategoryIds
+      : Array.isArray(data.deletedBuiltinCategoryIds)
+        ? data.deletedBuiltinCategoryIds
+        : [];
+
     const cleaned = cleanupGroupsAndOrders(
       nextBlockGroups,
       nextCategoryOrder,
@@ -825,13 +870,21 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       nextCustomBlocks
     );
 
+    const curCat = s.activeCategory;
+    const isValidCat =
+      (LIBRARY_CATEGORIES.some((c) => c.id === curCat) &&
+        (curCat === 'FAVORITES' || !nextDeletedBuiltinCats.includes(curCat))) ||
+      nextCustomCategories.some((c) => c.id === curCat);
+
     set({
+      activeCategory: isValidCat ? curCat : 'FAVORITES',
       customBlocks: nextCustomBlocks,
       favorites: nextFavorites,
       deletedBuiltinIds: nextDeletedBuiltins,
       categoryOrder: cleaned.categoryOrder,
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
+      deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
     });
     persistState({
       ...get(),
@@ -841,6 +894,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       categoryOrder: cleaned.categoryOrder,
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
+      deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
     });
   },
 }));
