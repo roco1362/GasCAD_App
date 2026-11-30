@@ -564,6 +564,34 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // 確保初始 labelAngle 與線段方向完全平行
     el.labelAngle = getElementLabelPose(el, def).angleDeg;
 
+    // 自訂圖塊點出／拖入畫布時：將圖塊內的所有組成物件直接還原為一個實體群組（共用同一 groupId），
+    // 保留完整端點／中點吸附、單鍵解除／鎖定群組、BOM 統計與個別編輯彈性
+    if (def?.isCustom) {
+      const { elements: extracted, nextId } = extractElementsFromCustomBlock(
+        el,
+        def,
+        s.nextId,
+        customBlocks
+      );
+      if (extracted.length >= 1) {
+        const assignGroup = extracted.length >= 2;
+        const newGroupId = assignGroup ? `grp_${s.nextGroupId}` : null;
+        const grouped = extracted.map((item) => ({
+          ...item,
+          groupId: newGroupId,
+          locked: false,
+        }));
+        set({
+          nextId,
+          nextGroupId: assignGroup ? s.nextGroupId + 1 : s.nextGroupId,
+          elements: [...s.elements, ...grouped],
+          selectedIds: selectAfterAdd ? grouped.map((item) => item.id) : [],
+          floatDetailsOpen: false,
+        });
+        return grouped[0];
+      }
+    }
+
     set({
       nextId: s.nextId + 1,
       elements: [...s.elements, el],

@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { CANVAS_SIZES, PX_PER_CM } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
+import { extractElementsFromCustomBlock } from '../../engine/customBlockBuilder';
 import {
   getElementLabelColor,
   getElementLabelPose,
@@ -304,8 +305,20 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       showLabel: false,
       labelAngle: 0,
     };
+    const previewMoving = def.isCustom
+      ? (() => {
+          const { elements: extracted } = extractElementsFromCustomBlock(
+            previewEl,
+            def,
+            900000,
+            cBlocks
+          );
+          return extracted.length > 0 ? extracted : [previewEl];
+        })()
+      : [previewEl];
+
     const pairRes = findClosestEndpointSnapPair(
-      [previewEl],
+      previewMoving,
       st.elements,
       st.zoom,
       st.snapEnabled,
