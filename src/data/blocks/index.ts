@@ -28,6 +28,7 @@ export function customRecordToBlockDef(rec: CustomBlockRecord): BlockDef {
     ports: rec.ports || [],
     svgTemplate: rec.svgTemplate,
     customBounds: rec.customBounds,
+    sourceElements: rec.sourceElements,
   };
 }
 

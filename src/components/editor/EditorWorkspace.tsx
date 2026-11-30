@@ -161,6 +161,13 @@ export function EditorWorkspace() {
       }
       if (ctrl && e.key.toLowerCase() === 'g') {
         e.preventDefault();
+        if (st.selectedIds.length === 1) {
+          const cnt = st.ungroupCustomBlock(st.selectedIds[0], useLibraryStore.getState().customBlocks);
+          if (cnt > 0) {
+            showToast(`已解除圖塊群組（拆解為 ${cnt} 個物件）`);
+            return;
+          }
+        }
         const res = st.toggleGroupSelected();
         if (res === 'grouped') showToast('已鎖定群組');
         if (res === 'ungrouped') showToast('已解除群組');

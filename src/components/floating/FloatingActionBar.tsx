@@ -50,6 +50,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const floatDetailsOpen = useEditorStore((s) => s.floatDetailsOpen);
 
   const toggleGroupSelected = useEditorStore((s) => s.toggleGroupSelected);
+  const ungroupCustomBlock = useEditorStore((s) => s.ungroupCustomBlock);
   const areSelectedInSingleGroup = useEditorStore((s) => s.areSelectedInSingleGroup);
   const duplicateSelected = useEditorStore((s) => s.duplicateSelected);
   const toggleLockSelected = useEditorStore((s) => s.toggleLockSelected);
@@ -260,6 +261,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const singleDef = singleEl ? getDefById(singleEl.defId, customBlocks) : undefined;
   const allLocked = selectedElements.every((el) => el.locked);
   const isSingleGroup = isMulti && areSelectedInSingleGroup();
+  const canUngroupCustomBlock = Boolean(singleEl && singleDef?.isCustom && !singleEl.locked);
+  const showGroupBtn = isMulti || canUngroupCustomBlock;
+  const isGroupedVisual = isSingleGroup || canUngroupCustomBlock;
 
   const pxPerM = getPxPerMeter({ scaleCm, scaleM });
   const singleLenCm = singleEl ? ((singleEl.lengthM || 1) * pxPerM) / PX_PER_CM : 0;
@@ -280,25 +284,40 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     >
       {/* 主極簡小圖示膠囊列 */}
       <div className="flex items-center bg-white/96 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-lg px-1.5 py-1 gap-0.5">
-        {/* 多選時自動顯示：鎖定群組 / 解除群組 */}
-        {isMulti && (
+        {/* 多選或自訂圖塊時自動顯示：鎖定群組 / 解除群組（拆解自訂圖塊） */}
+        {showGroupBtn && (
           <button
             type="button"
             onClick={() => {
+              if (canUngroupCustomBlock && singleEl) {
+                const count = ungroupCustomBlock(singleEl.id, customBlocks);
+                if (count > 0) {
+                  showToast(`已解除圖塊群組（拆解為 ${count} 個獨立物件）`);
+                } else {
+                  showToast('此圖塊無法再拆解');
+                }
+                return;
+              }
               const res = toggleGroupSelected();
               if (res === 'grouped') showToast('已鎖定群組');
               if (res === 'ungrouped') showToast('已解除群組');
             }}
-            title={isSingleGroup ? '解除群組 (Ctrl+G)' : '鎖定群組 (Ctrl+G)'}
+            title={
+              canUngroupCustomBlock
+                ? '解除圖塊群組（拆解為獨立物件）(Ctrl+G)'
+                : isSingleGroup
+                  ? '解除群組 (Ctrl+G)'
+                  : '鎖定群組 (Ctrl+G)'
+            }
             className={`w-8 h-8 rounded-xl flex items-center justify-center transition ${
-              isSingleGroup
+              isGroupedVisual
                 ? 'bg-indigo-600 text-white hover:bg-indigo-700'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
           >
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="3" width="7" height="7" rx="1.5" fill={isSingleGroup ? 'currentColor' : 'none'} />
-              <rect x="14" y="14" width="7" height="7" rx="1.5" fill={isSingleGroup ? 'currentColor' : 'none'} />
+              <rect x="3" y="3" width="7" height="7" rx="1.5" fill={isGroupedVisual ? 'currentColor' : 'none'} />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" fill={isGroupedVisual ? 'currentColor' : 'none'} />
               <path d="M10 6.5h4.5a3 3 0 0 1 3 3V14M14 17.5H9.5a3 3 0 0 1-3-3V10" />
             </svg>
           </button>

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { CANVAS_SIZES, STROKE_WIDTH_OPTIONS } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
+import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
 import { getElementLabelPose, getUnionBounds, isLineLikeElement } from '../engine/geometry';
 import { computeZoomAtPoint } from '../engine/viewport';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
@@ -141,6 +142,7 @@ export interface EditorState {
   toggleFloatDetails: () => void;
   areSelectedInSingleGroup: () => boolean;
   toggleGroupSelected: () => string | null;
+  ungroupCustomBlock: (elementId: string, customBlocks?: CustomBlockRecord[]) => number;
 
   // 物件 CRUD 與變換
   createAndAddElement: (
@@ -469,6 +471,37 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       return 'grouped';
     }
+  },
+
+  ungroupCustomBlock: (elementId, customBlocks = []) => {
+    const s = get();
+    const targetIdx = s.elements.findIndex((el) => el.id === elementId);
+    if (targetIdx < 0) return 0;
+    const target = s.elements[targetIdx];
+    if (target.locked) return 0;
+
+    const def = getDefById(target.defId, customBlocks);
+    const { elements: extracted, nextId } = extractElementsFromCustomBlock(
+      target,
+      def,
+      s.nextId,
+      customBlocks
+    );
+    if (extracted.length === 0) return 0;
+
+    s.pushHistory();
+    const nextElements = [
+      ...s.elements.slice(0, targetIdx),
+      ...extracted,
+      ...s.elements.slice(targetIdx + 1),
+    ];
+    set({
+      nextId,
+      elements: nextElements,
+      selectedIds: extracted.map((el) => el.id),
+      floatDetailsOpen: false,
+    });
+    return extracted.length;
   },
 
   createAndAddElement: (

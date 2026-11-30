@@ -35,6 +35,8 @@ export interface BlockDef {
   svgTemplate?: string;
   /** 自訂永久圖塊包圍盒參考寬高 */
   customBounds?: { width: number; height: number };
+  /** 自訂永久圖塊原始組成物件（相對於中心 0,0），供日後解除群組還原個別物件 */
+  sourceElements?: CanvasElement[];
   /** 內建圖塊的動態 SVG 生成器 */
   renderSvg?: (el: Partial<CanvasElement> | null, isThumb: boolean, scaleCtx: ScaleContext) => string;
 }
@@ -46,6 +48,7 @@ export interface CustomBlockRecord {
   svgTemplate: string;
   ports?: Point[];
   customBounds?: { width: number; height: number };
+  sourceElements?: CanvasElement[];
   createdAt: string;
 }
 
