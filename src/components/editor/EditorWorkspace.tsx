@@ -7,6 +7,7 @@ import {
   downloadSvgFile,
   printStandalonePdf,
 } from '../../engine/exporter';
+import { clientToWorldPoint } from '../../engine/viewport';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -243,7 +244,33 @@ export function EditorWorkspace() {
 
   const handleAddBlockToCenter = (defId: string) => {
     const st = useEditorStore.getState();
-    st.createAndAddElement(defId, 0, 0, useLibraryStore.getState().customBlocks, {}, true, false);
+    const rect = canvasRef.current?.getContainerRect();
+    let targetX = 0;
+    let targetY = 0;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const visibleCenter = clientToWorldPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+        rect,
+        {
+          panX: st.panX,
+          panY: st.panY,
+          zoom: st.zoom,
+          canvasAngle: st.canvasAngle,
+        }
+      );
+      targetX = visibleCenter.x;
+      targetY = visibleCenter.y;
+    }
+    st.createAndAddElement(
+      defId,
+      targetX,
+      targetY,
+      useLibraryStore.getState().customBlocks,
+      {},
+      true,
+      false
+    );
   };
 
   // 從畫布拖曳框選物件進入右側窄版圖塊區：計算讓位槽位並於放開時永久寫入
