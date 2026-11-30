@@ -91,19 +91,22 @@ function buildCategoryEntries(
   const entries: LibraryDisplayEntry[] = [];
   const groupedMemberIds = new Set<string>();
 
-  for (const g of blockGroups) {
-    if (g.category !== category) continue;
-    const members = g.memberIds
-      .map((id) => byId.get(id))
-      .filter((b): b is BlockDef => Boolean(b));
-    if (members.length >= 2) {
-      members.forEach((m) => groupedMemberIds.add(m.id));
-      entries.push({
-        kind: 'group',
-        entryId: g.id,
-        group: { ...g, memberIds: members.map((m) => m.id) },
-        members,
-      });
+  // 「☆常用」分類固定僅呈現單獨圖塊，不設圖塊群
+  if (category !== 'FAVORITES') {
+    for (const g of blockGroups) {
+      if (g.category !== category) continue;
+      const members = g.memberIds
+        .map((id) => byId.get(id))
+        .filter((b): b is BlockDef => Boolean(b));
+      if (members.length >= 2) {
+        members.forEach((m) => groupedMemberIds.add(m.id));
+        entries.push({
+          kind: 'group',
+          entryId: g.id,
+          group: { ...g, memberIds: members.map((m) => m.id) },
+          members,
+        });
+      }
     }
   }
 
@@ -154,6 +157,16 @@ function cleanupGroupsAndOrders(
   const nextOrders: Partial<Record<LibraryCategoryId, string[]>> = { ...categoryOrder };
 
   for (const g of blockGroups) {
+    // 常用區不設圖塊群：若舊資料中曾存在 FAVORITES 群組則自動攤開回單獨圖塊
+    if (g.category === 'FAVORITES') {
+      const curOrder = nextOrders.FAVORITES;
+      if (curOrder) {
+        nextOrders.FAVORITES = curOrder.flatMap((id) =>
+          id === g.id ? g.memberIds : [id]
+        );
+      }
+      continue;
+    }
     const baseIds = new Set(
       getCategoryBaseBlocks(g.category, favorites, deletedBuiltinIds, customBlocks).map((b) => b.id)
     );
@@ -202,13 +215,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   hydrate: async () => {
     const data = await loadLibraryFromStorage();
+    const cleaned = cleanupGroupsAndOrders(
+      data.blockGroups || [],
+      data.categoryOrder || {},
+      data.favorites,
+      data.deletedBuiltinIds,
+      data.customBlocks
+    );
     set({
       loaded: true,
       favorites: data.favorites,
       deletedBuiltinIds: data.deletedBuiltinIds,
       customBlocks: data.customBlocks,
-      categoryOrder: data.categoryOrder || {},
-      blockGroups: data.blockGroups || [],
+      categoryOrder: cleaned.categoryOrder,
+      blockGroups: cleaned.blockGroups,
     });
   },
 
@@ -393,6 +413,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   mergeIntoGroup: (sourceEntryId, targetEntryId, category) => {
+    if (category === 'FAVORITES') return null;
     if (!sourceEntryId || !targetEntryId || sourceEntryId === targetEntryId) return null;
     const state = get();
     const entries = buildCategoryEntries(

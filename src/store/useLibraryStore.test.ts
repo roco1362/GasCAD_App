@@ -100,24 +100,33 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     expect(useLibraryStore.getState().getVisibleBlocks()[0].id).toBe('custom_test_999');
   });
 
-  it('支援合併多個圖塊成圖塊群、固定第一顆為封面，並支援群內排序與移出自動解散', () => {
+  it('常用區固定只保留單獨圖塊、不可建立圖塊群；其他分類支援合併、封面固定、群內排序與移出自動解散', () => {
     const store = useLibraryStore.getState();
 
+    // 常用區（FAVORITES）禁止合併成圖塊群
+    expect(store.mergeIntoGroup('pe_elbow_90', 'pe_pipe_iso', 'FAVORITES')).toBeNull();
+    expect(useLibraryStore.getState().blockGroups).toHaveLength(0);
+
+    // 切至 PE 分類進行圖塊群編組
+    useLibraryStore.getState().setActiveCategory('PE');
+    const peCountBefore = useLibraryStore.getState().getVisibleEntries().length;
+
     // 將 pe_elbow_90 拖疊到 pe_pipe_iso 中央合併成群（目標 pe_pipe_iso 固定當封面）
-    const grp = store.mergeIntoGroup('pe_elbow_90', 'pe_pipe_iso', 'FAVORITES');
+    const grp = useLibraryStore.getState().mergeIntoGroup('pe_elbow_90', 'pe_pipe_iso', 'PE');
     expect(grp).not.toBeNull();
     expect(grp!.memberIds).toEqual(['pe_pipe_iso', 'pe_elbow_90']);
 
     // 再把 pe_ball_valve 加入該群
-    const grp2 = useLibraryStore.getState().mergeIntoGroup('pe_ball_valve', grp!.id, 'FAVORITES');
+    const grp2 = useLibraryStore.getState().mergeIntoGroup('pe_ball_valve', grp!.id, 'PE');
     expect(grp2!.memberIds).toEqual(['pe_pipe_iso', 'pe_elbow_90', 'pe_ball_valve']);
 
-    // 右側清單應收合為 2 個顯示項目：[圖塊群(3個), valve_box_small]
+    // 3 顆合成 1 群後，右側清單項目總數減少 2
     const entries = useLibraryStore.getState().getVisibleEntries();
-    expect(entries).toHaveLength(2);
-    expect(entries[0].kind).toBe('group');
-    if (entries[0].kind === 'group') {
-      expect(entries[0].members.map((m) => m.id)).toEqual([
+    expect(entries).toHaveLength(peCountBefore - 2);
+    const groupEntry = entries.find((e) => e.kind === 'group' && e.entryId === grp!.id);
+    expect(groupEntry).toBeDefined();
+    if (groupEntry && groupEntry.kind === 'group') {
+      expect(groupEntry.members.map((m) => m.id)).toEqual([
         'pe_pipe_iso',
         'pe_elbow_90',
         'pe_ball_valve',
@@ -126,9 +135,12 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
 
     // 展開列內拖曳排序：把 pe_ball_valve 拖到第 0 格成為新封面
     useLibraryStore.getState().reorderGroupMember(grp!.id, 'pe_ball_valve', 0);
-    const afterReorder = useLibraryStore.getState().getVisibleEntries()[0];
-    expect(afterReorder.kind).toBe('group');
-    if (afterReorder.kind === 'group') {
+    const afterReorder = useLibraryStore
+      .getState()
+      .getVisibleEntries()
+      .find((e) => e.kind === 'group' && e.entryId === grp!.id);
+    expect(afterReorder?.kind).toBe('group');
+    if (afterReorder && afterReorder.kind === 'group') {
       expect(afterReorder.members[0].id).toBe('pe_ball_valve');
     }
 
@@ -137,7 +149,7 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     expect(useLibraryStore.getState().blockGroups).toHaveLength(1);
     useLibraryStore.getState().removeBlockFromGroup(grp!.id, 'pe_pipe_iso');
     expect(useLibraryStore.getState().blockGroups).toHaveLength(0);
-    expect(useLibraryStore.getState().getVisibleEntries()).toHaveLength(4);
+    expect(useLibraryStore.getState().getVisibleEntries()).toHaveLength(peCountBefore);
   });
 
   it('圖塊群支援內建與自訂圖塊混合成群，重開 hydrate 與 .gisolib 匯出入皆永久保留', async () => {
@@ -149,8 +161,9 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
       svgTemplate: '<g><line x1="-15" y1="0" x2="15" y2="0" stroke="#dc2626" stroke-width="2" /></g>',
       createdAt: new Date().toISOString(),
     };
-    store.insertCustomBlock(custom, 'FAVORITES', 0);
-    const grp = useLibraryStore.getState().mergeIntoGroup('custom_mix_1', 'pe_pipe_iso', 'FAVORITES');
+    store.setActiveCategory('PE');
+    store.insertCustomBlock(custom, 'PE', 0);
+    const grp = useLibraryStore.getState().mergeIntoGroup('custom_mix_1', 'pe_pipe_iso', 'PE');
     expect(grp).not.toBeNull();
 
     const exported = useLibraryStore.getState().exportPayload();

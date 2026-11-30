@@ -144,12 +144,16 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       [visibleEntries]
     );
 
+    const allowBlockGroups = activeCategory !== 'FAVORITES';
+
     const existingGroupsInCategory = useMemo(
       () =>
-        visibleEntries.filter(
-          (e): e is Extract<LibraryDisplayEntry, { kind: 'group' }> => e.kind === 'group'
-        ),
-      [visibleEntries]
+        allowBlockGroups
+          ? visibleEntries.filter(
+              (e): e is Extract<LibraryDisplayEntry, { kind: 'group' }> => e.kind === 'group'
+            )
+          : [],
+      [allowBlockGroups, visibleEntries]
     );
 
     const activeExpandedEntry = useMemo(() => {
@@ -217,6 +221,11 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
           return { mode: 'reorder', index: i };
         }
         if (clientY <= cr.bottom) {
+          // 常用區不設圖塊群：一律只做上下排序／讓位插入
+          if (!allowBlockGroups) {
+            return { mode: 'reorder', index: clientY < cr.top + cr.height / 2 ? i : i + 1 };
+          }
+
           const cardId = cardEl.getAttribute('data-lib-card-id') || '';
           const relY = (clientY - cr.top) / Math.max(cr.height, 1);
 
@@ -754,7 +763,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             {contextMenu.kind === 'single' && (() => {
               const curIdx = visibleEntries.findIndex((e) => e.entryId === contextMenu.entryId);
               const neighborEntry =
-                curIdx >= 0
+                allowBlockGroups && curIdx >= 0
                   ? visibleEntries[curIdx + 1] || visibleEntries[curIdx - 1] || null
                   : null;
               const neighborLabel = neighborEntry
@@ -768,30 +777,31 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   <div className="px-2.5 py-1 text-[10px] text-slate-400 truncate border-b border-slate-100">
                     {contextMenu.name}
                   </div>
-                  {existingGroupsInCategory.map((gEntry) => (
-                    <button
-                      key={gEntry.group.id}
-                      type="button"
-                      onClick={() => {
-                        const merged = mergeIntoGroup(
-                          contextMenu.entryId,
-                          gEntry.group.id,
-                          activeCategory
-                        );
-                        if (merged) {
-                          showToast(`✓ 已加入「${gEntry.members[0].name}」圖塊群`);
-                        }
-                        setContextMenu(null);
-                      }}
-                      className="w-full px-2.5 py-1.5 text-left text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5 font-medium truncate"
-                    >
-                      <Layers className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">
-                        加入「{gEntry.members[0].name}」群（{gEntry.members.length}）
-                      </span>
-                    </button>
-                  ))}
-                  {neighborEntry && neighborEntry.kind === 'single' && (
+                  {allowBlockGroups &&
+                    existingGroupsInCategory.map((gEntry) => (
+                      <button
+                        key={gEntry.group.id}
+                        type="button"
+                        onClick={() => {
+                          const merged = mergeIntoGroup(
+                            contextMenu.entryId,
+                            gEntry.group.id,
+                            activeCategory
+                          );
+                          if (merged) {
+                            showToast(`✓ 已加入「${gEntry.members[0].name}」圖塊群`);
+                          }
+                          setContextMenu(null);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-left text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5 font-medium truncate"
+                      >
+                        <Layers className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">
+                          加入「{gEntry.members[0].name}」群（{gEntry.members.length}）
+                        </span>
+                      </button>
+                    ))}
+                  {allowBlockGroups && neighborEntry && neighborEntry.kind === 'single' && (
                     <button
                       type="button"
                       onClick={() => {
@@ -811,7 +821,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                       <span className="truncate">與「{neighborLabel}」合成圖塊群</span>
                     </button>
                   )}
-                  <div className="my-1 border-t border-slate-100" />
+                  {allowBlockGroups && <div className="my-1 border-t border-slate-100" />}
                   <button
                     type="button"
                     onClick={() => {
