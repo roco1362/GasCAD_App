@@ -567,20 +567,32 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                               className="px-2 py-0.5 text-lg font-bold rounded-lg bg-white border border-blue-500 text-zinc-900 focus:outline-none w-48"
                             />
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => toggleSectionExpand(section.id)}
-                              className="flex items-center gap-1.5 text-left"
-                            >
-                              <span className="text-xl font-bold tracking-tight text-zinc-950">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSectionDraftName(section.name);
+                                  setEditingSectionId(section.id);
+                                }}
+                                title="點擊直接修改群組資料夾名稱"
+                                className="text-xl font-bold tracking-tight text-zinc-950 hover:text-blue-700 hover:bg-white/60 rounded-lg px-1.5 -ml-1.5 py-0.5 cursor-text transition text-left"
+                              >
                                 {section.name}
-                              </span>
-                              {isExpanded ? (
-                                <ChevronDown className="w-5 h-5 text-zinc-800 stroke-[2]" />
-                              ) : (
-                                <ChevronRight className="w-5 h-5 text-zinc-800 stroke-[2]" />
-                              )}
-                            </button>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleSectionExpand(section.id)}
+                                title={isExpanded ? '收合群組' : '展開群組'}
+                                aria-label={isExpanded ? '收合群組' : '展開群組'}
+                                className="w-7 h-7 rounded-full hover:bg-white/70 flex items-center justify-center transition"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-5 h-5 text-zinc-800 stroke-[2]" />
+                                ) : (
+                                  <ChevronRight className="w-5 h-5 text-zinc-800 stroke-[2]" />
+                                )}
+                              </button>
+                            </div>
                           )}
                         </div>
 
