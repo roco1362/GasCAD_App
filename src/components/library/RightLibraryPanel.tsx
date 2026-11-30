@@ -19,9 +19,13 @@ import {
   LibraryBlockCard,
 } from './LibraryBlockCard';
 
+export type LibraryCanvasDropResult =
+  | { mode: 'insert'; index: number }
+  | { mode: 'merge'; targetEntryId: string };
+
 export interface RightLibraryPanelHandle {
   updateDropIndicator: (clientX: number, clientY: number) => boolean;
-  commitDropIndex: (clientX: number, clientY: number) => number | null;
+  commitDrop: (clientX: number, clientY: number) => LibraryCanvasDropResult | null;
   clearDropIndicator: () => void;
 }
 
@@ -96,8 +100,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
     const showToast = useUiStore((s) => s.showToast);
 
-    // 外部畫布物件拖入時的讓位槽位
+    // 外部畫布物件拖入時的讓位槽位或合併目標
     const [canvasDropIndex, setCanvasDropIndex] = useState<number | null>(null);
+    const [canvasMergeTargetId, setCanvasMergeTargetId] = useState<string | null>(null);
     // 圖塊區內部拖曳排序／合併狀態
     const [draggingState, setDraggingState] = useState<{
       entryId: string;
@@ -196,19 +201,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       return () => window.removeEventListener('click', close);
     }, [contextMenu]);
 
-    const computeIndexFromClientY = (clientY: number): number => {
-      const list = listRef.current;
-      if (!list) return visibleEntries.length;
-      const cards = Array.from(list.querySelectorAll<HTMLElement>('[data-lib-card-id]'));
-      for (let i = 0; i < cards.length; i++) {
-        const cr = cards[i].getBoundingClientRect();
-        if (clientY < cr.top + cr.height / 2) {
-          return i;
-        }
-      }
-      return cards.length;
-    };
-
     /** 判定拖曳懸停在右側清單時：卡片上下 24% 為排序插入，中間 52% 為重疊合併成圖塊群 */
     const computeListDropIntent = (
       clientY: number,
@@ -249,33 +241,74 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       return { mode: 'reorder', index: cards.length };
     };
 
-    const computeIndexFromClient = (clientX: number, clientY: number): number | null => {
+    /** 判定從畫布拖曳物件進入圖塊區（或展開列）時：要插入縫隙還是直接併入目標圖塊群 */
+    const computeCanvasDropIntent = (
+      clientX: number,
+      clientY: number
+    ): LibraryCanvasDropResult | null => {
+      // 1. 若有展開中的橫向圖塊列且游標正停在上面，直接併入該圖塊群
+      if (activeExpandedEntry && expandedRowRef.current) {
+        const rr = expandedRowRef.current.getBoundingClientRect();
+        if (
+          clientX >= rr.left - 6 &&
+          clientX <= rr.right + 6 &&
+          clientY >= rr.top - 6 &&
+          clientY <= rr.bottom + 6
+        ) {
+          return { mode: 'merge', targetEntryId: activeExpandedEntry.group.id };
+        }
+      }
+
+      // 2. 否則檢查是否在右側圖塊欄範圍內：中央重疊直接併成群、上下縫隙插入獨立圖塊
       const panel = panelRef.current;
       if (!panel) return null;
       const rect = panel.getBoundingClientRect();
       if (clientX < rect.left - 8 || clientX > rect.right + 8 || clientY < rect.top || clientY > rect.bottom) {
         return null;
       }
-      return computeIndexFromClientY(clientY);
+      const intent = computeListDropIntent(clientY, null);
+      if (intent.mode === 'merge') {
+        return { mode: 'merge', targetEntryId: intent.targetEntryId };
+      }
+      return { mode: 'insert', index: intent.index };
     };
 
     useImperativeHandle(ref, () => ({
       updateDropIndicator: (clientX, clientY) => {
-        const idx = computeIndexFromClient(clientX, clientY);
-        setCanvasDropIndex(idx);
-        return idx !== null;
+        const res = computeCanvasDropIntent(clientX, clientY);
+        if (!res) {
+          setCanvasDropIndex(null);
+          setCanvasMergeTargetId(null);
+          return false;
+        }
+        if (res.mode === 'merge') {
+          setCanvasDropIndex(null);
+          setCanvasMergeTargetId(res.targetEntryId);
+        } else {
+          setCanvasMergeTargetId(null);
+          setCanvasDropIndex(res.index);
+        }
+        return true;
       },
-      commitDropIndex: (clientX, clientY) => {
-        const idx = computeIndexFromClient(clientX, clientY);
+      commitDrop: (clientX, clientY) => {
+        const res = computeCanvasDropIntent(clientX, clientY);
         setCanvasDropIndex(null);
-        return idx;
+        setCanvasMergeTargetId(null);
+        return res;
       },
-      clearDropIndicator: () => setCanvasDropIndex(null),
+      clearDropIndicator: () => {
+        setCanvasDropIndex(null);
+        setCanvasMergeTargetId(null);
+      },
     }));
 
-    const activeDropIndex =
-      canvasDropIndex !== null ? canvasDropIndex : mergeTargetEntryId ? null : reorderDropIndex;
-    const isReordering = draggingState !== null && reorderDropIndex !== null && !mergeTargetEntryId;
+    const effectiveMergeTargetId = canvasMergeTargetId || mergeTargetEntryId;
+    const activeDropIndex = effectiveMergeTargetId
+      ? null
+      : canvasDropIndex !== null
+        ? canvasDropIndex
+        : reorderDropIndex;
+    const isReordering = draggingState !== null && reorderDropIndex !== null && !effectiveMergeTargetId;
 
     const handleListDragOver = (e: React.DragEvent<HTMLDivElement>) => {
       const isInternal =
@@ -429,7 +462,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
           id="right-library-panel"
           ref={panelRef}
           className={`w-[74px] sm:w-[78px] shrink-0 bg-white border-l flex flex-col min-h-0 z-20 relative no-print transition-colors ${
-            activeDropIndex !== null || mergeTargetEntryId
+            activeDropIndex !== null || effectiveMergeTargetId
               ? 'border-blue-500 bg-blue-50/40'
               : 'border-slate-200'
           }`}
@@ -503,7 +536,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     def={coverDef}
                     entryId={entry.entryId}
                     groupCount={isGroup ? entry.members.length : undefined}
-                    isMergeTarget={mergeTargetEntryId === entry.entryId}
+                    isMergeTarget={effectiveMergeTargetId === entry.entryId}
                     isExpandedGroup={isGroup && expandedGroup?.groupId === entry.group.id}
                     isFavorite={favorites.includes(coverDef.id)}
                     isDragging={
@@ -607,7 +640,11 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             onDragLeave={handleExpandedRowDragLeave}
             onDrop={handleExpandedRowDrop}
             onPointerDown={(e) => e.stopPropagation()}
-            className="fixed z-40 no-print flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/96 backdrop-blur-md border border-indigo-200/90 shadow-2xl shadow-slate-900/15 max-w-[min(78vw,640px)] overflow-x-auto no-scrollbar"
+            className={`fixed z-40 no-print flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/96 backdrop-blur-md border shadow-2xl shadow-slate-900/15 max-w-[min(78vw,640px)] overflow-x-auto no-scrollbar transition-all ${
+              canvasMergeTargetId === activeExpandedEntry.group.id
+                ? 'border-indigo-500 ring-2 ring-indigo-400 bg-indigo-50/90'
+                : 'border-indigo-200/90'
+            }`}
           >
             {activeExpandedEntry.members.map((memberDef, mIdx) => (
               <Fragment key={memberDef.id}>

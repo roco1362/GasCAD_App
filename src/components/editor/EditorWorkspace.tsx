@@ -273,14 +273,14 @@ export function EditorWorkspace() {
     );
   };
 
-  // 從畫布拖曳框選物件進入右側窄版圖塊區：計算讓位槽位並於放開時永久寫入
+  // 從畫布拖曳框選物件進入右側窄版圖塊區：拖到縫隙新增獨立圖塊、拖到卡片中央直接併入圖塊群
   const handleLibraryDragHover = (clientX: number, clientY: number) => {
     return libraryRef.current?.updateDropIndicator(clientX, clientY) ?? false;
   };
 
   const handleLibraryDragDrop = (clientX: number, clientY: number) => {
-    const idx = libraryRef.current?.commitDropIndex(clientX, clientY);
-    if (idx === null || idx === undefined) return false;
+    const dropRes = libraryRef.current?.commitDrop(clientX, clientY);
+    if (!dropRes) return false;
 
     const st = useEditorStore.getState();
     const libSt = useLibraryStore.getState();
@@ -296,7 +296,20 @@ export function EditorWorkspace() {
     );
     if (!newBlock) return false;
 
-    libSt.insertCustomBlock(newBlock, libSt.activeCategory, idx);
+    if (dropRes.mode === 'merge') {
+      libSt.insertCustomBlock(newBlock, libSt.activeCategory, 0);
+      const merged = useLibraryStore
+        .getState()
+        .mergeIntoGroup(newBlock.id, dropRes.targetEntryId, libSt.activeCategory);
+      if (merged) {
+        showToast(`✓ 已將「${newBlock.name}」直接併入圖塊群（共 ${merged.memberIds.length} 個）`);
+      } else {
+        showToast(`✓ 已永久新增圖塊「${newBlock.name}」至右側圖庫`);
+      }
+      return true;
+    }
+
+    libSt.insertCustomBlock(newBlock, libSt.activeCategory, dropRes.index);
     showToast(`✓ 已永久新增圖塊「${newBlock.name}」至右側圖庫`);
     return true;
   };
