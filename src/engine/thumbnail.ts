@@ -62,12 +62,14 @@ export function buildProjectThumbnailSvg(
     })
     .join('');
 
+  const thumbBg = payload.canvasSize === 'INFINITE' ? '#ffffff' : '#f1f5f9';
+
   return `
     <svg viewBox="${minX.toFixed(1)} ${minY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}"
          preserveAspectRatio="xMidYMid meet"
          xmlns="http://www.w3.org/2000/svg"
          class="w-full h-full">
-      <rect x="${minX.toFixed(1)}" y="${minY.toFixed(1)}" width="${vbW.toFixed(1)}" height="${vbH.toFixed(1)}" fill="#f1f5f9" />
+      <rect x="${minX.toFixed(1)}" y="${minY.toFixed(1)}" width="${vbW.toFixed(1)}" height="${vbH.toFixed(1)}" fill="${thumbBg}" />
       ${body}
     </svg>
   `;

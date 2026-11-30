@@ -1128,7 +1128,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     <section
       id="canvas-container"
       ref={containerRef}
-      className="flex-1 relative overflow-hidden bg-slate-200/80 min-w-0"
+      className={`flex-1 relative overflow-hidden min-w-0 ${
+        canvasSize === 'INFINITE' ? 'bg-white' : 'bg-slate-200/80'
+      }`}
     >
       <svg
         id="main-svg"
