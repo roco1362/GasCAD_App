@@ -1,7 +1,7 @@
 import { DEFAULT_FAVORITE_BLOCK_IDS } from '../../constants/categories';
 import { createInitialDemoProjects } from '../../data/demoProjects';
 import type { LibraryStoragePayload } from '../../types/block';
-import type { ProjectFolder, SavedProject } from '../../types/project';
+import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
 import { idbGet, idbSet } from './idb';
 
 export const LIB_STORAGE_KEY = 'giso_permanent_library_v3';
@@ -9,6 +9,7 @@ export const PROJECTS_STORAGE_KEY = 'giso_saved_projects_v3';
 export const FOLDERS_STORAGE_KEY = 'giso_project_folders_v1';
 export const FOLDERS_MIGRATED_KEY = 'giso_folders_migrated_v1';
 export const GALLERY_NOTE_KEY = 'giso_gallery_note_v3';
+export const GALLERY_SORT_KEY = 'giso_gallery_sort_v1';
 
 export interface StorageStatusInfo {
   persistentGranted: boolean;
@@ -178,7 +179,7 @@ export async function loadProjectsFromStorage(): Promise<SavedProject[]> {
 
   if (fromIdb && fromLs) {
     const winner =
-      getLatestProjectTimestamp(fromLs) > getLatestProjectTimestamp(fromIdb) ? fromLs : fromIdb;
+      getLatestProjectTimestamp(fromLs) >= getLatestProjectTimestamp(fromIdb) ? fromLs : fromIdb;
     await saveProjectsToStorage(winner);
     return winner;
   }
@@ -296,6 +297,27 @@ export function saveGalleryNote(note: string): void {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(GALLERY_NOTE_KEY, note);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function loadGallerySort(): GallerySort {
+  try {
+    if (typeof localStorage === 'undefined') return 'updated_desc';
+    const raw = localStorage.getItem(GALLERY_SORT_KEY);
+    if (raw === 'manual' || raw === 'updated_desc' || raw === 'name_asc') return raw;
+    return 'updated_desc';
+  } catch {
+    return 'updated_desc';
+  }
+}
+
+export function saveGallerySort(sort: GallerySort): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(GALLERY_SORT_KEY, sort);
     }
   } catch {
     // ignore

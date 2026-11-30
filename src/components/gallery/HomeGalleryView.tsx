@@ -2,6 +2,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   FilePlus2,
   FileUp,
   Folder,
@@ -12,17 +13,15 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLibraryStore } from '../../store/useLibraryStore';
-import { useProjectStore } from '../../store/useProjectStore';
+import { sortFolders, sortProjects, useProjectStore } from '../../store/useProjectStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
-import {
-  FolderCard,
-  GALLERY_DRAG_FOLDER_MIME,
-  GALLERY_DRAG_PROJECT_MIME,
-} from './FolderCard';
+import { FolderCard } from './FolderCard';
+import type { GalleryDragPayload, GalleryDropTarget } from './galleryDragTypes';
 import { ProjectCard } from './ProjectCard';
+import { useGalleryPointerDrag } from './useGalleryPointerDrag';
 
 const EXPANDED_SECTIONS_KEY = 'giso_expanded_sections_v1';
 
@@ -69,7 +68,7 @@ function saveExpandedIds(ids: string[]) {
  * Concepts App iOS 風格啟始畫面：
  * - 柔和淺銀灰背景 (#d1d3d6) + 毛玻璃浮動頂部膠囊
  * - 根目錄：上方獨立圖檔 + 下方可折疊大分類群組（如 111 >、112 >、115 ⌄），展開顯示左大右二小三格拼貼子資料夾與圖檔
- * - 進入子資料夾：支援無限多層巢狀資料夾與乾淨留白空資料夾
+ * - 支援長按浮動操作膠囊、長按直接拖曳調整任意順序／移入任意資料夾，並支援拖曳至上下邊緣自動捲動
  * - 右下角純白圓形「＋」按鈕展開：新增檔案、新增資料夾、匯入 .giso
  */
 export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGalleryViewProps) {
@@ -85,12 +84,15 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const createFolder = useProjectStore((s) => s.createFolder);
   const renameFolder = useProjectStore((s) => s.renameFolder);
   const moveFolder = useProjectStore((s) => s.moveFolder);
+  const reorderOrMoveFolder = useProjectStore((s) => s.reorderOrMoveFolder);
   const deleteFolder = useProjectStore((s) => s.deleteFolder);
   const renameProject = useProjectStore((s) => s.renameProject);
   const moveProjectToFolder = useProjectStore((s) => s.moveProjectToFolder);
+  const reorderOrMoveProject = useProjectStore((s) => s.reorderOrMoveProject);
   const duplicateProject = useProjectStore((s) => s.duplicateProject);
   const deleteProject = useProjectStore((s) => s.deleteProject);
   const importGisoFiles = useProjectStore((s) => s.importGisoFiles);
+  const isFolderDescendantOf = useProjectStore((s) => s.isFolderDescendantOf);
   const getBreadcrumbPath = useProjectStore((s) => s.getBreadcrumbPath);
   const getFolderPathText = useProjectStore((s) => s.getFolderPathText);
   const getFlattenedFolderTree = useProjectStore((s) => s.getFlattenedFolderTree);
@@ -102,7 +104,6 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const showToast = useUiStore((s) => s.showToast);
 
   const [isExternalDragOver, setIsExternalDragOver] = useState(false);
-  const [dragOverTargetId, setDragOverTargetId] = useState<string | '__ROOT__' | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
@@ -113,13 +114,13 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [expandedIds, setExpandedIds] = useState<string[]>(() => loadExpandedIds() ?? []);
 
   const importInputRef = useRef<HTMLInputElement>(null);
-  const sectionPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sectionLongPressFiredRef = useRef(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const headerPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const clearSectionLongPress = () => {
-    if (sectionPressTimerRef.current) {
-      clearTimeout(sectionPressTimerRef.current);
-      sectionPressTimerRef.current = null;
+  const clearHeaderLongPress = () => {
+    if (headerPressTimerRef.current) {
+      clearTimeout(headerPressTimerRef.current);
+      headerPressTimerRef.current = null;
     }
   };
 
@@ -136,6 +137,85 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
       window.removeEventListener('keydown', onEsc);
     };
   }, [activeActionKey]);
+
+  const ensureSectionExpanded = useCallback((sectionId: string) => {
+    setExpandedIds((prev) => {
+      if (prev.includes(sectionId)) return prev;
+      const next = [...prev, sectionId];
+      saveExpandedIds(next);
+      return next;
+    });
+  }, []);
+
+  const handleCommitGalleryDrop = useCallback(
+    (drag: GalleryDragPayload, target: GalleryDropTarget) => {
+      if (drag.kind === 'project') {
+        if (target.type === 'into-folder') {
+          const ok = reorderOrMoveProject(drag.id, target.folderId);
+          if (ok) {
+            showToast(`已移至「${target.label}」`);
+          }
+          return;
+        }
+        if (target.type === 'reorder-project') {
+          const ok = reorderOrMoveProject(drag.id, target.parentId, target.index);
+          if (ok) {
+            showToast('已調整檔案位置');
+          }
+          return;
+        }
+        return;
+      }
+
+      // 拖曳資料夾或大群組
+      if (target.type === 'into-folder') {
+        const ok = reorderOrMoveFolder(drag.id, target.folderId);
+        if (ok) {
+          showToast(`已移至「${target.label}」`);
+          if (target.folderId) ensureSectionExpanded(target.folderId);
+        } else {
+          showToast('無法將資料夾移入自身或子資料夾內');
+        }
+        return;
+      }
+      if (target.type === 'reorder-section') {
+        const ok = reorderOrMoveFolder(drag.id, null, target.index);
+        if (ok) {
+          showToast(drag.kind === 'section' ? '已調整群組順序' : '已移至最外層指定位置');
+        }
+        return;
+      }
+      if (target.type === 'reorder-folder') {
+        const ok = reorderOrMoveFolder(drag.id, target.parentId, target.index);
+        if (ok) {
+          showToast('已調整資料夾位置');
+          if (target.parentId) ensureSectionExpanded(target.parentId);
+        } else {
+          showToast('無法將資料夾移入自身或子資料夾內');
+        }
+      }
+    },
+    [ensureSectionExpanded, reorderOrMoveFolder, reorderOrMoveProject, showToast]
+  );
+
+  const {
+    activeDrag,
+    dropTarget,
+    autoScrollDir,
+    ghostRef,
+    beginPointerPress,
+    shouldSuppressClick,
+  } = useGalleryPointerDrag({
+    scrollContainerRef,
+    isFolderDescendantOf,
+    onLongPressOpenActions: (payload) => {
+      setActiveActionKey(`${payload.kind}:${payload.id}`);
+    },
+    onClearActions: () => setActiveActionKey(null),
+    onAutoExpandSection: ensureSectionExpanded,
+    onCommitDrop: handleCommitGalleryDrop,
+  });
+
   const isSearching = searchQuery.trim() !== '';
 
   const breadcrumb = useMemo(
@@ -146,13 +226,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   // 根目錄的頂層資料夾（作為可折疊群組區塊顯示，如 111 >、115 ⌄）
   const rootSections = useMemo(() => {
     const list = folders.filter((f) => f.parentId === null);
-    const copy = [...list];
-    if (sort === 'name_asc') {
-      copy.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
-    } else {
-      copy.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-    }
-    return copy;
+    return sortFolders(list, sort, true);
   }, [folders, sort]);
 
   // 若初次開啟尚未設定展開狀態，預設展開最後一個頂層群組（跟截圖中 115 ⌄ 一樣）
@@ -198,20 +272,15 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   }, [moveMenu]);
 
   const getDirectChildrenOfFolder = (folderId: string) => {
-    const subFolders = folders
-      .filter((f) => f.parentId === folderId)
-      .sort((a, b) =>
-        sort === 'name_asc'
-          ? a.name.localeCompare(b.name, 'zh-Hant', { numeric: true })
-          : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-      );
-    const subProjects = projects
-      .filter((p) => (p.folderId ?? null) === folderId)
-      .sort((a, b) =>
-        sort === 'name_asc'
-          ? a.name.localeCompare(b.name, 'zh-Hant', { numeric: true })
-          : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-      );
+    const subFolders = sortFolders(
+      folders.filter((f) => f.parentId === folderId),
+      sort,
+      false
+    );
+    const subProjects = sortProjects(
+      projects.filter((p) => (p.folderId ?? null) === folderId),
+      sort
+    );
     return { subFolders, subProjects };
   };
 
@@ -219,45 +288,11 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
     const created = createFolder(undefined, parentId);
     // 若在根目錄新增頂層群組，自動展開它；若在群組內新增子資料夾，確保母群組展開
     if (parentId === null) {
-      setExpandedIds((prev) => {
-        const next = Array.from(new Set([...prev, created.id]));
-        saveExpandedIds(next);
-        return next;
-      });
+      ensureSectionExpanded(created.id);
     } else if (currentFolderId === null) {
-      setExpandedIds((prev) => {
-        const next = Array.from(new Set([...prev, parentId]));
-        saveExpandedIds(next);
-        return next;
-      });
+      ensureSectionExpanded(parentId);
     }
     showToast(`已建立空白資料夾「${created.name}」`);
-  };
-
-  const handleDropToTargetFolder = (e: React.DragEvent, targetFolderId: string | null) => {
-    const projId = e.dataTransfer.getData(GALLERY_DRAG_PROJECT_MIME);
-    const draggedFolderId = e.dataTransfer.getData(GALLERY_DRAG_FOLDER_MIME);
-    setDragOverTargetId(null);
-
-    if (projId) {
-      e.preventDefault();
-      e.stopPropagation();
-      moveProjectToFolder(projId, targetFolderId);
-      showToast(`已移至「${getFolderPathText(targetFolderId)}」`);
-      return true;
-    }
-    if (draggedFolderId) {
-      e.preventDefault();
-      e.stopPropagation();
-      const ok = moveFolder(draggedFolderId, targetFolderId);
-      if (ok) {
-        showToast(`已移至「${getFolderPathText(targetFolderId)}」`);
-      } else {
-        showToast('無法將資料夾移入自身或子資料夾內');
-      }
-      return true;
-    }
-    return false;
   };
 
   const handleDeleteProject = (id: string) => {
@@ -290,13 +325,45 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
 
   const isRootView = currentFolderId === null && !isSearching;
 
+  const isCrumbHighlighted = (targetId: string | null) =>
+    dropTarget?.type === 'into-folder' &&
+    dropTarget.sourceKey === `crumb:${targetId ?? '__ROOT__'}`;
+
+  const getFolderDropProps = (folderId: string) => {
+    const isDragging = activeDrag?.kind === 'folder' && activeDrag.id === folderId;
+    const isDropInside =
+      dropTarget?.type === 'into-folder' && dropTarget.sourceKey === `folder:${folderId}`;
+    const dropEdge =
+      dropTarget?.type === 'reorder-folder' && dropTarget.anchorId === folderId
+        ? dropTarget.edge
+        : null;
+    return { isDragging, isDropInside, dropEdge };
+  };
+
+  const getProjectDropProps = (projectId: string) => {
+    const isDragging = activeDrag?.kind === 'project' && activeDrag.id === projectId;
+    const dropEdge =
+      dropTarget?.type === 'reorder-project' && dropTarget.anchorId === projectId
+        ? dropTarget.edge
+        : null;
+    return { isDragging, dropEdge };
+  };
+
+  const ghostBadgeText = useMemo(() => {
+    if (!dropTarget) return '拖曳至目標位置 · 移近上下緣可自動捲動';
+    if (dropTarget.type === 'into-folder') return `放開移入「${dropTarget.label}」`;
+    return '放開移至此位置';
+  }, [dropTarget]);
+
   return (
     <div
       id="home-gallery-view"
-      className="fixed inset-0 z-40 bg-[#d1d3d6] text-zinc-900 flex flex-col overflow-hidden no-print"
+      className={`fixed inset-0 z-40 bg-[#d1d3d6] text-zinc-900 flex flex-col overflow-hidden no-print ${
+        activeDrag ? 'select-none cursor-grabbing' : ''
+      }`}
     >
       {/* 頂部 Concepts 風格毛玻璃浮動列 */}
-      <header className="shrink-0 px-4 sm:px-7 pt-4 pb-2.5">
+      <header className="shrink-0 px-4 sm:px-7 pt-4 pb-2.5 z-20">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
           {/* 左側：根目錄顯示圖庫標題；進入資料夾時合併為單一列完整路徑（含返回鍵） */}
           <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
@@ -304,23 +371,14 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               <nav aria-label="資料夾路徑" className="flex items-center gap-1 min-w-0 whitespace-nowrap">
                 <button
                   type="button"
+                  data-drop-crumb={parentFolderId ?? '__ROOT__'}
+                  data-drop-label={parentFolderId ? getFolderPathText(parentFolderId) : '所有圖庫'}
                   onClick={() => setCurrentFolderId(parentFolderId)}
-                  title="返回上一層"
+                  title="返回上一層（拖曳至此可移回上層）"
                   aria-label="返回上一層"
-                  onDragOver={(e) => {
-                    if (
-                      e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
-                      e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
-                    ) {
-                      e.preventDefault();
-                      setDragOverTargetId(parentFolderId ?? '__ROOT__');
-                    }
-                  }}
-                  onDragLeave={() => setDragOverTargetId(null)}
-                  onDrop={(e) => handleDropToTargetFolder(e, parentFolderId)}
                   className={`w-8 h-8 shrink-0 rounded-full bg-white/85 hover:bg-white backdrop-blur-md border shadow-xs flex items-center justify-center text-zinc-800 transition ${
-                    dragOverTargetId === (parentFolderId ?? '__ROOT__')
-                      ? 'border-blue-500 ring-2 ring-blue-300'
+                    isCrumbHighlighted(parentFolderId)
+                      ? 'border-blue-500 ring-2 ring-blue-400 bg-blue-600 text-white'
                       : 'border-black/5'
                   }`}
                 >
@@ -329,20 +387,13 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
 
                 <button
                   type="button"
+                  data-drop-crumb="__ROOT__"
+                  data-drop-label="所有圖庫"
                   onClick={() => setCurrentFolderId(null)}
-                  onDragOver={(e) => {
-                    if (
-                      e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
-                      e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
-                    ) {
-                      e.preventDefault();
-                      setDragOverTargetId('__ROOT__');
-                    }
-                  }}
-                  onDragLeave={() => setDragOverTargetId(null)}
-                  onDrop={(e) => handleDropToTargetFolder(e, null)}
-                  className={`px-2 py-1 rounded-full text-xs font-medium text-zinc-700 hover:bg-white/75 flex items-center gap-1 shrink-0 transition ${
-                    dragOverTargetId === '__ROOT__' ? 'bg-blue-600 text-white' : ''
+                  className={`px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1 shrink-0 transition ${
+                    isCrumbHighlighted(null)
+                      ? 'bg-blue-600 text-white shadow'
+                      : 'text-zinc-700 hover:bg-white/75'
                   }`}
                 >
                   <Home className="w-3.5 h-3.5" />
@@ -354,20 +405,13 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                     <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                     <button
                       type="button"
+                      data-drop-crumb={f.id}
+                      data-drop-label={f.name}
                       onClick={() => setCurrentFolderId(f.id)}
-                      onDragOver={(e) => {
-                        if (
-                          e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
-                          e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
-                        ) {
-                          e.preventDefault();
-                          setDragOverTargetId(f.id);
-                        }
-                      }}
-                      onDragLeave={() => setDragOverTargetId(null)}
-                      onDrop={(e) => handleDropToTargetFolder(e, f.id)}
-                      className={`px-2 py-1 rounded-full text-xs font-medium text-zinc-700 hover:bg-white/75 max-w-[140px] truncate transition ${
-                        dragOverTargetId === f.id ? 'bg-blue-600 text-white' : ''
+                      className={`px-2 py-1 rounded-full text-xs font-medium max-w-[140px] truncate transition ${
+                        isCrumbHighlighted(f.id)
+                          ? 'bg-blue-600 text-white shadow'
+                          : 'text-zinc-700 hover:bg-white/75'
                       }`}
                     >
                       {f.name}
@@ -381,20 +425,18 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                     <div
                       onPointerDown={(e) => {
                         if (e.button !== 0 || editingSectionId === activeFolder.id) return;
-                        sectionLongPressFiredRef.current = false;
-                        clearSectionLongPress();
-                        sectionPressTimerRef.current = setTimeout(() => {
-                          sectionLongPressFiredRef.current = true;
+                        clearHeaderLongPress();
+                        headerPressTimerRef.current = setTimeout(() => {
                           setActiveActionKey(`header:${activeFolder.id}`);
-                        }, 420);
+                        }, 360);
                       }}
-                      onPointerUp={() => clearSectionLongPress()}
-                      onPointerCancel={() => clearSectionLongPress()}
-                      onPointerLeave={() => clearSectionLongPress()}
+                      onPointerUp={() => clearHeaderLongPress()}
+                      onPointerCancel={() => clearHeaderLongPress()}
+                      onPointerLeave={() => clearHeaderLongPress()}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        clearSectionLongPress();
+                        clearHeaderLongPress();
                         setActiveActionKey(`header:${activeFolder.id}`);
                       }}
                       className="relative flex items-center gap-1 min-w-0"
@@ -520,6 +562,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                   aria-label="排序方式"
                   className="bg-transparent pl-2.5 pr-1 text-xs font-semibold text-zinc-700 focus:outline-none cursor-pointer"
                 >
+                  <option value="manual">自訂位置</option>
                   <option value="updated_desc">最新修改</option>
                   <option value="name_asc">依名稱</option>
                 </select>
@@ -538,393 +581,508 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         </div>
       </header>
 
-      {/* 主捲動內容區 */}
-      <div
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes('Files')) {
-            e.preventDefault();
-            setIsExternalDragOver(true);
-          }
-        }}
-        onDragLeave={() => setIsExternalDragOver(false)}
-        onDrop={(e) => {
-          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            e.preventDefault();
-            setIsExternalDragOver(false);
-            void importGisoFiles(Array.from(e.dataTransfer.files), currentFolderId).then((count) => {
-              if (count > 0) showToast(`已匯入 ${count} 份 .giso 檔案`);
-            });
-          } else {
-            setIsExternalDragOver(false);
-          }
-        }}
-        className={`flex-1 overflow-y-auto px-4 sm:px-7 pt-2 pb-28 no-scrollbar transition-colors ${
-          isExternalDragOver ? 'bg-blue-200/50 ring-2 ring-inset ring-blue-500' : ''
-        }`}
-      >
-        <div className="max-w-5xl mx-auto space-y-6">
-          {/* ============ 視圖 A：根目錄（Concepts 風格：上方獨立圖檔 + 下方可折疊群組如 111 >、115 ⌄） ============ */}
-          {isRootView && (
-            <>
-              {/* 頂端獨立圖檔（未放入資料夾的檔案，類似截圖最上方的「畫作」） */}
-              {visibleProjects.length > 0 && (
-                <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
-                  {visibleProjects.map((proj) => (
-                    <ProjectCard
-                      key={proj.id}
-                      project={proj}
-                      customBlocks={customBlocks}
-                      actionsOpen={activeActionKey === `project:${proj.id}`}
-                      onOpenActions={(pid) => setActiveActionKey(`project:${pid}`)}
-                      onCloseActions={() => setActiveActionKey(null)}
-                      onOpen={onOpenProject}
-                      onRename={(id, name) => {
-                        renameProject(id, name);
-                        showToast(`已更名為「${name}」`);
-                      }}
-                      onDuplicate={(id) => {
-                        duplicateProject(id);
-                        showToast('已建立副本');
-                      }}
-                      onDelete={handleDeleteProject}
-                      onOpenMoveMenu={(pid, rect) =>
-                        setMoveMenu({
-                          kind: 'project',
-                          id: pid,
-                          x: Math.min(rect.left, window.innerWidth - 230),
-                          y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                        })
-                      }
-                    />
-                  ))}
-                </section>
-              )}
+      {/* 主捲動內容區（含上下邊緣自動捲動視覺提示） */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        {autoScrollDir === 'up' && (
+          <div className="pointer-events-none absolute top-0 inset-x-0 h-10 z-20 bg-gradient-to-b from-blue-500/20 to-transparent flex items-start justify-center pt-1">
+            <span className="px-2 py-0.5 rounded-full bg-white/90 text-blue-600 text-[10px] font-semibold shadow-xs flex items-center gap-0.5">
+              <ChevronUp className="w-3 h-3" />
+              向上捲動中
+            </span>
+          </div>
+        )}
+        {autoScrollDir === 'down' && (
+          <div className="pointer-events-none absolute bottom-0 inset-x-0 h-10 z-20 bg-gradient-to-t from-blue-500/20 to-transparent flex items-end justify-center pb-1">
+            <span className="px-2 py-0.5 rounded-full bg-white/90 text-blue-600 text-[10px] font-semibold shadow-xs flex items-center gap-0.5">
+              <ChevronDown className="w-3 h-3" />
+              向下捲動中
+            </span>
+          </div>
+        )}
 
-              {/* 可展開／收合的頂層資料夾群組（如 111 >、112 >、115 ⌄） */}
-              <div className="space-y-4">
-                {rootSections.map((section) => {
-                  const isExpanded = expandedIds.includes(section.id);
-                  const isOver = dragOverTargetId === section.id;
-                  const { subFolders, subProjects } = getDirectChildrenOfFolder(section.id);
-                  const isEditingThis = editingSectionId === section.id;
-                  const sectionActionsOpen = activeActionKey === `section:${section.id}`;
+        <div
+          ref={scrollContainerRef}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault();
+              setIsExternalDragOver(true);
+            }
+          }}
+          onDragLeave={() => setIsExternalDragOver(false)}
+          onDrop={(e) => {
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              e.preventDefault();
+              setIsExternalDragOver(false);
+              void importGisoFiles(Array.from(e.dataTransfer.files), currentFolderId).then((count) => {
+                if (count > 0) showToast(`已匯入 ${count} 份 .giso 檔案`);
+              });
+            } else {
+              setIsExternalDragOver(false);
+            }
+          }}
+          className={`flex-1 min-h-0 overflow-y-auto px-4 sm:px-7 pt-2 pb-28 no-scrollbar transition-colors ${
+            isExternalDragOver ? 'bg-blue-200/50 ring-2 ring-inset ring-blue-500' : ''
+          }`}
+        >
+          <div className="max-w-5xl mx-auto space-y-6">
+            {/* ============ 視圖 A：根目錄（Concepts 風格：上方獨立圖檔 + 下方可折疊群組如 111 >、115 ⌄） ============ */}
+            {isRootView && (
+              <>
+                {/* 拖曳子資料夾或內部圖檔時，頂端顯示「移至最外層」投放區 */}
+                {activeDrag && activeDrag.kind !== 'section' && (
+                  <div
+                    data-drop-root-zone="true"
+                    className={`rounded-xl border-2 border-dashed py-2.5 px-4 text-center text-xs font-semibold transition-all ${
+                      dropTarget?.type === 'into-folder' && dropTarget.sourceKey === 'root-zone'
+                        ? 'border-blue-600 bg-blue-500/20 text-blue-800 scale-[1.01] shadow-sm'
+                        : 'border-zinc-400/70 bg-white/45 text-zinc-600'
+                    }`}
+                  >
+                    {activeDrag.kind === 'project'
+                      ? '拖曳至此放開，將檔案移至最外層'
+                      : '拖曳至此放開，將資料夾升為最外層大群組'}
+                  </div>
+                )}
 
-                  return (
-                    <section key={section.id} className="space-y-3">
-                      {/* 粗體群組標題列：平時純淨只留標題與箭頭，長按（或右鍵）才浮動出現子資料夾/改名/刪除膠囊 */}
-                      <div
-                        onDragOver={(e) => {
-                          if (
-                            e.dataTransfer.types.includes(GALLERY_DRAG_PROJECT_MIME) ||
-                            e.dataTransfer.types.includes(GALLERY_DRAG_FOLDER_MIME)
-                          ) {
-                            e.preventDefault();
-                            setDragOverTargetId(section.id);
+                {/* 頂端獨立圖檔（未放入資料夾的檔案，類似截圖最上方的「畫作」） */}
+                {visibleProjects.length > 0 && (
+                  <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
+                    {visibleProjects.map((proj, projIdx) => {
+                      const { isDragging, dropEdge } = getProjectDropProps(proj.id);
+                      return (
+                        <ProjectCard
+                          key={proj.id}
+                          project={proj}
+                          parentId={null}
+                          orderIndex={projIdx}
+                          customBlocks={customBlocks}
+                          actionsOpen={activeActionKey === `project:${proj.id}`}
+                          isDragging={isDragging}
+                          dropEdge={dropEdge}
+                          onBeginPointerPress={beginPointerPress}
+                          shouldSuppressClick={shouldSuppressClick}
+                          onOpenActions={(pid) => setActiveActionKey(`project:${pid}`)}
+                          onCloseActions={() => setActiveActionKey(null)}
+                          onOpen={onOpenProject}
+                          onRename={(id, name) => {
+                            renameProject(id, name);
+                            showToast(`已更名為「${name}」`);
+                          }}
+                          onDuplicate={(id) => {
+                            duplicateProject(id);
+                            showToast('已建立副本');
+                          }}
+                          onDelete={handleDeleteProject}
+                          onOpenMoveMenu={(pid, rect) =>
+                            setMoveMenu({
+                              kind: 'project',
+                              id: pid,
+                              x: Math.min(rect.left, window.innerWidth - 230),
+                              y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                            })
                           }
-                        }}
-                        onDragLeave={() => setDragOverTargetId(null)}
-                        onDrop={(e) => handleDropToTargetFolder(e, section.id)}
-                        onPointerDown={(e) => {
-                          if (e.button !== 0 || isEditingThis) return;
-                          sectionLongPressFiredRef.current = false;
-                          clearSectionLongPress();
-                          sectionPressTimerRef.current = setTimeout(() => {
-                            sectionLongPressFiredRef.current = true;
-                            setActiveActionKey(`section:${section.id}`);
-                          }, 420);
-                        }}
-                        onPointerUp={() => clearSectionLongPress()}
-                        onPointerCancel={() => clearSectionLongPress()}
-                        onPointerLeave={() => clearSectionLongPress()}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          clearSectionLongPress();
-                          setActiveActionKey(`section:${section.id}`);
-                        }}
-                        className={`relative flex items-center justify-between py-1 px-1.5 -mx-1.5 rounded-xl transition ${
-                          isOver ? 'bg-blue-500/20 ring-2 ring-blue-500' : 'hover:bg-black/[0.04]'
+                        />
+                      );
+                    })}
+                  </section>
+                )}
+
+                {/* 可展開／收合的頂層資料夾群組（如 111 >、112 >、115 ⌄） */}
+                <div className="space-y-4">
+                  {rootSections.map((section, sectionIdx) => {
+                    const isExpanded = expandedIds.includes(section.id);
+                    const { subFolders, subProjects } = getDirectChildrenOfFolder(section.id);
+                    const isEditingThis = editingSectionId === section.id;
+                    const sectionActionsOpen = activeActionKey === `section:${section.id}`;
+                    const isSectionDragging =
+                      activeDrag?.kind === 'section' && activeDrag.id === section.id;
+                    const isOverSection =
+                      dropTarget?.type === 'into-folder' &&
+                      dropTarget.sourceKey === `section:${section.id}`;
+                    const sectionDropEdge =
+                      dropTarget?.type === 'reorder-section' &&
+                      dropTarget.anchorId === section.id
+                        ? dropTarget.edge
+                        : null;
+
+                    return (
+                      <section
+                        key={section.id}
+                        className={`relative space-y-3 transition-opacity ${
+                          isSectionDragging ? 'opacity-35' : ''
                         }`}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {isEditingThis ? (
-                            <input
-                              autoFocus
-                              type="text"
-                              value={sectionDraftName}
-                              onChange={(e) => setSectionDraftName(e.target.value)}
-                              onBlur={() => {
-                                const t = sectionDraftName.trim();
-                                if (t && t !== section.name) {
-                                  renameFolder(section.id, t);
-                                  showToast(`已更名為「${t}」`);
-                                }
-                                setEditingSectionId(null);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  e.currentTarget.blur();
-                                } else if (e.key === 'Escape') {
+                        {/* 頂層大群組上下插入指示線 */}
+                        {sectionDropEdge === 'before' && (
+                          <div className="pointer-events-none absolute -top-2 inset-x-0 h-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
+                            <span className="absolute -left-1 -top-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+                          </div>
+                        )}
+                        {sectionDropEdge === 'after' && (
+                          <div className="pointer-events-none absolute -bottom-2 inset-x-0 h-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
+                            <span className="absolute -left-1 -top-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+                          </div>
+                        )}
+
+                        {/* 粗體群組標題列：平時純淨只留標題與箭頭；長按浮動操作、長按拖曳可調整群組順序 */}
+                        <div
+                          data-section-header={section.id}
+                          data-section-index={sectionIdx}
+                          data-section-name={section.name}
+                          data-section-expanded={isExpanded ? 'true' : 'false'}
+                          onPointerDown={(e) => {
+                            if (isEditingThis) return;
+                            beginPointerPress(e, {
+                              kind: 'section',
+                              id: section.id,
+                              name: section.name,
+                            });
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setActiveActionKey(`section:${section.id}`);
+                          }}
+                          className={`relative flex items-center justify-between py-1 px-2 -mx-2 rounded-xl select-none transition ${
+                            isOverSection
+                              ? 'bg-blue-500/20 ring-2 ring-blue-500'
+                              : 'hover:bg-black/[0.04]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {isEditingThis ? (
+                              <input
+                                autoFocus
+                                type="text"
+                                value={sectionDraftName}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onChange={(e) => setSectionDraftName(e.target.value)}
+                                onBlur={() => {
+                                  const t = sectionDraftName.trim();
+                                  if (t && t !== section.name) {
+                                    renameFolder(section.id, t);
+                                    showToast(`已更名為「${t}」`);
+                                  }
                                   setEditingSectionId(null);
-                                }
-                              }}
-                              className="px-2 py-0.5 text-lg font-bold rounded-lg bg-white border border-blue-500 text-zinc-900 focus:outline-none w-48"
-                            />
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                if (sectionLongPressFiredRef.current) {
-                                  e.stopPropagation();
-                                  sectionLongPressFiredRef.current = false;
-                                  return;
-                                }
-                                setActiveActionKey(null);
-                                toggleSectionExpand(section.id);
-                              }}
-                              title={`${isExpanded ? '點擊收合' : '點擊展開'} · 長按顯示操作選單`}
-                              className="flex items-center gap-1.5 text-left py-0.5"
-                            >
-                              <span className="text-xl font-bold tracking-tight text-zinc-950">
-                                {section.name}
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    e.currentTarget.blur();
+                                  } else if (e.key === 'Escape') {
+                                    setEditingSectionId(null);
+                                  }
+                                }}
+                                className="px-2 py-0.5 text-lg font-bold rounded-lg bg-white border border-blue-500 text-zinc-900 focus:outline-none w-48"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  if (shouldSuppressClick()) {
+                                    e.stopPropagation();
+                                    return;
+                                  }
+                                  setActiveActionKey(null);
+                                  toggleSectionExpand(section.id);
+                                }}
+                                title={`${isExpanded ? '點擊收合' : '點擊展開'} · 長按顯示操作或拖曳排序`}
+                                className="flex items-center gap-1.5 text-left py-0.5"
+                              >
+                                <span className="text-xl font-bold tracking-tight text-zinc-950">
+                                  {section.name}
+                                </span>
+                                {isExpanded ? (
+                                  <ChevronDown className="w-5 h-5 text-zinc-800 stroke-[2]" />
+                                ) : (
+                                  <ChevronRight className="w-5 h-5 text-zinc-800 stroke-[2]" />
+                                )}
+                              </button>
+                            )}
+
+                            {isOverSection && (
+                              <span className="ml-2 px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold shadow-xs">
+                                放開移入
                               </span>
-                              {isExpanded ? (
-                                <ChevronDown className="w-5 h-5 text-zinc-800 stroke-[2]" />
-                              ) : (
-                                <ChevronRight className="w-5 h-5 text-zinc-800 stroke-[2]" />
-                              )}
-                            </button>
+                            )}
+                          </div>
+
+                          {/* 長按（或右鍵）最上層群組資料夾才浮動出現的操作膠囊 */}
+                          {sectionActionsOpen && !isEditingThis && (
+                            <div
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl z-20"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveActionKey(null);
+                                  onCreateBlankProject(section.id);
+                                  ensureSectionExpanded(section.id);
+                                }}
+                                title={`在「${section.name}」下新增空白檔案`}
+                                className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition"
+                              >
+                                <FilePlus2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveActionKey(null);
+                                  handleQuickCreateFolder(section.id);
+                                }}
+                                title={`在「${section.name}」下新增空白子資料夾`}
+                                className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-amber-50 text-amber-600 flex items-center justify-center transition"
+                              >
+                                <FolderPlus className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveActionKey(null);
+                                  setSectionDraftName(section.name);
+                                  setEditingSectionId(section.id);
+                                }}
+                                title="重新命名群組"
+                                className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveActionKey(null);
+                                  handleDeleteFolder(section.id);
+                                }}
+                                title="刪除群組資料夾"
+                                className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           )}
                         </div>
 
-                        {/* 長按（或右鍵）最上層群組資料夾才浮動出現的操作膠囊 */}
-                        {sectionActionsOpen && !isEditingThis && (
+                        {/* 展開該群組內容：左大右二小三格拼貼子資料夾 + 圖檔卡片 */}
+                        {isExpanded && (subFolders.length > 0 || subProjects.length > 0) && (
                           <div
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => e.stopPropagation()}
-                            className="flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl z-20"
+                            data-section-body={section.id}
+                            data-section-name={section.name}
+                            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5"
                           >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveActionKey(null);
-                                onCreateBlankProject(section.id);
-                                setExpandedIds((prev) => {
-                                  const next = Array.from(new Set([...prev, section.id]));
-                                  saveExpandedIds(next);
-                                  return next;
-                                });
-                              }}
-                              title={`在「${section.name}」下新增空白檔案`}
-                              className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition"
-                            >
-                              <FilePlus2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveActionKey(null);
-                                handleQuickCreateFolder(section.id);
-                              }}
-                              title={`在「${section.name}」下新增空白子資料夾`}
-                              className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-amber-50 text-amber-600 flex items-center justify-center transition"
-                            >
-                              <FolderPlus className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveActionKey(null);
-                                setSectionDraftName(section.name);
-                                setEditingSectionId(section.id);
-                              }}
-                              title="重新命名群組"
-                              className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveActionKey(null);
-                                handleDeleteFolder(section.id);
-                              }}
-                              title="刪除群組資料夾"
-                              className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {subFolders.map((sub, subIdx) => {
+                              const stats = getFolderStats(sub.id);
+                              const { isDragging, isDropInside, dropEdge } = getFolderDropProps(sub.id);
+                              return (
+                                <FolderCard
+                                  key={sub.id}
+                                  folder={sub}
+                                  parentId={section.id}
+                                  orderIndex={subIdx}
+                                  previewProjects={stats.previewProjects}
+                                  customBlocks={customBlocks}
+                                  actionsOpen={activeActionKey === `folder:${sub.id}`}
+                                  isDragging={isDragging}
+                                  isDropInside={isDropInside}
+                                  dropEdge={dropEdge}
+                                  onBeginPointerPress={beginPointerPress}
+                                  shouldSuppressClick={shouldSuppressClick}
+                                  onOpenActions={(fid) => setActiveActionKey(`folder:${fid}`)}
+                                  onCloseActions={() => setActiveActionKey(null)}
+                                  onOpen={(fid) => setCurrentFolderId(fid)}
+                                  onRename={(fid, name) => {
+                                    renameFolder(fid, name);
+                                    showToast(`已更名為「${name}」`);
+                                  }}
+                                  onDelete={handleDeleteFolder}
+                                  onOpenMoveMenu={(fid, rect) =>
+                                    setMoveMenu({
+                                      kind: 'folder',
+                                      id: fid,
+                                      x: Math.min(rect.left, window.innerWidth - 230),
+                                      y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                    })
+                                  }
+                                />
+                              );
+                            })}
+
+                            {subProjects.map((proj, projIdx) => {
+                              const { isDragging, dropEdge } = getProjectDropProps(proj.id);
+                              return (
+                                <ProjectCard
+                                  key={proj.id}
+                                  project={proj}
+                                  parentId={section.id}
+                                  orderIndex={projIdx}
+                                  customBlocks={customBlocks}
+                                  actionsOpen={activeActionKey === `project:${proj.id}`}
+                                  isDragging={isDragging}
+                                  dropEdge={dropEdge}
+                                  onBeginPointerPress={beginPointerPress}
+                                  shouldSuppressClick={shouldSuppressClick}
+                                  onOpenActions={(pid) => setActiveActionKey(`project:${pid}`)}
+                                  onCloseActions={() => setActiveActionKey(null)}
+                                  onOpen={onOpenProject}
+                                  onRename={(id, name) => {
+                                    renameProject(id, name);
+                                    showToast(`已更名為「${name}」`);
+                                  }}
+                                  onDuplicate={(id) => {
+                                    duplicateProject(id);
+                                    showToast('已建立副本');
+                                  }}
+                                  onDelete={handleDeleteProject}
+                                  onOpenMoveMenu={(pid, rect) =>
+                                    setMoveMenu({
+                                      kind: 'project',
+                                      id: pid,
+                                      x: Math.min(rect.left, window.innerWidth - 230),
+                                      y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                    })
+                                  }
+                                />
+                              );
+                            })}
                           </div>
                         )}
-                      </div>
-
-                      {/* 展開該群組內容：左大右二小三格拼貼子資料夾 + 圖檔卡片 */}
-                      {isExpanded && (subFolders.length > 0 || subProjects.length > 0) && (
-                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
-                          {subFolders.map((sub) => {
-                            const stats = getFolderStats(sub.id);
-                            return (
-                              <FolderCard
-                                key={sub.id}
-                                folder={sub}
-                                previewProjects={stats.previewProjects}
-                                customBlocks={customBlocks}
-                                actionsOpen={activeActionKey === `folder:${sub.id}`}
-                                onOpenActions={(fid) => setActiveActionKey(`folder:${fid}`)}
-                                onCloseActions={() => setActiveActionKey(null)}
-                                onOpen={(fid) => setCurrentFolderId(fid)}
-                                onRename={(fid, name) => {
-                                  renameFolder(fid, name);
-                                  showToast(`已更名為「${name}」`);
-                                }}
-                                onDelete={handleDeleteFolder}
-                                onDropProject={(projId, targetFid) => {
-                                  moveProjectToFolder(projId, targetFid);
-                                  showToast(`已移入「${sub.name}」`);
-                                }}
-                                onDropFolder={(draggedFid, targetFid) => {
-                                  const ok = moveFolder(draggedFid, targetFid);
-                                  if (ok) showToast(`已移入「${sub.name}」`);
-                                  else showToast('無法將資料夾移入自身或子資料夾內');
-                                }}
-                                onOpenMoveMenu={(fid, rect) =>
-                                  setMoveMenu({
-                                    kind: 'folder',
-                                    id: fid,
-                                    x: Math.min(rect.left, window.innerWidth - 230),
-                                    y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                                  })
-                                }
-                              />
-                            );
-                          })}
-
-                          {subProjects.map((proj) => (
-                            <ProjectCard
-                              key={proj.id}
-                              project={proj}
-                              customBlocks={customBlocks}
-                              actionsOpen={activeActionKey === `project:${proj.id}`}
-                              onOpenActions={(pid) => setActiveActionKey(`project:${pid}`)}
-                              onCloseActions={() => setActiveActionKey(null)}
-                              onOpen={onOpenProject}
-                              onRename={(id, name) => {
-                                renameProject(id, name);
-                                showToast(`已更名為「${name}」`);
-                              }}
-                              onDuplicate={(id) => {
-                                duplicateProject(id);
-                                showToast('已建立副本');
-                              }}
-                              onDelete={handleDeleteProject}
-                              onOpenMoveMenu={(pid, rect) =>
-                                setMoveMenu({
-                                  kind: 'project',
-                                  id: pid,
-                                  x: Math.min(rect.left, window.innerWidth - 230),
-                                  y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                                })
-                              }
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {/* ============ 視圖 B：進入子資料夾內 或 全域搜尋模式 ============ */}
-          {!isRootView && (
-            <>
-              {visibleFolders.length === 0 && visibleProjects.length === 0 ? (
-                isSearching ? (
-                  <div className="mt-16 text-center text-xs text-zinc-500">
-                    找不到符合關鍵字的資料夾或檔案
-                  </div>
-                ) : null
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
-                  {visibleFolders.map((folder) => {
-                    const stats = getFolderStats(folder.id);
-                    return (
-                      <FolderCard
-                        key={folder.id}
-                        folder={folder}
-                        previewProjects={stats.previewProjects}
-                        customBlocks={customBlocks}
-                        pathHint={isSearching ? getFolderPathText(folder.parentId) : undefined}
-                        actionsOpen={activeActionKey === `folder:${folder.id}`}
-                        onOpenActions={(fid) => setActiveActionKey(`folder:${fid}`)}
-                        onCloseActions={() => setActiveActionKey(null)}
-                        onOpen={(fid) => {
-                          setSearchQuery('');
-                          setCurrentFolderId(fid);
-                        }}
-                        onRename={(fid, name) => {
-                          renameFolder(fid, name);
-                          showToast(`已更名為「${name}」`);
-                        }}
-                        onDelete={handleDeleteFolder}
-                        onDropProject={(projId, targetFid) => {
-                          moveProjectToFolder(projId, targetFid);
-                          showToast(`已移入「${folder.name}」`);
-                        }}
-                        onDropFolder={(draggedFid, targetFid) => {
-                          const ok = moveFolder(draggedFid, targetFid);
-                          if (ok) showToast(`已移入「${folder.name}」`);
-                          else showToast('無法將資料夾移入自身或子資料夾內');
-                        }}
-                        onOpenMoveMenu={(fid, rect) =>
-                          setMoveMenu({
-                            kind: 'folder',
-                            id: fid,
-                            x: Math.min(rect.left, window.innerWidth - 230),
-                            y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                          })
-                        }
-                      />
+                      </section>
                     );
                   })}
-
-                  {visibleProjects.map((proj) => (
-                    <ProjectCard
-                      key={proj.id}
-                      project={proj}
-                      customBlocks={customBlocks}
-                      pathHint={isSearching ? getFolderPathText(proj.folderId) : undefined}
-                      actionsOpen={activeActionKey === `project:${proj.id}`}
-                      onOpenActions={(pid) => setActiveActionKey(`project:${pid}`)}
-                      onCloseActions={() => setActiveActionKey(null)}
-                      onOpen={onOpenProject}
-                      onRename={(id, name) => {
-                        renameProject(id, name);
-                        showToast(`已更名為「${name}」`);
-                      }}
-                      onDuplicate={(id) => {
-                        duplicateProject(id);
-                        showToast('已建立副本');
-                      }}
-                      onDelete={handleDeleteProject}
-                      onOpenMoveMenu={(pid, rect) =>
-                        setMoveMenu({
-                          kind: 'project',
-                          id: pid,
-                          x: Math.min(rect.left, window.innerWidth - 230),
-                          y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                        })
-                      }
-                    />
-                  ))}
                 </div>
-              )}
-            </>
-          )}
+              </>
+            )}
+
+            {/* ============ 視圖 B：進入子資料夾內 或 全域搜尋模式 ============ */}
+            {!isRootView && (
+              <>
+                {visibleFolders.length === 0 && visibleProjects.length === 0 ? (
+                  isSearching ? (
+                    <div className="mt-16 text-center text-xs text-zinc-500">
+                      找不到符合關鍵字的資料夾或檔案
+                    </div>
+                  ) : null
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
+                    {visibleFolders.map((folder, folderIdx) => {
+                      const stats = getFolderStats(folder.id);
+                      const { isDragging, isDropInside, dropEdge } = getFolderDropProps(folder.id);
+                      return (
+                        <FolderCard
+                          key={folder.id}
+                          folder={folder}
+                          parentId={isSearching ? folder.parentId : currentFolderId}
+                          orderIndex={folderIdx}
+                          previewProjects={stats.previewProjects}
+                          customBlocks={customBlocks}
+                          pathHint={isSearching ? getFolderPathText(folder.parentId) : undefined}
+                          actionsOpen={activeActionKey === `folder:${folder.id}`}
+                          isDragging={isDragging}
+                          isDropInside={isDropInside}
+                          dropEdge={dropEdge}
+                          onBeginPointerPress={beginPointerPress}
+                          shouldSuppressClick={shouldSuppressClick}
+                          onOpenActions={(fid) => setActiveActionKey(`folder:${fid}`)}
+                          onCloseActions={() => setActiveActionKey(null)}
+                          onOpen={(fid) => {
+                            setSearchQuery('');
+                            setCurrentFolderId(fid);
+                          }}
+                          onRename={(fid, name) => {
+                            renameFolder(fid, name);
+                            showToast(`已更名為「${name}」`);
+                          }}
+                          onDelete={handleDeleteFolder}
+                          onOpenMoveMenu={(fid, rect) =>
+                            setMoveMenu({
+                              kind: 'folder',
+                              id: fid,
+                              x: Math.min(rect.left, window.innerWidth - 230),
+                              y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                            })
+                          }
+                        />
+                      );
+                    })}
+
+                    {visibleProjects.map((proj, projIdx) => {
+                      const { isDragging, dropEdge } = getProjectDropProps(proj.id);
+                      return (
+                        <ProjectCard
+                          key={proj.id}
+                          project={proj}
+                          parentId={isSearching ? proj.folderId ?? null : currentFolderId}
+                          orderIndex={projIdx}
+                          customBlocks={customBlocks}
+                          pathHint={isSearching ? getFolderPathText(proj.folderId) : undefined}
+                          actionsOpen={activeActionKey === `project:${proj.id}`}
+                          isDragging={isDragging}
+                          dropEdge={dropEdge}
+                          onBeginPointerPress={beginPointerPress}
+                          shouldSuppressClick={shouldSuppressClick}
+                          onOpenActions={(pid) => setActiveActionKey(`project:${pid}`)}
+                          onCloseActions={() => setActiveActionKey(null)}
+                          onOpen={onOpenProject}
+                          onRename={(id, name) => {
+                            renameProject(id, name);
+                            showToast(`已更名為「${name}」`);
+                          }}
+                          onDuplicate={(id) => {
+                            duplicateProject(id);
+                            showToast('已建立副本');
+                          }}
+                          onDelete={handleDeleteProject}
+                          onOpenMoveMenu={(pid, rect) =>
+                            setMoveMenu({
+                              kind: 'project',
+                              id: pid,
+                              x: Math.min(rect.left, window.innerWidth - 230),
+                              y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                            })
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* 拖曳中的浮動預覽卡片（跟隨游標／手指，60fps transform 定位） */}
+      {activeDrag && (
+        <div
+          ref={ghostRef}
+          className="fixed top-0 left-0 z-[80] pointer-events-none will-change-transform flex flex-col items-center gap-1.5"
+        >
+          <div className="w-36 rounded-xl bg-white/96 backdrop-blur-md border border-blue-500/40 shadow-2xl shadow-black/25 p-1.5 rotate-[1.5deg]">
+            {activeDrag.previewSvg ? (
+              <div
+                className="aspect-[4/3] w-full rounded-lg bg-[#f3f4f6] overflow-hidden"
+                dangerouslySetInnerHTML={{ __html: activeDrag.previewSvg }}
+              />
+            ) : (
+              <div className="aspect-[4/3] w-full rounded-lg bg-[#e7e9ec] flex items-center justify-center">
+                <Folder className="w-9 h-9 text-zinc-500 stroke-[1.5]" />
+              </div>
+            )}
+            <div className="mt-1 px-1 text-[11.5px] font-bold text-zinc-900 truncate text-center">
+              {activeDrag.name}
+            </div>
+          </div>
+
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold shadow-md whitespace-nowrap ${
+              dropTarget ? 'bg-blue-600 text-white' : 'bg-zinc-900/85 text-white'
+            }`}
+          >
+            {ghostBadgeText}
+          </span>
+        </div>
+      )}
 
       {/* 階層式「移動至資料夾」淺色毛玻璃彈出選單 */}
       {moveMenu && (

@@ -1,13 +1,9 @@
 import { Folder, FolderInput, Pencil, Trash2 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { buildProjectThumbnailSvg } from '../../engine/thumbnail';
 import type { CustomBlockRecord } from '../../types/block';
 import type { ProjectFolder, SavedProject } from '../../types/project';
-
-export const GALLERY_DRAG_PROJECT_MIME = 'application/x-giso-project-id';
-export const GALLERY_DRAG_FOLDER_MIME = 'application/x-giso-folder-id';
-
-const LONG_PRESS_MS = 420;
+import type { GalleryDragPayload } from './galleryDragTypes';
 
 function formatZhDate(iso: string): string {
   try {
@@ -21,55 +17,52 @@ function formatZhDate(iso: string): string {
 
 interface FolderCardProps {
   folder: ProjectFolder;
+  parentId: string | null;
+  orderIndex: number;
   previewProjects: SavedProject[];
   customBlocks: CustomBlockRecord[];
   pathHint?: string;
   actionsOpen: boolean;
+  isDragging?: boolean;
+  isDropInside?: boolean;
+  dropEdge?: 'before' | 'after' | null;
+  onBeginPointerPress: (e: React.PointerEvent, payload: GalleryDragPayload) => void;
+  shouldSuppressClick: () => boolean;
   onOpenActions: (folderId: string) => void;
   onCloseActions: () => void;
   onOpen: (folderId: string) => void;
   onRename: (folderId: string, newName: string) => void;
   onDelete: (folderId: string) => void;
-  onDropProject: (projectId: string, targetFolderId: string) => void;
-  onDropFolder: (draggedFolderId: string, targetFolderId: string) => void;
   onOpenMoveMenu: (folderId: string, anchorRect: DOMRect) => void;
 }
 
 /**
  * Concepts App 風格資料夾卡片：
  * - 平時封面完全純淨無按鈕（左大＋右二小 3 格拼貼）
- * - 長按（約 0.4 秒）或右鍵才浮動顯示改名／移動／刪除小圖示膠囊
+ * - 長按（約 0.35 秒）浮動顯示改名／移動／刪除膠囊；長按不放直接拖曳可自由移動至任意位置或資料夾
  */
 export function FolderCard({
   folder,
+  parentId,
+  orderIndex,
   previewProjects,
   customBlocks,
   pathHint,
   actionsOpen,
+  isDragging = false,
+  isDropInside = false,
+  dropEdge = null,
+  onBeginPointerPress,
+  shouldSuppressClick,
   onOpenActions,
   onCloseActions,
   onOpen,
   onRename,
   onDelete,
-  onDropProject,
-  onDropFolder,
   onOpenMoveMenu,
 }: FolderCardProps) {
-  const [isDragOver, setIsDragOver] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(folder.name);
-
-  const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressFiredRef = useRef(false);
-
-  const clearLongPress = () => {
-    if (pressTimerRef.current) {
-      clearTimeout(pressTimerRef.current);
-      pressTimerRef.current = null;
-    }
-    pressStartRef.current = null;
-  };
 
   const previews = useMemo(
     () =>
@@ -96,59 +89,22 @@ export function FolderCard({
 
   return (
     <article
-      draggable={!editing && !actionsOpen}
-      onDragStart={(e) => {
-        clearLongPress();
-        e.dataTransfer.setData(GALLERY_DRAG_FOLDER_MIME, folder.id);
-        e.dataTransfer.effectAllowed = 'move';
-      }}
-      onDragOver={(e) => {
-        const types = e.dataTransfer.types;
-        if (types.includes(GALLERY_DRAG_PROJECT_MIME) || types.includes(GALLERY_DRAG_FOLDER_MIME)) {
-          e.preventDefault();
-          e.stopPropagation();
-          e.dataTransfer.dropEffect = 'move';
-          setIsDragOver(true);
-        }
-      }}
-      onDragLeave={() => setIsDragOver(false)}
-      onDrop={(e) => {
-        const projId = e.dataTransfer.getData(GALLERY_DRAG_PROJECT_MIME);
-        const draggedFolderId = e.dataTransfer.getData(GALLERY_DRAG_FOLDER_MIME);
-        setIsDragOver(false);
-        if (projId) {
-          e.preventDefault();
-          e.stopPropagation();
-          onDropProject(projId, folder.id);
-        } else if (draggedFolderId) {
-          e.preventDefault();
-          e.stopPropagation();
-          onDropFolder(draggedFolderId, folder.id);
-        }
-      }}
+      data-folder-card={folder.id}
+      data-parent-id={parentId ?? '__ROOT__'}
+      data-item-index={orderIndex}
+      data-folder-name={folder.name}
       onPointerDown={(e) => {
-        if (e.button !== 0 || editing) return;
-        longPressFiredRef.current = false;
-        pressStartRef.current = { x: e.clientX, y: e.clientY };
-        clearLongPress();
-        pressTimerRef.current = setTimeout(() => {
-          longPressFiredRef.current = true;
-          onOpenActions(folder.id);
-        }, LONG_PRESS_MS);
+        if (editing) return;
+        onBeginPointerPress(e, {
+          kind: 'folder',
+          id: folder.id,
+          name: folder.name,
+          previewSvg: mainThumb?.svg,
+        });
       }}
-      onPointerMove={(e) => {
-        if (!pressStartRef.current) return;
-        if (Math.hypot(e.clientX - pressStartRef.current.x, e.clientY - pressStartRef.current.y) > 8) {
-          clearLongPress();
-        }
-      }}
-      onPointerUp={() => clearLongPress()}
-      onPointerCancel={() => clearLongPress()}
-      onPointerLeave={() => clearLongPress()}
       onClick={(e) => {
-        if (longPressFiredRef.current) {
+        if (shouldSuppressClick()) {
           e.stopPropagation();
-          longPressFiredRef.current = false;
           return;
         }
         if (actionsOpen) {
@@ -161,16 +117,29 @@ export function FolderCard({
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        clearLongPress();
         onOpenActions(folder.id);
       }}
-      className="group relative cursor-pointer flex flex-col select-none"
+      className={`group relative cursor-pointer flex flex-col select-none transition-all duration-150 ${
+        isDragging ? 'opacity-30 scale-[0.95]' : ''
+      }`}
     >
+      {/* 左右插入位置指示線（自訂位置拖曳用） */}
+      {dropEdge === 'before' && (
+        <div className="pointer-events-none absolute -left-3 top-0 bottom-6 w-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
+          <span className="absolute -top-1 -left-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+        </div>
+      )}
+      {dropEdge === 'after' && (
+        <div className="pointer-events-none absolute -right-3 top-0 bottom-6 w-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
+          <span className="absolute -top-1 -left-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+        </div>
+      )}
+
       {/* Concepts 招牌：左大 (62%) + 右上下二小 (38%) 三格細縫拼貼封面（平時完全純淨） */}
       <div
         className={`relative aspect-[4/3] w-full rounded-lg overflow-hidden bg-white/80 transition-all duration-150 ${
-          isDragOver
-            ? 'ring-2 ring-blue-500 scale-[1.02] shadow-lg'
+          isDropInside
+            ? 'ring-2 ring-blue-500 scale-[1.03] shadow-lg'
             : actionsOpen
               ? 'ring-2 ring-zinc-900/25 scale-[0.98] shadow-lg'
               : 'shadow-xs group-hover:shadow-md'
@@ -209,7 +178,7 @@ export function FolderCard({
         </div>
 
         {/* 拖曳進入提示覆蓋 */}
-        {isDragOver && (
+        {isDropInside && (
           <div className="absolute inset-0 bg-blue-500/20 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
             <span className="px-2.5 py-1 rounded-full bg-blue-600 text-white text-[11px] font-bold shadow">
               放開移入
@@ -289,7 +258,7 @@ export function FolderCard({
           />
         ) : (
           <h3
-            title={`${folder.name}（長按顯示操作選單）`}
+            title={`${folder.name}（長按顯示操作選單或拖曳移動）`}
             className="text-[13px] sm:text-sm font-semibold text-zinc-900 truncate"
           >
             {folder.name}

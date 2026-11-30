@@ -1,17 +1,21 @@
 import { Copy, FolderInput, Pencil, Trash2 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { buildProjectThumbnailSvg } from '../../engine/thumbnail';
 import type { CustomBlockRecord } from '../../types/block';
 import type { SavedProject } from '../../types/project';
-import { GALLERY_DRAG_PROJECT_MIME } from './FolderCard';
-
-const LONG_PRESS_MS = 420;
+import type { GalleryDragPayload } from './galleryDragTypes';
 
 interface ProjectCardProps {
   project: SavedProject;
+  parentId: string | null;
+  orderIndex: number;
   customBlocks: CustomBlockRecord[];
   pathHint?: string;
   actionsOpen: boolean;
+  isDragging?: boolean;
+  dropEdge?: 'before' | 'after' | null;
+  onBeginPointerPress: (e: React.PointerEvent, payload: GalleryDragPayload) => void;
+  shouldSuppressClick: () => boolean;
   onOpenActions: (projectId: string) => void;
   onCloseActions: () => void;
   onOpen: (project: SavedProject) => void;
@@ -24,13 +28,19 @@ interface ProjectCardProps {
 /**
  * Concepts App 風格圖檔卡片：
  * - 平時封面完全純淨無按鈕
- * - 長按（約 0.4 秒）或右鍵才浮動出現改名／移動／複製／刪除小圖示膠囊
+ * - 長按（約 0.35 秒）浮動出現改名／移動／複製／刪除膠囊；長按不放直接拖曳可自由移動至任意位置或資料夾
  */
 export function ProjectCard({
   project,
+  parentId,
+  orderIndex,
   customBlocks,
   pathHint,
   actionsOpen,
+  isDragging = false,
+  dropEdge = null,
+  onBeginPointerPress,
+  shouldSuppressClick,
   onOpenActions,
   onCloseActions,
   onOpen,
@@ -41,18 +51,6 @@ export function ProjectCard({
 }: ProjectCardProps) {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(project.name);
-
-  const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressFiredRef = useRef(false);
-
-  const clearLongPress = () => {
-    if (pressTimerRef.current) {
-      clearTimeout(pressTimerRef.current);
-      pressTimerRef.current = null;
-    }
-    pressStartRef.current = null;
-  };
 
   const thumbSvg = useMemo(
     () => buildProjectThumbnailSvg(project.payload, customBlocks),
@@ -71,35 +69,21 @@ export function ProjectCard({
 
   return (
     <article
-      draggable={!editing && !actionsOpen}
-      onDragStart={(e) => {
-        clearLongPress();
-        e.dataTransfer.setData(GALLERY_DRAG_PROJECT_MIME, project.id);
-        e.dataTransfer.effectAllowed = 'move';
-      }}
+      data-project-card={project.id}
+      data-parent-id={parentId ?? '__ROOT__'}
+      data-item-index={orderIndex}
       onPointerDown={(e) => {
-        if (e.button !== 0 || editing) return;
-        longPressFiredRef.current = false;
-        pressStartRef.current = { x: e.clientX, y: e.clientY };
-        clearLongPress();
-        pressTimerRef.current = setTimeout(() => {
-          longPressFiredRef.current = true;
-          onOpenActions(project.id);
-        }, LONG_PRESS_MS);
+        if (editing) return;
+        onBeginPointerPress(e, {
+          kind: 'project',
+          id: project.id,
+          name: project.name,
+          previewSvg: thumbSvg,
+        });
       }}
-      onPointerMove={(e) => {
-        if (!pressStartRef.current) return;
-        if (Math.hypot(e.clientX - pressStartRef.current.x, e.clientY - pressStartRef.current.y) > 8) {
-          clearLongPress();
-        }
-      }}
-      onPointerUp={() => clearLongPress()}
-      onPointerCancel={() => clearLongPress()}
-      onPointerLeave={() => clearLongPress()}
       onClick={(e) => {
-        if (longPressFiredRef.current) {
+        if (shouldSuppressClick()) {
           e.stopPropagation();
-          longPressFiredRef.current = false;
           return;
         }
         if (actionsOpen) {
@@ -112,11 +96,24 @@ export function ProjectCard({
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        clearLongPress();
         onOpenActions(project.id);
       }}
-      className="group relative cursor-pointer flex flex-col select-none"
+      className={`group relative cursor-pointer flex flex-col select-none transition-all duration-150 ${
+        isDragging ? 'opacity-30 scale-[0.95]' : ''
+      }`}
     >
+      {/* 左右插入位置指示線（自訂位置拖曳用） */}
+      {dropEdge === 'before' && (
+        <div className="pointer-events-none absolute -left-3 top-0 bottom-6 w-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
+          <span className="absolute -top-1 -left-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+        </div>
+      )}
+      {dropEdge === 'after' && (
+        <div className="pointer-events-none absolute -right-3 top-0 bottom-6 w-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
+          <span className="absolute -top-1 -left-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+        </div>
+      )}
+
       {/* 純淨白底圓角縮圖（平時完全無按鈕遮擋） */}
       <div
         className={`relative aspect-[4/3] w-full rounded-lg bg-white overflow-hidden transition-all duration-150 ${
@@ -220,7 +217,7 @@ export function ProjectCard({
           />
         ) : (
           <h3
-            title={`${project.name}（長按顯示操作選單）`}
+            title={`${project.name}（長按顯示操作選單或拖曳移動）`}
             className="text-[13px] sm:text-sm font-semibold text-zinc-900 truncate"
           >
             {project.name}

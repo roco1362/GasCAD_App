@@ -5,10 +5,12 @@ import {
   loadFoldersFromStorage,
   loadFoldersSyncFromLocalStorage,
   loadGalleryNote,
+  loadGallerySort,
   loadProjectsFromStorage,
   markFoldersAutoMigrated,
   saveFoldersToStorage,
   saveGalleryNote,
+  saveGallerySort,
   saveProjectsToStorage,
 } from '../services/storage/persistence';
 import type {
@@ -47,6 +49,11 @@ interface ProjectState {
   createFolder: (name?: string, parentId?: string | null) => ProjectFolder;
   renameFolder: (folderId: string, newName: string) => void;
   moveFolder: (folderId: string, targetParentId: string | null) => boolean;
+  reorderOrMoveFolder: (
+    folderId: string,
+    targetParentId: string | null,
+    targetIndex?: number
+  ) => boolean;
   deleteFolder: (folderId: string, deleteContents?: boolean) => void;
 
   // 專案檔案操作
@@ -54,11 +61,17 @@ interface ProjectState {
   upsertProject: (project: SavedProject) => void;
   renameProject: (id: string, newName: string) => void;
   moveProjectToFolder: (projectId: string, targetFolderId: string | null) => void;
+  reorderOrMoveProject: (
+    projectId: string,
+    targetFolderId: string | null,
+    targetIndex?: number
+  ) => boolean;
   duplicateProject: (id: string) => SavedProject | null;
   deleteProject: (id: string) => void;
   importGisoFiles: (files: File[], targetFolderId?: string | null) => Promise<number>;
 
   // 查詢工具
+  isFolderDescendantOf: (possibleDescendantId: string | null, ancestorId: string) => boolean;
   getBreadcrumbPath: (folderId: string | null) => ProjectFolder[];
   getFolderPathText: (folderId: string | null | undefined) => string;
   getFlattenedFolderTree: () => FolderTreeItem[];
@@ -84,6 +97,61 @@ function isDescendantFolder(
   return false;
 }
 
+export function sortFolders(
+  list: ProjectFolder[],
+  sort: GallerySort,
+  isRootSection = false
+): ProjectFolder[] {
+  const copy = [...list];
+  if (sort === 'manual') {
+    copy.sort((a, b) => {
+      const aHas = typeof a.sortOrder === 'number';
+      const bHas = typeof b.sortOrder === 'number';
+      if (aHas && bHas && a.sortOrder !== b.sortOrder) {
+        return (a.sortOrder as number) - (b.sortOrder as number);
+      }
+      if (aHas && !bHas) return -1;
+      if (!aHas && bHas) return 1;
+      if (isRootSection) {
+        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      }
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+  } else if (sort === 'name_asc') {
+    copy.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
+  } else if (isRootSection) {
+    copy.sort((a, b) => {
+      const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      if (diff !== 0) return diff;
+      return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+    });
+  } else {
+    copy.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  }
+  return copy;
+}
+
+export function sortProjects(list: SavedProject[], sort: GallerySort): SavedProject[] {
+  const copy = [...list];
+  if (sort === 'manual') {
+    copy.sort((a, b) => {
+      const aHas = typeof a.sortOrder === 'number';
+      const bHas = typeof b.sortOrder === 'number';
+      if (aHas && bHas && a.sortOrder !== b.sortOrder) {
+        return (a.sortOrder as number) - (b.sortOrder as number);
+      }
+      if (aHas && !bHas) return -1;
+      if (!aHas && bHas) return 1;
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+  } else if (sort === 'name_asc') {
+    copy.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
+  } else {
+    copy.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  }
+  return copy;
+}
+
 const syncFolders = loadFoldersSyncFromLocalStorage();
 
 export const useProjectStore = create<ProjectState>((set, get) => ({
@@ -93,7 +161,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   currentProjectId: null,
   currentFolderId: null,
   galleryNote: '',
-  sort: 'updated_desc',
+  sort: loadGallerySort(),
   searchQuery: '',
 
   hydrate: async () => {
@@ -127,7 +195,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     // 確保 currentFolderId 仍存在（避免已被刪除的資料夾殘留）
     const curFid = get().currentFolderId;
     const validCurFid = curFid && folders.some((f) => f.id === curFid) ? curFid : null;
-    set({ loaded: true, projects, folders, currentFolderId: validCurFid, galleryNote });
+    set({
+      loaded: true,
+      projects,
+      folders,
+      currentFolderId: validCurFid,
+      galleryNote,
+      sort: loadGallerySort(),
+    });
   },
 
   setGalleryNote: (note) => {
@@ -135,20 +210,20 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     saveGalleryNote(note);
   },
 
-  setSort: (sort) => set({ sort }),
+  setSort: (sort) => {
+    set({ sort });
+    saveGallerySort(sort);
+  },
   setSearchQuery: (q) => set({ searchQuery: q }),
   setCurrentProjectId: (id) => set({ currentProjectId: id }),
   setCurrentFolderId: (folderId) => set({ currentFolderId: folderId }),
 
   createFolder: (name, parentId) => {
     const resolvedParent = parentId !== undefined ? parentId : get().currentFolderId;
+    const siblings = get().folders.filter((f) => f.parentId === resolvedParent);
     let finalName = (name || '').trim();
     if (!finalName) {
-      const siblingNames = new Set(
-        get()
-          .folders.filter((f) => f.parentId === resolvedParent)
-          .map((f) => f.name)
-      );
+      const siblingNames = new Set(siblings.map((f) => f.name));
       if (!siblingNames.has('未命名資料夾')) {
         finalName = '未命名資料夾';
       } else {
@@ -157,11 +232,24 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         finalName = `未命名資料夾 ${n}`;
       }
     }
+    const existingOrders = siblings
+      .map((f) => f.sortOrder)
+      .filter((v): v is number => typeof v === 'number');
+    // 頂層大群組接在尾端；一般子資料夾排在最前面
+    const sortOrder =
+      resolvedParent === null
+        ? existingOrders.length > 0
+          ? Math.max(...existingOrders) + 1
+          : siblings.length
+        : existingOrders.length > 0
+          ? Math.min(...existingOrders) - 1
+          : 0;
     const now = new Date().toISOString();
     const folder: ProjectFolder = {
       id: `folder_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       name: finalName,
       parentId: resolvedParent,
+      sortOrder,
       createdAt: now,
       updatedAt: now,
     };
@@ -183,18 +271,74 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   moveFolder: (folderId, targetParentId) => {
-    const { folders } = get();
+    return get().reorderOrMoveFolder(folderId, targetParentId);
+  },
+
+  reorderOrMoveFolder: (folderId, targetParentId, targetIndex) => {
+    const { folders, sort } = get();
     if (folderId === targetParentId) return false;
     // 禁止將資料夾移進自己的子孫資料夾內（防止循環）
     if (isDescendantFolder(folders, targetParentId, folderId)) return false;
     const target = folders.find((f) => f.id === folderId);
-    if (!target || target.parentId === targetParentId) return false;
+    if (!target) return false;
+
+    const isSameParent = target.parentId === targetParentId;
+    if (isSameParent && targetIndex === undefined) return false;
+
+    const isRootTarget = targetParentId === null;
+    const currentSiblings = sortFolders(
+      folders.filter((f) => f.parentId === targetParentId),
+      sort,
+      isRootTarget
+    );
+    const oldIndex = currentSiblings.findIndex((f) => f.id === folderId);
+    const siblingsWithoutMoved = currentSiblings.filter((f) => f.id !== folderId);
+
+    let insertAt: number;
+    if (targetIndex === undefined) {
+      insertAt = isRootTarget ? siblingsWithoutMoved.length : 0;
+    } else {
+      const adjusted = isSameParent && oldIndex >= 0 && oldIndex < targetIndex ? targetIndex - 1 : targetIndex;
+      insertAt = Math.max(0, Math.min(siblingsWithoutMoved.length, adjusted));
+    }
+
+    if (isSameParent && oldIndex === insertAt && sort === 'manual') {
+      return false;
+    }
 
     const now = new Date().toISOString();
-    const nextFolders = folders.map((f) =>
-      f.id === folderId ? { ...f, parentId: targetParentId, updatedAt: now } : f
-    );
-    set({ folders: nextFolders });
+    const movedFolder: ProjectFolder = {
+      ...target,
+      parentId: targetParentId,
+      updatedAt: now,
+    };
+    const reorderedSiblings = [...siblingsWithoutMoved];
+    reorderedSiblings.splice(insertAt, 0, movedFolder);
+
+    const orderMap = new Map<string, number>();
+    reorderedSiblings.forEach((f, idx) => orderMap.set(f.id, idx));
+
+    const nextFolders = folders.map((f) => {
+      if (f.id === folderId) {
+        return {
+          ...movedFolder,
+          sortOrder: orderMap.get(f.id),
+        };
+      }
+      if (orderMap.has(f.id)) {
+        return {
+          ...f,
+          sortOrder: orderMap.get(f.id),
+        };
+      }
+      return f;
+    });
+
+    const nextSort: GallerySort = targetIndex !== undefined ? 'manual' : sort;
+    if (nextSort !== sort) {
+      saveGallerySort(nextSort);
+    }
+    set({ folders: nextFolders, sort: nextSort });
     void saveFoldersToStorage(nextFolders);
     return true;
   },
@@ -262,11 +406,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const now = new Date();
     const stamp = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const resolvedFolderId = folderId !== undefined ? folderId : get().currentFolderId;
+    const existingOrders = get()
+      .projects.filter((p) => (p.folderId ?? null) === (resolvedFolderId ?? null))
+      .map((p) => p.sortOrder)
+      .filter((v): v is number => typeof v === 'number');
+    const sortOrder = existingOrders.length > 0 ? Math.min(...existingOrders) - 1 : 0;
     const newProj: SavedProject = {
       id,
       name: `未命名竣工圖 ${stamp}`,
       status: 'PENDING',
       folderId: resolvedFolderId,
+      sortOrder,
       updatedAt: now.toISOString(),
       payload: createBlankProjectPayload(),
     };
@@ -282,9 +432,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     let nextProjects: SavedProject[];
     if (idx >= 0) {
       const existingFolderId = projects[idx].folderId ?? null;
+      const existingSortOrder = projects[idx].sortOrder;
       const merged: SavedProject = {
         ...project,
         folderId: project.folderId !== undefined ? project.folderId : existingFolderId,
+        sortOrder: project.sortOrder !== undefined ? project.sortOrder : existingSortOrder,
       };
       nextProjects = [...projects];
       nextProjects[idx] = merged;
@@ -312,13 +464,74 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   moveProjectToFolder: (projectId, targetFolderId) => {
-    const nextProjects = get().projects.map((p) =>
-      p.id === projectId
-        ? { ...p, folderId: targetFolderId, updatedAt: new Date().toISOString() }
-        : p
+    get().reorderOrMoveProject(projectId, targetFolderId);
+  },
+
+  reorderOrMoveProject: (projectId, targetFolderId, targetIndex) => {
+    const { projects, sort } = get();
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return false;
+
+    const currentParent = target.folderId ?? null;
+    const normalizedTarget = targetFolderId ?? null;
+    const isSameParent = currentParent === normalizedTarget;
+    if (isSameParent && targetIndex === undefined) return false;
+
+    const currentSiblings = sortProjects(
+      projects.filter((p) => (p.folderId ?? null) === normalizedTarget),
+      sort
     );
-    set({ projects: nextProjects });
+    const oldIndex = currentSiblings.findIndex((p) => p.id === projectId);
+    const siblingsWithoutMoved = currentSiblings.filter((p) => p.id !== projectId);
+
+    let insertAt: number;
+    if (targetIndex === undefined) {
+      insertAt = 0;
+    } else {
+      const adjusted =
+        isSameParent && oldIndex >= 0 && oldIndex < targetIndex ? targetIndex - 1 : targetIndex;
+      insertAt = Math.max(0, Math.min(siblingsWithoutMoved.length, adjusted));
+    }
+
+    if (isSameParent && oldIndex === insertAt && sort === 'manual') {
+      return false;
+    }
+
+    const now = new Date().toISOString();
+    const movedProject: SavedProject = {
+      ...target,
+      folderId: normalizedTarget,
+      updatedAt: now,
+    };
+    const reorderedSiblings = [...siblingsWithoutMoved];
+    reorderedSiblings.splice(insertAt, 0, movedProject);
+
+    const orderMap = new Map<string, number>();
+    reorderedSiblings.forEach((p, idx) => orderMap.set(p.id, idx));
+
+    const nextProjects = projects.map((p) => {
+      if (p.id === projectId) {
+        return {
+          ...movedProject,
+          sortOrder: orderMap.get(p.id),
+        };
+      }
+      if (orderMap.has(p.id)) {
+        return {
+          ...p,
+          sortOrder: orderMap.get(p.id),
+        };
+      }
+      return p;
+    });
+
+    const nextSort: GallerySort = targetIndex !== undefined ? 'manual' : sort;
+    if (nextSort !== sort) {
+      saveGallerySort(nextSort);
+    }
+    set({ projects: nextProjects, sort: nextSort });
     void saveProjectsToStorage(nextProjects);
+    return true;
   },
 
   duplicateProject: (id) => {
@@ -390,6 +603,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     return imported.length;
   },
 
+  isFolderDescendantOf: (possibleDescendantId, ancestorId) => {
+    return isDescendantFolder(get().folders, possibleDescendantId, ancestorId);
+  },
+
   getBreadcrumbPath: (folderId) => {
     const { folders } = get();
     const chain: ProjectFolder[] = [];
@@ -436,17 +653,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const { folders, sort, searchQuery } = get();
     const q = searchQuery.trim().toLowerCase();
 
-    let list = q
+    const list = q
       ? folders.filter((f) => f.name.toLowerCase().includes(q))
       : folders.filter((f) => f.parentId === parentId);
 
-    list = [...list];
-    if (sort === 'name_asc') {
-      list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
-    } else {
-      list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    }
-    return list;
+    return sortFolders(list, sort, !q && parentId === null);
   },
 
   getFolderStats: (folderId) => {
@@ -497,13 +708,6 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       list = projects.filter((p) => (p.folderId ?? null) === currentFolderId);
     }
 
-    list = [...list];
-    if (sort === 'name_asc') {
-      list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
-    } else {
-      list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    }
-
-    return list;
+    return sortProjects(list, sort);
   },
 }));
