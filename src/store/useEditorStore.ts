@@ -162,6 +162,7 @@ export interface EditorState {
   deleteSelected: () => void;
   deleteElementById: (id: string) => void;
   mirrorSelected: (axis: 'X' | 'Y', customBlocks?: CustomBlockRecord[]) => void;
+  rotateSelected: (deltaDeg: number, customBlocks?: CustomBlockRecord[]) => void;
   nudgeSelected: (dxPx: number, dyPx: number, recordHistory?: boolean) => void;
   clearAllElements: () => void;
 }
@@ -686,6 +687,44 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           next.flipY = !el.flipY;
           if (el.angle) next.angle = -el.angle;
         }
+        next.labelAngle = getElementLabelPose(next, getDefById(next.defId, customBlocks)).angleDeg;
+        return next;
+      }),
+    });
+  },
+
+  rotateSelected: (deltaDeg, customBlocks = []) => {
+    const s = get();
+    const selSet = new Set(s.selectedIds);
+    const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked);
+    if (movable.length === 0) return;
+    s.pushHistory();
+
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const union = getUnionBounds(movable, scaleCtx, customBlocks);
+    const cx = union ? (union.minX + union.maxX) / 2 : movable[0].x;
+    const cy = union ? (union.minY + union.maxY) / 2 : movable[0].y;
+    const movableIds = new Set(movable.map((m) => m.id));
+
+    const rad = (deltaDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
+    set({
+      elements: s.elements.map((el) => {
+        if (!movableIds.has(el.id)) return el;
+        const next = { ...el };
+        if (movable.length > 1) {
+          const rx = el.x - cx;
+          const ry = el.y - cy;
+          next.x = cx + rx * cos - ry * sin;
+          next.y = cy + rx * sin + ry * cos;
+        }
+        let nextAngle = ((el.angle || 0) + deltaDeg) % 360;
+        if (nextAngle > 180) nextAngle -= 360;
+        if (nextAngle <= -180) nextAngle += 360;
+        if (Math.abs(nextAngle) < 0.001) nextAngle = 0;
+        next.angle = Number(nextAngle.toFixed(2));
         next.labelAngle = getElementLabelPose(next, getDefById(next.defId, customBlocks)).angleDeg;
         return next;
       }),

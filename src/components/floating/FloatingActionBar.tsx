@@ -1,4 +1,4 @@
-import { Copy, Eye, EyeOff, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Copy, Eye, EyeOff, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PX_PER_CM } from '../../constants/canvas';
 import { getDefById } from '../../data/blocks';
@@ -55,6 +55,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const toggleLockSelected = useEditorStore((s) => s.toggleLockSelected);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const mirrorSelected = useEditorStore((s) => s.mirrorSelected);
+  const rotateSelected = useEditorStore((s) => s.rotateSelected);
   const toggleFloatDetails = useEditorStore((s) => s.toggleFloatDetails);
   const updateSelectedProp = useEditorStore((s) => s.updateSelectedProp);
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
@@ -399,6 +400,18 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             <polygon points="6,9 18,4 18,9" fill="currentColor" />
             <polygon points="6,15 18,20 18,15" fill="none" />
           </svg>
+        </button>
+
+        {/* 旋轉 45°（按一次旋轉一次） */}
+        <button
+          type="button"
+          disabled={allLocked}
+          onClick={() => rotateSelected(45, customBlocks)}
+          title="旋轉 45°（按一次旋轉一次）"
+          aria-label="旋轉 45 度"
+          className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
+        >
+          <RotateCw className="w-4 h-4" />
         </button>
 
         <div className="w-px h-4 bg-slate-200 mx-0.5" />
