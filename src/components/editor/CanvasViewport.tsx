@@ -13,7 +13,7 @@ import {
 import { buildMarqueeRect, selectElementsByMarquee, type MarqueeRect } from '../../engine/marquee';
 import { findNearbyAndSnapNode, findNearestNodeOnElement } from '../../engine/nodes';
 import { escXml, getPipeHalfPx, pxToMeters } from '../../engine/scale';
-import { constrainTriAxisEndpoint } from '../../engine/triAxis';
+import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
 import { clientToWorldPoint, getViewportSvgTransform } from '../../engine/viewport';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -84,6 +84,21 @@ function NodeMarker({ node, color, strong }: { node: SnapNode; color: string; st
   );
 }
 
+function GridSnapMarker({ pt, zoom, strong }: { pt: Point; zoom: number; strong?: boolean }) {
+  const s = 1 / Math.sqrt(Math.max(0.25, zoom));
+  const arm = (strong ? 8.5 : 6.5) * s;
+  const r = (strong ? 4.2 : 3.2) * s;
+  const sw = (strong ? 2 : 1.5) * s;
+  return (
+    <g className="pointer-events-none">
+      {strong && <circle cx={pt.x} cy={pt.y} r={10 * s} fill="#0284c7" fillOpacity={0.18} />}
+      <line x1={pt.x - arm} y1={pt.y} x2={pt.x + arm} y2={pt.y} stroke="#0284c7" strokeWidth={sw} />
+      <line x1={pt.x} y1={pt.y - arm} x2={pt.x} y2={pt.y + arm} stroke="#0284c7" strokeWidth={sw} />
+      <circle cx={pt.x} cy={pt.y} r={r} fill="#ffffff" stroke="#0284c7" strokeWidth={sw} />
+    </g>
+  );
+}
+
 export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportProps>(function CanvasViewport(
   {
     onCursorWorldChange,
@@ -116,13 +131,18 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const showToast = useUiStore((s) => s.showToast);
 
-  // 即時互動疊層狀態（懸停節點、吸附目標、框選矩形、繪圖草稿、HUD）
+  // 即時互動疊層狀態（懸停節點、吸附目標、網格吸附點、框選矩形、繪圖草稿、HUD）
   const [hoverNode, setHoverNode] = useState<SnapNode | null>(null);
   const [nearbyNodes, setNearbyNodes] = useState<SnapNode[]>([]);
   const [activeSnapNode, setActiveSnapNode] = useState<SnapNode | null>(null);
+  const [gridSnapPoint, setGridSnapPoint] = useState<(Point & { strong?: boolean }) | null>(null);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
   const [hudText, setHudText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showGrid) setGridSnapPoint(null);
+  }, [showGrid]);
 
   const interactionRef = useRef<PointerInteractionRef>({
     mode: null,
@@ -251,6 +271,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     const st = useEditorStore.getState();
     const pt = getWorldFromClient(e.clientX, e.clientY);
+    const gridCfg = {
+      showGrid: st.showGrid,
+      gridStyle: st.gridStyle,
+      gridSpacingCm: st.gridSpacingCm,
+      zoom: st.zoom,
+    };
     const snapRes = findNearbyAndSnapNode(
       pt,
       st.elements,
@@ -259,10 +285,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       { scaleCm: st.scaleCm, scaleM: st.scaleM },
       cBlocks
     );
-    const pos = snapRes.snap || pt;
+    const gridSnap = snapRes.snap ? null : findGridSnapPoint(pt, gridCfg);
+    const pos = snapRes.snap || gridSnap || pt;
     st.createAndAddElement(defId, pos.x, pos.y, cBlocks, {}, true);
     setActiveSnapNode(null);
     setNearbyNodes([]);
+    setGridSnapPoint(null);
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -299,7 +327,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 文字標註工具
     if (st.activeTool === 'TEXT') {
-      st.createAndAddElement('draw_text', worldPt.x, worldPt.y, cBlocks, {
+      const gSnap = findGridSnapPoint(worldPt, {
+        showGrid: st.showGrid,
+        gridStyle: st.gridStyle,
+        gridSpacingCm: st.gridSpacingCm,
+        zoom: st.zoom,
+      });
+      const textPt = gSnap || worldPt;
+      st.createAndAddElement('draw_text', textPt.x, textPt.y, cBlocks, {
         customText: '新標註文字',
         strokeColor: st.drawColor,
       });
@@ -310,8 +345,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 基礎繪圖工具：三向直線 / 手繪 / 矩形 / 圓形
     if (['LINE', 'FREEHAND', 'RECT', 'CIRCLE'].includes(st.activeTool)) {
+      const gridCfg = {
+        showGrid: st.showGrid,
+        gridStyle: st.gridStyle,
+        gridSpacingCm: st.gridSpacingCm,
+        zoom: st.zoom,
+      };
       const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
-      const start = snapRes.snap || worldPt;
+      const gridSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
+      const start = snapRes.snap || gridSnap || worldPt;
       inter.startWorld = start;
       inter.startClient = { x: e.clientX, y: e.clientY };
       inter.dragMoved = false;
@@ -332,6 +374,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
+      setGridSnapPoint(gridSnap ? { x: gridSnap.x, y: gridSnap.y, strong: true } : null);
       svg.setPointerCapture(e.pointerId);
       return;
     }
@@ -447,12 +490,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const st = useEditorStore.getState();
     const cBlocks = useLibraryStore.getState().customBlocks;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+    const gridCfg = {
+      showGrid: st.showGrid,
+      gridStyle: st.gridStyle,
+      gridSpacingCm: st.gridSpacingCm,
+      zoom: st.zoom,
+    };
     const worldPt = getWorldFromClient(e.clientX, e.clientY);
-    onCursorWorldChange(worldPt);
 
     const inter = interactionRef.current;
 
-    // 1. 游標未按住時：懸停任一物件即顯示距離最近的節點（端點圓圈 / 中點三角）
+    // 1. 游標未按住時：優先顯示懸停物件最近節點，其次在開啟網格時顯示磁性吸附的網格點
     if (!inter.mode) {
       const target = e.target as Element | null;
       const elNode = target?.closest?.('[data-el-id]');
@@ -461,13 +509,27 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const el = st.elements.find((item) => item.id === elId);
         if (el) {
           const nearest = findNearestNodeOnElement(el, worldPt, sc, cBlocks);
-          setHoverNode(nearest ? { x: nearest.x, y: nearest.y, kind: nearest.kind, elId: nearest.elId } : null);
-          return;
+          if (nearest) {
+            setHoverNode({ x: nearest.x, y: nearest.y, kind: nearest.kind, elId: nearest.elId });
+            setGridSnapPoint(null);
+            onCursorWorldChange(worldPt);
+            return;
+          }
         }
       }
       if (hoverNode) setHoverNode(null);
+      const gSnap = findGridSnapPoint(worldPt, gridCfg);
+      if (gSnap) {
+        setGridSnapPoint({ x: gSnap.x, y: gSnap.y, strong: false });
+        onCursorWorldChange({ x: gSnap.x, y: gSnap.y });
+      } else {
+        if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+      }
       return;
     }
+
+    onCursorWorldChange(worldPt);
 
     // 2. 平移畫布
     if (inter.mode === 'PAN') {
@@ -535,9 +597,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (snapRes.snap) {
         dx += snapRes.snap.x - probePt.x;
         dy += snapRes.snap.y - probePt.y;
+        setGridSnapPoint(null);
         setHudText(snapRes.snap.kind === 'midpoint' ? '🧲 已吸附中點' : '🧲 已吸附端點');
       } else {
-        setHudText(null);
+        const gSnap = findGridSnapPoint(probePt, gridCfg);
+        if (gSnap) {
+          dx += gSnap.x - probePt.x;
+          dy += gSnap.y - probePt.y;
+          setGridSnapPoint({ x: gSnap.x, y: gSnap.y, strong: true });
+          setHudText('⊞ 已吸附網格點');
+        } else {
+          setGridSnapPoint(null);
+          setHudText(null);
+        }
       }
 
       st.replaceElements(
@@ -550,7 +622,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 5. 三向畫線草稿
+    // 5. 三向畫線草稿（優先吸附物件節點，其次在開啟網格時吸附網格點）
     if (inter.mode === 'DRAW_LINE') {
       inter.dragMoved = true;
       const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
@@ -561,11 +633,23 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       let angleInfo = '';
       if (snapRes.snap) {
         targetEnd = { x: snapRes.snap.x, y: snapRes.snap.y };
+        setGridSnapPoint(null);
         angleInfo = snapRes.snap.kind === 'midpoint' ? ' · 吸附中點' : ' · 吸附端點';
       } else {
-        const c = constrainTriAxisEndpoint(inter.startWorld, worldPt, st.triAxisLock, 0.25);
-        targetEnd = { x: c.x, y: c.y };
-        angleInfo = ` · ${Math.round(c.angleDeg)}°`;
+        const resolved = resolveConstrainedGridPoint(
+          inter.startWorld,
+          worldPt,
+          st.triAxisLock,
+          gridCfg
+        );
+        targetEnd = { x: resolved.x, y: resolved.y };
+        if (resolved.gridSnap) {
+          setGridSnapPoint({ x: resolved.gridSnap.x, y: resolved.gridSnap.y, strong: true });
+          angleInfo = ` · ${Math.round(resolved.angleDeg)}° · 吸附網格點`;
+        } else {
+          setGridSnapPoint(null);
+          angleInfo = ` · ${Math.round(resolved.angleDeg)}°`;
+        }
       }
 
       const lenM = pxToMeters(
@@ -597,29 +681,35 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     if (inter.mode === 'DRAW_RECT') {
       inter.dragMoved = true;
+      const gSnap = findGridSnapPoint(worldPt, gridCfg);
+      const endPt = gSnap || worldPt;
+      setGridSnapPoint(gSnap ? { x: gSnap.x, y: gSnap.y, strong: true } : null);
       setDraftShape({
         type: 'RECT',
         x1: inter.startWorld.x,
         y1: inter.startWorld.y,
-        x2: worldPt.x,
-        y2: worldPt.y,
+        x2: endPt.x,
+        y2: endPt.y,
       });
       return;
     }
 
     if (inter.mode === 'DRAW_CIRCLE') {
       inter.dragMoved = true;
+      const gSnap = findGridSnapPoint(worldPt, gridCfg);
+      const endPt = gSnap || worldPt;
+      setGridSnapPoint(gSnap ? { x: gSnap.x, y: gSnap.y, strong: true } : null);
       setDraftShape({
         type: 'CIRCLE',
         x1: inter.startWorld.x,
         y1: inter.startWorld.y,
-        x2: worldPt.x,
-        y2: worldPt.y,
+        x2: endPt.x,
+        y2: endPt.y,
       });
       return;
     }
 
-    // 7. 拉伸獨立直線端點（維持三向角度約束 + 磁性吸附）
+    // 7. 拉伸獨立直線端點（維持三向角度約束 + 節點／網格點磁性吸附）
     if (inter.mode === 'RESIZE_LINE' && inter.resizeElId) {
       const el = st.elements.find((item) => item.id === inter.resizeElId);
       if (!el) return;
@@ -645,9 +735,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
 
-      const moved: Point = snapRes.snap
-        ? { x: snapRes.snap.x, y: snapRes.snap.y }
-        : constrainTriAxisEndpoint(fixed, worldPt, st.triAxisLock, 0.25);
+      let moved: Point;
+      if (snapRes.snap) {
+        moved = { x: snapRes.snap.x, y: snapRes.snap.y };
+        setGridSnapPoint(null);
+      } else {
+        const resolved = resolveConstrainedGridPoint(fixed, worldPt, st.triAxisLock, gridCfg);
+        moved = { x: resolved.x, y: resolved.y };
+        setGridSnapPoint(
+          resolved.gridSnap ? { x: resolved.gridSnap.x, y: resolved.gridSnap.y, strong: true } : null
+        );
+      }
 
       const nextP1 = inter.resizeSide === 1 ? moved : fixed;
       const nextP2 = inter.resizeSide === 1 ? fixed : moved;
@@ -670,7 +768,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 8. 拉伸可伸縮管件長度（維持管件軸向或三向吸附）
+    // 8. 拉伸可伸縮管件長度（維持管件軸向或三向／網格點吸附）
     if (inter.mode === 'RESIZE_PIPE' && inter.resizeElId) {
       const el = st.elements.find((item) => item.id === inter.resizeElId);
       if (!el) return;
@@ -697,9 +795,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
 
-      const moved = snapRes.snap
-        ? { x: snapRes.snap.x, y: snapRes.snap.y }
-        : constrainTriAxisEndpoint(fixed, worldPt, st.triAxisLock, 0.25);
+      let moved: Point;
+      if (snapRes.snap) {
+        moved = { x: snapRes.snap.x, y: snapRes.snap.y };
+        setGridSnapPoint(null);
+      } else {
+        const resolved = resolveConstrainedGridPoint(fixed, worldPt, st.triAxisLock, gridCfg);
+        moved = { x: resolved.x, y: resolved.y };
+        setGridSnapPoint(
+          resolved.gridSnap ? { x: resolved.gridSnap.x, y: resolved.gridSnap.y, strong: true } : null
+        );
+      }
 
       const distPx = Math.max(12, Math.hypot(moved.x - fixed.x, moved.y - fixed.y));
       const newLenM = Math.max(0.05, Number(pxToMeters(distPx, sc).toFixed(2)));
@@ -847,6 +953,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setDraftShape(null);
     setNearbyNodes([]);
     setActiveSnapNode(null);
+    setGridSnapPoint(null);
     setHudText(null);
   };
 
@@ -927,7 +1034,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={() => {
-          if (!interactionRef.current.mode) setHoverNode(null);
+          if (!interactionRef.current.mode) {
+            setHoverNode(null);
+            setGridSnapPoint(null);
+          }
         }}
       >
         <defs>
@@ -1216,6 +1326,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             {nearbyNodes.map((n, idx) => (
               <NodeMarker key={`${n.elId}_${n.kind}_${idx}`} node={n} color="#10b981" />
             ))}
+
+            {/* 網格點磁性吸附標記（僅於開啟網格且進入吸附半徑時顯示） */}
+            {showGrid && gridSnapPoint && (
+              <GridSnapMarker
+                pt={gridSnapPoint}
+                zoom={zoom}
+                strong={gridSnapPoint.strong}
+              />
+            )}
 
             {/* 強力磁性吸附命中節點 */}
             {activeSnapNode && <NodeMarker node={activeSnapNode} color="#2563eb" strong />}
