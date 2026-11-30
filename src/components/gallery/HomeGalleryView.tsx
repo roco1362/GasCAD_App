@@ -38,6 +38,14 @@ interface MoveMenuState {
   y: number;
 }
 
+interface DeleteConfirmState {
+  kind: 'project' | 'folder';
+  id: string;
+  name: string;
+  subFolderCount?: number;
+  projectCount?: number;
+}
+
 function loadExpandedIds(): string[] | null {
   try {
     const raw = localStorage.getItem(EXPANDED_SECTIONS_KEY);
@@ -98,6 +106,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [fabOpen, setFabOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(null);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraftName, setSectionDraftName] = useState('');
   const [expandedIds, setExpandedIds] = useState<string[]>(() => loadExpandedIds() ?? []);
@@ -230,23 +239,24 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const handleDeleteProject = (id: string) => {
     const target = projects.find((p) => p.id === id);
     if (!target) return;
-    if (window.confirm(`確定要刪除「${target.name}」嗎？`)) {
-      deleteProject(id);
-      showToast('已刪除檔案');
-    }
+    setDeleteConfirm({
+      kind: 'project',
+      id: target.id,
+      name: target.name,
+    });
   };
 
   const handleDeleteFolder = (folderId: string) => {
     const target = folders.find((f) => f.id === folderId);
     if (!target) return;
-    if (
-      window.confirm(
-        `確定要刪除資料夾「${target.name}」嗎？\n（內部的子資料夾與圖檔會安全移回上一層，不會被刪除）`
-      )
-    ) {
-      deleteFolder(folderId);
-      showToast(`已刪除資料夾「${target.name}」`);
-    }
+    const stats = getFolderStats(folderId);
+    setDeleteConfirm({
+      kind: 'folder',
+      id: target.id,
+      name: target.name,
+      subFolderCount: stats.subFolderCount,
+      projectCount: stats.projectCount,
+    });
   };
 
   const parentFolderId =
@@ -344,6 +354,14 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                     <Pencil className="w-3.5 h-3.5 text-zinc-500 opacity-50 group-hover:opacity-100 shrink-0" />
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => handleDeleteFolder(activeFolder.id)}
+                  title="刪除目前資料夾"
+                  className="w-7 h-7 rounded-full bg-white/75 hover:bg-rose-500 hover:text-white text-zinc-600 shadow-xs flex items-center justify-center shrink-0 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
           </div>
@@ -596,7 +614,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           )}
                         </div>
 
-                        {/* 群組標題右側操作：展開時常駐「＋ 子資料夾」，滑過顯示改名/刪除 */}
+                        {/* 群組標題右側操作：子資料夾與刪除按鈕常駐可見，不再完全隱藏 */}
                         {!isEditingThis && (
                           <div className="flex items-center gap-1">
                             <button
@@ -604,7 +622,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                               onClick={() => handleQuickCreateFolder(section.id)}
                               title={`在「${section.name}」下新增空白子資料夾`}
                               className={`h-7 px-2.5 rounded-full bg-white/80 hover:bg-white text-zinc-700 shadow-xs flex items-center gap-1 text-[11px] font-semibold transition ${
-                                isExpanded ? 'opacity-100' : 'opacity-0 group-hover/sec:opacity-100'
+                                isExpanded ? 'opacity-100' : 'opacity-70 group-hover/sec:opacity-100'
                               }`}
                             >
                               <FolderPlus className="w-3.5 h-3.5 text-amber-600" />
@@ -612,20 +630,9 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setSectionDraftName(section.name);
-                                setEditingSectionId(section.id);
-                              }}
-                              title="修改群組名稱"
-                              className="w-7 h-7 rounded-full bg-white/80 hover:bg-white text-zinc-700 shadow-xs flex items-center justify-center opacity-0 group-hover/sec:opacity-100 transition"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
                               onClick={() => handleDeleteFolder(section.id)}
-                              title="刪除群組（內容安全移回上層）"
-                              className="w-7 h-7 rounded-full bg-white/80 hover:bg-rose-500 hover:text-white text-zinc-700 shadow-xs flex items-center justify-center opacity-0 group-hover/sec:opacity-100 transition"
+                              title="刪除群組資料夾"
+                              className="w-7 h-7 rounded-full bg-white/80 hover:bg-rose-500 hover:text-white text-zinc-600 shadow-xs flex items-center justify-center opacity-70 group-hover/sec:opacity-100 transition"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -842,6 +849,106 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               </button>
             );
           })}
+        </div>
+      )}
+
+      {/* 自製刪除確認視窗（避免原生 window.confirm 被嵌入式瀏覽器阻擋） */}
+      {deleteConfirm && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDeleteConfirm(null);
+          }}
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white/98 backdrop-blur-md border border-black/10 shadow-2xl p-5 text-zinc-800">
+            <div className="flex items-center gap-2.5 mb-2">
+              <div className="w-8 h-8 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <h3 className="text-sm font-bold text-zinc-900">
+                {deleteConfirm.kind === 'folder' ? '確定刪除資料夾？' : '確定刪除檔案？'}
+              </h3>
+            </div>
+
+            <p className="text-xs text-zinc-600 leading-relaxed mb-4">
+              {deleteConfirm.kind === 'project' ? (
+                <>
+                  即將永久刪除「<strong className="text-zinc-900">{deleteConfirm.name}</strong>」，刪除後無法復原。
+                </>
+              ) : (deleteConfirm.subFolderCount || 0) > 0 || (deleteConfirm.projectCount || 0) > 0 ? (
+                <>
+                  資料夾「<strong className="text-zinc-900">{deleteConfirm.name}</strong>」內尚有{' '}
+                  <strong>{deleteConfirm.subFolderCount || 0}</strong> 個子資料夾與{' '}
+                  <strong>{deleteConfirm.projectCount || 0}</strong> 份檔案，請選擇刪除方式：
+                </>
+              ) : (
+                <>
+                  即將刪除空白資料夾「<strong className="text-zinc-900">{deleteConfirm.name}</strong>」。
+                </>
+              )}
+            </p>
+
+            {deleteConfirm.kind === 'folder' &&
+            ((deleteConfirm.subFolderCount || 0) > 0 || (deleteConfirm.projectCount || 0) > 0) ? (
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteFolder(deleteConfirm.id, false);
+                    showToast(`已刪除資料夾「${deleteConfirm.name}」，內部檔案已移回上一層`);
+                    setDeleteConfirm(null);
+                  }}
+                  className="w-full py-2 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition"
+                >
+                  僅刪除資料夾（檔案保留並移回上一層）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteFolder(deleteConfirm.id, true);
+                    showToast(`已刪除「${deleteConfirm.name}」及內部所有檔案`);
+                    setDeleteConfirm(null);
+                  }}
+                  className="w-full py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition"
+                >
+                  連同內部子資料夾與檔案全部刪除
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirm(null)}
+                  className="w-full py-1.5 px-3 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-zinc-600 text-xs font-medium transition"
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirm(null)}
+                  className="px-3.5 py-1.5 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (deleteConfirm.kind === 'project') {
+                      deleteProject(deleteConfirm.id);
+                      showToast(`已刪除檔案「${deleteConfirm.name}」`);
+                    } else {
+                      deleteFolder(deleteConfirm.id, true);
+                      showToast(`已刪除資料夾「${deleteConfirm.name}」`);
+                    }
+                    setDeleteConfirm(null);
+                  }}
+                  className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition"
+                >
+                  確定刪除
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

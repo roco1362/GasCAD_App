@@ -47,7 +47,7 @@ interface ProjectState {
   createFolder: (name?: string, parentId?: string | null) => ProjectFolder;
   renameFolder: (folderId: string, newName: string) => void;
   moveFolder: (folderId: string, targetParentId: string | null) => boolean;
-  deleteFolder: (folderId: string) => void;
+  deleteFolder: (folderId: string, deleteContents?: boolean) => void;
 
   // 專案檔案操作
   createBlankProject: (folderId?: string | null) => SavedProject;
@@ -199,28 +199,59 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     return true;
   },
 
-  deleteFolder: (folderId) => {
-    const { folders, projects, currentFolderId } = get();
+  deleteFolder: (folderId, deleteContents = false) => {
+    const { folders, projects, currentFolderId, currentProjectId } = get();
     const target = folders.find((f) => f.id === folderId);
     if (!target) return;
     const fallbackParentId = target.parentId;
     const now = new Date().toISOString();
 
-    // 安全刪除：子資料夾與內部檔案全部往上移一層，避免誤刪重要工程圖
-    const nextFolders = folders
-      .filter((f) => f.id !== folderId)
-      .map((f) => (f.parentId === folderId ? { ...f, parentId: fallbackParentId, updatedAt: now } : f));
+    let nextFolders: ProjectFolder[];
+    let nextProjects: SavedProject[];
+    let nextCurrentFolderId = currentFolderId;
+    let nextCurrentProjectId = currentProjectId;
 
-    const nextProjects = projects.map((p) =>
-      (p.folderId ?? null) === folderId ? { ...p, folderId: fallbackParentId, updatedAt: now } : p
-    );
-
-    const nextCurrentFolderId = currentFolderId === folderId ? fallbackParentId : currentFolderId;
+    if (deleteContents) {
+      // 遞迴找出該資料夾及底下所有子孫資料夾 ID 一併刪除
+      const toRemoveIds = new Set<string>([folderId]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const f of folders) {
+          if (f.parentId && toRemoveIds.has(f.parentId) && !toRemoveIds.has(f.id)) {
+            toRemoveIds.add(f.id);
+            changed = true;
+          }
+        }
+      }
+      nextFolders = folders.filter((f) => !toRemoveIds.has(f.id));
+      nextProjects = projects.filter((p) => !p.folderId || !toRemoveIds.has(p.folderId));
+      if (currentFolderId && toRemoveIds.has(currentFolderId)) {
+        nextCurrentFolderId = fallbackParentId;
+      }
+      if (currentProjectId && !nextProjects.some((p) => p.id === currentProjectId)) {
+        nextCurrentProjectId = null;
+      }
+    } else {
+      // 安全刪除：子資料夾與內部檔案全部往上移一層，避免誤刪重要工程圖
+      nextFolders = folders
+        .filter((f) => f.id !== folderId)
+        .map((f) =>
+          f.parentId === folderId ? { ...f, parentId: fallbackParentId, updatedAt: now } : f
+        );
+      nextProjects = projects.map((p) =>
+        (p.folderId ?? null) === folderId ? { ...p, folderId: fallbackParentId, updatedAt: now } : p
+      );
+      if (currentFolderId === folderId) {
+        nextCurrentFolderId = fallbackParentId;
+      }
+    }
 
     set({
       folders: nextFolders,
       projects: nextProjects,
       currentFolderId: nextCurrentFolderId,
+      currentProjectId: nextCurrentProjectId,
     });
     void saveFoldersToStorage(nextFolders);
     void saveProjectsToStorage(nextProjects);

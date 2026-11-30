@@ -108,6 +108,11 @@ export function FolderCard({
       onClick={() => {
         if (!editing) onOpen(folder.id);
       }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onDelete(folder.id);
+      }}
       className="group relative cursor-pointer flex flex-col select-none"
     >
       {/* Concepts 招牌：左大 (62%) + 右上下二小 (38%) 三格細縫拼貼封面 */}
@@ -161,8 +166,8 @@ export function FolderCard({
           </div>
         )}
 
-        {/* 右上滑過低調操作按鈕 */}
-        <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        {/* 右上低調操作按鈕（常駐微可見，滑過更清晰） */}
+        <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-75 group-hover:opacity-100 transition-opacity">
           <button
             type="button"
             onClick={(e) => {
