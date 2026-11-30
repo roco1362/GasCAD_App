@@ -584,16 +584,19 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           )}
                         </div>
 
-                        {/* 滑過標題列才浮現的低調群組快捷鈕 */}
+                        {/* 群組標題右側操作：展開時常駐「＋ 子資料夾」，滑過顯示改名/刪除 */}
                         {!isEditingThis && (
-                          <div className="flex items-center gap-1 opacity-0 group-hover/sec:opacity-100 transition-opacity">
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => handleQuickCreateFolder(section.id)}
                               title={`在「${section.name}」下新增空白子資料夾`}
-                              className="w-7 h-7 rounded-full bg-white/80 hover:bg-white text-zinc-700 shadow-xs flex items-center justify-center transition"
+                              className={`h-7 px-2.5 rounded-full bg-white/80 hover:bg-white text-zinc-700 shadow-xs flex items-center gap-1 text-[11px] font-semibold transition ${
+                                isExpanded ? 'opacity-100' : 'opacity-0 group-hover/sec:opacity-100'
+                              }`}
                             >
-                              <FolderPlus className="w-3.5 h-3.5" />
+                              <FolderPlus className="w-3.5 h-3.5 text-amber-600" />
+                              <span>子資料夾</span>
                             </button>
                             <button
                               type="button"
@@ -602,7 +605,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                 setEditingSectionId(section.id);
                               }}
                               title="修改群組名稱"
-                              className="w-7 h-7 rounded-full bg-white/80 hover:bg-white text-zinc-700 shadow-xs flex items-center justify-center transition"
+                              className="w-7 h-7 rounded-full bg-white/80 hover:bg-white text-zinc-700 shadow-xs flex items-center justify-center opacity-0 group-hover/sec:opacity-100 transition"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -610,7 +613,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                               type="button"
                               onClick={() => handleDeleteFolder(section.id)}
                               title="刪除群組（內容安全移回上層）"
-                              className="w-7 h-7 rounded-full bg-white/80 hover:bg-rose-500 hover:text-white text-zinc-700 shadow-xs flex items-center justify-center transition"
+                              className="w-7 h-7 rounded-full bg-white/80 hover:bg-rose-500 hover:text-white text-zinc-700 shadow-xs flex items-center justify-center opacity-0 group-hover/sec:opacity-100 transition"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -856,19 +859,60 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setFabOpen(false);
-                handleQuickCreateFolder(currentFolderId);
-              }}
-              className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
-            >
-              <span>{currentFolderId === null ? '新增群組資料夾' : '新增子資料夾'}</span>
-              <span className="w-7 h-7 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
-                <FolderPlus className="w-4 h-4" />
-              </span>
-            </button>
+            {currentFolderId === null && (() => {
+              const expandedRoot =
+                rootSections.filter((s) => expandedIds.includes(s.id)).slice(-1)[0] ||
+                rootSections[rootSections.length - 1] ||
+                null;
+              return (
+                <>
+                  {expandedRoot && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFabOpen(false);
+                        handleQuickCreateFolder(expandedRoot.id);
+                      }}
+                      className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
+                    >
+                      <span>新增子資料夾（{expandedRoot.name}）</span>
+                      <span className="w-7 h-7 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
+                        <FolderPlus className="w-4 h-4" />
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFabOpen(false);
+                      handleQuickCreateFolder(null);
+                    }}
+                    className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
+                  >
+                    <span>新增大群組</span>
+                    <span className="w-7 h-7 rounded-full bg-zinc-100 text-zinc-700 flex items-center justify-center">
+                      <Folder className="w-4 h-4" />
+                    </span>
+                  </button>
+                </>
+              );
+            })()}
+
+            {currentFolderId !== null && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFabOpen(false);
+                  handleQuickCreateFolder(currentFolderId);
+                }}
+                className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
+              >
+                <span>新增子資料夾</span>
+                <span className="w-7 h-7 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
+                  <FolderPlus className="w-4 h-4" />
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
