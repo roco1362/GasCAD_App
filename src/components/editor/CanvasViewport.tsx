@@ -11,7 +11,11 @@ import {
   normalizeReadableLineAngle,
 } from '../../engine/geometry';
 import { buildMarqueeRect, selectElementsByMarquee, type MarqueeRect } from '../../engine/marquee';
-import { findNearbyAndSnapNode, findNearestNodeOnElement } from '../../engine/nodes';
+import {
+  findClosestEndpointSnapPair,
+  findNearbyAndSnapNode,
+  findNearestNodeOnElement,
+} from '../../engine/nodes';
 import { escXml, getPipeHalfPx, pxToMeters } from '../../engine/scale';
 import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
 import { clientToWorldPoint, getViewportSvgTransform } from '../../engine/viewport';
@@ -267,27 +271,72 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
     const defId = e.dataTransfer.getData('text/plain');
     const cBlocks = useLibraryStore.getState().customBlocks;
-    if (!defId || !getDefById(defId, cBlocks)) return;
+    const def = defId ? getDefById(defId, cBlocks) : undefined;
+    if (!defId || !def) return;
 
     const st = useEditorStore.getState();
     const pt = getWorldFromClient(e.clientX, e.clientY);
+    const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
     const gridCfg = {
       showGrid: st.showGrid,
       gridStyle: st.gridStyle,
       gridSpacingCm: st.gridSpacingCm,
       zoom: st.zoom,
     };
-    const snapRes = findNearbyAndSnapNode(
-      pt,
+
+    // 以新置入圖塊自身的端點（ports）與既設物件端點進行「最近兩點」吸附結合
+    const previewEl: CanvasElement = {
+      id: '__drop_preview__',
+      defId,
+      x: pt.x,
+      y: pt.y,
+      angle: def.defaultAngle || 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: def.material || '',
+      diameter: def.diameter || '',
+      lengthM: def.defaultLengthM || 1,
+      omitDraw: Boolean(def.defaultOmit),
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+    const pairRes = findClosestEndpointSnapPair(
+      [previewEl],
       st.elements,
       st.zoom,
       st.snapEnabled,
-      { scaleCm: st.scaleCm, scaleM: st.scaleM },
+      sc,
       cBlocks
     );
-    const gridSnap = snapRes.snap ? null : findGridSnapPoint(pt, gridCfg);
-    const pos = snapRes.snap || gridSnap || pt;
-    st.createAndAddElement(defId, pos.x, pos.y, cBlocks, {}, true);
+
+    let finalPos: Point = pt;
+    if (pairRes.targetNode) {
+      finalPos = { x: pt.x + pairRes.dx, y: pt.y + pairRes.dy };
+    } else if (gridCfg.showGrid) {
+      // 次優先：將新圖塊最接近網格的端點（或中心）對齊網格交點
+      let bestGridDx = 0;
+      let bestGridDy = 0;
+      let bestGridDist = Infinity;
+      for (const mNode of pairRes.movingNodes) {
+        const g = findGridSnapPoint(mNode, gridCfg);
+        if (g && g.dist < bestGridDist) {
+          bestGridDist = g.dist;
+          bestGridDx = g.x - mNode.x;
+          bestGridDy = g.y - mNode.y;
+        }
+      }
+      if (bestGridDist < Infinity) {
+        finalPos = { x: pt.x + bestGridDx, y: pt.y + bestGridDy };
+      } else {
+        const gCenter = findGridSnapPoint(pt, gridCfg);
+        if (gCenter) finalPos = { x: gCenter.x, y: gCenter.y };
+      }
+    }
+
+    st.createAndAddElement(defId, finalPos.x, finalPos.y, cBlocks, {}, true);
     setActiveSnapNode(null);
     setNearbyNodes([]);
     setGridSnapPoint(null);
@@ -576,40 +625,53 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       let dx = worldPt.x - inter.startWorld.x;
       let dy = worldPt.y - inter.startWorld.y;
 
-      // 節點磁性吸附判定
-      const movingIds = new Set(inter.origPositions.keys());
-      const probePt: Point = inter.anchorOffset
-        ? { x: worldPt.x + inter.anchorOffset.x, y: worldPt.y + inter.anchorOffset.y }
-        : worldPt;
+      // 單物件或群組物件拖曳時：以移動物件所有端點與靜止物件所有端點比對，啟動「最近兩端點」吸附結合
+      const tentativeMoving: CanvasElement[] = [];
+      for (const el of st.elements) {
+        const orig = inter.origPositions.get(el.id);
+        if (!orig) continue;
+        tentativeMoving.push({ ...el, x: orig.x + dx, y: orig.y + dy });
+      }
 
-      const snapRes = findNearbyAndSnapNode(
-        probePt,
+      const pairRes = findClosestEndpointSnapPair(
+        tentativeMoving,
         st.elements,
         st.zoom,
         st.snapEnabled,
         sc,
-        cBlocks,
-        movingIds
+        cBlocks
       );
-      setNearbyNodes(snapRes.nearby);
-      setActiveSnapNode(snapRes.snap);
+      setNearbyNodes(pairRes.nearby);
+      setActiveSnapNode(pairRes.targetNode);
 
-      if (snapRes.snap) {
-        dx += snapRes.snap.x - probePt.x;
-        dy += snapRes.snap.y - probePt.y;
+      if (pairRes.targetNode) {
+        dx += pairRes.dx;
+        dy += pairRes.dy;
         setGridSnapPoint(null);
-        setHudText(snapRes.snap.kind === 'midpoint' ? '🧲 已吸附中點' : '🧲 已吸附端點');
-      } else {
-        const gSnap = findGridSnapPoint(probePt, gridCfg);
-        if (gSnap) {
-          dx += gSnap.x - probePt.x;
-          dy += gSnap.y - probePt.y;
-          setGridSnapPoint({ x: gSnap.x, y: gSnap.y, strong: true });
-          setHudText('⊞ 已吸附網格點');
+        setHudText(
+          pairRes.targetNode.kind === 'midpoint' ? '🧲 端點吸附中點結合' : '🧲 端點吸附結合'
+        );
+      } else if (gridCfg.showGrid) {
+        // 次優先（開啟網格時）：取移動物件上最接近網格交點的端點對齊網格
+        let bestG: { x: number; y: number; dist: number; srcX: number; srcY: number } | null = null;
+        for (const mNode of pairRes.movingNodes) {
+          const g = findGridSnapPoint(mNode, gridCfg);
+          if (g && (!bestG || g.dist < bestG.dist)) {
+            bestG = { x: g.x, y: g.y, dist: g.dist, srcX: mNode.x, srcY: mNode.y };
+          }
+        }
+        if (bestG) {
+          dx += bestG.x - bestG.srcX;
+          dy += bestG.y - bestG.srcY;
+          setGridSnapPoint({ x: bestG.x, y: bestG.y, strong: true });
+          setHudText('⊞ 端點已吸附網格點');
         } else {
           setGridSnapPoint(null);
           setHudText(null);
         }
+      } else {
+        setGridSnapPoint(null);
+        setHudText(null);
       }
 
       st.replaceElements(

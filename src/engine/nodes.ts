@@ -141,3 +141,138 @@ export function findNearbyAndSnapNode(
 
   return { snap: bestSnap, nearby };
 }
+
+export interface ObjectEndpointSnapResult {
+  /** 拖曳物件上最接近的端點（吸附前世界座標） */
+  sourceNode: SnapNode | null;
+  /** 靜止物件上被結合的目標端點 */
+  targetNode: SnapNode | null;
+  /** 套用至移動物件的平移修正量，使最近兩端點精準重合結合 */
+  dx: number;
+  dy: number;
+  /** 周圍亮起提示的鄰近靜止端點 */
+  nearby: SnapNode[];
+  /** 拖曳物件自身的端點（吸附前座標） */
+  movingNodes: SnapNode[];
+}
+
+/**
+ * 物件對物件「最近兩端點」磁性吸附結合演算法：
+ * - 收集移動中物件的所有端點（若無端點則退回中心點）與靜止物件的所有端點
+ * - 嚴格只取距離最短且在吸附半徑內的唯一一組（最近兩點）進行端點重合結合
+ * - 若無端點對端點命中，再以較窄半徑檢查端點對靜止物件中點（支援三通 T 字接管）
+ */
+export function findClosestEndpointSnapPair(
+  movingElements: CanvasElement[],
+  allElements: CanvasElement[],
+  zoom: number,
+  snapEnabled: boolean,
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = []
+): ObjectEndpointSnapResult {
+  const safeZoom = Math.max(0.2, zoom);
+  const endpointSnapRadius = 18 / safeZoom;
+  const midpointSnapRadius = 12 / safeZoom;
+  const showRadius = 96 / safeZoom;
+
+  const movingIds = new Set(movingElements.map((el) => el.id));
+  const movingEndpoints: SnapNode[] = [];
+  for (const mel of movingElements) {
+    const nodes = getElementNodes(mel, scaleCtx, customBlocks);
+    const eps = nodes.filter((n) => n.kind === 'endpoint');
+    if (eps.length > 0) {
+      movingEndpoints.push(...eps);
+    } else {
+      movingEndpoints.push(...nodes);
+    }
+  }
+
+  if (movingEndpoints.length === 0) {
+    return { sourceNode: null, targetNode: null, dx: 0, dy: 0, nearby: [], movingNodes: [] };
+  }
+
+  const targetEndpoints: SnapNode[] = [];
+  const targetMidpoints: SnapNode[] = [];
+  for (const other of allElements) {
+    if (movingIds.has(other.id)) continue;
+    const nodes = getElementNodes(other, scaleCtx, customBlocks);
+    for (const n of nodes) {
+      if (n.kind === 'endpoint') targetEndpoints.push(n);
+      else targetMidpoints.push(n);
+    }
+  }
+
+  // 收集距離任一移動端點在 showRadius 內的靜止節點（去重顯示）
+  const nearby: SnapNode[] = [];
+  const allTargets = [...targetEndpoints, ...targetMidpoints];
+  for (const tNode of allTargets) {
+    for (const mNode of movingEndpoints) {
+      if (Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y) <= showRadius) {
+        nearby.push(tNode);
+        break;
+      }
+    }
+  }
+
+  if (!snapEnabled) {
+    return {
+      sourceNode: null,
+      targetNode: null,
+      dx: 0,
+      dy: 0,
+      nearby,
+      movingNodes: movingEndpoints,
+    };
+  }
+
+  // 優先尋找「端點 ↔ 端點」最短距離的唯一配對（最近兩點才吸附）
+  let bestSource: SnapNode | null = null;
+  let bestTarget: SnapNode | null = null;
+  let bestDist = endpointSnapRadius;
+
+  for (const mNode of movingEndpoints) {
+    for (const tNode of targetEndpoints) {
+      const d = Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestSource = mNode;
+        bestTarget = tNode;
+      }
+    }
+  }
+
+  // 若無任何端點對端點命中，次要允許移動端點吸附至靜止管線中點（例如 T 字分支）
+  if (!bestTarget) {
+    let bestMidDist = midpointSnapRadius;
+    for (const mNode of movingEndpoints) {
+      for (const tNode of targetMidpoints) {
+        const d = Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y);
+        if (d < bestMidDist) {
+          bestMidDist = d;
+          bestSource = mNode;
+          bestTarget = tNode;
+        }
+      }
+    }
+  }
+
+  if (bestSource && bestTarget) {
+    return {
+      sourceNode: bestSource,
+      targetNode: bestTarget,
+      dx: bestTarget.x - bestSource.x,
+      dy: bestTarget.y - bestSource.y,
+      nearby,
+      movingNodes: movingEndpoints,
+    };
+  }
+
+  return {
+    sourceNode: null,
+    targetNode: null,
+    dx: 0,
+    dy: 0,
+    nearby,
+    movingNodes: movingEndpoints,
+  };
+}
