@@ -36,11 +36,9 @@ export default function App() {
     showToast(`已開啟：${proj.name}`);
   };
 
-  const handleCreateBlank = () => {
-    const proj = createBlankProject();
-    loadProjectIntoEditor(proj);
-    setActiveView('editor');
-    showToast(`已建立空白圖檔：${proj.name}`);
+  const handleCreateBlank = (targetFolderId?: string | null) => {
+    const proj = createBlankProject(targetFolderId);
+    showToast(`已新增空白檔案：${proj.name}`);
   };
 
   return (

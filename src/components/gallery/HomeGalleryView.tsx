@@ -28,7 +28,7 @@ const EXPANDED_SECTIONS_KEY = 'giso_expanded_sections_v1';
 
 interface HomeGalleryViewProps {
   onOpenProject: (project: SavedProject) => void;
-  onCreateBlankProject: () => void;
+  onCreateBlankProject: (targetFolderId?: string | null) => void;
 }
 
 interface MoveMenuState {
@@ -708,6 +708,22 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                               type="button"
                               onClick={() => {
                                 setActiveActionKey(null);
+                                onCreateBlankProject(section.id);
+                                setExpandedIds((prev) => {
+                                  const next = Array.from(new Set([...prev, section.id]));
+                                  saveExpandedIds(next);
+                                  return next;
+                                });
+                              }}
+                              title={`在「${section.name}」下新增空白檔案`}
+                              className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition"
+                            >
+                              <FilePlus2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveActionKey(null);
                                 handleQuickCreateFolder(section.id);
                               }}
                               title={`在「${section.name}」下新增空白子資料夾`}
@@ -1151,7 +1167,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               type="button"
               onClick={() => {
                 setFabOpen(false);
-                onCreateBlankProject();
+                onCreateBlankProject(currentFolderId);
               }}
               className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
             >
