@@ -10,7 +10,7 @@ const MAX_EXTRA_SCROLL_PX_PER_FRAME = 18;
 interface UseGalleryPointerDragOptions {
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   isFolderDescendantOf: (possibleDescendantId: string | null, ancestorId: string) => boolean;
-  onLongPressOpenActions: (payload: GalleryDragPayload) => void;
+  onLongPressOpenActions: (payload: GalleryDragPayload, point: { x: number; y: number }) => void;
   onClearActions: () => void;
   onAutoExpandSection: (sectionId: string) => void;
   onCommitDrop: (drag: GalleryDragPayload, target: GalleryDropTarget) => void;
@@ -130,7 +130,28 @@ export function useGalleryPointerDrag({
   const updateGhostPosition = useCallback((x: number, y: number) => {
     const el = ghostRef.current;
     if (!el) return;
-    el.style.transform = `translate3d(${Math.round(x - 68)}px, ${Math.round(y - 52)}px, 0)`;
+    const w = el.offsetWidth || 168;
+    const h = el.offsetHeight || 76;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const gapX = 26;
+    const gapY = 24;
+    const margin = 10;
+
+    // 預設放在游標右下方並保持間距，完全閃開游標尖端與目標視線；貼近邊界時自動翻轉至左側或上方
+    let left = x + gapX;
+    if (left + w > vw - margin) {
+      left = x - w - gapX;
+    }
+    left = Math.max(margin, Math.min(vw - w - margin, left));
+
+    let top = y + gapY;
+    if (top + h > vh - margin) {
+      top = y - h - gapY;
+    }
+    top = Math.max(margin, Math.min(vh - h - margin, top));
+
+    el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
   }, []);
 
   const isInvalidFolderTarget = useCallback(
@@ -595,6 +616,13 @@ export function useGalleryPointerDrag({
     updateGhostPosition,
   ]);
 
+  // 當浮動預覽寬度隨提示文字改變時，重新校準閃避游標的位置
+  useEffect(() => {
+    if (!activeDrag) return;
+    const { x, y } = pointerPosRef.current;
+    requestAnimationFrame(() => updateGhostPosition(x, y));
+  }, [activeDrag, dropTarget, updateGhostPosition]);
+
   // 滑鼠滾輪手動捲動時亦同步更新放置目標
   useEffect(() => {
     if (!activeDrag) return;
@@ -631,7 +659,10 @@ export function useGalleryPointerDrag({
         if (pendingRef.current !== pending || pending.dragging) return;
         pending.longPressFired = true;
         suppressClickUntilRef.current = Date.now() + 500;
-        callbacksRef.current.onLongPressOpenActions(payload);
+        callbacksRef.current.onLongPressOpenActions(payload, {
+          x: pointerPosRef.current.x,
+          y: pointerPosRef.current.y,
+        });
       }, LONG_PRESS_MS);
     },
     [clearAutoExpandTimer, clearLongPressTimer]

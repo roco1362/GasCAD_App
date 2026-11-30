@@ -3,7 +3,11 @@ import { useMemo, useState } from 'react';
 import { buildProjectThumbnailSvg } from '../../engine/thumbnail';
 import type { CustomBlockRecord } from '../../types/block';
 import type { ProjectFolder, SavedProject } from '../../types/project';
-import type { GalleryDragPayload } from './galleryDragTypes';
+import {
+  computeCursorDodgePillStyle,
+  type FloatingAnchorPoint,
+  type GalleryDragPayload,
+} from './galleryDragTypes';
 
 function formatZhDate(iso: string): string {
   try {
@@ -24,12 +28,13 @@ interface FolderCardProps {
   customBlocks: CustomBlockRecord[];
   pathHint?: string;
   actionsOpen: boolean;
+  actionAnchor?: FloatingAnchorPoint | null;
   isDragging?: boolean;
   isDropInside?: boolean;
   dropEdge?: 'before' | 'after' | null;
   onBeginPointerPress: (e: React.PointerEvent, payload: GalleryDragPayload) => void;
   shouldSuppressClick: () => boolean;
-  onOpenActions: (folderId: string) => void;
+  onOpenActions: (folderId: string, anchor: FloatingAnchorPoint) => void;
   onCloseActions: () => void;
   onOpen: (folderId: string) => void;
   onRename: (folderId: string, newName: string) => void;
@@ -52,6 +57,7 @@ export function FolderCard({
   customBlocks,
   pathHint,
   actionsOpen,
+  actionAnchor = null,
   isDragging = false,
   isDropInside = false,
   dropEdge = null,
@@ -117,17 +123,21 @@ export function FolderCard({
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      onOpenActions(folder.id);
+      onOpenActions(folder.id, { x: e.clientX, y: e.clientY });
     },
   };
 
+  const pillPos =
+    actionsOpen && actionAnchor ? computeCursorDodgePillStyle(actionAnchor, 122, 42) : null;
+
   const actionPill = actionsOpen ? (
     <div
+      style={pillPos ? { left: pillPos.left, top: pillPos.top } : undefined}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       className={
-        viewMode === 'list'
-          ? 'shrink-0 flex items-center gap-1 p-0.5 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-lg z-30'
+        pillPos
+          ? 'fixed z-50 flex items-center gap-1.5 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl'
           : 'absolute -top-3 right-1.5 z-30 flex items-center gap-1.5 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl'
       }
     >
@@ -139,7 +149,7 @@ export function FolderCard({
           setEditing(true);
         }}
         title="重新命名資料夾"
-        className={`${viewMode === 'list' ? 'w-7 h-7' : 'w-8 h-8'} rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition`}
+        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <Pencil className="w-3.5 h-3.5" />
       </button>
@@ -151,7 +161,7 @@ export function FolderCard({
           onOpenMoveMenu(folder.id, rect);
         }}
         title="移動資料夾"
-        className={`${viewMode === 'list' ? 'w-7 h-7' : 'w-8 h-8'} rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition`}
+        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <FolderInput className="w-3.5 h-3.5" />
       </button>
@@ -162,7 +172,7 @@ export function FolderCard({
           onDelete(folder.id);
         }}
         title="刪除資料夾"
-        className={`${viewMode === 'list' ? 'w-7 h-7' : 'w-8 h-8'} rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition`}
+        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
       >
         <Trash2 className="w-3.5 h-3.5" />
       </button>

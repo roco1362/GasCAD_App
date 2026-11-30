@@ -3,7 +3,11 @@ import { useMemo, useState } from 'react';
 import { buildProjectThumbnailSvg } from '../../engine/thumbnail';
 import type { CustomBlockRecord } from '../../types/block';
 import type { SavedProject } from '../../types/project';
-import type { GalleryDragPayload } from './galleryDragTypes';
+import {
+  computeCursorDodgePillStyle,
+  type FloatingAnchorPoint,
+  type GalleryDragPayload,
+} from './galleryDragTypes';
 
 interface ProjectCardProps {
   project: SavedProject;
@@ -13,11 +17,12 @@ interface ProjectCardProps {
   customBlocks: CustomBlockRecord[];
   pathHint?: string;
   actionsOpen: boolean;
+  actionAnchor?: FloatingAnchorPoint | null;
   isDragging?: boolean;
   dropEdge?: 'before' | 'after' | null;
   onBeginPointerPress: (e: React.PointerEvent, payload: GalleryDragPayload) => void;
   shouldSuppressClick: () => boolean;
-  onOpenActions: (projectId: string) => void;
+  onOpenActions: (projectId: string, anchor: FloatingAnchorPoint) => void;
   onCloseActions: () => void;
   onOpen: (project: SavedProject) => void;
   onRename: (id: string, newName: string) => void;
@@ -40,6 +45,7 @@ export function ProjectCard({
   customBlocks,
   pathHint,
   actionsOpen,
+  actionAnchor = null,
   isDragging = false,
   dropEdge = null,
   onBeginPointerPress,
@@ -95,17 +101,21 @@ export function ProjectCard({
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      onOpenActions(project.id);
+      onOpenActions(project.id, { x: e.clientX, y: e.clientY });
     },
   };
 
+  const pillPos =
+    actionsOpen && actionAnchor ? computeCursorDodgePillStyle(actionAnchor, 152, 42) : null;
+
   const actionPill = actionsOpen ? (
     <div
+      style={pillPos ? { left: pillPos.left, top: pillPos.top } : undefined}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       className={
-        viewMode === 'list'
-          ? 'shrink-0 flex items-center gap-1 p-0.5 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-lg z-30'
+        pillPos
+          ? 'fixed z-50 flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl'
           : 'absolute -top-3 right-1.5 z-30 flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl'
       }
     >
@@ -117,7 +127,7 @@ export function ProjectCard({
           setEditing(true);
         }}
         title="重新命名檔案"
-        className={`${viewMode === 'list' ? 'w-7 h-7' : 'w-8 h-8'} rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition`}
+        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <Pencil className="w-3.5 h-3.5" />
       </button>
@@ -129,7 +139,7 @@ export function ProjectCard({
           onOpenMoveMenu(project.id, rect);
         }}
         title="移動至資料夾"
-        className={`${viewMode === 'list' ? 'w-7 h-7' : 'w-8 h-8'} rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition`}
+        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <FolderInput className="w-3.5 h-3.5" />
       </button>
@@ -140,7 +150,7 @@ export function ProjectCard({
           onDuplicate(project.id);
         }}
         title="複製檔案"
-        className={`${viewMode === 'list' ? 'w-7 h-7' : 'w-8 h-8'} rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition`}
+        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <Copy className="w-3.5 h-3.5" />
       </button>
@@ -151,7 +161,7 @@ export function ProjectCard({
           onDelete(project.id);
         }}
         title="刪除檔案"
-        className={`${viewMode === 'list' ? 'w-7 h-7' : 'w-8 h-8'} rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition`}
+        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
       >
         <Trash2 className="w-3.5 h-3.5" />
       </button>

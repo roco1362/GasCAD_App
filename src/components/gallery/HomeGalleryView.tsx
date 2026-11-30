@@ -22,7 +22,12 @@ import { sortFolders, sortProjects, useProjectStore } from '../../store/useProje
 import { useUiStore } from '../../store/useUiStore';
 import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
 import { FolderCard } from './FolderCard';
-import type { GalleryDragPayload, GalleryDropTarget } from './galleryDragTypes';
+import {
+  computeCursorDodgePillStyle,
+  type FloatingAnchorPoint,
+  type GalleryDragPayload,
+  type GalleryDropTarget,
+} from './galleryDragTypes';
 import { ProjectCard } from './ProjectCard';
 import { useGalleryPointerDrag } from './useGalleryPointerDrag';
 
@@ -131,7 +136,15 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [searchOpen, setSearchOpen] = useState(false);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(null);
-  const [activeActionKey, setActiveActionKey] = useState<string | null>(null);
+  const [activeAction, setActiveAction] = useState<{
+    key: string;
+    anchor: FloatingAnchorPoint;
+  } | null>(null);
+  const activeActionKey = activeAction?.key ?? null;
+  const openAction = useCallback((key: string, anchor: FloatingAnchorPoint) => {
+    setActiveAction({ key, anchor });
+  }, []);
+  const closeAction = useCallback(() => setActiveAction(null), []);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraftName, setSectionDraftName] = useState('');
   const [expandedIds, setExpandedIds] = useState<string[]>(() => loadExpandedIds() ?? []);
@@ -155,9 +168,9 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
 
   useEffect(() => {
     if (!activeActionKey) return;
-    const onOutside = () => setActiveActionKey(null);
+    const onOutside = () => closeAction();
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActiveActionKey(null);
+      if (e.key === 'Escape') closeAction();
     };
     window.addEventListener('pointerdown', onOutside);
     window.addEventListener('keydown', onEsc);
@@ -165,7 +178,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
       window.removeEventListener('pointerdown', onOutside);
       window.removeEventListener('keydown', onEsc);
     };
-  }, [activeActionKey]);
+  }, [activeActionKey, closeAction]);
 
   const ensureSectionExpanded = useCallback((sectionId: string) => {
     setExpandedIds((prev) => {
@@ -237,10 +250,10 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   } = useGalleryPointerDrag({
     scrollContainerRef,
     isFolderDescendantOf,
-    onLongPressOpenActions: (payload) => {
-      setActiveActionKey(`${payload.kind}:${payload.id}`);
+    onLongPressOpenActions: (payload, point) => {
+      openAction(`${payload.kind}:${payload.id}`, point);
     },
-    onClearActions: () => setActiveActionKey(null),
+    onClearActions: closeAction,
     onAutoExpandSection: ensureSectionExpanded,
     onCommitDrop: handleCommitGalleryDrop,
   });
@@ -454,9 +467,10 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                     <div
                       onPointerDown={(e) => {
                         if (e.button !== 0 || editingSectionId === activeFolder.id) return;
+                        const anchor = { x: e.clientX, y: e.clientY };
                         clearHeaderLongPress();
                         headerPressTimerRef.current = setTimeout(() => {
-                          setActiveActionKey(`header:${activeFolder.id}`);
+                          openAction(`header:${activeFolder.id}`, anchor);
                         }, 360);
                       }}
                       onPointerUp={() => clearHeaderLongPress()}
@@ -466,7 +480,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                         e.preventDefault();
                         e.stopPropagation();
                         clearHeaderLongPress();
-                        setActiveActionKey(`header:${activeFolder.id}`);
+                        openAction(`header:${activeFolder.id}`, { x: e.clientX, y: e.clientY });
                       }}
                       className="relative flex items-center gap-1 min-w-0"
                     >
@@ -505,37 +519,42 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                       )}
 
                       {activeActionKey === `header:${activeFolder.id}` &&
-                        editingSectionId !== activeFolder.id && (
-                          <div
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => e.stopPropagation()}
-                            className="flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl z-30"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveActionKey(null);
-                                setSectionDraftName(activeFolder.name);
-                                setEditingSectionId(activeFolder.id);
-                              }}
-                              title="重新命名資料夾"
-                              className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
+                        activeAction &&
+                        editingSectionId !== activeFolder.id && (() => {
+                          const pos = computeCursorDodgePillStyle(activeAction.anchor, 82, 38);
+                          return (
+                            <div
+                              style={{ left: pos.left, top: pos.top }}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => e.stopPropagation()}
+                              className="fixed flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl z-50"
                             >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveActionKey(null);
-                                handleDeleteFolder(activeFolder.id);
-                              }}
-                              title="刪除目前資料夾"
-                              className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeAction();
+                                  setSectionDraftName(activeFolder.name);
+                                  setEditingSectionId(activeFolder.id);
+                                }}
+                                title="重新命名資料夾"
+                                className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeAction();
+                                  handleDeleteFolder(activeFolder.id);
+                                }}
+                                title="刪除目前資料夾"
+                                className="w-7 h-7 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })()}
                     </div>
                   </>
                 )}
@@ -727,12 +746,15 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           viewMode={viewMode}
                           customBlocks={customBlocks}
                           actionsOpen={activeActionKey === `project:${proj.id}`}
+                          actionAnchor={
+                            activeActionKey === `project:${proj.id}` ? activeAction?.anchor : null
+                          }
                           isDragging={isDragging}
                           dropEdge={dropEdge}
                           onBeginPointerPress={beginPointerPress}
                           shouldSuppressClick={shouldSuppressClick}
-                          onOpenActions={(pid) => setActiveActionKey(`project:${pid}`)}
-                          onCloseActions={() => setActiveActionKey(null)}
+                          onOpenActions={(pid, anchor) => openAction(`project:${pid}`, anchor)}
+                          onCloseActions={closeAction}
                           onOpen={onOpenProject}
                           onRename={(id, name) => {
                             renameProject(id, name);
@@ -811,7 +833,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           onContextMenu={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            setActiveActionKey(`section:${section.id}`);
+                            openAction(`section:${section.id}`, { x: e.clientX, y: e.clientY });
                           }}
                           className={`relative flex items-center justify-between py-1 px-2 -mx-2 rounded-xl select-none transition ${
                             isOverSection
@@ -853,7 +875,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                     e.stopPropagation();
                                     return;
                                   }
-                                  setActiveActionKey(null);
+                                  closeAction();
                                   toggleSectionExpand(section.id);
                                 }}
                                 title={`${isExpanded ? '點擊收合' : '點擊展開'} · 長按顯示操作或拖曳排序`}
@@ -877,61 +899,65 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                             )}
                           </div>
 
-                          {/* 長按（或右鍵）最上層群組資料夾才浮動出現的操作膠囊 */}
-                          {sectionActionsOpen && !isEditingThis && (
-                            <div
-                              onPointerDown={(e) => e.stopPropagation()}
-                              onClick={(e) => e.stopPropagation()}
-                              className="flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl z-20"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveActionKey(null);
-                                  onCreateBlankProject(section.id);
-                                  ensureSectionExpanded(section.id);
-                                }}
-                                title={`在「${section.name}」下新增空白檔案`}
-                                className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition"
+                          {/* 長按（或右鍵）最上層群組資料夾才浮動出現的操作膠囊（閃避游標） */}
+                          {sectionActionsOpen && activeAction && !isEditingThis && (() => {
+                            const pos = computeCursorDodgePillStyle(activeAction.anchor, 152, 42);
+                            return (
+                              <div
+                                style={{ left: pos.left, top: pos.top }}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                                className="fixed flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl z-50"
                               >
-                                <FilePlus2 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveActionKey(null);
-                                  handleQuickCreateFolder(section.id);
-                                }}
-                                title={`在「${section.name}」下新增空白子資料夾`}
-                                className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-amber-50 text-amber-600 flex items-center justify-center transition"
-                              >
-                                <FolderPlus className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveActionKey(null);
-                                  setSectionDraftName(section.name);
-                                  setEditingSectionId(section.id);
-                                }}
-                                title="重新命名群組"
-                                className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveActionKey(null);
-                                  handleDeleteFolder(section.id);
-                                }}
-                                title="刪除群組資料夾"
-                                className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    closeAction();
+                                    onCreateBlankProject(section.id);
+                                    ensureSectionExpanded(section.id);
+                                  }}
+                                  title={`在「${section.name}」下新增空白檔案`}
+                                  className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition"
+                                >
+                                  <FilePlus2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    closeAction();
+                                    handleQuickCreateFolder(section.id);
+                                  }}
+                                  title={`在「${section.name}」下新增空白子資料夾`}
+                                  className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-amber-50 text-amber-600 flex items-center justify-center transition"
+                                >
+                                  <FolderPlus className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    closeAction();
+                                    setSectionDraftName(section.name);
+                                    setEditingSectionId(section.id);
+                                  }}
+                                  title="重新命名群組"
+                                  className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    closeAction();
+                                    handleDeleteFolder(section.id);
+                                  }}
+                                  title="刪除群組資料夾"
+                                  className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         {/* 展開該群組內容：預覽模式為 3 格拼貼卡片／詳細資料模式為精簡檔名列表 */}
@@ -958,13 +984,20 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                   previewProjects={stats.previewProjects}
                                   customBlocks={customBlocks}
                                   actionsOpen={activeActionKey === `folder:${sub.id}`}
+                                  actionAnchor={
+                                    activeActionKey === `folder:${sub.id}`
+                                      ? activeAction?.anchor
+                                      : null
+                                  }
                                   isDragging={isDragging}
                                   isDropInside={isDropInside}
                                   dropEdge={dropEdge}
                                   onBeginPointerPress={beginPointerPress}
                                   shouldSuppressClick={shouldSuppressClick}
-                                  onOpenActions={(fid) => setActiveActionKey(`folder:${fid}`)}
-                                  onCloseActions={() => setActiveActionKey(null)}
+                                  onOpenActions={(fid, anchor) =>
+                                    openAction(`folder:${fid}`, anchor)
+                                  }
+                                  onCloseActions={closeAction}
                                   onOpen={(fid) => setCurrentFolderId(fid)}
                                   onRename={(fid, name) => {
                                     renameFolder(fid, name);
@@ -994,12 +1027,19 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                   viewMode={viewMode}
                                   customBlocks={customBlocks}
                                   actionsOpen={activeActionKey === `project:${proj.id}`}
+                                  actionAnchor={
+                                    activeActionKey === `project:${proj.id}`
+                                      ? activeAction?.anchor
+                                      : null
+                                  }
                                   isDragging={isDragging}
                                   dropEdge={dropEdge}
                                   onBeginPointerPress={beginPointerPress}
                                   shouldSuppressClick={shouldSuppressClick}
-                                  onOpenActions={(pid) => setActiveActionKey(`project:${pid}`)}
-                                  onCloseActions={() => setActiveActionKey(null)}
+                                  onOpenActions={(pid, anchor) =>
+                                    openAction(`project:${pid}`, anchor)
+                                  }
+                                  onCloseActions={closeAction}
                                   onOpen={onOpenProject}
                                   onRename={(id, name) => {
                                     renameProject(id, name);
@@ -1061,13 +1101,16 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           customBlocks={customBlocks}
                           pathHint={isSearching ? getFolderPathText(folder.parentId) : undefined}
                           actionsOpen={activeActionKey === `folder:${folder.id}`}
+                          actionAnchor={
+                            activeActionKey === `folder:${folder.id}` ? activeAction?.anchor : null
+                          }
                           isDragging={isDragging}
                           isDropInside={isDropInside}
                           dropEdge={dropEdge}
                           onBeginPointerPress={beginPointerPress}
                           shouldSuppressClick={shouldSuppressClick}
-                          onOpenActions={(fid) => setActiveActionKey(`folder:${fid}`)}
-                          onCloseActions={() => setActiveActionKey(null)}
+                          onOpenActions={(fid, anchor) => openAction(`folder:${fid}`, anchor)}
+                          onCloseActions={closeAction}
                           onOpen={(fid) => {
                             setSearchQuery('');
                             setCurrentFolderId(fid);
@@ -1101,12 +1144,15 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           customBlocks={customBlocks}
                           pathHint={isSearching ? getFolderPathText(proj.folderId) : undefined}
                           actionsOpen={activeActionKey === `project:${proj.id}`}
+                          actionAnchor={
+                            activeActionKey === `project:${proj.id}` ? activeAction?.anchor : null
+                          }
                           isDragging={isDragging}
                           dropEdge={dropEdge}
                           onBeginPointerPress={beginPointerPress}
                           shouldSuppressClick={shouldSuppressClick}
-                          onOpenActions={(pid) => setActiveActionKey(`project:${pid}`)}
-                          onCloseActions={() => setActiveActionKey(null)}
+                          onOpenActions={(pid, anchor) => openAction(`project:${pid}`, anchor)}
+                          onCloseActions={closeAction}
                           onOpen={onOpenProject}
                           onRename={(id, name) => {
                             renameProject(id, name);

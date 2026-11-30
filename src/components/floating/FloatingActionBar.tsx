@@ -1,13 +1,19 @@
 import { Copy, Eye, EyeOff, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PX_PER_CM } from '../../constants/canvas';
 import { getDefById } from '../../data/blocks';
+import {
+  chooseFloatingBarPlacement,
+  type FloatingBarSide,
+  type ScreenBox,
+} from '../../engine/floatingDodge';
 import { getUnionBounds } from '../../engine/geometry';
 import { getPxPerMeter } from '../../engine/scale';
 import { worldToContainerPoint } from '../../engine/viewport';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
+import type { Point } from '../../types/element';
 
 interface FloatingActionBarProps {
   containerSize: { width: number; height: number };
@@ -17,7 +23,7 @@ interface FloatingActionBarProps {
  * 極簡小圖示浮動功能列（Concepts 風格）：
  * - 僅顯示必要小圖示：複製、鎖定/解鎖（鎖定時封閉實心反黑鎖頭）、刪除、左右鏡像、上下反轉
  * - 選取 >= 2 物件時自動顯示「鎖定群組 / 解除群組」
- * - 不顯示旋轉按鈕、不顯示加入圖塊按鈕
+ * - 支援智慧閃避游標：繪圖工具模式下游標逼近會自動滑移至對側，拖曳／畫線途中自動淡出穿透不擋視線
  * - 詳細屬性按需展開
  */
 export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
@@ -29,6 +35,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const panY = useEditorStore((s) => s.panY);
   const zoom = useEditorStore((s) => s.zoom);
   const canvasAngle = useEditorStore((s) => s.canvasAngle);
+  const activeTool = useEditorStore((s) => s.activeTool);
   const floatDetailsOpen = useEditorStore((s) => s.floatDetailsOpen);
 
   const toggleGroupSelected = useEditorStore((s) => s.toggleGroupSelected);
@@ -48,31 +55,183 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const [dxCm, setDxCm] = useState(0);
   const [dyCm, setDyCm] = useState(0);
+  const [preferredSide, setPreferredSide] = useState<FloatingBarSide>('top');
+  const [isCanvasPointerDown, setIsCanvasPointerDown] = useState(false);
+
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const cursorRef = useRef<Point | null>(null);
+  const sideRef = useRef<FloatingBarSide>('top');
+  sideRef.current = preferredSide;
 
   const selectedElements = useMemo(() => {
     const set = new Set(selectedIds);
     return elements.filter((el) => set.has(el.id));
   }, [elements, selectedIds]);
 
-  const positionStyle = useMemo(() => {
+  const selectionBox = useMemo<ScreenBox | null>(() => {
     if (selectedElements.length === 0) return null;
     const bounds = getUnionBounds(selectedElements, { scaleCm, scaleM }, customBlocks);
-    if (!bounds) return { left: '50%', top: 14 };
+    if (!bounds) return null;
 
-    const topCenter = worldToContainerPoint((bounds.minX + bounds.maxX) / 2, bounds.minY, {
-      panX,
-      panY,
-      zoom,
-      canvasAngle,
+    const vp = { panX, panY, zoom, canvasAngle };
+    const corners = [
+      worldToContainerPoint(bounds.minX, bounds.minY, vp),
+      worldToContainerPoint(bounds.maxX, bounds.minY, vp),
+      worldToContainerPoint(bounds.maxX, bounds.maxY, vp),
+      worldToContainerPoint(bounds.minX, bounds.maxY, vp),
+    ];
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const c of corners) {
+      if (c.x < minX) minX = c.x;
+      if (c.x > maxX) maxX = c.x;
+      if (c.y < minY) minY = c.y;
+      if (c.y > maxY) maxY = c.y;
+    }
+    return { minX, maxX, minY, maxY };
+  }, [selectedElements, scaleCm, scaleM, customBlocks, panX, panY, zoom, canvasAngle]);
+
+  const latestCalcRef = useRef({
+    selectionBox,
+    containerSize,
+    activeTool,
+    floatDetailsOpen,
+  });
+  latestCalcRef.current = {
+    selectionBox,
+    containerSize,
+    activeTool,
+    floatDetailsOpen,
+  };
+
+  // 追蹤畫布容器內的游標位置與繪製／拖曳狀態：即時閃避游標以免擋住視線
+  useEffect(() => {
+    const container = document.getElementById('canvas-container');
+    if (!container) return;
+
+    const evaluateDodge = (forcePickBest: boolean) => {
+      const { selectionBox: box, containerSize: cSize, activeTool: tool, floatDetailsOpen: details } =
+        latestCalcRef.current;
+      if (!box || details) return;
+
+      const barEl = barRef.current;
+      const barSize = {
+        width: barEl?.offsetWidth || 240,
+        height: 44,
+      };
+      const allowLiveDodge = tool !== 'select';
+      const next = chooseFloatingBarPlacement({
+        selectionBox: box,
+        containerSize: cSize,
+        barSize,
+        cursor: cursorRef.current,
+        currentSide: sideRef.current,
+        allowLiveDodge,
+        forcePickBest,
+      });
+      if (next.side !== sideRef.current) {
+        sideRef.current = next.side;
+        setPreferredSide(next.side);
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      cursorRef.current = {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+      };
+      // 繪圖模式下（非選取工具）只要游標接近浮動列就立即閃開至對側
+      if (latestCalcRef.current.activeTool !== 'select' && !latestCalcRef.current.floatDetailsOpen) {
+        evaluateDodge(false);
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      cursorRef.current = {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+      };
+      // 若點擊在畫布（非點擊浮動功能列本身），繪製／拖曳過程中自動淡出閃開視線
+      if (barRef.current && barRef.current.contains(e.target as Node)) return;
+      setIsCanvasPointerDown(true);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      cursorRef.current = {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+      };
+      setIsCanvasPointerDown(false);
+      requestAnimationFrame(() => evaluateDodge(true));
+    };
+
+    container.addEventListener('pointermove', onPointerMove, { passive: true });
+    container.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onPointerUp, { passive: true });
+
+    return () => {
+      container.removeEventListener('pointermove', onPointerMove);
+      container.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, []);
+
+  // 當選取目標改變（包含剛畫完一條新線）時，主動挑選遠離目前游標的安全方位
+  const selectedKey = selectedIds.join(',');
+  useEffect(() => {
+    if (!selectionBox || floatDetailsOpen) return;
+    const barSize = {
+      width: barRef.current?.offsetWidth || 240,
+      height: 44,
+    };
+    const next = chooseFloatingBarPlacement({
+      selectionBox,
+      containerSize,
+      barSize,
+      cursor: cursorRef.current,
+      currentSide: sideRef.current,
+      allowLiveDodge: true,
+      forcePickBest: true,
+    });
+    if (next.side !== sideRef.current) {
+      sideRef.current = next.side;
+      setPreferredSide(next.side);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey]);
+
+  const positionStyle = useMemo(() => {
+    if (selectedElements.length === 0) return null;
+    if (!selectionBox) return { left: '50%', top: '14px' };
+
+    const barSize = {
+      width: barRef.current?.offsetWidth || 240,
+      height: floatDetailsOpen ? 260 : 44,
+    };
+
+    const placed = chooseFloatingBarPlacement({
+      selectionBox,
+      containerSize,
+      barSize,
+      cursor: floatDetailsOpen ? null : cursorRef.current,
+      currentSide: preferredSide,
+      allowLiveDodge: false,
+      forcePickBest: false,
     });
 
-    const cw = containerSize.width || 800;
-    const ch = containerSize.height || 600;
-    const clampedX = Math.max(145, Math.min(cw - 145, topCenter.x));
-    const clampedY = Math.max(12, Math.min(ch - 68, topCenter.y - 54));
-
-    return { left: `${clampedX.toFixed(0)}px`, top: `${clampedY.toFixed(0)}px` };
-  }, [selectedElements, scaleCm, scaleM, customBlocks, panX, panY, zoom, canvasAngle, containerSize]);
+    return {
+      left: `${Math.round(placed.centerX)}px`,
+      top: `${Math.round(placed.top)}px`,
+    };
+  }, [selectedElements.length, selectionBox, containerSize, preferredSide, floatDetailsOpen]);
 
   if (selectedElements.length === 0 || !positionStyle) return null;
 
@@ -85,10 +244,16 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const pxPerM = getPxPerMeter({ scaleCm, scaleM });
   const singleLenCm = singleEl ? ((singleEl.lengthM || 1) * pxPerM) / PX_PER_CM : 0;
 
+  // 正在畫線或拖曳物件時自動隱藏並穿透點擊，完全不擋視線
+  const hideWhileInteracting = isCanvasPointerDown && !floatDetailsOpen;
+
   return (
     <div
       id="floating-prop-bar"
-      className="no-print absolute z-30 flex flex-col items-center pointer-events-auto"
+      ref={barRef}
+      className={`no-print absolute z-30 flex flex-col items-center transition-[left,top,opacity] duration-200 ease-out ${
+        hideWhileInteracting ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
+      }`}
       style={{
         left: positionStyle.left,
         top: positionStyle.top,
