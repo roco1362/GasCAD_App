@@ -58,6 +58,7 @@ export function createDefaultLibraryPayload(): LibraryStoragePayload {
     deletedBuiltinIds: [],
     customBlocks: [],
     categoryOrder: {},
+    blockGroups: [],
   };
 }
 
@@ -70,6 +71,7 @@ function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): LibrarySt
     deletedBuiltinIds: Array.isArray(raw.deletedBuiltinIds) ? raw.deletedBuiltinIds : [],
     customBlocks: Array.isArray(raw.customBlocks) ? raw.customBlocks : [],
     categoryOrder: raw.categoryOrder && typeof raw.categoryOrder === 'object' ? raw.categoryOrder : {},
+    blockGroups: Array.isArray(raw.blockGroups) ? raw.blockGroups : [],
   };
 }
 

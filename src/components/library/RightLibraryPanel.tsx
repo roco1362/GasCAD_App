@@ -1,10 +1,23 @@
-import { Download, Trash2, Upload } from 'lucide-react';
+import {
+  Download,
+  Layers,
+  LogOut,
+  PanelLeftOpen,
+  Star,
+  Trash2,
+  Ungroup,
+  Upload,
+} from 'lucide-react';
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
-import type { LibraryCategoryId } from '../../types/block';
-import { LIB_REORDER_MIME, LibraryBlockCard } from './LibraryBlockCard';
+import type { LibraryCategoryId, LibraryDisplayEntry } from '../../types/block';
+import {
+  LIB_GROUP_MEMBER_MIME,
+  LIB_REORDER_MIME,
+  LibraryBlockCard,
+} from './LibraryBlockCard';
 
 export interface RightLibraryPanelHandle {
   updateDropIndicator: (clientX: number, clientY: number) => boolean;
@@ -18,56 +31,174 @@ interface RightLibraryPanelProps {
   onImportLibrary: () => void;
 }
 
+type LibraryContextMenuState =
+  | {
+      kind: 'single';
+      entryId: string;
+      defId: string;
+      name: string;
+      x: number;
+      y: number;
+    }
+  | {
+      kind: 'group';
+      groupId: string;
+      coverDefId: string;
+      coverName: string;
+      count: number;
+      cardTop: number;
+      x: number;
+      y: number;
+    }
+  | {
+      kind: 'group-member';
+      groupId: string;
+      defId: string;
+      name: string;
+      isCover: boolean;
+      x: number;
+      y: number;
+    };
+
 /**
  * 右側 1/2 精簡窄版管件圖塊區（寬度 74~78px）：
  * - 單欄 1:1 正方形純圖塊（不顯示說明文字，自動幾何置中）
- * - 下拉選單切換分類：常用(☆)、PE管、GIP管、CIP管、整壓器、GPS、圖表
- * - 支援在圖塊區內上下拖曳排序（永久記憶排序）
- * - 支援畫布框選物件拖入時平滑上下讓位插入並永久保存
- * - 右鍵長按開啟手動刪除選單
+ * - 支援「圖塊群」：拖曳重疊合併或右鍵加入，預設顯示單顆固定封面圖塊
+ * - 長按圖塊群往左側橫向浮出一列顯示群內全部圖塊，點擊置入畫布並自動收合
+ * - 支援展開列內左右拖曳排序（第 0 格為封面）、拖回右側移出群組、右鍵管理
  */
 export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibraryPanelProps>(
   function RightLibraryPanel({ onAddBlockToCenter, onExportLibrary, onImportLibrary }, ref) {
     const panelRef = useRef<HTMLElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    const expandedRowRef = useRef<HTMLDivElement>(null);
 
-    // 明確訂閱所有影響圖塊清單與順序的狀態，確保新增、排序、刪除與重開載入即時渲染
+    // 明確訂閱所有影響圖塊清單、排序與圖塊群的狀態
     const activeCategory = useLibraryStore((s) => s.activeCategory);
     const searchQuery = useLibraryStore((s) => s.searchQuery);
     const favorites = useLibraryStore((s) => s.favorites);
     const customBlocks = useLibraryStore((s) => s.customBlocks);
     const deletedBuiltinIds = useLibraryStore((s) => s.deletedBuiltinIds);
     const categoryOrder = useLibraryStore((s) => s.categoryOrder);
+    const blockGroups = useLibraryStore((s) => s.blockGroups);
+
     const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
     const setSearchQuery = useLibraryStore((s) => s.setSearchQuery);
     const toggleFavorite = useLibraryStore((s) => s.toggleFavorite);
     const reorderBlock = useLibraryStore((s) => s.reorderBlock);
     const deleteBlock = useLibraryStore((s) => s.deleteBlock);
-    const getVisibleBlocks = useLibraryStore((s) => s.getVisibleBlocks);
+    const mergeIntoGroup = useLibraryStore((s) => s.mergeIntoGroup);
+    const removeBlockFromGroup = useLibraryStore((s) => s.removeBlockFromGroup);
+    const dissolveGroup = useLibraryStore((s) => s.dissolveGroup);
+    const reorderGroupMember = useLibraryStore((s) => s.reorderGroupMember);
+    const setGroupCoverBlock = useLibraryStore((s) => s.setGroupCoverBlock);
+    const getVisibleEntries = useLibraryStore((s) => s.getVisibleEntries);
 
     const showToast = useUiStore((s) => s.showToast);
 
     // 外部畫布物件拖入時的讓位槽位
     const [canvasDropIndex, setCanvasDropIndex] = useState<number | null>(null);
-    // 圖塊區內部拖曳排序狀態
-    const [draggingBlockId, setDraggingBlockId] = useState<string | null>(null);
-    const [reorderDropIndex, setReorderDropIndex] = useState<number | null>(null);
-
-    const [contextMenu, setContextMenu] = useState<{
+    // 圖塊區內部拖曳排序／合併狀態
+    const [draggingState, setDraggingState] = useState<{
+      entryId: string;
       defId: string;
-      name: string;
-      x: number;
-      y: number;
+      sourceGroupId?: string;
     } | null>(null);
+    const [reorderDropIndex, setReorderDropIndex] = useState<number | null>(null);
+    const [mergeTargetEntryId, setMergeTargetEntryId] = useState<string | null>(null);
 
-    const visibleBlocks = useMemo(
-      () => getVisibleBlocks(),
-      [getVisibleBlocks, activeCategory, searchQuery, favorites, customBlocks, deletedBuiltinIds, categoryOrder]
+    // 長按展開中的圖塊群（往左側橫向浮出一列）
+    const [expandedGroup, setExpandedGroup] = useState<{
+      groupId: string;
+      top: number;
+    } | null>(null);
+    const [rowDropIndex, setRowDropIndex] = useState<number | null>(null);
+
+    const [contextMenu, setContextMenu] = useState<LibraryContextMenuState | null>(null);
+
+    const visibleEntries = useMemo(
+      () => getVisibleEntries(),
+      [
+        getVisibleEntries,
+        activeCategory,
+        searchQuery,
+        favorites,
+        customBlocks,
+        deletedBuiltinIds,
+        categoryOrder,
+        blockGroups,
+      ]
     );
+
+    const totalBlockCount = useMemo(
+      () =>
+        visibleEntries.reduce(
+          (sum, e) => sum + (e.kind === 'group' ? e.members.length : 1),
+          0
+        ),
+      [visibleEntries]
+    );
+
+    const existingGroupsInCategory = useMemo(
+      () =>
+        visibleEntries.filter(
+          (e): e is Extract<LibraryDisplayEntry, { kind: 'group' }> => e.kind === 'group'
+        ),
+      [visibleEntries]
+    );
+
+    const activeExpandedEntry = useMemo(() => {
+      if (!expandedGroup) return null;
+      const found = visibleEntries.find(
+        (e): e is Extract<LibraryDisplayEntry, { kind: 'group' }> =>
+          e.kind === 'group' && e.group.id === expandedGroup.groupId
+      );
+      return found || null;
+    }, [expandedGroup, visibleEntries]);
+
+    // 若展開中的群組已解散或切換分類，自動收合展開列
+    useEffect(() => {
+      if (expandedGroup && !activeExpandedEntry) {
+        setExpandedGroup(null);
+        setRowDropIndex(null);
+      }
+    }, [expandedGroup, activeExpandedEntry]);
+
+    // 點擊外部或按 Esc 關閉橫向展開列
+    useEffect(() => {
+      if (!expandedGroup) return;
+      const onPointerDown = (e: PointerEvent) => {
+        const target = e.target as Node | null;
+        if (expandedRowRef.current && target && expandedRowRef.current.contains(target)) return;
+        // 若正在開啟右鍵選單亦暫不立即吞掉點擊
+        if (contextMenu) return;
+        setExpandedGroup(null);
+        setRowDropIndex(null);
+      };
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setExpandedGroup(null);
+          setRowDropIndex(null);
+        }
+      };
+      window.addEventListener('pointerdown', onPointerDown);
+      window.addEventListener('keydown', onKeyDown);
+      return () => {
+        window.removeEventListener('pointerdown', onPointerDown);
+        window.removeEventListener('keydown', onKeyDown);
+      };
+    }, [expandedGroup, contextMenu]);
+
+    useEffect(() => {
+      if (!contextMenu) return;
+      const close = () => setContextMenu(null);
+      window.addEventListener('click', close);
+      return () => window.removeEventListener('click', close);
+    }, [contextMenu]);
 
     const computeIndexFromClientY = (clientY: number): number => {
       const list = listRef.current;
-      if (!list) return visibleBlocks.length;
+      if (!list) return visibleEntries.length;
       const cards = Array.from(list.querySelectorAll<HTMLElement>('[data-lib-card-id]'));
       for (let i = 0; i < cards.length; i++) {
         const cr = cards[i].getBoundingClientRect();
@@ -76,6 +207,46 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
         }
       }
       return cards.length;
+    };
+
+    /** 判定拖曳懸停在右側清單時：卡片上下 24% 為排序插入，中間 52% 為重疊合併成圖塊群 */
+    const computeListDropIntent = (
+      clientY: number,
+      drag: { entryId: string; defId: string; sourceGroupId?: string } | null
+    ): { mode: 'merge'; targetEntryId: string } | { mode: 'reorder'; index: number } => {
+      const list = listRef.current;
+      if (!list) return { mode: 'reorder', index: visibleEntries.length };
+      const cards = Array.from(list.querySelectorAll<HTMLElement>('[data-lib-card-id]'));
+
+      for (let i = 0; i < cards.length; i++) {
+        const cardEl = cards[i];
+        const cr = cardEl.getBoundingClientRect();
+        if (clientY < cr.top) {
+          return { mode: 'reorder', index: i };
+        }
+        if (clientY <= cr.bottom) {
+          const cardId = cardEl.getAttribute('data-lib-card-id') || '';
+          const relY = (clientY - cr.top) / Math.max(cr.height, 1);
+
+          if (relY < 0.24) {
+            return { mode: 'reorder', index: i };
+          }
+          if (relY > 0.76) {
+            return { mode: 'reorder', index: i + 1 };
+          }
+
+          // 中央 52% 熱區：排除拖到自身或拖回原本所屬同一個圖塊群
+          const isSelf =
+            drag &&
+            (cardId === drag.entryId ||
+              (drag.sourceGroupId && cardId === drag.sourceGroupId));
+          if (!isSelf && cardId) {
+            return { mode: 'merge', targetEntryId: cardId };
+          }
+          return { mode: 'reorder', index: i };
+        }
+      }
+      return { mode: 'reorder', index: cards.length };
     };
 
     const computeIndexFromClient = (clientX: number, clientY: number): number | null => {
@@ -102,51 +273,155 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       clearDropIndicator: () => setCanvasDropIndex(null),
     }));
 
-    useEffect(() => {
-      if (!contextMenu) return;
-      const close = () => setContextMenu(null);
-      window.addEventListener('click', close);
-      return () => window.removeEventListener('click', close);
-    }, [contextMenu]);
-
-    const activeDropIndex = canvasDropIndex !== null ? canvasDropIndex : reorderDropIndex;
-    const isReordering = draggingBlockId !== null && reorderDropIndex !== null;
+    const activeDropIndex =
+      canvasDropIndex !== null ? canvasDropIndex : mergeTargetEntryId ? null : reorderDropIndex;
+    const isReordering = draggingState !== null && reorderDropIndex !== null && !mergeTargetEntryId;
 
     const handleListDragOver = (e: React.DragEvent<HTMLDivElement>) => {
       const isInternal =
-        draggingBlockId !== null || e.dataTransfer.types.includes(LIB_REORDER_MIME);
+        draggingState !== null ||
+        e.dataTransfer.types.includes(LIB_REORDER_MIME) ||
+        e.dataTransfer.types.includes(LIB_GROUP_MEMBER_MIME);
       if (!isInternal) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
-      const idx = computeIndexFromClientY(e.clientY);
-      setReorderDropIndex(idx);
+
+      const intent = computeListDropIntent(e.clientY, draggingState);
+      if (intent.mode === 'merge') {
+        setMergeTargetEntryId(intent.targetEntryId);
+        setReorderDropIndex(null);
+      } else {
+        setMergeTargetEntryId(null);
+        setReorderDropIndex(intent.index);
+      }
     };
 
     const handleListDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
       const related = e.relatedTarget as Node | null;
       if (listRef.current && related && listRef.current.contains(related)) return;
       setReorderDropIndex(null);
+      setMergeTargetEntryId(null);
     };
 
     const handleListDrop = (e: React.DragEvent<HTMLDivElement>) => {
-      const draggedId = draggingBlockId || e.dataTransfer.getData(LIB_REORDER_MIME);
-      if (!draggedId) return;
+      const rawMember = e.dataTransfer.getData(LIB_GROUP_MEMBER_MIME);
+      const parsedMember: { groupId: string; blockId: string } | null =
+        draggingState?.sourceGroupId
+          ? { groupId: draggingState.sourceGroupId, blockId: draggingState.defId }
+          : rawMember
+            ? (() => {
+                try {
+                  return JSON.parse(rawMember) as { groupId: string; blockId: string };
+                } catch {
+                  return null;
+                }
+              })()
+            : null;
+
+      const draggedEntryId = draggingState?.entryId || e.dataTransfer.getData(LIB_REORDER_MIME);
+      if (!parsedMember && !draggedEntryId) return;
+
       e.preventDefault();
       e.stopPropagation();
 
-      const dropIdx = computeIndexFromClientY(e.clientY);
-      setDraggingBlockId(null);
+      const intent = computeListDropIntent(e.clientY, draggingState);
+      setDraggingState(null);
       setReorderDropIndex(null);
+      setMergeTargetEntryId(null);
+      setRowDropIndex(null);
 
-      // 若正在搜尋過濾中，映射回完整清單的目標位置
       if (searchQuery.trim() !== '') {
-        showToast('請先清空搜尋字詞再拖曳排序圖塊');
+        showToast('請先清空搜尋字詞再拖曳排序或合併圖塊');
         return;
       }
 
-      reorderBlock(draggedId, activeCategory, dropIdx);
-      showToast('✓ 已更新圖塊排序（永久保存）');
+      // 情境 A：從橫向展開列拖出單顆成員到右側主清單
+      if (parsedMember) {
+        if (intent.mode === 'merge') {
+          const merged = mergeIntoGroup(parsedMember.blockId, intent.targetEntryId, activeCategory);
+          if (merged) showToast('✓ 已併入目標圖塊群');
+        } else {
+          removeBlockFromGroup(parsedMember.groupId, parsedMember.blockId, intent.index);
+          showToast('✓ 已移出圖塊群');
+        }
+        return;
+      }
+
+      // 情境 B：右側主清單內部拖曳（重疊合併 或 上下排序）
+      if (intent.mode === 'merge') {
+        const merged = mergeIntoGroup(draggedEntryId, intent.targetEntryId, activeCategory);
+        if (merged) {
+          showToast(`✓ 已結合成圖塊群（共 ${merged.memberIds.length} 個，長按可向左展開）`);
+        }
+      } else {
+        reorderBlock(draggedEntryId, activeCategory, intent.index);
+        showToast('✓ 已更新圖塊排序（永久保存）');
+      }
     };
+
+    // 展開列內部左右拖曳排序計算
+    const computeRowIndexFromClientX = (clientX: number): number => {
+      const row = expandedRowRef.current;
+      if (!row || !activeExpandedEntry) return 0;
+      const items = Array.from(row.querySelectorAll<HTMLElement>('[data-lib-row-block-id]'));
+      for (let i = 0; i < items.length; i++) {
+        const r = items[i].getBoundingClientRect();
+        if (clientX < r.left + r.width / 2) {
+          return i;
+        }
+      }
+      return items.length;
+    };
+
+    const handleExpandedRowDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+      if (!activeExpandedEntry) return;
+      const isFromThisGroup = draggingState?.sourceGroupId === activeExpandedEntry.group.id;
+      const isExternalLibCard =
+        draggingState !== null &&
+        !draggingState.sourceGroupId &&
+        draggingState.entryId !== activeExpandedEntry.group.id;
+      if (!isFromThisGroup && !isExternalLibCard) return;
+
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      setRowDropIndex(computeRowIndexFromClientX(e.clientX));
+    };
+
+    const handleExpandedRowDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+      const related = e.relatedTarget as Node | null;
+      if (expandedRowRef.current && related && expandedRowRef.current.contains(related)) return;
+      setRowDropIndex(null);
+    };
+
+    const handleExpandedRowDrop = (e: React.DragEvent<HTMLDivElement>) => {
+      if (!activeExpandedEntry) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const dropIdx = computeRowIndexFromClientX(e.clientX);
+      const drag = draggingState;
+      setDraggingState(null);
+      setRowDropIndex(null);
+      setReorderDropIndex(null);
+      setMergeTargetEntryId(null);
+
+      if (!drag) return;
+
+      if (drag.sourceGroupId === activeExpandedEntry.group.id) {
+        reorderGroupMember(activeExpandedEntry.group.id, drag.defId, dropIdx);
+        showToast(dropIdx === 0 ? '✓ 已更新為此圖塊群封面' : '✓ 已調整群內圖塊順序');
+      } else if (drag.entryId !== activeExpandedEntry.group.id) {
+        const merged = mergeIntoGroup(drag.entryId, activeExpandedEntry.group.id, activeCategory);
+        if (merged) showToast(`✓ 已加入圖塊群（共 ${merged.memberIds.length} 個）`);
+      }
+    };
+
+    const openExpandedRowForGroup = (groupId: string, cardTop: number) => {
+      const clampedTop = Math.max(54, Math.min(window.innerHeight - 86, Math.round(cardTop - 6)));
+      setExpandedGroup({ groupId, top: clampedTop });
+    };
+
+    const panelWidth = panelRef.current?.offsetWidth || 78;
 
     return (
       <>
@@ -154,7 +429,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
           id="right-library-panel"
           ref={panelRef}
           className={`w-[74px] sm:w-[78px] shrink-0 bg-white border-l flex flex-col min-h-0 z-20 relative no-print transition-colors ${
-            activeDropIndex !== null ? 'border-blue-500 bg-blue-50/40' : 'border-slate-200'
+            activeDropIndex !== null || mergeTargetEntryId
+              ? 'border-blue-500 bg-blue-50/40'
+              : 'border-slate-200'
           }`}
         >
           {/* 頂部精簡標題、下拉分類與搜尋 */}
@@ -162,12 +439,15 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             <div className="flex items-center justify-between px-0.5">
               <span className="text-[10px] font-bold text-slate-700 truncate">圖塊</span>
               <span className="text-[9px] px-1 rounded-full bg-slate-200 text-slate-600 font-semibold font-mono">
-                {visibleBlocks.length}
+                {totalBlockCount}
               </span>
             </div>
             <select
               value={activeCategory}
-              onChange={(e) => setActiveCategory(e.target.value as LibraryCategoryId)}
+              onChange={(e) => {
+                setExpandedGroup(null);
+                setActiveCategory(e.target.value as LibraryCategoryId);
+              }}
               title="切換管件圖塊分類"
               className="w-full px-0.5 py-0.5 text-[10px] font-semibold border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-400"
             >
@@ -186,7 +466,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             />
           </div>
 
-          {/* 單欄 1:1 正方形純圖塊清單（支援拖入讓位新增 & 區內上下拖曳排序） */}
+          {/* 單欄 1:1 正方形純圖塊清單（支援拖入新增、上下排序、重疊合併成圖塊群與長按展開） */}
           <div
             ref={listRef}
             onDragOver={handleListDragOver}
@@ -194,7 +474,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             onDrop={handleListDrop}
             className="flex-1 overflow-y-auto p-1.5 flex flex-col gap-1.5 no-scrollbar"
           >
-            {visibleBlocks.length === 0 && activeDropIndex === null && (
+            {visibleEntries.length === 0 && activeDropIndex === null && (
               <div className="text-[9px] text-slate-400 text-center py-6 leading-relaxed">
                 無圖塊
                 <br />
@@ -202,109 +482,361 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
               </div>
             )}
 
-            {visibleBlocks.map((def, idx) => (
-              <Fragment key={def.id}>
-                {activeDropIndex === idx && (
-                  <div
-                    className={
-                      isReordering
-                        ? 'h-2 rounded-full bg-blue-500/80 shadow-xs transition-all shrink-0 my-0.5'
-                        : 'lib-drop-slot'
+            {visibleEntries.map((entry, idx) => {
+              const coverDef = entry.kind === 'group' ? entry.members[0] : entry.block;
+              const isGroup = entry.kind === 'group';
+              return (
+                <Fragment key={entry.entryId}>
+                  {activeDropIndex === idx && (
+                    <div
+                      className={
+                        isReordering
+                          ? 'h-2 rounded-full bg-blue-500/80 shadow-xs transition-all shrink-0 my-0.5'
+                          : 'lib-drop-slot'
+                      }
+                      title={isReordering ? '放開以移動至此順序' : '放開以永久插入至此'}
+                    >
+                      {!isReordering && '＋'}
+                    </div>
+                  )}
+                  <LibraryBlockCard
+                    def={coverDef}
+                    entryId={entry.entryId}
+                    groupCount={isGroup ? entry.members.length : undefined}
+                    isMergeTarget={mergeTargetEntryId === entry.entryId}
+                    isExpandedGroup={isGroup && expandedGroup?.groupId === entry.group.id}
+                    isFavorite={favorites.includes(coverDef.id)}
+                    isDragging={
+                      draggingState?.entryId === entry.entryId && !draggingState.sourceGroupId
                     }
-                    title={isReordering ? '放開以移動至此順序' : '放開以永久插入至此'}
-                  >
-                    {!isReordering && '＋'}
-                  </div>
-                )}
-                <LibraryBlockCard
-                  def={def}
-                  isFavorite={favorites.includes(def.id)}
-                  isDragging={draggingBlockId === def.id}
-                  onAddToCenter={onAddBlockToCenter}
-                  onToggleFavorite={(id) => toggleFavorite(id)}
-                  onDragStartBlock={(id) => setDraggingBlockId(id)}
-                  onDragEndBlock={() => {
-                    setDraggingBlockId(null);
-                    setReorderDropIndex(null);
-                  }}
-                  onOpenContextDelete={(id, x, y) => {
-                    const target = visibleBlocks.find((b) => b.id === id);
-                    if (!target) return;
-                    setContextMenu({
-                      defId: id,
-                      name: target.name,
-                      x: Math.min(x, window.innerWidth - 156),
-                      y: Math.min(y, window.innerHeight - 104),
-                    });
-                  }}
-                />
-              </Fragment>
-            ))}
+                    onAddToCenter={(defId) => {
+                      setExpandedGroup(null);
+                      onAddBlockToCenter(defId);
+                    }}
+                    onToggleFavorite={(id) => toggleFavorite(id)}
+                    onDragStartBlock={(entryId, defId) => {
+                      setExpandedGroup(null);
+                      setDraggingState({ entryId, defId });
+                    }}
+                    onDragEndBlock={() => {
+                      setDraggingState(null);
+                      setReorderDropIndex(null);
+                      setMergeTargetEntryId(null);
+                      setRowDropIndex(null);
+                    }}
+                    onLongPressGroup={
+                      isGroup
+                        ? (groupId, rect) => openExpandedRowForGroup(groupId, rect.top)
+                        : undefined
+                    }
+                    onOpenContextMenu={(entryId, defId, x, y) => {
+                      if (isGroup) {
+                        const cardEl = listRef.current?.querySelector<HTMLElement>(
+                          `[data-lib-card-id="${entryId}"]`
+                        );
+                        setContextMenu({
+                          kind: 'group',
+                          groupId: entry.group.id,
+                          coverDefId: coverDef.id,
+                          coverName: coverDef.name,
+                          count: entry.members.length,
+                          cardTop: cardEl ? cardEl.getBoundingClientRect().top : y,
+                          x: Math.min(x, window.innerWidth - 188),
+                          y: Math.min(y, window.innerHeight - 160),
+                        });
+                      } else {
+                        setContextMenu({
+                          kind: 'single',
+                          entryId,
+                          defId,
+                          name: coverDef.name,
+                          x: Math.min(x, window.innerWidth - 196),
+                          y: Math.min(y, window.innerHeight - 190),
+                        });
+                      }
+                    }}
+                  />
+                </Fragment>
+              );
+            })}
 
-            {activeDropIndex !== null && activeDropIndex >= visibleBlocks.length && (
+            {activeDropIndex !== null && activeDropIndex >= visibleEntries.length && (
               <div
                 className={
                   isReordering
                     ? 'h-2 rounded-full bg-blue-500/80 shadow-xs transition-all shrink-0 my-0.5'
                     : 'lib-drop-slot'
                 }
-                title={isReordering ? '放開以移動至底部' : '放開以永久插入至底部'}
               >
                 {!isReordering && '＋'}
               </div>
             )}
           </div>
 
-          {/* 永久圖庫備份 / 還原精簡按鈕 */}
-          <div className="p-1 border-t border-slate-200 bg-slate-50/90 flex items-center gap-1 shrink-0">
+          {/* 底部 .gisolib 匯出 / 匯入按鈕 */}
+          <div className="p-1 border-t border-slate-200 bg-slate-50 flex items-center justify-center gap-1 shrink-0">
             <button
               type="button"
               onClick={onExportLibrary}
-              title="匯出永久範本圖庫 (.gisolib)"
-              className="flex-1 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-center"
+              title="匯出永久圖塊庫 (.gisolib)"
+              className="flex-1 h-6 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center transition"
             >
               <Download className="w-3 h-3" />
             </button>
             <button
               type="button"
               onClick={onImportLibrary}
-              title="匯入範本圖庫 (.gisolib)"
-              className="flex-1 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-700 flex items-center justify-center"
+              title="匯入圖塊庫 (.gisolib)"
+              className="flex-1 h-6 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center transition"
             >
               <Upload className="w-3 h-3" />
             </button>
           </div>
         </aside>
 
-        {/* 右鍵長按刪除確認浮動選單 */}
+        {/* 長按圖塊群後往左側橫向浮出的「列圖塊」（列出所有成員圖塊，點擊放上畫布即自動收合） */}
+        {activeExpandedEntry && expandedGroup && (
+          <div
+            ref={expandedRowRef}
+            data-lib-expanded-row={activeExpandedEntry.group.id}
+            style={{
+              top: expandedGroup.top,
+              right: panelWidth + 10,
+            }}
+            onDragOver={handleExpandedRowDragOver}
+            onDragLeave={handleExpandedRowDragLeave}
+            onDrop={handleExpandedRowDrop}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed z-40 no-print flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/96 backdrop-blur-md border border-indigo-200/90 shadow-2xl shadow-slate-900/15 max-w-[min(78vw,640px)] overflow-x-auto no-scrollbar"
+          >
+            {activeExpandedEntry.members.map((memberDef, mIdx) => (
+              <Fragment key={memberDef.id}>
+                {rowDropIndex === mIdx && (
+                  <div className="w-1.5 h-12 rounded-full bg-indigo-500 shrink-0 shadow-xs" />
+                )}
+                <LibraryBlockCard
+                  def={memberDef}
+                  entryId={memberDef.id}
+                  sourceGroupId={activeExpandedEntry.group.id}
+                  isCoverInRow={mIdx === 0}
+                  inExpandedRow
+                  isFavorite={favorites.includes(memberDef.id)}
+                  isDragging={
+                    draggingState?.sourceGroupId === activeExpandedEntry.group.id &&
+                    draggingState.defId === memberDef.id
+                  }
+                  onAddToCenter={(defId) => {
+                    onAddBlockToCenter(defId);
+                    setExpandedGroup(null);
+                    setRowDropIndex(null);
+                  }}
+                  onToggleFavorite={(id) => toggleFavorite(id)}
+                  onDragStartBlock={(entryId, defId, srcGroupId) => {
+                    setDraggingState({ entryId, defId, sourceGroupId: srcGroupId });
+                  }}
+                  onDragEndBlock={() => {
+                    setDraggingState(null);
+                    setRowDropIndex(null);
+                    setReorderDropIndex(null);
+                    setMergeTargetEntryId(null);
+                  }}
+                  onOpenContextMenu={(_entryId, defId, x, y) => {
+                    setContextMenu({
+                      kind: 'group-member',
+                      groupId: activeExpandedEntry.group.id,
+                      defId,
+                      name: memberDef.name,
+                      isCover: mIdx === 0,
+                      x: Math.min(x, window.innerWidth - 188),
+                      y: Math.min(y, window.innerHeight - 150),
+                    });
+                  }}
+                />
+              </Fragment>
+            ))}
+
+            {rowDropIndex !== null && rowDropIndex >= activeExpandedEntry.members.length && (
+              <div className="w-1.5 h-12 rounded-full bg-indigo-500 shrink-0 shadow-xs" />
+            )}
+          </div>
+        )}
+
+        {/* 右鍵管理選單（支援合併成圖塊群、加入既有圖塊群、設為封面、移出群組、解散群組、刪除） */}
         {contextMenu && (
           <div
             style={{ left: contextMenu.x, top: contextMenu.y }}
             onClick={(e) => e.stopPropagation()}
-            className="fixed z-50 bg-white border border-slate-200 rounded-xl shadow-xl py-1 w-36 text-xs no-print"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed z-50 w-48 bg-white/98 backdrop-blur-md border border-slate-200 rounded-xl shadow-xl py-1 text-xs no-print"
           >
-            <div className="px-3 py-1 text-[10px] font-bold text-slate-400 truncate border-b border-slate-100">
-              {contextMenu.name}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                deleteBlock(contextMenu.defId);
-                setContextMenu(null);
-                showToast(`已移除圖塊：${contextMenu.name}`);
-              }}
-              className="w-full text-left px-3 py-1.5 text-rose-600 font-semibold hover:bg-rose-50 flex items-center gap-1.5"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>刪除該圖塊</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setContextMenu(null)}
-              className="w-full text-left px-3 py-1.5 text-slate-500 hover:bg-slate-50"
-            >
-              取消
-            </button>
+            {contextMenu.kind === 'group' && (
+              <>
+                <div className="px-2.5 py-1 text-[10px] text-slate-400 truncate border-b border-slate-100">
+                  圖塊群：{contextMenu.coverName}（{contextMenu.count}）
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openExpandedRowForGroup(contextMenu.groupId, contextMenu.cardTop);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5 font-medium"
+                >
+                  <PanelLeftOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span>展開列圖塊（全部 {contextMenu.count} 個）</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dissolveGroup(contextMenu.groupId);
+                    setExpandedGroup(null);
+                    showToast('已解散此圖塊群');
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 font-medium"
+                >
+                  <Ungroup className="w-3.5 h-3.5 shrink-0" />
+                  <span>解散此圖塊群</span>
+                </button>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteBlock(contextMenu.coverDefId);
+                    showToast(`已刪除圖塊「${contextMenu.coverName}」`);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 font-medium"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>刪除封面圖塊</span>
+                </button>
+              </>
+            )}
+
+            {contextMenu.kind === 'single' && (() => {
+              const curIdx = visibleEntries.findIndex((e) => e.entryId === contextMenu.entryId);
+              const neighborEntry =
+                curIdx >= 0
+                  ? visibleEntries[curIdx + 1] || visibleEntries[curIdx - 1] || null
+                  : null;
+              const neighborLabel = neighborEntry
+                ? neighborEntry.kind === 'group'
+                  ? neighborEntry.members[0].name
+                  : neighborEntry.block.name
+                : '';
+
+              return (
+                <>
+                  <div className="px-2.5 py-1 text-[10px] text-slate-400 truncate border-b border-slate-100">
+                    {contextMenu.name}
+                  </div>
+                  {existingGroupsInCategory.map((gEntry) => (
+                    <button
+                      key={gEntry.group.id}
+                      type="button"
+                      onClick={() => {
+                        const merged = mergeIntoGroup(
+                          contextMenu.entryId,
+                          gEntry.group.id,
+                          activeCategory
+                        );
+                        if (merged) {
+                          showToast(`✓ 已加入「${gEntry.members[0].name}」圖塊群`);
+                        }
+                        setContextMenu(null);
+                      }}
+                      className="w-full px-2.5 py-1.5 text-left text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5 font-medium truncate"
+                    >
+                      <Layers className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        加入「{gEntry.members[0].name}」群（{gEntry.members.length}）
+                      </span>
+                    </button>
+                  ))}
+                  {neighborEntry && neighborEntry.kind === 'single' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const merged = mergeIntoGroup(
+                          contextMenu.entryId,
+                          neighborEntry.entryId,
+                          activeCategory
+                        );
+                        if (merged) {
+                          showToast(`✓ 已與「${neighborLabel}」結合成圖塊群`);
+                        }
+                        setContextMenu(null);
+                      }}
+                      className="w-full px-2.5 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 font-medium truncate"
+                    >
+                      <Layers className="w-3.5 h-3.5 shrink-0 text-indigo-500" />
+                      <span className="truncate">與「{neighborLabel}」合成圖塊群</span>
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-slate-100" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      deleteBlock(contextMenu.defId);
+                      showToast(`已刪除圖塊「${contextMenu.name}」`);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 font-medium"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>刪除圖塊</span>
+                  </button>
+                </>
+              );
+            })()}
+
+            {contextMenu.kind === 'group-member' && (
+              <>
+                <div className="px-2.5 py-1 text-[10px] text-slate-400 truncate border-b border-slate-100">
+                  {contextMenu.name}
+                </div>
+                {!contextMenu.isCover && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGroupCoverBlock(contextMenu.groupId, contextMenu.defId);
+                      showToast(`✓ 已設「${contextMenu.name}」為群組封面`);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5 font-medium"
+                  >
+                    <Star className="w-3.5 h-3.5 shrink-0" />
+                    <span>設為群組封面（第一格）</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    removeBlockFromGroup(contextMenu.groupId, contextMenu.defId);
+                    showToast(`已將「${contextMenu.name}」移出圖塊群`);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 font-medium"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span>移出此圖塊群</span>
+                </button>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteBlock(contextMenu.defId);
+                    showToast(`已刪除圖塊「${contextMenu.name}」`);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 font-medium"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>刪除圖塊</span>
+                </button>
+              </>
+            )}
           </div>
         )}
       </>

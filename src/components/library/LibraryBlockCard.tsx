@@ -1,41 +1,78 @@
-import { Star } from 'lucide-react';
+import { ChevronLeft, Star } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { getBlockSvgContent } from '../../data/blocks';
 import type { BlockDef } from '../../types/block';
 
 export const LIB_REORDER_MIME = 'application/x-giso-lib-reorder';
+export const LIB_GROUP_MEMBER_MIME = 'application/x-giso-lib-group-member';
+
+const LEFT_LONG_PRESS_MS = 340;
 
 interface LibraryBlockCardProps {
   def: BlockDef;
+  /** 右側主清單的識別鍵（單圖塊為 def.id；圖塊群為 group.id） */
+  entryId?: string;
+  /** 若為圖塊群則傳入群內圖塊總數（>= 2） */
+  groupCount?: number;
+  /** 是否正被另一顆拖曳中的圖塊懸停在中央準備合併 */
+  isMergeTarget?: boolean;
+  /** 該圖塊群的橫向展開列目前是否開啟中 */
+  isExpandedGroup?: boolean;
+  /** 若渲染在橫向展開列內，傳入所屬群組 ID */
+  sourceGroupId?: string;
+  /** 若在展開列內且為第 0 格封面，顯示細緻封面標記 */
+  isCoverInRow?: boolean;
+  /** 橫向展開列內固定 56x56 尺寸 */
+  inExpandedRow?: boolean;
   isFavorite: boolean;
   isDragging: boolean;
   onAddToCenter: (defId: string) => void;
   onToggleFavorite: (defId: string) => void;
-  onOpenContextDelete: (defId: string, clientX: number, clientY: number) => void;
-  onDragStartBlock: (defId: string) => void;
+  onOpenContextMenu: (entryId: string, defId: string, clientX: number, clientY: number) => void;
+  onDragStartBlock: (entryId: string, defId: string, sourceGroupId?: string) => void;
   onDragEndBlock: () => void;
+  onLongPressGroup?: (groupId: string, cardRect: DOMRect) => void;
 }
 
 /**
- * 1:1 正方形純圖塊卡片：
- * - 不顯示說明文字（僅 tooltip 顯示名稱）
- * - 使用 SVG getBBox() 自動計算精準幾何置中與等比留白
- * - 支援：在圖塊區內上下拖曳排序、拖曳至畫布放置、點擊加到畫布、右鍵長按（或右鍵選單）刪除
+ * 1:1 正方形純圖塊卡片（同時支援單圖塊、圖塊群封面與展開列成員）：
+ * - 不顯示說明文字（僅 tooltip 顯示名稱），以 SVG getBBox() 自動精準幾何置中
+ * - 單擊：放上所見畫布中央
+ * - 長按圖塊群（0.34 秒）：向左橫向浮出一列顯示群內全部圖塊
+ * - 拖曳：拖至畫布放置、拖至卡片上下縫隙排序、拖至另一張卡片中央合併成圖塊群
+ * - 右鍵：開啟管理選單（加入／移出／解散圖塊群、設為封面、刪除）
  */
 export function LibraryBlockCard({
   def,
+  entryId,
+  groupCount,
+  isMergeTarget = false,
+  isExpandedGroup = false,
+  sourceGroupId,
+  isCoverInRow = false,
+  inExpandedRow = false,
   isFavorite,
   isDragging,
   onAddToCenter,
   onToggleFavorite,
-  onOpenContextDelete,
+  onOpenContextMenu,
   onDragStartBlock,
   onDragEndBlock,
+  onLongPressGroup,
 }: LibraryBlockCardProps) {
+  const resolvedEntryId = entryId || def.id;
+  const isGroupCard = Boolean(groupCount && groupCount >= 2);
+
+  const cardRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<SVGGElement>(null);
   const [viewBox, setViewBox] = useState('-42 -42 84 84');
+
   const rightHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdTriggeredRef = useRef(false);
+  const rightHoldTriggeredRef = useRef(false);
+
+  const leftHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const leftPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const leftHoldTriggeredRef = useRef(false);
 
   const svgMarkup = getBlockSvgContent(def, null, true, { scaleCm: 1, scaleM: 1 });
 
@@ -50,7 +87,9 @@ export function LibraryBlockCard({
         const side = size + pad * 2;
         const cx = bb.x + bb.width / 2;
         const cy = bb.y + bb.height / 2;
-        setViewBox(`${(cx - side / 2).toFixed(1)} ${(cy - side / 2).toFixed(1)} ${side.toFixed(1)} ${side.toFixed(1)}`);
+        setViewBox(
+          `${(cx - side / 2).toFixed(1)} ${(cy - side / 2).toFixed(1)} ${side.toFixed(1)} ${side.toFixed(1)}`
+        );
       }
     } catch {
       // fallback default viewBox
@@ -64,42 +103,119 @@ export function LibraryBlockCard({
     }
   };
 
+  const clearLeftHold = () => {
+    if (leftHoldTimerRef.current) {
+      clearTimeout(leftHoldTimerRef.current);
+      leftHoldTimerRef.current = null;
+    }
+    leftPressStartRef.current = null;
+  };
+
+  const tooltip = isGroupCard
+    ? `${def.name}（圖塊群共 ${groupCount} 個 · 點擊置入封面 · 長按向左展開全部 · 拖曳可排序或合併 · 右鍵管理）`
+    : inExpandedRow
+      ? `${def.name}${isCoverInRow ? '（群組封面）' : ''} · 點擊置入畫布 · 左右拖曳改順序（第一格為封面）· 拖回右側移出群組 · 右鍵管理`
+      : `${def.name}（點擊置入畫布 · 拖到他卡中央合併成圖塊群 · 上下拖曳排序 · 右鍵管理）`;
+
   return (
     <div
-      data-lib-card-id={def.id}
+      ref={cardRef}
+      data-lib-card-id={inExpandedRow ? undefined : resolvedEntryId}
+      data-lib-row-block-id={inExpandedRow ? def.id : undefined}
       draggable
-      title={`${def.name}（上下拖曳可排序 · 拖至畫布放置 · 右鍵長按可刪除）`}
+      title={tooltip}
       onDragStart={(e) => {
+        clearLeftHold();
+        clearRightHold();
         e.dataTransfer.setData('text/plain', def.id);
-        e.dataTransfer.setData(LIB_REORDER_MIME, def.id);
+        e.dataTransfer.setData(LIB_REORDER_MIME, resolvedEntryId);
+        if (sourceGroupId) {
+          e.dataTransfer.setData(
+            LIB_GROUP_MEMBER_MIME,
+            JSON.stringify({ groupId: sourceGroupId, blockId: def.id })
+          );
+        }
         e.dataTransfer.effectAllowed = 'copyMove';
-        onDragStartBlock(def.id);
+        onDragStartBlock(resolvedEntryId, def.id, sourceGroupId);
       }}
       onDragEnd={() => onDragEndBlock()}
-      onClick={() => onAddToCenter(def.id)}
+      onClick={(e) => {
+        if (leftHoldTriggeredRef.current) {
+          e.stopPropagation();
+          leftHoldTriggeredRef.current = false;
+          return;
+        }
+        onAddToCenter(def.id);
+      }}
       onPointerDown={(e) => {
         if (e.button === 2) {
-          holdTriggeredRef.current = false;
+          rightHoldTriggeredRef.current = false;
           const cx = e.clientX;
           const cy = e.clientY;
           clearRightHold();
           rightHoldTimerRef.current = setTimeout(() => {
-            holdTriggeredRef.current = true;
-            onOpenContextDelete(def.id, cx, cy);
+            rightHoldTriggeredRef.current = true;
+            onOpenContextMenu(resolvedEntryId, def.id, cx, cy);
           }, 420);
+          return;
+        }
+
+        if (e.button === 0 && isGroupCard && onLongPressGroup) {
+          leftHoldTriggeredRef.current = false;
+          leftPressStartRef.current = { x: e.clientX, y: e.clientY };
+          clearLeftHold();
+          leftHoldTimerRef.current = setTimeout(() => {
+            leftHoldTriggeredRef.current = true;
+            const rect = cardRef.current?.getBoundingClientRect();
+            if (rect) {
+              onLongPressGroup(resolvedEntryId, rect);
+            }
+          }, LEFT_LONG_PRESS_MS);
         }
       }}
-      onPointerUp={() => clearRightHold()}
-      onPointerLeave={() => clearRightHold()}
+      onPointerMove={(e) => {
+        if (!leftPressStartRef.current) return;
+        if (
+          Math.hypot(e.clientX - leftPressStartRef.current.x, e.clientY - leftPressStartRef.current.y) > 6
+        ) {
+          clearLeftHold();
+        }
+      }}
+      onPointerUp={() => {
+        clearRightHold();
+        clearLeftHold();
+      }}
+      onPointerCancel={() => {
+        clearRightHold();
+        clearLeftHold();
+      }}
+      onPointerLeave={() => {
+        clearRightHold();
+        clearLeftHold();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         clearRightHold();
-        if (!holdTriggeredRef.current) {
-          onOpenContextDelete(def.id, e.clientX, e.clientY);
+        clearLeftHold();
+        if (!rightHoldTriggeredRef.current) {
+          onOpenContextMenu(resolvedEntryId, def.id, e.clientX, e.clientY);
         }
       }}
-      className={`lib-card-item lib-card-square group relative rounded-xl border bg-white hover:border-blue-400 hover:shadow-sm cursor-grab active:cursor-grabbing flex items-center justify-center p-1 overflow-hidden shrink-0 ${
-        def.isCustom ? 'border-blue-200 bg-blue-50/20' : 'border-slate-200'
+      className={`lib-card-item group relative rounded-xl border bg-white hover:border-blue-400 hover:shadow-sm cursor-grab active:cursor-grabbing flex items-center justify-center p-1 overflow-hidden shrink-0 transition-all ${
+        inExpandedRow ? 'w-14 h-14' : 'lib-card-square'
+      } ${
+        isMergeTarget
+          ? 'border-indigo-500 ring-2 ring-indigo-400 bg-indigo-50/70 scale-[1.04]'
+          : isExpandedGroup
+            ? 'border-indigo-500 ring-2 ring-indigo-300 bg-indigo-50/30'
+            : isGroupCard
+              ? 'border-indigo-300/90 shadow-[2px_2px_0_0_rgba(99,102,241,0.22)]'
+              : isCoverInRow
+                ? 'border-indigo-300 bg-indigo-50/20'
+                : def.isCustom
+                  ? 'border-blue-200 bg-blue-50/20'
+                  : 'border-slate-200'
       } ${isDragging ? 'opacity-40 scale-95 border-blue-400' : ''}`}
     >
       <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="w-full h-full pointer-events-none">
@@ -110,25 +226,64 @@ export function LibraryBlockCard({
         />
       </svg>
 
-      {/* 極簡星號收藏鈕（懸停顯示，已收藏常駐細星） */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleFavorite(def.id);
-        }}
-        title={isFavorite ? '移出常用' : '加入常用'}
-        className={`absolute top-0.5 right-0.5 w-4 h-4 rounded-full flex items-center justify-center transition ${
-          isFavorite
-            ? 'text-amber-500 opacity-95'
-            : 'text-slate-300 opacity-0 group-hover:opacity-100 hover:text-amber-400'
-        }`}
-      >
-        <Star className="w-2.5 h-2.5" fill={isFavorite ? 'currentColor' : 'none'} />
-      </button>
+      {/* 圖塊群專屬微提示：左側細小向左箭頭（長按向左展開）+ 右下角數量微徽章 */}
+      {isGroupCard && !isMergeTarget && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-indigo-400/80 group-hover:text-indigo-600 transition-colors"
+          >
+            <ChevronLeft className="w-2.5 h-2.5 stroke-[2.5]" />
+          </span>
+          <span
+            aria-label={`圖塊群共 ${groupCount} 個圖塊`}
+            className="pointer-events-none absolute bottom-0.5 right-0.5 min-w-[15px] h-[14px] px-1 rounded-full bg-indigo-600/90 text-white text-[8.5px] font-bold leading-[14px] text-center shadow-xs"
+          >
+            {groupCount}
+          </span>
+        </>
+      )}
+
+      {/* 拖曳重疊準備合併成圖塊群時的覆蓋提示 */}
+      {isMergeTarget && (
+        <div className="pointer-events-none absolute inset-0 bg-indigo-600/20 backdrop-blur-[1px] flex items-center justify-center">
+          <span className="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[9px] font-bold shadow">
+            {isGroupCard ? '加入群組' : '合併成群'}
+          </span>
+        </div>
+      )}
+
+      {/* 展開列內第 0 格「封面」標記 */}
+      {inExpandedRow && isCoverInRow && (
+        <span
+          title="此圖塊群的封面代表"
+          className="pointer-events-none absolute bottom-0.5 right-0.5 px-1 rounded bg-indigo-600/90 text-white text-[8px] font-bold leading-tight"
+        >
+          封面
+        </span>
+      )}
+
+      {/* 極簡星號收藏鈕（懸停顯示，已收藏常駐細星；圖塊群主卡仍可切換封面星號） */}
+      {!isMergeTarget && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite(def.id);
+          }}
+          title={isFavorite ? '移出常用' : '加入常用'}
+          className={`absolute top-0.5 right-0.5 w-4 h-4 rounded-full flex items-center justify-center transition ${
+            isFavorite
+              ? 'text-amber-500 opacity-95'
+              : 'text-slate-300 opacity-0 group-hover:opacity-100 hover:text-amber-400'
+          }`}
+        >
+          <Star className="w-2.5 h-2.5" fill={isFavorite ? 'currentColor' : 'none'} />
+        </button>
+      )}
 
       {/* 自訂永久圖塊微標記（純色圓點，不顯示文字） */}
-      {def.isCustom && (
+      {def.isCustom && !isMergeTarget && (
         <span
           title="永久自訂圖塊"
           className="absolute bottom-1 left-1 w-1.5 h-1.5 rounded-full bg-blue-500 pointer-events-none"

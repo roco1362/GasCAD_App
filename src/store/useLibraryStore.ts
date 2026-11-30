@@ -6,7 +6,14 @@ import {
   loadLibrarySyncFromLocalStorage,
   saveLibraryToStorage,
 } from '../services/storage/persistence';
-import type { BlockDef, CustomBlockRecord, LibraryCategoryId, LibraryStoragePayload } from '../types/block';
+import type {
+  BlockDef,
+  CustomBlockRecord,
+  LibraryBlockGroup,
+  LibraryCategoryId,
+  LibraryDisplayEntry,
+  LibraryStoragePayload,
+} from '../types/block';
 
 interface LibraryState {
   loaded: boolean;
@@ -16,55 +23,159 @@ interface LibraryState {
   deletedBuiltinIds: string[];
   customBlocks: CustomBlockRecord[];
   categoryOrder: Partial<Record<LibraryCategoryId, string[]>>;
+  blockGroups: LibraryBlockGroup[];
 
   hydrate: () => Promise<void>;
   setActiveCategory: (cat: LibraryCategoryId) => void;
   setSearchQuery: (q: string) => void;
   toggleFavorite: (defId: string) => void;
   insertCustomBlock: (block: CustomBlockRecord, targetCategory: LibraryCategoryId, insertIndex: number) => void;
-  reorderBlock: (draggedId: string, targetCategory: LibraryCategoryId, toIndex: number) => void;
+  reorderBlock: (draggedEntryId: string, targetCategory: LibraryCategoryId, toIndex: number) => void;
   deleteBlock: (defId: string) => void;
+
+  // 圖塊群管理（合併、展開列調整順序、設為封面、移出、解散）
+  mergeIntoGroup: (
+    sourceEntryId: string,
+    targetEntryId: string,
+    category: LibraryCategoryId
+  ) => LibraryBlockGroup | null;
+  removeBlockFromGroup: (groupId: string, blockId: string, insertIndex?: number) => void;
+  dissolveGroup: (groupId: string) => void;
+  reorderGroupMember: (groupId: string, blockId: string, toIndex: number) => void;
+  setGroupCoverBlock: (groupId: string, blockId: string) => void;
+
+  getVisibleEntries: () => LibraryDisplayEntry[];
   getVisibleBlocks: () => BlockDef[];
   exportPayload: () => LibraryStoragePayload;
   importPayload: (data: LibraryStoragePayload, merge?: boolean) => void;
 }
 
-function getCategoryOrderedIds(
+function getAllPublicBlocks(
+  deletedBuiltinIds: string[],
+  customBlocks: CustomBlockRecord[]
+): BlockDef[] {
+  return [
+    ...BUILTIN_BLOCK_DEFS.filter((b) => !b.isDrawShape && !deletedBuiltinIds.includes(b.id)),
+    ...customBlocks.map(customRecordToBlockDef),
+  ];
+}
+
+function getCategoryBaseBlocks(
+  category: LibraryCategoryId,
+  favorites: string[],
+  deletedBuiltinIds: string[],
+  customBlocks: CustomBlockRecord[]
+): BlockDef[] {
+  const allPublic = getAllPublicBlocks(deletedBuiltinIds, customBlocks);
+  if (category === 'FAVORITES') {
+    return favorites
+      .map((id) => allPublic.find((b) => b.id === id))
+      .filter((b): b is BlockDef => Boolean(b));
+  }
+  return allPublic.filter((b) => b.category === category);
+}
+
+/** 計算指定分類的完整顯示項目順序（包含單一圖塊與圖塊群，不受搜尋關鍵字過濾） */
+function buildCategoryEntries(
   category: LibraryCategoryId,
   favorites: string[],
   deletedBuiltinIds: string[],
   customBlocks: CustomBlockRecord[],
-  categoryOrder: Partial<Record<LibraryCategoryId, string[]>>
-): string[] {
-  const allPublic: BlockDef[] = [
-    ...BUILTIN_BLOCK_DEFS.filter((b) => !b.isDrawShape && !deletedBuiltinIds.includes(b.id)),
-    ...customBlocks.map(customRecordToBlockDef),
-  ];
+  categoryOrder: Partial<Record<LibraryCategoryId, string[]>>,
+  blockGroups: LibraryBlockGroup[]
+): LibraryDisplayEntry[] {
+  const baseBlocks = getCategoryBaseBlocks(category, favorites, deletedBuiltinIds, customBlocks);
+  const byId = new Map(baseBlocks.map((b) => [b.id, b]));
+  const baseRank = new Map(baseBlocks.map((b, i) => [b.id, i]));
 
-  let list: BlockDef[];
-  if (category === 'FAVORITES') {
-    list = favorites
-      .map((id) => allPublic.find((b) => b.id === id))
+  const entries: LibraryDisplayEntry[] = [];
+  const groupedMemberIds = new Set<string>();
+
+  for (const g of blockGroups) {
+    if (g.category !== category) continue;
+    const members = g.memberIds
+      .map((id) => byId.get(id))
       .filter((b): b is BlockDef => Boolean(b));
-  } else {
-    list = allPublic.filter((b) => b.category === category);
+    if (members.length >= 2) {
+      members.forEach((m) => groupedMemberIds.add(m.id));
+      entries.push({
+        kind: 'group',
+        entryId: g.id,
+        group: { ...g, memberIds: members.map((m) => m.id) },
+        members,
+      });
+    }
+  }
+
+  for (const b of baseBlocks) {
+    if (!groupedMemberIds.has(b.id)) {
+      entries.push({
+        kind: 'single',
+        entryId: b.id,
+        block: b,
+      });
+    }
   }
 
   const order = categoryOrder[category];
   if (order && order.length > 0) {
     const rank = new Map<string, number>();
     order.forEach((id, idx) => rank.set(id, idx));
-    list.sort((a, b) => {
-      const ra = rank.has(a.id) ? rank.get(a.id)! : 99999;
-      const rb = rank.has(b.id) ? rank.get(b.id)! : 99999;
+    entries.sort((a, b) => {
+      const ra = rank.has(a.entryId)
+        ? rank.get(a.entryId)!
+        : a.kind === 'group' && rank.has(a.members[0].id)
+          ? rank.get(a.members[0].id)!
+          : 99999 + (baseRank.get(a.kind === 'single' ? a.block.id : a.members[0].id) ?? 0);
+      const rb = rank.has(b.entryId)
+        ? rank.get(b.entryId)!
+        : b.kind === 'group' && rank.has(b.members[0].id)
+          ? rank.get(b.members[0].id)!
+          : 99999 + (baseRank.get(b.kind === 'single' ? b.block.id : b.members[0].id) ?? 0);
       return ra - rb;
     });
   }
 
-  return list.map((b) => b.id);
+  return entries;
 }
 
-function persistState(s: Pick<LibraryState, 'favorites' | 'deletedBuiltinIds' | 'customBlocks' | 'categoryOrder'>) {
+/** 清理已無效或成員剩 <= 1 的圖塊群，並將殘留的唯一成員放回原本順序位置 */
+function cleanupGroupsAndOrders(
+  blockGroups: LibraryBlockGroup[],
+  categoryOrder: Partial<Record<LibraryCategoryId, string[]>>,
+  favorites: string[],
+  deletedBuiltinIds: string[],
+  customBlocks: CustomBlockRecord[]
+): {
+  blockGroups: LibraryBlockGroup[];
+  categoryOrder: Partial<Record<LibraryCategoryId, string[]>>;
+} {
+  const nextGroups: LibraryBlockGroup[] = [];
+  const nextOrders: Partial<Record<LibraryCategoryId, string[]>> = { ...categoryOrder };
+
+  for (const g of blockGroups) {
+    const baseIds = new Set(
+      getCategoryBaseBlocks(g.category, favorites, deletedBuiltinIds, customBlocks).map((b) => b.id)
+    );
+    const validMembers = Array.from(new Set(g.memberIds)).filter((id) => baseIds.has(id));
+    if (validMembers.length >= 2) {
+      nextGroups.push({ ...g, memberIds: validMembers });
+    } else {
+      const curOrder = nextOrders[g.category];
+      if (curOrder) {
+        nextOrders[g.category] = curOrder.flatMap((id) =>
+          id === g.id ? validMembers : [id]
+        );
+      }
+    }
+  }
+
+  return { blockGroups: nextGroups, categoryOrder: nextOrders };
+}
+
+function persistState(
+  s: Pick<LibraryState, 'favorites' | 'deletedBuiltinIds' | 'customBlocks' | 'categoryOrder' | 'blockGroups'>
+) {
   void saveLibraryToStorage({
     format: 'GISO_LIBRARY',
     version: '3.0',
@@ -73,6 +184,7 @@ function persistState(s: Pick<LibraryState, 'favorites' | 'deletedBuiltinIds' | 
     deletedBuiltinIds: s.deletedBuiltinIds,
     customBlocks: s.customBlocks,
     categoryOrder: s.categoryOrder,
+    blockGroups: s.blockGroups,
   });
 }
 
@@ -86,6 +198,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   deletedBuiltinIds: syncSeed ? syncSeed.deletedBuiltinIds : [],
   customBlocks: syncSeed ? syncSeed.customBlocks : [],
   categoryOrder: syncSeed ? syncSeed.categoryOrder : {},
+  blockGroups: syncSeed?.blockGroups || [],
 
   hydrate: async () => {
     const data = await loadLibraryFromStorage();
@@ -95,6 +208,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinIds: data.deletedBuiltinIds,
       customBlocks: data.customBlocks,
       categoryOrder: data.categoryOrder || {},
+      blockGroups: data.blockGroups || [],
     });
   },
 
@@ -105,17 +219,30 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const s = get();
     const exists = s.favorites.includes(defId);
     const nextFavorites = exists ? s.favorites.filter((id) => id !== defId) : [defId, ...s.favorites];
-    const nextFavOrder = exists
+
+    const rawFavOrder = exists
       ? (s.categoryOrder.FAVORITES || s.favorites).filter((id) => id !== defId)
       : [defId, ...(s.categoryOrder.FAVORITES || s.favorites).filter((id) => id !== defId)];
 
-    const nextCategoryOrder = {
-      ...s.categoryOrder,
-      FAVORITES: nextFavOrder,
-    };
+    const cleaned = cleanupGroupsAndOrders(
+      s.blockGroups,
+      { ...s.categoryOrder, FAVORITES: rawFavOrder },
+      nextFavorites,
+      s.deletedBuiltinIds,
+      s.customBlocks
+    );
 
-    set({ favorites: nextFavorites, categoryOrder: nextCategoryOrder });
-    persistState({ ...get(), favorites: nextFavorites, categoryOrder: nextCategoryOrder });
+    set({
+      favorites: nextFavorites,
+      categoryOrder: cleaned.categoryOrder,
+      blockGroups: cleaned.blockGroups,
+    });
+    persistState({
+      ...get(),
+      favorites: nextFavorites,
+      categoryOrder: cleaned.categoryOrder,
+      blockGroups: cleaned.blockGroups,
+    });
   },
 
   insertCustomBlock: (block, targetCategory, insertIndex) => {
@@ -130,15 +257,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       nextFavorites = favCopy;
     }
 
-    // 使用完整分類順序（不受搜尋過濾干擾）計算插入位置並永久記憶
-    const fullBefore = getCategoryOrderedIds(
+    const entriesBefore = buildCategoryEntries(
       targetCategory,
       state.favorites,
       state.deletedBuiltinIds,
       state.customBlocks,
-      state.categoryOrder
+      state.categoryOrder,
+      state.blockGroups
     );
-    const nextCatOrderIds = fullBefore.filter((id) => id !== block.id);
+    const nextCatOrderIds = entriesBefore.map((e) => e.entryId).filter((id) => id !== block.id);
     const clampedIdx = Math.max(0, Math.min(insertIndex, nextCatOrderIds.length));
     nextCatOrderIds.splice(clampedIdx, 0, block.id);
 
@@ -147,15 +274,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       [targetCategory]: nextCatOrderIds,
     };
 
-    // 若在「☆常用」分類拖入新增，同步把它放在所屬分類頂部，切分類也一定找得到
     if (targetCategory === 'FAVORITES' && block.category !== 'FRAME_BLOCK') {
-      const subBefore = getCategoryOrderedIds(
+      const subBefore = buildCategoryEntries(
         block.category,
         state.favorites,
         state.deletedBuiltinIds,
         state.customBlocks,
-        state.categoryOrder
-      );
+        state.categoryOrder,
+        state.blockGroups
+      ).map((e) => e.entryId);
       nextCategoryOrder[block.category] = [block.id, ...subBefore.filter((id) => id !== block.id)];
     }
 
@@ -172,33 +299,42 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     });
   },
 
-  reorderBlock: (draggedId, targetCategory, toIndex) => {
+  reorderBlock: (draggedEntryId, targetCategory, toIndex) => {
     const state = get();
-    const fullIds = getCategoryOrderedIds(
+    const fullIds = buildCategoryEntries(
       targetCategory,
       state.favorites,
       state.deletedBuiltinIds,
       state.customBlocks,
-      state.categoryOrder
-    );
+      state.categoryOrder,
+      state.blockGroups
+    ).map((e) => e.entryId);
 
-    const fromIndex = fullIds.indexOf(draggedId);
+    const fromIndex = fullIds.indexOf(draggedEntryId);
     if (fromIndex === -1) return;
 
     const clampedRaw = Math.max(0, Math.min(toIndex, fullIds.length));
-    // 移動到原本相同位置（或緊鄰自身下方）就不需更動
     if (clampedRaw === fromIndex || clampedRaw === fromIndex + 1) return;
 
     const nextOrder = [...fullIds];
     nextOrder.splice(fromIndex, 1);
     const insertAt = fromIndex < clampedRaw ? clampedRaw - 1 : clampedRaw;
-    nextOrder.splice(insertAt, 0, draggedId);
+    nextOrder.splice(insertAt, 0, draggedEntryId);
 
     const nextCategoryOrder: Partial<Record<LibraryCategoryId, string[]>> = {
       ...state.categoryOrder,
       [targetCategory]: nextOrder,
     };
-    const nextFavorites = targetCategory === 'FAVORITES' ? nextOrder : state.favorites;
+
+    // 同步維護 favorites 列表，確保僅含單一圖塊 ID（避免把 groupId 誤塞入 favorites）
+    let nextFavorites = state.favorites;
+    if (targetCategory === 'FAVORITES') {
+      const groupMap = new Map(
+        state.blockGroups.filter((g) => g.category === 'FAVORITES').map((g) => [g.id, g.memberIds])
+      );
+      const flattened = nextOrder.flatMap((id) => groupMap.get(id) ?? [id]);
+      nextFavorites = Array.from(new Set(flattened)).filter((id) => state.favorites.includes(id));
+    }
 
     set({
       favorites: nextFavorites,
@@ -221,57 +357,298 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         : state.deletedBuiltinIds;
     const nextFavorites = state.favorites.filter((id) => id !== defId);
 
-    const nextCategoryOrder: Partial<Record<LibraryCategoryId, string[]>> = {};
+    const rawCategoryOrder: Partial<Record<LibraryCategoryId, string[]>> = {};
     for (const [k, ids] of Object.entries(state.categoryOrder)) {
       if (ids) {
-        nextCategoryOrder[k as LibraryCategoryId] = ids.filter((id) => id !== defId);
+        rawCategoryOrder[k as LibraryCategoryId] = ids.filter((id) => id !== defId);
       }
     }
+
+    const cleaned = cleanupGroupsAndOrders(
+      state.blockGroups.map((g) => ({
+        ...g,
+        memberIds: g.memberIds.filter((id) => id !== defId),
+      })),
+      rawCategoryOrder,
+      nextFavorites,
+      nextDeletedBuiltins,
+      nextCustomBlocks
+    );
 
     set({
       customBlocks: nextCustomBlocks,
       deletedBuiltinIds: nextDeletedBuiltins,
       favorites: nextFavorites,
-      categoryOrder: nextCategoryOrder,
+      categoryOrder: cleaned.categoryOrder,
+      blockGroups: cleaned.blockGroups,
     });
     persistState({
       ...get(),
       customBlocks: nextCustomBlocks,
       deletedBuiltinIds: nextDeletedBuiltins,
       favorites: nextFavorites,
+      categoryOrder: cleaned.categoryOrder,
+      blockGroups: cleaned.blockGroups,
+    });
+  },
+
+  mergeIntoGroup: (sourceEntryId, targetEntryId, category) => {
+    if (!sourceEntryId || !targetEntryId || sourceEntryId === targetEntryId) return null;
+    const state = get();
+    const entries = buildCategoryEntries(
+      category,
+      state.favorites,
+      state.deletedBuiltinIds,
+      state.customBlocks,
+      state.categoryOrder,
+      state.blockGroups
+    );
+    const currentOrder = entries.map((e) => e.entryId);
+
+    // 支援傳入群組內某成員 ID（例如從展開列把成員拖到另一張卡片上合併）
+    const sourceEntry = entries.find((e) => e.entryId === sourceEntryId);
+    const sourceOwnerGroup = !sourceEntry
+      ? state.blockGroups.find((g) => g.category === category && g.memberIds.includes(sourceEntryId))
+      : undefined;
+    const targetEntry = entries.find((e) => e.entryId === targetEntryId);
+    if (!targetEntry) return null;
+    if (!sourceEntry && !sourceOwnerGroup) return null;
+    if (sourceOwnerGroup && targetEntry.kind === 'group' && sourceOwnerGroup.id === targetEntry.group.id) {
+      return null;
+    }
+
+    const incomingIds = sourceEntry
+      ? sourceEntry.kind === 'group'
+        ? sourceEntry.group.memberIds
+        : [sourceEntry.block.id]
+      : [sourceEntryId];
+
+    let nextGroups = [...state.blockGroups];
+    let nextOrder = [...currentOrder];
+
+    // 若來源是某個既有群組裡的單顆成員，先把它從原群組移出
+    if (sourceOwnerGroup) {
+      nextGroups = nextGroups.map((g) =>
+        g.id === sourceOwnerGroup.id
+          ? { ...g, memberIds: g.memberIds.filter((id) => id !== sourceEntryId) }
+          : g
+      );
+    }
+
+    // 若來源本身是另一個圖塊群，將其解散併入目標
+    if (sourceEntry?.kind === 'group') {
+      nextGroups = nextGroups.filter((g) => g.id !== sourceEntry.group.id);
+      nextOrder = nextOrder.filter((id) => id !== sourceEntry.group.id);
+    } else if (sourceEntry?.kind === 'single') {
+      nextOrder = nextOrder.filter((id) => id !== sourceEntry.block.id);
+    }
+
+    let resultGroup: LibraryBlockGroup;
+    if (targetEntry.kind === 'group') {
+      const mergedMembers = Array.from(new Set([...targetEntry.group.memberIds, ...incomingIds]));
+      resultGroup = { ...targetEntry.group, memberIds: mergedMembers };
+      nextGroups = nextGroups.map((g) => (g.id === resultGroup.id ? resultGroup : g));
+    } else {
+      // 目標為單一圖塊：目標固定排在第 0 格當封面，拖入者排在其後
+      resultGroup = {
+        id: `libgrp_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        category,
+        memberIds: Array.from(new Set([targetEntry.block.id, ...incomingIds])),
+        createdAt: new Date().toISOString(),
+      };
+      nextGroups.push(resultGroup);
+      nextOrder = nextOrder.map((id) => (id === targetEntry.block.id ? resultGroup.id : id));
+    }
+
+    const cleaned = cleanupGroupsAndOrders(
+      nextGroups,
+      { ...state.categoryOrder, [category]: nextOrder },
+      state.favorites,
+      state.deletedBuiltinIds,
+      state.customBlocks
+    );
+
+    set({
+      blockGroups: cleaned.blockGroups,
+      categoryOrder: cleaned.categoryOrder,
+    });
+    persistState({
+      ...get(),
+      blockGroups: cleaned.blockGroups,
+      categoryOrder: cleaned.categoryOrder,
+    });
+    return cleaned.blockGroups.find((g) => g.id === resultGroup.id) || resultGroup;
+  },
+
+  removeBlockFromGroup: (groupId, blockId, insertIndex) => {
+    const state = get();
+    const target = state.blockGroups.find((g) => g.id === groupId);
+    if (!target || !target.memberIds.includes(blockId)) return;
+
+    const category = target.category;
+    const entries = buildCategoryEntries(
+      category,
+      state.favorites,
+      state.deletedBuiltinIds,
+      state.customBlocks,
+      state.categoryOrder,
+      state.blockGroups
+    );
+    const currentOrder = entries.map((e) => e.entryId);
+    const remaining = target.memberIds.filter((id) => id !== blockId);
+
+    let nextGroups: LibraryBlockGroup[];
+    let nextOrder = [...currentOrder];
+    const groupIdx = nextOrder.indexOf(groupId);
+
+    if (remaining.length <= 1) {
+      // 僅剩 1 顆以下 → 自動解散群組，將殘留單顆放回群組原位
+      nextGroups = state.blockGroups.filter((g) => g.id !== groupId);
+      if (groupIdx >= 0) {
+        nextOrder.splice(groupIdx, 1, ...remaining);
+      } else {
+        nextOrder.push(...remaining);
+      }
+    } else {
+      nextGroups = state.blockGroups.map((g) =>
+        g.id === groupId ? { ...g, memberIds: remaining } : g
+      );
+    }
+
+    // 將移出的圖塊插入到指定位置（或緊接在原群組後面）
+    nextOrder = nextOrder.filter((id) => id !== blockId);
+    const resolvedIdx =
+      insertIndex !== undefined
+        ? Math.max(0, Math.min(insertIndex, nextOrder.length))
+        : groupIdx >= 0
+          ? Math.min(groupIdx + 1, nextOrder.length)
+          : nextOrder.length;
+    nextOrder.splice(resolvedIdx, 0, blockId);
+
+    const nextCategoryOrder: Partial<Record<LibraryCategoryId, string[]>> = {
+      ...state.categoryOrder,
+      [category]: nextOrder,
+    };
+
+    set({
+      blockGroups: nextGroups,
+      categoryOrder: nextCategoryOrder,
+    });
+    persistState({
+      ...get(),
+      blockGroups: nextGroups,
       categoryOrder: nextCategoryOrder,
     });
   },
 
-  getVisibleBlocks: () => {
-    const { activeCategory, searchQuery, favorites, deletedBuiltinIds, customBlocks, categoryOrder } = get();
-    const allPublic: BlockDef[] = [
-      ...BUILTIN_BLOCK_DEFS.filter((b) => !b.isDrawShape && !deletedBuiltinIds.includes(b.id)),
-      ...customBlocks.map(customRecordToBlockDef),
-    ];
-    const byId = new Map(allPublic.map((b) => [b.id, b]));
+  dissolveGroup: (groupId) => {
+    const state = get();
+    const target = state.blockGroups.find((g) => g.id === groupId);
+    if (!target) return;
 
-    const orderedIds = getCategoryOrderedIds(
+    const category = target.category;
+    const entries = buildCategoryEntries(
+      category,
+      state.favorites,
+      state.deletedBuiltinIds,
+      state.customBlocks,
+      state.categoryOrder,
+      state.blockGroups
+    );
+    const currentOrder = entries.map((e) => e.entryId);
+    const nextOrder = currentOrder.flatMap((id) => (id === groupId ? target.memberIds : [id]));
+
+    const nextGroups = state.blockGroups.filter((g) => g.id !== groupId);
+    const nextCategoryOrder: Partial<Record<LibraryCategoryId, string[]>> = {
+      ...state.categoryOrder,
+      [category]: nextOrder,
+    };
+
+    set({
+      blockGroups: nextGroups,
+      categoryOrder: nextCategoryOrder,
+    });
+    persistState({
+      ...get(),
+      blockGroups: nextGroups,
+      categoryOrder: nextCategoryOrder,
+    });
+  },
+
+  reorderGroupMember: (groupId, blockId, toIndex) => {
+    const state = get();
+    const target = state.blockGroups.find((g) => g.id === groupId);
+    if (!target) return;
+
+    const fromIndex = target.memberIds.indexOf(blockId);
+    if (fromIndex === -1) return;
+
+    const clampedRaw = Math.max(0, Math.min(toIndex, target.memberIds.length));
+    if (clampedRaw === fromIndex || clampedRaw === fromIndex + 1) return;
+
+    const nextMembers = [...target.memberIds];
+    nextMembers.splice(fromIndex, 1);
+    const insertAt = fromIndex < clampedRaw ? clampedRaw - 1 : clampedRaw;
+    nextMembers.splice(insertAt, 0, blockId);
+
+    const nextGroups = state.blockGroups.map((g) =>
+      g.id === groupId ? { ...g, memberIds: nextMembers } : g
+    );
+
+    set({ blockGroups: nextGroups });
+    persistState({ ...get(), blockGroups: nextGroups });
+  },
+
+  setGroupCoverBlock: (groupId, blockId) => {
+    const state = get();
+    const target = state.blockGroups.find((g) => g.id === groupId);
+    if (!target || !target.memberIds.includes(blockId) || target.memberIds[0] === blockId) return;
+
+    const nextMembers = [blockId, ...target.memberIds.filter((id) => id !== blockId)];
+    const nextGroups = state.blockGroups.map((g) =>
+      g.id === groupId ? { ...g, memberIds: nextMembers } : g
+    );
+
+    set({ blockGroups: nextGroups });
+    persistState({ ...get(), blockGroups: nextGroups });
+  },
+
+  getVisibleEntries: () => {
+    const {
+      activeCategory,
+      searchQuery,
+      favorites,
+      deletedBuiltinIds,
+      customBlocks,
+      categoryOrder,
+      blockGroups,
+    } = get();
+
+    const entries = buildCategoryEntries(
       activeCategory,
       favorites,
       deletedBuiltinIds,
       customBlocks,
-      categoryOrder
+      categoryOrder,
+      blockGroups
     );
 
-    let list = orderedIds.map((id) => byId.get(id)).filter((b): b is BlockDef => Boolean(b));
-
     const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      list = list.filter(
-        (b) =>
-          b.name.toLowerCase().includes(q) ||
-          (b.material || '').toLowerCase().includes(q) ||
-          (b.diameter || '').toLowerCase().includes(q)
-      );
-    }
+    if (!q) return entries;
 
-    return list;
+    const matches = (b: BlockDef) =>
+      b.name.toLowerCase().includes(q) ||
+      (b.material || '').toLowerCase().includes(q) ||
+      (b.diameter || '').toLowerCase().includes(q);
+
+    return entries.filter((entry) =>
+      entry.kind === 'single' ? matches(entry.block) : entry.members.some(matches)
+    );
+  },
+
+  getVisibleBlocks: () => {
+    const entries = get().getVisibleEntries();
+    return entries.flatMap((e) => (e.kind === 'single' ? [e.block] : e.members));
   },
 
   exportPayload: () => {
@@ -284,6 +661,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinIds: s.deletedBuiltinIds,
       customBlocks: s.customBlocks,
       categoryOrder: s.categoryOrder,
+      blockGroups: s.blockGroups,
     };
   },
 
@@ -309,18 +687,34 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       ? { ...s.categoryOrder, ...(data.categoryOrder || {}) }
       : data.categoryOrder || {};
 
+    const incomingGroups = Array.isArray(data.blockGroups) ? data.blockGroups : [];
+    const existingGroupIds = new Set(s.blockGroups.map((g) => g.id));
+    const nextBlockGroups = merge
+      ? [...s.blockGroups, ...incomingGroups.filter((g) => !existingGroupIds.has(g.id))]
+      : incomingGroups;
+
+    const cleaned = cleanupGroupsAndOrders(
+      nextBlockGroups,
+      nextCategoryOrder,
+      nextFavorites,
+      nextDeletedBuiltins,
+      nextCustomBlocks
+    );
+
     set({
       customBlocks: nextCustomBlocks,
       favorites: nextFavorites,
       deletedBuiltinIds: nextDeletedBuiltins,
-      categoryOrder: nextCategoryOrder,
+      categoryOrder: cleaned.categoryOrder,
+      blockGroups: cleaned.blockGroups,
     });
     persistState({
       ...get(),
       customBlocks: nextCustomBlocks,
       favorites: nextFavorites,
       deletedBuiltinIds: nextDeletedBuiltins,
-      categoryOrder: nextCategoryOrder,
+      categoryOrder: cleaned.categoryOrder,
+      blockGroups: cleaned.blockGroups,
     });
   },
 }));

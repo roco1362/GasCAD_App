@@ -52,6 +52,28 @@ export interface CustomBlockRecord {
   createdAt: string;
 }
 
+/** 右側圖塊庫的「圖塊群」（同類型多個圖塊收納於一格，第 0 顆固定為代表封面，長按往左橫向展開列） */
+export interface LibraryBlockGroup {
+  id: string;
+  category: LibraryCategoryId;
+  /** 群內圖塊 ID 列表（依序排列，第 0 顆固定作為封面） */
+  memberIds: string[];
+  createdAt: string;
+}
+
+export type LibraryDisplayEntry =
+  | {
+      kind: 'single';
+      entryId: string;
+      block: BlockDef;
+    }
+  | {
+      kind: 'group';
+      entryId: string;
+      group: LibraryBlockGroup;
+      members: BlockDef[];
+    };
+
 export interface LibraryStoragePayload {
   format: 'GISO_LIBRARY';
   version: string;
@@ -59,6 +81,8 @@ export interface LibraryStoragePayload {
   favorites: string[];
   deletedBuiltinIds: string[];
   customBlocks: CustomBlockRecord[];
-  /** 每個分類的自訂排列順序（支援拖入上下讓位插入後永久記憶位置） */
+  /** 每個分類的自訂排列順序（元素可為單一圖塊 ID 或圖塊群 ID） */
   categoryOrder: Partial<Record<LibraryCategoryId, string[]>>;
+  /** 圖塊群清單（永久保存並隨 .gisolib 匯出入） */
+  blockGroups?: LibraryBlockGroup[];
 }
