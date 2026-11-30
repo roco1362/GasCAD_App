@@ -79,7 +79,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
     // 明確訂閱所有影響圖塊清單、排序與圖塊群的狀態
     const activeCategory = useLibraryStore((s) => s.activeCategory);
-    const searchQuery = useLibraryStore((s) => s.searchQuery);
     const favorites = useLibraryStore((s) => s.favorites);
     const customBlocks = useLibraryStore((s) => s.customBlocks);
     const deletedBuiltinIds = useLibraryStore((s) => s.deletedBuiltinIds);
@@ -87,7 +86,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const blockGroups = useLibraryStore((s) => s.blockGroups);
 
     const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
-    const setSearchQuery = useLibraryStore((s) => s.setSearchQuery);
     const toggleFavorite = useLibraryStore((s) => s.toggleFavorite);
     const reorderBlock = useLibraryStore((s) => s.reorderBlock);
     const deleteBlock = useLibraryStore((s) => s.deleteBlock);
@@ -126,7 +124,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       [
         getVisibleEntries,
         activeCategory,
-        searchQuery,
         favorites,
         customBlocks,
         deletedBuiltinIds,
@@ -372,11 +369,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       setMergeTargetEntryId(null);
       setRowDropIndex(null);
 
-      if (searchQuery.trim() !== '') {
-        showToast('請先清空搜尋字詞再拖曳排序或合併圖塊');
-        return;
-      }
-
       // 情境 A：從橫向展開列拖出單顆成員到右側主清單
       if (parsedMember) {
         if (intent.mode === 'merge') {
@@ -476,7 +468,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
               : 'border-slate-200'
           }`}
         >
-          {/* 頂部精簡標題、下拉分類與搜尋 */}
+          {/* 頂部精簡標題與下拉分類 */}
           <div className="p-1 border-b border-slate-200 bg-slate-50/90 flex flex-col gap-1 shrink-0">
             <div className="flex items-center justify-between px-0.5">
               <span className="text-[10px] font-bold text-slate-700 truncate">圖塊</span>
@@ -499,13 +491,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 </option>
               ))}
             </select>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜尋"
-              className="w-full px-1 py-0.5 text-[10px] border border-slate-200 rounded-md bg-white focus:outline-none focus:border-blue-400"
-            />
           </div>
 
           {/* 單欄 1:1 正方形純圖塊清單（支援拖入新增、上下排序、重疊合併成圖塊群與長按展開） */}

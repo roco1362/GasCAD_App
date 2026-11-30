@@ -18,7 +18,6 @@ import type {
 interface LibraryState {
   loaded: boolean;
   activeCategory: LibraryCategoryId;
-  searchQuery: string;
   favorites: string[];
   deletedBuiltinIds: string[];
   customBlocks: CustomBlockRecord[];
@@ -27,7 +26,6 @@ interface LibraryState {
 
   hydrate: () => Promise<void>;
   setActiveCategory: (cat: LibraryCategoryId) => void;
-  setSearchQuery: (q: string) => void;
   toggleFavorite: (defId: string) => void;
   insertCustomBlock: (block: CustomBlockRecord, targetCategory: LibraryCategoryId, insertIndex: number) => void;
   reorderBlock: (draggedEntryId: string, targetCategory: LibraryCategoryId, toIndex: number) => void;
@@ -206,7 +204,6 @@ const syncSeed = loadLibrarySyncFromLocalStorage();
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   loaded: Boolean(syncSeed),
   activeCategory: 'FAVORITES',
-  searchQuery: '',
   favorites: syncSeed ? syncSeed.favorites : [...DEFAULT_FAVORITE_BLOCK_IDS],
   deletedBuiltinIds: syncSeed ? syncSeed.deletedBuiltinIds : [],
   customBlocks: syncSeed ? syncSeed.customBlocks : [],
@@ -233,7 +230,6 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   setActiveCategory: (cat) => set({ activeCategory: cat }),
-  setSearchQuery: (q) => set({ searchQuery: q }),
 
   toggleFavorite: (defId) => {
     const s = get();
@@ -637,7 +633,6 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   getVisibleEntries: () => {
     const {
       activeCategory,
-      searchQuery,
       favorites,
       deletedBuiltinIds,
       customBlocks,
@@ -645,25 +640,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       blockGroups,
     } = get();
 
-    const entries = buildCategoryEntries(
+    return buildCategoryEntries(
       activeCategory,
       favorites,
       deletedBuiltinIds,
       customBlocks,
       categoryOrder,
       blockGroups
-    );
-
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return entries;
-
-    const matches = (b: BlockDef) =>
-      b.name.toLowerCase().includes(q) ||
-      (b.material || '').toLowerCase().includes(q) ||
-      (b.diameter || '').toLowerCase().includes(q);
-
-    return entries.filter((entry) =>
-      entry.kind === 'single' ? matches(entry.block) : entry.members.some(matches)
     );
   },
 

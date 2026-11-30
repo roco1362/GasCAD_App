@@ -30,7 +30,6 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     useLibraryStore.setState({
       loaded: false,
       activeCategory: 'FAVORITES',
-      searchQuery: '',
       favorites: ['pe_pipe_iso', 'pe_elbow_90', 'pe_ball_valve', 'valve_box_small'],
       deletedBuiltinIds: [],
       customBlocks: [],
