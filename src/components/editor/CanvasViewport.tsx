@@ -21,6 +21,7 @@ import { escXml, getPipeHalfPx, pxToMeters } from '../../engine/scale';
 import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
 import {
   clientToWorldPoint,
+  computePinchViewport,
   getViewportSvgTransform,
   worldToContainerPoint,
 } from '../../engine/viewport';
@@ -49,6 +50,8 @@ interface CanvasViewportProps {
 type InteractionMode =
   | null
   | 'PAN'
+  | 'PINCH'
+  | 'PINCH_SETTLE'
   | 'MARQUEE'
   | 'DRAG_EL'
   | 'DRAG_GROUP'
@@ -170,6 +173,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     startedFromEmptySpace: false,
   });
 
+  // 雙指觸控縮放追蹤狀態（2指外撥放大、2指往內縮小）
+  const activeTouchesRef = useRef<Map<number, Point>>(new Map());
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    anchorWorld: Point;
+  } | null>(null);
+
   // 左鍵快點 2 下 Undo / 3 下 Redo 偵測狀態
   const multiClickRef = useRef<{
     count: number;
@@ -200,7 +211,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     getContainerRect: () => containerRef.current?.getBoundingClientRect() ?? null,
   }));
 
-  // 滾輪事件（以游標中心無限縮放，Shift+滾輪旋轉畫布）
+  // 滾輪事件（以游標中心無限縮放，Shift+滾輪旋轉畫布）與 iOS 雙指系統縮放阻擋
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
@@ -215,8 +226,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
       st.setZoomAt(factor, e.clientX - rect.left, e.clientY - rect.top);
     };
+    const preventNativeGesture = (e: Event) => {
+      e.preventDefault();
+    };
     svg.addEventListener('wheel', onWheel, { passive: false });
-    return () => svg.removeEventListener('wheel', onWheel);
+    svg.addEventListener('gesturestart', preventNativeGesture, { passive: false });
+    svg.addEventListener('gesturechange', preventNativeGesture, { passive: false });
+    return () => {
+      svg.removeEventListener('wheel', onWheel);
+      svg.removeEventListener('gesturestart', preventNativeGesture);
+      svg.removeEventListener('gesturechange', preventNativeGesture);
+    };
   }, []);
 
   // 清除多擊計時器
@@ -362,6 +382,30 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setGridSnapPoint(null);
   };
 
+  const beginPinchFromTouches = () => {
+    const svg = svgRef.current;
+    if (!svg || activeTouchesRef.current.size < 2) return;
+    const pts = Array.from(activeTouchesRef.current.values());
+    const p1 = pts[0];
+    const p2 = pts[1];
+    const dist = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    const midX = (p1.x + p2.x) / 2;
+    const midY = (p1.y + p2.y) / 2;
+    const rect = svg.getBoundingClientRect();
+    const st = useEditorStore.getState();
+    const anchorWorld = clientToWorldPoint(midX, midY, rect, {
+      panX: st.panX,
+      panY: st.panY,
+      zoom: st.zoom,
+      canvasAngle: st.canvasAngle,
+    });
+    pinchRef.current = {
+      startDist: dist,
+      startZoom: st.zoom,
+      anchorWorld,
+    };
+  };
+
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     if (!svg) return;
@@ -371,6 +415,45 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const worldPt = getWorldFromClient(e.clientX, e.clientY);
     const target = e.target as Element | null;
     const inter = interactionRef.current;
+
+    // 追蹤多指觸控：第 2 指落下時立即進入「雙指捏合縮放（外撥放大／往內縮小）」並安全取消先前單指動作
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      if (activeTouchesRef.current.size >= 2) {
+        if (inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') {
+          if (inter.historyPushed) {
+            st.undo();
+          }
+          if (inter.overLibrary) {
+            onLibraryDragEnd();
+          }
+        }
+        inter.mode = 'PINCH';
+        inter.dragMoved = false;
+        inter.historyPushed = false;
+        inter.overLibrary = false;
+        inter.startedFromEmptySpace = false;
+        inter.anchorOffset = null;
+        inter.resizeElId = null;
+        setMarquee(null);
+        setDraftShape(null);
+        setNearbyNodes([]);
+        setMovingSnapNodes([]);
+        setActiveSnapNode(null);
+        setGridSnapPoint(null);
+        beginPinchFromTouches();
+        setHudText(`縮放 ${Math.round(st.zoom * 100)}%`);
+        return;
+      }
+      if (inter.mode === 'PINCH' || inter.mode === 'PINCH_SETTLE') {
+        return;
+      }
+    }
 
     // 中鍵、Alt+左鍵 或 平移工具
     if (e.button === 1 || (e.button === 0 && (e.altKey || st.activeTool === 'PAN'))) {
@@ -578,6 +661,43 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const st = useEditorStore.getState();
+    const inter = interactionRef.current;
+
+    if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
+      activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // 0. 雙指手勢縮放（2 指外撥放大、2 指往內縮小，並同步跟隨雙指中點平移）
+    if (inter.mode === 'PINCH') {
+      const svg = svgRef.current;
+      const pinch = pinchRef.current;
+      if (svg && pinch && activeTouchesRef.current.size >= 2) {
+        const pts = Array.from(activeTouchesRef.current.values());
+        const p1 = pts[0];
+        const p2 = pts[1];
+        const curDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        const rect = svg.getBoundingClientRect();
+        const curLocalX = (p1.x + p2.x) / 2 - rect.left;
+        const curLocalY = (p1.y + p2.y) / 2 - rect.top;
+        const next = computePinchViewport(
+          pinch.startZoom,
+          st.canvasAngle,
+          pinch.anchorWorld,
+          pinch.startDist,
+          curDist,
+          curLocalX,
+          curLocalY
+        );
+        st.setViewport(next.zoom, next.panX, next.panY);
+        setHudText(`縮放 ${Math.round(next.zoom * 100)}%`);
+      }
+      return;
+    }
+
+    if (inter.mode === 'PINCH_SETTLE') {
+      return;
+    }
+
     const cBlocks = useLibraryStore.getState().customBlocks;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
     const gridCfg = {
@@ -587,8 +707,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       zoom: st.zoom,
     };
     const worldPt = getWorldFromClient(e.clientX, e.clientY);
-
-    const inter = interactionRef.current;
 
     // 1. 游標未按住時：優先顯示懸停物件最近節點，其次在開啟網格時顯示磁性吸附的網格點
     if (!inter.mode) {
@@ -931,6 +1049,32 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     const inter = interactionRef.current;
+
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.delete(e.pointerId);
+    }
+
+    if (inter.mode === 'PINCH' || inter.mode === 'PINCH_SETTLE') {
+      try {
+        svg?.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      if (activeTouchesRef.current.size >= 2) {
+        beginPinchFromTouches();
+        inter.mode = 'PINCH';
+      } else if (activeTouchesRef.current.size === 1) {
+        pinchRef.current = null;
+        inter.mode = 'PINCH_SETTLE';
+        setHudText(null);
+      } else {
+        pinchRef.current = null;
+        inter.mode = null;
+        setHudText(null);
+      }
+      return;
+    }
+
     if (!inter.mode) return;
 
     try {
@@ -1071,12 +1215,30 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const handlePointerCancel = (e: React.PointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     const inter = interactionRef.current;
-    if (!inter.mode) return;
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.delete(e.pointerId);
+    }
     try {
       svg?.releasePointerCapture(e.pointerId);
     } catch {
       // ignore
     }
+    if (inter.mode === 'PINCH' || inter.mode === 'PINCH_SETTLE') {
+      if (activeTouchesRef.current.size >= 2) {
+        beginPinchFromTouches();
+        inter.mode = 'PINCH';
+      } else if (activeTouchesRef.current.size === 1) {
+        pinchRef.current = null;
+        inter.mode = 'PINCH_SETTLE';
+        setHudText(null);
+      } else {
+        pinchRef.current = null;
+        inter.mode = null;
+        setHudText(null);
+      }
+      return;
+    }
+    if (!inter.mode) return;
     if (inter.overLibrary) {
       onLibraryDragEnd();
     }

@@ -156,6 +156,7 @@ export interface EditorState {
   setCanvasSize: (size: CanvasSizeKey) => void;
   setScale: (cm: number, m: number) => void;
   setPan: (panX: number, panY: number) => void;
+  setViewport: (zoom: number, panX: number, panY: number) => void;
   setZoomAt: (factor: number, localX: number, localY: number) => void;
   resetView: (viewportWidth: number, viewportHeight: number) => void;
   setCanvasAngle: (deg: number) => void;
@@ -526,6 +527,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
 
   setPan: (panX, panY) => set({ panX, panY }),
+
+  setViewport: (zoom, panX, panY) =>
+    set({
+      zoom: Math.min(20, Math.max(0.05, zoom)),
+      panX,
+      panY,
+    }),
 
   setZoomAt: (factor, localX, localY) => {
     const s = get();
