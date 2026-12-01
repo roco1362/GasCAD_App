@@ -1121,7 +1121,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     return getUnionBounds(selectedElements, scaleCtx, customBlocks);
   }, [selectedElements, scaleCtx, customBlocks]);
 
-  // 以獨立 GPU 合成的 HTML 圖層繪製框選框，徹底避免 iOS Chrome/Safari (WebKit) SVG 虛線重繪殘影
+  // 以獨立 GPU 合成的 HTML 圖層繪製框選框與選取虛線框，徹底避免 iOS Chrome/Safari (WebKit) SVG 虛線重繪殘影
   const marqueeOverlay = useMemo(() => {
     if (!marquee) return null;
     const w = (marquee.maxX - marquee.minX) * zoom;
@@ -1139,6 +1139,73 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       mode: marquee.mode,
     };
   }, [marquee, panX, panY, zoom, canvasAngle]);
+
+  const selectedBoxOverlays = useMemo(() => {
+    const vp = { panX, panY, zoom, canvasAngle };
+    const list: Array<{
+      id: string;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      angle: number;
+      locked: boolean;
+    }> = [];
+    for (const el of selectedElements) {
+      const def = getDefById(el.defId, customBlocks);
+      if (!def || el.defId === 'draw_line' || def.isScalablePipe) continue;
+      const pad = def.isFrame ? 6 : 10;
+      const hw = def.isFrame
+        ? 360
+        : def.isCustom && def.customBounds
+          ? def.customBounds.width / 2
+          : el.defId === 'building_line' || el.defId === 'ditch_line'
+            ? 110
+            : 28;
+      const hh = def.isFrame
+        ? 520
+        : def.isCustom && def.customBounds
+          ? def.customBounds.height / 2
+          : el.defId === 'valve_box_small'
+            ? 32
+            : 24;
+      const w = (hw + pad) * 2 * zoom;
+      const h = (hh + pad) * 2 * zoom;
+      const center = worldToContainerPoint(el.x, el.y, vp);
+      list.push({
+        id: el.id,
+        left: center.x - w / 2,
+        top: center.y - h / 2,
+        width: w,
+        height: h,
+        angle: (el.angle || 0) + canvasAngle,
+        locked: Boolean(el.locked),
+      });
+    }
+    return list;
+  }, [selectedElements, customBlocks, panX, panY, zoom, canvasAngle]);
+
+  const multiUnionOverlay = useMemo(() => {
+    if (!multiUnionBounds) return null;
+    const minX = multiUnionBounds.minX - 8;
+    const minY = multiUnionBounds.minY - 8;
+    const maxX = multiUnionBounds.maxX + 8;
+    const maxY = multiUnionBounds.maxY + 8;
+    const w = (maxX - minX) * zoom;
+    const h = (maxY - minY) * zoom;
+    const center = worldToContainerPoint((minX + maxX) / 2, (minY + maxY) / 2, {
+      panX,
+      panY,
+      zoom,
+      canvasAngle,
+    });
+    return {
+      left: center.x - w / 2,
+      top: center.y - h / 2,
+      width: w,
+      height: h,
+    };
+  }, [multiUnionBounds, panX, panY, zoom, canvasAngle]);
 
   const vpTransform = getViewportSvgTransform({ panX, panY, zoom, canvasAngle });
 
@@ -1279,6 +1346,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           </pattern>
         </defs>
 
+        {/* 不透明底色層：防止 iOS WebKit 在透明 SVG 上局部重繪時殘留軌跡 */}
+        <rect
+          width="100%"
+          height="100%"
+          fill={workspaceMode === 'STAMP' ? '#eceff4' : '#ffffff'}
+        />
+
         <g id="viewport-group" transform={vpTransform}>
 
           {/* 底層圖框元件 */}
@@ -1368,7 +1442,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
           {/* 互動輔助疊層（列印時自動隱藏） */}
           <g id="layer-overlay" className="no-print">
-            {/* 多選群組外框與整組拖曳熱區 */}
+            {/* 多選群組整組拖曳熱區（僅做透明命中偵測；虛線視覺外框由下方 GPU HTML 疊層繪製） */}
             {multiUnionBounds && (
               <g data-group-drag-zone="true" className="cursor-move">
                 <rect
@@ -1376,12 +1450,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                   y={multiUnionBounds.minY - 8}
                   width={multiUnionBounds.maxX - multiUnionBounds.minX + 16}
                   height={multiUnionBounds.maxY - multiUnionBounds.minY + 16}
-                  fill="#2563eb"
-                  fillOpacity={0.04}
-                  stroke="#2563eb"
-                  strokeWidth={1.3 / Math.max(0.3, zoom)}
-                  strokeDasharray={`${5 / Math.max(0.3, zoom)} ${4 / Math.max(0.3, zoom)}`}
-                  rx={4}
+                  fill="transparent"
+                  stroke="none"
                 />
               </g>
             )}
@@ -1471,6 +1541,36 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           </g>
         </g>
       </svg>
+
+      {/* 已選取單一物件與多選群組虛線框（獨立 GPU 合成 HTML 圖層，移動時零殘影） */}
+      {selectedBoxOverlays.map((box) => (
+        <div
+          key={box.id}
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(${box.left.toFixed(1)}px, ${box.top.toFixed(1)}px, 0) rotate(${box.angle.toFixed(2)}deg)`,
+            width: `${Math.max(0, box.width).toFixed(1)}px`,
+            height: `${Math.max(0, box.height).toFixed(1)}px`,
+          }}
+          className={`no-print pointer-events-none absolute left-0 top-0 z-10 rounded will-change-transform border-[1.5px] border-dashed ${
+            box.locked
+              ? 'border-slate-900 bg-slate-900/[0.05]'
+              : 'border-blue-600 bg-blue-600/[0.05]'
+          }`}
+        />
+      ))}
+
+      {multiUnionOverlay && (
+        <div
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(${multiUnionOverlay.left.toFixed(1)}px, ${multiUnionOverlay.top.toFixed(1)}px, 0) rotate(${canvasAngle.toFixed(2)}deg)`,
+            width: `${Math.max(0, multiUnionOverlay.width).toFixed(1)}px`,
+            height: `${Math.max(0, multiUnionOverlay.height).toFixed(1)}px`,
+          }}
+          className="no-print pointer-events-none absolute left-0 top-0 z-10 rounded will-change-transform border-[1.5px] border-dashed border-blue-600 bg-blue-600/[0.04]"
+        />
+      )}
 
       {/* AutoCAD 雙向框選框（獨立 GPU 合成 HTML 圖層，徹底杜絕 iPhone Chrome / WebKit SVG 虛線殘影） */}
       {marqueeOverlay && (
@@ -1604,37 +1704,6 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
     );
   }
 
-  // 一般圖塊與圖框：外圍選取虛線框
-  const pad = def.isFrame ? 6 : 10;
-  const hw = def.isFrame
-    ? 360
-    : def.isCustom && def.customBounds
-      ? def.customBounds.width / 2
-      : el.defId === 'building_line' || el.defId === 'ditch_line'
-        ? 110
-        : 28;
-  const hh = def.isFrame
-    ? 520
-    : def.isCustom && def.customBounds
-      ? def.customBounds.height / 2
-      : el.defId === 'valve_box_small'
-        ? 32
-        : 24;
-
-  return (
-    <g transform={getElementTransformAttr(el)} className="no-print pointer-events-none">
-      <rect
-        x={-hw - pad}
-        y={-hh - pad}
-        width={(hw + pad) * 2}
-        height={(hh + pad) * 2}
-        rx={4}
-        fill={el.locked ? '#0f172a' : '#2563eb'}
-        fillOpacity={0.05}
-        stroke={el.locked ? '#0f172a' : '#2563eb'}
-        strokeWidth={1.6}
-        strokeDasharray="5 3"
-      />
-    </g>
-  );
+  // 一般圖塊與圖框之外圍虛線選取框已移至 GPU 合成 HTML 疊層（selectedBoxOverlays），避免 iOS WebKit SVG 虛線殘影
+  return null;
 }
