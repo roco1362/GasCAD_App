@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { LIB_STORAGE_KEY } from '../services/storage/persistence';
 import type { CustomBlockRecord } from '../types/block';
+import type { SavedProject } from '../types/project';
+import { useEditorStore } from './useEditorStore';
 import { useLibraryStore } from './useLibraryStore';
 
 class MemoryStorage {
@@ -274,5 +276,81 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     const recreated = useLibraryStore.getState().addCustomCategory('GPS');
     expect(recreated).not.toBeNull();
     expect(recreated!.name).toBe('GPS');
+  });
+
+  it('更動圖塊類別會永久記憶，重開軟體與切換不同檔案皆會還原各自上次使用的類別', async () => {
+    const store = useLibraryStore.getState();
+
+    // 1. 切換至 GIP 管，驗證寫入本機儲存且重開 hydrate 會還原
+    store.setActiveCategory('GIP');
+    expect(useLibraryStore.getState().activeCategory).toBe('GIP');
+
+    const raw = localStorage.getItem(LIB_STORAGE_KEY);
+    expect(raw).not.toBeNull();
+    expect(JSON.parse(raw!).activeCategory).toBe('GIP');
+
+    useLibraryStore.setState({ loaded: false, activeCategory: 'FAVORITES' });
+    await useLibraryStore.getState().hydrate();
+    expect(useLibraryStore.getState().activeCategory).toBe('GIP');
+
+    // 2. 新增自訂類別並模擬檔案 A / 檔案 B 各自記錄不同類別
+    const customCat = useLibraryStore.getState().addCustomCategory('專管配件');
+    expect(customCat).not.toBeNull();
+
+    const makeProject = (id: string, lastLibraryCategory?: string): SavedProject => ({
+      id,
+      name: id,
+      status: 'PENDING',
+      updatedAt: '2026-12-01T00:00:00Z',
+      payload: {
+        format: 'GISO_PROJECT',
+        version: '4.0',
+        canvasSize: 'INFINITE',
+        scaleCm: 1,
+        scaleM: 1,
+        nextId: 1,
+        nextGroupId: 1,
+        elements: [],
+        workspaceMode: 'STAMP',
+        lastLibraryCategory,
+        drawElements: [],
+        stampElements: [],
+      },
+    });
+
+    // 開啟檔案 A（原為 GIP），作業時改為自訂類別並存檔
+    const projA = makeProject('proj_a', 'GIP');
+    useEditorStore.getState().loadProject(projA, []);
+    useLibraryStore.getState().restoreCategoryForProject(projA.payload.lastLibraryCategory);
+    expect(useLibraryStore.getState().activeCategory).toBe('GIP');
+
+    useLibraryStore.getState().setActiveCategory(customCat!.id);
+    const savedPayloadA = useEditorStore
+      .getState()
+      .buildPayload(useLibraryStore.getState().activeCategory);
+    expect(savedPayloadA.lastLibraryCategory).toBe(customCat!.id);
+
+    // 切換開啟檔案 B（記錄為 PE），右側類別切為 PE
+    const projB = makeProject('proj_b', 'PE');
+    useEditorStore.getState().loadProject(projB, []);
+    useLibraryStore.getState().restoreCategoryForProject(projB.payload.lastLibraryCategory);
+    expect(useLibraryStore.getState().activeCategory).toBe('PE');
+
+    // 再次開啟檔案 A，會自動記起上次作業時的自訂類別
+    const reopenedA: SavedProject = { ...projA, payload: savedPayloadA };
+    useEditorStore.getState().loadProject(reopenedA, []);
+    useLibraryStore.getState().restoreCategoryForProject(reopenedA.payload.lastLibraryCategory);
+    expect(useLibraryStore.getState().activeCategory).toBe(customCat!.id);
+
+    // 若開啟尚未記錄類別的舊檔／新檔，保留目前有效類別
+    const legacyProj = makeProject('proj_legacy', undefined);
+    useLibraryStore.getState().restoreCategoryForProject(legacyProj.payload.lastLibraryCategory);
+    expect(useLibraryStore.getState().activeCategory).toBe(customCat!.id);
+
+    // 若該檔案記錄的自訂類別日後已被刪除，安全退回常用（FAVORITES）
+    useLibraryStore.getState().deleteCustomCategory(customCat!.id);
+    expect(useLibraryStore.getState().activeCategory).toBe('FAVORITES');
+    useLibraryStore.getState().restoreCategoryForProject(savedPayloadA.lastLibraryCategory);
+    expect(useLibraryStore.getState().activeCategory).toBe('FAVORITES');
   });
 });

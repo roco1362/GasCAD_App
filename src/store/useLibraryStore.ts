@@ -30,6 +30,7 @@ interface LibraryState {
 
   hydrate: () => Promise<void>;
   setActiveCategory: (cat: LibraryCategoryId) => void;
+  restoreCategoryForProject: (cat?: LibraryCategoryId) => LibraryCategoryId;
   addCustomCategory: (name: string) => CustomLibraryCategory | null;
   renameCustomCategory: (id: string, name: string) => boolean;
   deleteCustomCategory: (id: string) => void;
@@ -214,9 +215,23 @@ function isCategoryNameTaken(
   );
 }
 
+function isValidCategoryId(
+  catId: string | undefined,
+  customCategories: CustomLibraryCategory[],
+  deletedBuiltinCategoryIds: string[]
+): catId is LibraryCategoryId {
+  if (!catId) return false;
+  if (catId === 'FAVORITES') return true;
+  if (LIBRARY_CATEGORIES.some((c) => c.id === catId)) {
+    return !deletedBuiltinCategoryIds.includes(catId);
+  }
+  return customCategories.some((c) => c.id === catId);
+}
+
 function persistState(
   s: Pick<
     LibraryState,
+    | 'activeCategory'
     | 'favorites'
     | 'deletedBuiltinIds'
     | 'customBlocks'
@@ -230,6 +245,7 @@ function persistState(
     format: 'GISO_LIBRARY',
     version: '3.0',
     updatedAt: new Date().toISOString(),
+    activeCategory: s.activeCategory,
     favorites: s.favorites,
     deletedBuiltinIds: s.deletedBuiltinIds,
     customBlocks: s.customBlocks,
@@ -241,17 +257,26 @@ function persistState(
 }
 
 const syncSeed = loadLibrarySyncFromLocalStorage();
+const initialCustomCategories = syncSeed?.customCategories || [];
+const initialDeletedBuiltinCats = syncSeed?.deletedBuiltinCategoryIds || [];
+const initialActiveCategory: LibraryCategoryId = isValidCategoryId(
+  syncSeed?.activeCategory,
+  initialCustomCategories,
+  initialDeletedBuiltinCats
+)
+  ? syncSeed!.activeCategory!
+  : 'FAVORITES';
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   loaded: Boolean(syncSeed),
-  activeCategory: 'FAVORITES',
+  activeCategory: initialActiveCategory,
   favorites: syncSeed ? syncSeed.favorites : [...DEFAULT_FAVORITE_BLOCK_IDS],
   deletedBuiltinIds: syncSeed ? syncSeed.deletedBuiltinIds : [],
   customBlocks: syncSeed ? syncSeed.customBlocks : [],
   categoryOrder: syncSeed ? syncSeed.categoryOrder : {},
   blockGroups: syncSeed?.blockGroups || [],
-  customCategories: syncSeed?.customCategories || [],
-  deletedBuiltinCategoryIds: syncSeed?.deletedBuiltinCategoryIds || [],
+  customCategories: initialCustomCategories,
+  deletedBuiltinCategoryIds: initialDeletedBuiltinCats,
 
   hydrate: async () => {
     const data = await loadLibraryFromStorage();
@@ -267,13 +292,18 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       data.customBlocks
     );
     const curCat = get().activeCategory;
-    const isValidCat =
-      (LIBRARY_CATEGORIES.some((c) => c.id === curCat) &&
-        (curCat === 'FAVORITES' || !nextDeletedBuiltinCats.includes(curCat))) ||
-      nextCustomCategories.some((c) => c.id === curCat);
+    const nextActiveCategory: LibraryCategoryId = isValidCategoryId(
+      data.activeCategory,
+      nextCustomCategories,
+      nextDeletedBuiltinCats
+    )
+      ? data.activeCategory
+      : isValidCategoryId(curCat, nextCustomCategories, nextDeletedBuiltinCats)
+        ? curCat
+        : 'FAVORITES';
     set({
       loaded: true,
-      activeCategory: isValidCat ? curCat : 'FAVORITES',
+      activeCategory: nextActiveCategory,
       favorites: data.favorites,
       deletedBuiltinIds: data.deletedBuiltinIds,
       customBlocks: data.customBlocks,
@@ -284,7 +314,35 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     });
   },
 
-  setActiveCategory: (cat) => set({ activeCategory: cat }),
+  setActiveCategory: (cat) => {
+    const s = get();
+    const resolved: LibraryCategoryId = isValidCategoryId(
+      cat,
+      s.customCategories,
+      s.deletedBuiltinCategoryIds
+    )
+      ? cat
+      : 'FAVORITES';
+    if (s.activeCategory === resolved) return;
+    set({ activeCategory: resolved });
+    persistState({ ...get(), activeCategory: resolved });
+  },
+
+  restoreCategoryForProject: (cat) => {
+    const s = get();
+    const target: LibraryCategoryId = cat
+      ? isValidCategoryId(cat, s.customCategories, s.deletedBuiltinCategoryIds)
+        ? cat
+        : 'FAVORITES'
+      : isValidCategoryId(s.activeCategory, s.customCategories, s.deletedBuiltinCategoryIds)
+        ? s.activeCategory
+        : 'FAVORITES';
+    if (s.activeCategory !== target) {
+      set({ activeCategory: target });
+      persistState({ ...get(), activeCategory: target });
+    }
+    return target;
+  },
 
   addCustomCategory: (rawName) => {
     const name = rawName.trim();
@@ -303,7 +361,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       customCategories: nextCustomCategories,
       activeCategory: created.id,
     });
-    persistState({ ...get(), customCategories: nextCustomCategories });
+    persistState({ ...get(), customCategories: nextCustomCategories, activeCategory: created.id });
     return created;
   },
 
@@ -374,6 +432,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     });
     persistState({
       ...get(),
+      activeCategory: nextActiveCategory,
       customCategories: nextCustomCategories,
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
       customBlocks: nextCustomBlocks,
@@ -813,6 +872,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       format: 'GISO_LIBRARY',
       version: '3.0',
       updatedAt: new Date().toISOString(),
+      activeCategory: s.activeCategory,
       favorites: s.favorites,
       deletedBuiltinIds: s.deletedBuiltinIds,
       customBlocks: s.customBlocks,
@@ -871,14 +931,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       nextCustomBlocks
     );
 
-    const curCat = s.activeCategory;
-    const isValidCat =
-      (LIBRARY_CATEGORIES.some((c) => c.id === curCat) &&
-        (curCat === 'FAVORITES' || !nextDeletedBuiltinCats.includes(curCat))) ||
-      nextCustomCategories.some((c) => c.id === curCat);
+    const nextActiveCategory: LibraryCategoryId =
+      !merge && isValidCategoryId(data.activeCategory, nextCustomCategories, nextDeletedBuiltinCats)
+        ? data.activeCategory
+        : isValidCategoryId(s.activeCategory, nextCustomCategories, nextDeletedBuiltinCats)
+          ? s.activeCategory
+          : 'FAVORITES';
 
     set({
-      activeCategory: isValidCat ? curCat : 'FAVORITES',
+      activeCategory: nextActiveCategory,
       customBlocks: nextCustomBlocks,
       favorites: nextFavorites,
       deletedBuiltinIds: nextDeletedBuiltins,
@@ -889,6 +950,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     });
     persistState({
       ...get(),
+      activeCategory: nextActiveCategory,
       customBlocks: nextCustomBlocks,
       favorites: nextFavorites,
       deletedBuiltinIds: nextDeletedBuiltins,

@@ -97,4 +97,6 @@ export interface LibraryStoragePayload {
   customCategories?: CustomLibraryCategory[];
   /** 已刪除（隱藏）的內建圖塊類別 ID 清單 */
   deletedBuiltinCategoryIds?: string[];
+  /** 上次選用的圖塊類別 ID（跨重開持久化記憶） */
+  activeCategory?: LibraryCategoryId;
 }

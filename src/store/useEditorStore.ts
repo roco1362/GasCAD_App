@@ -11,7 +11,7 @@ import {
   resolveProjectLayers,
 } from '../engine/outputComposer';
 import { computeZoomAtPoint } from '../engine/viewport';
-import type { CustomBlockRecord, ScaleContext } from '../types/block';
+import type { CustomBlockRecord, LibraryCategoryId, ScaleContext } from '../types/block';
 import type { CanvasElement, FrameData } from '../types/element';
 import type { DrawTool, GridStyle } from '../types/interaction';
 import type {
@@ -139,8 +139,9 @@ export interface EditorState {
   future: HistorySnapshot[];
 
   // 載入 / 序列化
+  lastLibraryCategory?: LibraryCategoryId;
   loadProject: (project: SavedProject, customBlocks?: CustomBlockRecord[]) => void;
-  buildPayload: () => ProjectPayload;
+  buildPayload: (lastLibraryCategory?: LibraryCategoryId) => ProjectPayload;
   setProjectMeta: (name: string, status: ProjectStatus) => void;
   getStampElements: () => CanvasElement[];
 
@@ -276,6 +277,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   past: [],
   future: [],
+  lastLibraryCategory: undefined,
 
   loadProject: (project, customBlocks = []) => {
     const p = project.payload;
@@ -300,6 +302,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       projectStatus: project.status,
       canvasSize: p.canvasSize || 'INFINITE',
       workspaceMode: initialMode,
+      lastLibraryCategory: p.lastLibraryCategory,
       scaleCm: p.scaleCm || 1,
       scaleM: p.scaleM || 1,
       elements: activeElements,
@@ -321,12 +324,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
-  buildPayload: () => {
+  buildPayload: (lastLibraryCategory) => {
     const s = get();
     const finalDraw =
       s.workspaceMode === 'DRAW' ? cloneElements(s.elements) : cloneElements(s.drawElements);
     const finalStamp =
       s.workspaceMode === 'STAMP' ? cloneElements(s.elements) : cloneElements(s.stampElements);
+    const resolvedCategory = lastLibraryCategory ?? s.lastLibraryCategory;
     return {
       format: 'GISO_PROJECT',
       version: '4.0',
@@ -337,6 +341,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       nextGroupId: s.nextGroupId,
       elements: finalStamp,
       workspaceMode: s.workspaceMode,
+      ...(resolvedCategory ? { lastLibraryCategory: resolvedCategory } : {}),
       drawElements: finalDraw,
       stampElements: finalStamp,
       outputConfig: JSON.parse(JSON.stringify(s.outputConfig)) as OutputTableConfig,
