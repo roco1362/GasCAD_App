@@ -3,9 +3,9 @@ import { buildCustomBlockFromElements } from '../../engine/customBlockBuilder';
 import {
   downloadGisoFile,
   downloadLibraryFile,
-  downloadPngFile,
-  downloadSvgFile,
-  printStandalonePdf,
+  downloadOutputPngFile,
+  downloadOutputSvgFile,
+  printOutputStandalonePdf,
 } from '../../engine/exporter';
 import { clientToWorldPoint } from '../../engine/viewport';
 import { useEditorStore } from '../../store/useEditorStore';
@@ -24,6 +24,7 @@ import { SaveProjectModal } from '../modals/SaveProjectModal';
 import { SettingsModal } from '../modals/SettingsModal';
 import { CanvasViewport, type CanvasViewportHandle } from './CanvasViewport';
 import { LeftDrawToolbar } from './LeftDrawToolbar';
+import { OutputWorkspace } from './OutputWorkspace';
 import { StatusFooter } from './StatusFooter';
 import { TopToolbar } from './TopToolbar';
 
@@ -37,7 +38,11 @@ export function EditorWorkspace() {
   const [autoSaveState, setAutoSaveState] = useState<'saved' | 'saving'>('saved');
 
   const projectId = useEditorStore((s) => s.projectId);
+  const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const elements = useEditorStore((s) => s.elements);
+  const drawElements = useEditorStore((s) => s.drawElements);
+  const stampElements = useEditorStore((s) => s.stampElements);
+  const outputConfig = useEditorStore((s) => s.outputConfig);
   const canvasSize = useEditorStore((s) => s.canvasSize);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
@@ -53,23 +58,34 @@ export function EditorWorkspace() {
   const setActiveView = useUiStore((s) => s.setActiveView);
   const showToast = useUiStore((s) => s.showToast);
 
-  // 追蹤中央畫布容器尺寸（供浮動功能列邊界 clamp）
+  const initializedViewModesRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
+    initializedViewModesRef.current.clear();
+  }, [projectId]);
+
+  // 追蹤中央畫布容器尺寸（供浮動功能列邊界 clamp）並於首次進入繪圖／貼圖區時置中視角
+  useEffect(() => {
+    if (workspaceMode === 'OUTPUT') return;
     const syncSize = () => {
       const rect = canvasRef.current?.getContainerRect();
       if (rect) setContainerSize({ width: rect.width, height: rect.height });
     };
     syncSize();
+    const shouldFit = !initializedViewModesRef.current.has(workspaceMode);
     const timer = setTimeout(() => {
       syncSize();
-      canvasRef.current?.resetViewToFit();
+      if (shouldFit) {
+        initializedViewModesRef.current.add(workspaceMode);
+        canvasRef.current?.resetViewToFit();
+      }
     }, 40);
     window.addEventListener('resize', syncSize);
     return () => {
       clearTimeout(timer);
       window.removeEventListener('resize', syncSize);
     };
-  }, [projectId]);
+  }, [projectId, workspaceMode]);
 
   const persistCurrentProject = useCallback(
     (silent = true, override?: { id?: string; name?: string; status?: ProjectStatus }) => {
@@ -100,7 +116,7 @@ export function EditorWorkspace() {
     persistCurrentProject(true);
   }, [projectId, persistCurrentProject]);
 
-  // 2) 新增物件或任何更動後即時自動儲存（150ms 防抖動，兼顧拖曳順暢與即時落盤）
+  // 2) 新增物件、切換工作區或調整出圖區表格設定後即時自動儲存（150ms 防抖動）
   useEffect(() => {
     if (!projectId) return;
     setAutoSaveState('saving');
@@ -108,7 +124,20 @@ export function EditorWorkspace() {
       persistCurrentProject(true);
     }, 150);
     return () => clearTimeout(t);
-  }, [projectId, elements, canvasSize, scaleCm, scaleM, projectName, projectStatus, persistCurrentProject]);
+  }, [
+    projectId,
+    workspaceMode,
+    elements,
+    drawElements,
+    stampElements,
+    outputConfig,
+    canvasSize,
+    scaleCm,
+    scaleM,
+    projectName,
+    projectStatus,
+    persistCurrentProject,
+  ]);
 
   // 3) 關閉頁面、切換分頁或離開編輯器前強制立即同步落盤
   useEffect(() => {
@@ -137,6 +166,15 @@ export function EditorWorkspace() {
       const st = useEditorStore.getState();
       const ctrl = e.ctrlKey || e.metaKey;
 
+      if (ctrl && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        persistCurrentProject(false);
+        return;
+      }
+
+      // 出圖區僅保留儲存快捷鍵，避免誤刪或誤觸畫布工具
+      if (st.workspaceMode === 'OUTPUT') return;
+
       if (ctrl && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
@@ -149,11 +187,6 @@ export function EditorWorkspace() {
       if (ctrl && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         if (st.redo()) showToast('已復原 (Redo)');
-        return;
-      }
-      if (ctrl && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        persistCurrentProject(false);
         return;
       }
       if (ctrl && e.key.toLowerCase() === 'd') {
@@ -200,19 +233,21 @@ export function EditorWorkspace() {
         return;
       }
 
-      const keyMap: Record<string, Parameters<typeof st.setActiveTool>[0]> = {
-        v: 'SELECT',
-        h: 'PAN',
-        l: 'LINE',
-        p: 'FREEHAND',
-        r: 'RECT',
-        c: 'CIRCLE',
-        t: 'TEXT',
-        e: 'ERASER',
-      };
-      const tool = keyMap[e.key.toLowerCase()];
-      if (tool && !ctrl) {
-        st.setActiveTool(tool);
+      if (st.workspaceMode === 'DRAW') {
+        const keyMap: Record<string, Parameters<typeof st.setActiveTool>[0]> = {
+          v: 'SELECT',
+          h: 'PAN',
+          l: 'LINE',
+          p: 'FREEHAND',
+          r: 'RECT',
+          c: 'CIRCLE',
+          t: 'TEXT',
+          e: 'ERASER',
+        };
+        const tool = keyMap[e.key.toLowerCase()];
+        if (tool && !ctrl) {
+          st.setActiveTool(tool);
+        }
       }
     };
 
@@ -274,12 +309,14 @@ export function EditorWorkspace() {
     );
   };
 
-  // 從畫布拖曳框選物件進入右側窄版圖塊區：拖到縫隙新增獨立圖塊、拖到卡片中央直接併入圖塊群
+  // 從畫布拖曳框選物件進入右側窄版圖塊區（僅「繪圖區」開放繪製圖塊與表格入庫）
   const handleLibraryDragHover = (clientX: number, clientY: number) => {
+    if (useEditorStore.getState().workspaceMode !== 'DRAW') return false;
     return libraryRef.current?.updateDropIndicator(clientX, clientY) ?? false;
   };
 
   const handleLibraryDragDrop = (clientX: number, clientY: number) => {
+    if (useEditorStore.getState().workspaceMode !== 'DRAW') return false;
     const dropRes = libraryRef.current?.commitDrop(clientX, clientY);
     if (!dropRes) return false;
 
@@ -352,6 +389,24 @@ export function EditorWorkspace() {
     if (count > 0) showToast(`已匯入 ${count} 份 .giso 專案至檔案總覽`);
   };
 
+  const handleExportOutputPng = () => {
+    const st = useEditorStore.getState();
+    void downloadOutputPngFile(st.projectName, st.buildPayload(), customBlocks)
+      .then(() => showToast('已匯出出圖區高解析 PNG 圖檔'))
+      .catch(() => showToast('PNG 匯出失敗'));
+  };
+
+  const handleExportOutputSvg = () => {
+    const st = useEditorStore.getState();
+    downloadOutputSvgFile(st.projectName, st.buildPayload(), customBlocks);
+    showToast('已匯出出圖區 SVG 向量圖檔');
+  };
+
+  const handlePrintOutputPdf = () => {
+    const st = useEditorStore.getState();
+    printOutputStandalonePdf(st.projectName, st.buildPayload(), customBlocks);
+  };
+
   return (
     <div id="editor-workspace" className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 text-slate-800">
       <TopToolbar
@@ -363,64 +418,41 @@ export function EditorWorkspace() {
           downloadGisoFile(st.projectName, st.projectStatus, st.buildPayload());
           showToast('已下載 .giso 專案檔');
         }}
-        onExportPng={() => {
-          const st = useEditorStore.getState();
-          void downloadPngFile(
-            st.projectName,
-            st.elements,
-            st.canvasSize,
-            st.scaleCm,
-            st.scaleM,
-            customBlocks
-          )
-            .then(() => showToast('已匯出高解析 PNG 圖檔'))
-            .catch(() => showToast('PNG 匯出失敗'));
-        }}
-        onExportSvg={() => {
-          const st = useEditorStore.getState();
-          downloadSvgFile(
-            st.projectName,
-            st.elements,
-            st.canvasSize,
-            st.scaleCm,
-            st.scaleM,
-            customBlocks
-          );
-          showToast('已匯出 SVG 向量圖檔');
-        }}
-        onPrintPdf={() => {
-          const st = useEditorStore.getState();
-          printStandalonePdf(
-            st.projectName,
-            st.elements,
-            st.canvasSize,
-            st.scaleCm,
-            st.scaleM,
-            customBlocks
-          );
-        }}
+        onExportPng={handleExportOutputPng}
+        onExportSvg={handleExportOutputSvg}
+        onPrintPdf={handlePrintOutputPdf}
       />
 
       <main id="editor-main" className="flex-1 flex min-h-0 overflow-hidden relative">
-        <LeftDrawToolbar />
+        {workspaceMode === 'OUTPUT' ? (
+          <OutputWorkspace
+            onExportPng={handleExportOutputPng}
+            onExportSvg={handleExportOutputSvg}
+            onPrintPdf={handlePrintOutputPdf}
+          />
+        ) : (
+          <>
+            {workspaceMode === 'DRAW' && <LeftDrawToolbar />}
 
-        <CanvasViewport
-          ref={canvasRef}
-          onCursorWorldChange={setCursorWorld}
-          onImportFiles={(files) => void handleImportDroppedFiles(files)}
-          onLibraryDragHover={handleLibraryDragHover}
-          onLibraryDragDrop={handleLibraryDragDrop}
-          onLibraryDragEnd={handleLibraryDragEnd}
-        >
-          <FloatingActionBar containerSize={containerSize} />
-        </CanvasViewport>
+            <CanvasViewport
+              ref={canvasRef}
+              onCursorWorldChange={setCursorWorld}
+              onImportFiles={(files) => void handleImportDroppedFiles(files)}
+              onLibraryDragHover={handleLibraryDragHover}
+              onLibraryDragDrop={handleLibraryDragDrop}
+              onLibraryDragEnd={handleLibraryDragEnd}
+            >
+              <FloatingActionBar containerSize={containerSize} />
+            </CanvasViewport>
 
-        <RightLibraryPanel
-          ref={libraryRef}
-          onAddBlockToCenter={handleAddBlockToCenter}
-          onExportLibrary={handleExportLibrary}
-          onImportLibrary={() => libFileInputRef.current?.click()}
-        />
+            <RightLibraryPanel
+              ref={libraryRef}
+              onAddBlockToCenter={handleAddBlockToCenter}
+              onExportLibrary={handleExportLibrary}
+              onImportLibrary={() => libFileInputRef.current?.click()}
+            />
+          </>
+        )}
       </main>
 
       <StatusFooter cursorWorld={cursorWorld} autoSaveState={autoSaveState} />

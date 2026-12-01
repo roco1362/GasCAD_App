@@ -1,5 +1,6 @@
 import { getDefById } from './blocks';
 import { isLineLikeElement } from '../engine/geometry';
+import { createDefaultOutputConfig } from '../engine/outputComposer';
 import type { CanvasElement } from '../types/element';
 import type { ProjectPayload, SavedProject } from '../types/project';
 
@@ -39,21 +40,9 @@ export function createDemoProjectPayload(cfg: DemoConfig): ProjectPayload {
       customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
       showLabel: extra.showLabel !== undefined ? extra.showLabel : !isLineLikeElement(defId, def),
       labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
-      frameData: def?.isFrame
-        ? {
-            zone: cfg.zone,
-            date: cfg.date,
-            permitNo: cfg.permitNo,
-            dispatchNo: cfg.dispatchNo,
-            jobNo: cfg.jobNo,
-            address: cfg.address,
-            contractor: '相互關懷',
-          }
-        : undefined,
     };
   };
 
-  els.push(mk('frame_sinchung_std', 0, 0));
   els.push(mk('compass_north', -235, -140));
 
   if (!cfg.frameOnly) {
@@ -82,26 +71,47 @@ export function createDemoProjectPayload(cfg: DemoConfig): ProjectPayload {
 
   return {
     format: 'GISO_PROJECT',
-    version: '3.0',
-    canvasSize: 'A4',
+    version: '4.0',
+    canvasSize: 'INFINITE',
     scaleCm: 1,
     scaleM: 1,
     nextId: nid,
     nextGroupId: 1,
     elements: els,
+    workspaceMode: 'STAMP',
+    drawElements: [],
+    stampElements: els,
+    outputConfig: createDefaultOutputConfig({
+      templateId: 'frame_sinchung_std',
+      paperSize: 'A4',
+      frameData: {
+        projectTitle: '欣中天然氣公司管線竣工圖',
+        zone: cfg.zone,
+        date: cfg.date,
+        permitNo: cfg.permitNo,
+        dispatchNo: cfg.dispatchNo,
+        jobNo: cfg.jobNo,
+        address: cfg.address,
+        contractor: '相互關懷',
+      },
+    }),
   };
 }
 
 export function createBlankProjectPayload(): ProjectPayload {
   return {
     format: 'GISO_PROJECT',
-    version: '3.0',
-    canvasSize: 'A4',
+    version: '4.0',
+    canvasSize: 'INFINITE',
     scaleCm: 1,
     scaleM: 1,
     nextId: 1,
     nextGroupId: 1,
     elements: [],
+    workspaceMode: 'STAMP',
+    drawElements: [],
+    stampElements: [],
+    outputConfig: createDefaultOutputConfig(),
   };
 }
 

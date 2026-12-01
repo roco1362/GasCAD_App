@@ -1,6 +1,35 @@
-import type { CanvasElement } from './element';
+import type { CanvasElement, FrameData } from './element';
 
 export type CanvasSizeKey = 'A4' | 'A3' | 'INFINITE';
+
+/** v2 三大工作區：繪圖區（繪製圖塊與表格）／貼圖區（圖塊貼上成圖）／出圖區（表格遮罩出圖） */
+export type WorkspaceMode = 'DRAW' | 'STAMP' | 'OUTPUT';
+
+export type OutputPaperSize = 'A4' | 'A4_LANDSCAPE' | 'A3' | 'A3_LANDSCAPE';
+
+export interface OutputTableConfig {
+  /** 選用的表格遮罩 ID（內建表格 ID 或自訂圖塊 ID） */
+  templateId: string;
+  /** 出圖紙張規格 */
+  paperSize: OutputPaperSize;
+  /** 貼圖區作品在表格遮罩內的水平偏移 (px) */
+  artworkOffsetX: number;
+  /** 貼圖區作品在表格遮罩內的垂直偏移 (px) */
+  artworkOffsetY: number;
+  /** 貼圖區作品在表格遮罩內的縮放比例（1 = 100%） */
+  artworkScale: number;
+  /** 貼圖區作品在表格遮罩內的旋轉角度 (deg) */
+  artworkAngle: number;
+  /** 表格表頭／工程資訊欄位 */
+  frameData: FrameData;
+  /** 自訂表格遮罩內縮邊距 (px)，用於裁切遮罩貼圖區作品避免壓到標題欄 */
+  maskInsetTop?: number;
+  maskInsetRight?: number;
+  maskInsetBottom?: number;
+  maskInsetLeft?: number;
+  /** 出圖區編輯時是否半透明顯示遮罩外的貼圖區作品以利對位 */
+  showOverflowGhost?: boolean;
+}
 
 export type ProjectStatus = 'PENDING' | 'DONE';
 
@@ -26,6 +55,14 @@ export interface ProjectPayload {
   nextId: number;
   nextGroupId: number;
   elements: CanvasElement[];
+  /** v2：上次開啟的工作區模式 */
+  workspaceMode?: WorkspaceMode;
+  /** v2：繪圖區（白底）物件，供繪製圖塊與表格使用 */
+  drawElements?: CanvasElement[];
+  /** v2：貼圖區（淺灰底）物件，供圖塊貼上成圖使用 */
+  stampElements?: CanvasElement[];
+  /** v2：出圖區表格遮罩設定 */
+  outputConfig?: OutputTableConfig;
 }
 
 export interface SavedProject {

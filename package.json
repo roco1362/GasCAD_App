@@ -1,7 +1,7 @@
 {
   "name": "gascad-sinchung-app",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "專為台灣瓦斯業界（欣中天然氣標準）設計之瓦斯竣工圖三向圖庫貼圖軟體",
   "type": "module",
   "scripts": {

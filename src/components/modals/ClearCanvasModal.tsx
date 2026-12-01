@@ -1,3 +1,4 @@
+import { WORKSPACE_MODE_MAP } from '../../constants/canvas';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
 
@@ -5,9 +6,12 @@ export function ClearCanvasModal() {
   const open = useUiStore((s) => s.clearModalOpen);
   const close = useUiStore((s) => s.closeClearModal);
   const showToast = useUiStore((s) => s.showToast);
+  const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const clearAllElements = useEditorStore((s) => s.clearAllElements);
 
   if (!open) return null;
+
+  const zoneLabel = WORKSPACE_MODE_MAP[workspaceMode].label;
 
   return (
     <div
@@ -21,10 +25,11 @@ export function ClearCanvasModal() {
           <div className="w-8 h-8 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-sm">
             !
           </div>
-          <h3 className="text-base font-bold text-slate-800">確認清空畫布？</h3>
+          <h3 className="text-base font-bold text-slate-800">確認清空「{zoneLabel}」畫布？</h3>
         </div>
         <p className="text-xs text-slate-600 leading-relaxed mb-4">
-          此操作會移除畫布上所有管線、接頭與圖框元件（清空後仍可使用 <strong>Ctrl + Z</strong> 或左鍵快點 2 下復原）。
+          此操作僅會移除目前「<strong>{zoneLabel}</strong>」上的所有物件，不會影響其他分區內容（清空後仍可使用{' '}
+          <strong>Ctrl + Z</strong> 或左鍵快點 2 下復原）。
         </p>
         <div className="flex items-center justify-end gap-2">
           <button
@@ -39,7 +44,7 @@ export function ClearCanvasModal() {
             onClick={() => {
               clearAllElements();
               close();
-              showToast('已清空畫布（左鍵快點 2 下或 Ctrl+Z 可復原）');
+              showToast(`已清空${zoneLabel}畫布（左鍵快點 2 下或 Ctrl+Z 可復原）`);
             }}
             className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 text-white hover:bg-rose-700"
           >
