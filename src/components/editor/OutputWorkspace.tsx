@@ -8,6 +8,8 @@ import {
   Hand,
   Maximize2,
   Move,
+  PanelRightClose,
+  PanelRightOpen,
   PenTool,
   Printer,
   RotateCcw,
@@ -15,6 +17,9 @@ import {
   SlidersHorizontal,
   Sparkles,
   Table2,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OUTPUT_PAPER_SIZES } from '../../constants/canvas';
@@ -69,10 +74,24 @@ export function OutputWorkspace({
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const showToast = useUiStore((s) => s.showToast);
 
+  // 表格功能區預設隱藏，點擊需要時再展開
+  const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<PanelTab>('templates');
   const [showAllCustomBlocks, setShowAllCustomBlocks] = useState(false);
   const [dragTarget, setDragTarget] = useState<'artwork' | 'view'>('artwork');
   const [isDraggingArtwork, setIsDraggingArtwork] = useState(false);
+
+  // 按 Esc 快速收合表格功能區
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPanelOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [panelOpen]);
 
   // 預覽視窗縮放與平移狀態（獨立於貼圖作品偏移）
   const [viewZoom, setViewZoom] = useState(0.62);
@@ -234,105 +253,158 @@ export function OutputWorkspace({
   const frameData = outputConfig.frameData;
 
   return (
-    <div id="output-workspace" className="flex-1 flex min-h-0 overflow-hidden bg-slate-200/80">
-      {/* 左／中區：出圖表格遮罩即時預覽畫布 */}
+    <div id="output-workspace" className="flex-1 flex relative min-h-0 overflow-hidden bg-slate-200/80">
+      {/* 左／中區：出圖表格遮罩即時預覽畫布（預設全寬顯示） */}
       <section className="flex-1 relative flex flex-col min-w-0 overflow-hidden">
-        {/* 預覽頂部浮動工具列 */}
-        <div className="shrink-0 px-3 py-2 bg-white/90 backdrop-blur-xs border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 z-10">
+        {/* 預覽頂部極簡純圖標列 */}
+        <div className="shrink-0 h-10 px-3 bg-white/90 backdrop-blur-md border-b border-slate-200/80 flex items-center justify-between gap-2 z-10">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
-              <Table2 className="w-3.5 h-3.5" />
-              <span>出圖預覽</span>
-            </span>
-            <span className="text-xs font-semibold text-slate-700 truncate">
+            <span
+              data-tooltip={`目前套用表格：${activeTemplate.name}（${paper.label}）`}
+              data-tooltip-pos="bottom"
+              className="text-xs font-semibold text-slate-700 truncate"
+            >
               {activeTemplate.name}
             </span>
-            <span className="hidden md:inline text-[11px] text-slate-500">
-              · {paper.label} · 檔案總覽縮圖即以此畫面為準
+            <span className="hidden sm:inline text-[11px] font-mono text-slate-400">
+              {paper.shortLabel}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {/* 拖曳模式切換：移動作品 vs 平移紙張視角 */}
-            <div className="flex items-center bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-[11px]">
+          <div className="flex items-center gap-1">
+            {/* 拖曳模式純圖標切換：對位作品 vs 平移檢視 */}
+            <div className="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-0.5 gap-0.5">
               <button
                 type="button"
                 onClick={() => setDragTarget('artwork')}
-                title="拖曳紙張可直接移動遮罩內的貼圖區作品"
-                className={`px-2 py-0.5 rounded-md font-semibold flex items-center gap-1 transition ${
+                data-tooltip="拖曳移動貼圖作品對位"
+                data-tooltip-pos="bottom"
+                aria-label="拖曳移動貼圖作品對位"
+                aria-pressed={dragTarget === 'artwork'}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
                   dragTarget === 'artwork'
-                    ? 'bg-white text-blue-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-blue-600 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <Move className="w-3 h-3" />
-                <span>對位作品</span>
+                <Move className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setDragTarget('view')}
-                title="拖曳平移整個預覽視角"
-                className={`px-2 py-0.5 rounded-md font-semibold flex items-center gap-1 transition ${
+                data-tooltip="拖曳平移預覽視角"
+                data-tooltip-pos="bottom"
+                aria-label="拖曳平移預覽視角"
+                aria-pressed={dragTarget === 'view'}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
                   dragTarget === 'view'
-                    ? 'bg-white text-blue-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-blue-600 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <Hand className="w-3 h-3" />
-                <span>平移檢視</span>
+                <Hand className="w-3.5 h-3.5" />
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                autoFitOutputArtwork(customBlocks);
+                showToast('已自動將貼圖作品置中適配表格遮罩視窗');
+              }}
+              data-tooltip="自動置中適配表格視窗"
+              data-tooltip-pos="bottom"
+              aria-label="自動適配"
+              className="w-8 h-8 rounded-xl border border-transparent hover:border-blue-200 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition"
+            >
+              <Sparkles className="w-4 h-4" />
+            </button>
 
             <button
               type="button"
               onClick={() =>
                 updateOutputConfig({ showOverflowGhost: !outputConfig.showOverflowGhost })
               }
-              title="切換是否以半透明顯示遮罩裁切範圍外的貼圖區作品（匯出／列印／縮圖永遠乾淨裁切）"
-              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition ${
+              data-tooltip={
+                outputConfig.showOverflowGhost ? '裁切外半透明透視：開啟' : '裁切外半透明透視：關閉'
+              }
+              data-tooltip-pos="bottom"
+              aria-label="切換裁切外半透明透視"
+              aria-pressed={Boolean(outputConfig.showOverflowGhost)}
+              className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
                 outputConfig.showOverflowGhost
-                  ? 'border-blue-200 bg-blue-50 text-blue-700'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  ? 'border-blue-200 bg-blue-50 text-blue-600'
+                  : 'border-transparent text-slate-500 hover:border-slate-200 hover:bg-slate-50'
               }`}
             >
               {outputConfig.showOverflowGhost ? (
-                <Eye className="w-3.5 h-3.5" />
+                <Eye className="w-4 h-4" />
               ) : (
-                <EyeOff className="w-3.5 h-3.5" />
+                <EyeOff className="w-4 h-4" />
               )}
-              <span className="hidden lg:inline">裁切外透視</span>
             </button>
 
-            <div className="flex items-center gap-0.5 bg-slate-50 border border-slate-200 rounded-lg p-0.5 text-[11px]">
+            <div className="flex items-center gap-0.5 bg-slate-50 border border-slate-200/80 rounded-xl p-0.5">
               <button
                 type="button"
                 onClick={() => setViewZoom((z) => Math.max(0.2, Number((z * 0.85).toFixed(3))))}
-                className="w-6 h-6 font-bold rounded hover:bg-white text-slate-700"
-                title="縮小檢視"
+                data-tooltip="縮小預覽"
+                data-tooltip-pos="bottom"
+                aria-label="縮小預覽"
+                className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 flex items-center justify-center transition"
               >
-                −
+                <ZoomOut className="w-3.5 h-3.5" />
               </button>
-              <span className="px-1 font-mono font-semibold text-slate-700 min-w-[42px] text-center">
+              <button
+                type="button"
+                onClick={fitPaperToPreview}
+                data-tooltip="紙張適配視窗"
+                data-tooltip-pos="bottom"
+                aria-label="紙張適配視窗"
+                className="px-1.5 h-7 rounded-lg hover:bg-white font-mono text-[11px] font-semibold text-slate-700 min-w-[40px] text-center transition"
+              >
                 {Math.round(viewZoom * 100)}%
-              </span>
+              </button>
               <button
                 type="button"
                 onClick={() => setViewZoom((z) => Math.min(2.4, Number((z * 1.18).toFixed(3))))}
-                className="w-6 h-6 font-bold rounded hover:bg-white text-slate-700"
-                title="放大檢視"
+                data-tooltip="放大預覽"
+                data-tooltip-pos="bottom"
+                aria-label="放大預覽"
+                className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 flex items-center justify-center transition"
               >
-                ＋
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={fitPaperToPreview}
+                data-tooltip="重置紙張檢視"
+                data-tooltip-pos="bottom"
+                aria-label="重置紙張檢視"
+                className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 flex items-center justify-center transition"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
               </button>
             </div>
 
             <button
               type="button"
-              onClick={fitPaperToPreview}
-              title="將出圖紙張置中適配檢視視窗"
-              className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold flex items-center gap-1"
+              onClick={() => setPanelOpen((v) => !v)}
+              data-tooltip={panelOpen ? '隱藏表格功能區 (Esc)' : '展開表格功能區'}
+              data-tooltip-pos="bottom"
+              aria-label={panelOpen ? '隱藏表格功能區' : '展開表格功能區'}
+              aria-expanded={panelOpen}
+              className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
+                panelOpen
+                  ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+              }`}
             >
-              <Maximize2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">適配視窗</span>
+              {panelOpen ? (
+                <PanelRightClose className="w-4 h-4" />
+              ) : (
+                <PanelRightOpen className="w-4 h-4" />
+              )}
             </button>
           </div>
         </div>
@@ -422,61 +494,84 @@ export function OutputWorkspace({
             </svg>
           </div>
 
-          {/* 若貼圖區尚無物件，於底部浮動提示並提供快捷前往按鈕 */}
+          {/* 隱藏狀態下，於右側邊緣顯示極簡純圖標拉把，需要時一點即開 */}
+          {!panelOpen && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setPanelOpen(true)}
+              data-tooltip="展開表格功能區"
+              data-tooltip-pos="left"
+              aria-label="展開表格功能區"
+              className="absolute right-0 top-1/2 -translate-y-1/2 z-20 w-9 h-12 rounded-l-2xl bg-white/95 hover:bg-emerald-50 border border-r-0 border-slate-300/90 hover:border-emerald-400 shadow-lg text-emerald-700 flex items-center justify-center transition"
+            >
+              <PanelRightOpen className="w-4 h-4" />
+            </button>
+          )}
+
+          {/* 若貼圖區尚無物件，於底部浮動精簡提示並提供快捷前往按鈕 */}
           {stampElements.length === 0 && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs shadow-xl flex items-center gap-3 z-20"
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-slate-900/80 backdrop-blur-md text-white text-xs shadow-xl flex items-center gap-2.5 z-20"
             >
-              <span>貼圖區目前尚無物件，請先貼上圖塊成圖</span>
+              <span>貼圖區尚無作品</span>
               <button
                 type="button"
                 onClick={() => setWorkspaceMode('STAMP')}
-                className="px-2.5 py-1 rounded-full bg-blue-500 hover:bg-blue-400 text-white font-bold flex items-center gap-1 transition"
+                data-tooltip="前往貼圖區貼上圖塊"
+                data-tooltip-pos="top"
+                aria-label="前往貼圖區"
+                className="w-7 h-7 rounded-full bg-blue-500 hover:bg-blue-400 text-white flex items-center justify-center transition"
               >
-                <span>前往貼圖區</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
-
-          {/* 左下角互動提示 */}
-          <div className="pointer-events-none absolute bottom-3 left-3 px-2.5 py-1 rounded-lg bg-white/85 backdrop-blur-xs border border-slate-200 text-[10.5px] text-slate-600 shadow-2xs">
-            拖曳紙張移動貼圖作品 · 滾輪縮放檢視 · Shift＋滾輪縮放作品
-          </div>
         </div>
       </section>
 
-      {/* 右側：表格功能區控制面板 */}
-      <aside
-        id="output-table-panel"
-        className="w-80 lg:w-96 shrink-0 bg-white border-l border-slate-200 flex flex-col min-h-0 z-20 no-print"
-      >
-        {/* 面板標題與分頁切換 */}
-        <div className="shrink-0 px-3 pt-3 pb-2 border-b border-slate-200 bg-slate-50/70">
-          <div className="flex items-center justify-between mb-2">
-            <div>
-              <h2 className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                <Table2 className="w-4 h-4 text-emerald-600" />
-                <span>表格功能區</span>
-              </h2>
-              <p className="text-[10.5px] text-slate-500 mt-0.5">
-                套用不同表格遮罩貼圖區作品（共 {stampElements.length} 個貼圖物件）
-              </p>
+      {/* 右側：隱藏式表格功能區抽屜（點擊才展開，不擠壓預覽紙張） */}
+      {panelOpen && (
+        <aside
+          id="output-table-panel"
+          className="absolute top-0 right-0 bottom-0 w-80 lg:w-96 max-w-[92vw] bg-white/98 backdrop-blur-md border-l border-slate-200 shadow-2xl flex flex-col min-h-0 z-30 no-print"
+        >
+          {/* 面板標題與分頁切換 */}
+          <div className="shrink-0 px-3 pt-3 pb-2 border-b border-slate-200 bg-slate-50/90">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="min-w-0">
+                <h2 className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                  <Table2 className="w-4 h-4 text-emerald-600" />
+                  <span>表格功能區</span>
+                </h2>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    autoFitOutputArtwork(customBlocks);
+                    showToast('已自動將貼圖作品置中適配表格遮罩視窗');
+                  }}
+                  data-tooltip="自動適配貼圖作品至表格視窗"
+                  data-tooltip-pos="bottom"
+                  aria-label="自動適配"
+                  className="w-7 h-7 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 flex items-center justify-center transition"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPanelOpen(false)}
+                  data-tooltip="隱藏表格功能區 (Esc)"
+                  data-tooltip-pos="bottom"
+                  aria-label="隱藏表格功能區"
+                  className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                autoFitOutputArtwork(customBlocks);
-                showToast('已自動將貼圖作品置中適配表格遮罩視窗');
-              }}
-              title="一鍵將貼圖區作品自動置中適配於表格遮罩內"
-              className="px-2 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 text-[11px] font-bold flex items-center gap-1 transition"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>自動適配</span>
-            </button>
-          </div>
 
           <div className="grid grid-cols-3 gap-1 bg-slate-200/70 p-0.5 rounded-lg text-[11px]">
             <button
@@ -1046,6 +1141,7 @@ export function OutputWorkspace({
           </div>
         </div>
       </aside>
+      )}
     </div>
   );
 }

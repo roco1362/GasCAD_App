@@ -88,39 +88,39 @@ export function GridPopoverMenu() {
 
   return (
     <div className="relative" ref={wrapperRef}>
-      {/* 分離式網格按鈕：點左側網格圖示啟動/關閉，點右側向下箭頭展開全部設定 */}
+      {/* 分離式純圖標網格按鈕：左側開關格線，右側展開格式與間距設定 */}
       <div
-        className={`inline-flex items-stretch rounded-lg border overflow-hidden transition ${
+        className={`inline-flex items-stretch rounded-xl border overflow-hidden transition ${
           showGrid
-            ? 'border-blue-300 bg-blue-50 text-blue-700'
-            : 'border-slate-200 bg-white text-slate-500'
+            ? 'border-blue-200 bg-blue-50 text-blue-700'
+            : 'border-slate-200/80 bg-white text-slate-600'
         }`}
       >
         <button
           type="button"
           onClick={toggleGrid}
-          title={
+          data-tooltip={
             showGrid
-              ? `點擊關閉格線（目前：${currentMeta.label} ${gridSpacingCm}cm）`
-              : `點擊啟動格線（${currentMeta.label} ${gridSpacingCm}cm）`
+              ? `關閉輔助格線（${currentMeta.label} ${gridSpacingCm}cm）`
+              : `開啟輔助格線（${currentMeta.label} ${gridSpacingCm}cm）`
           }
+          data-tooltip-pos="bottom"
+          aria-label="切換輔助格線"
           aria-pressed={showGrid}
-          className={`px-2 py-1 text-xs font-medium flex items-center gap-1 transition ${
+          className={`w-7 h-7 flex items-center justify-center transition ${
             showGrid ? 'hover:bg-blue-100/80' : 'hover:bg-slate-50'
           }`}
         >
-          <Grid3X3 className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">
-            {showGrid ? `${currentMeta.label} ${gridSpacingCm}cm` : '格線'}
-          </span>
+          <Grid3X3 className="w-4 h-4" />
         </button>
         <button
           type="button"
           onClick={() => setOpen((prev) => !prev)}
-          title="展開格線格式、間距與透明度設定"
+          data-tooltip="格線格式、間距與透明度"
+          data-tooltip-pos="bottom"
           aria-expanded={open}
           aria-label="展開格線設定"
-          className={`px-1 py-1 border-l flex items-center justify-center transition ${
+          className={`w-5 h-7 border-l flex items-center justify-center transition ${
             showGrid
               ? 'border-blue-200 hover:bg-blue-100/80'
               : 'border-slate-200 hover:bg-slate-100'

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { FloatingTooltipHost } from './components/common/FloatingTooltipHost';
 import { ToastBar } from './components/common/ToastBar';
 import { EditorWorkspace } from './components/editor/EditorWorkspace';
 import { HomeGalleryView } from './components/gallery/HomeGalleryView';
@@ -52,6 +53,7 @@ export default function App() {
         <EditorWorkspace />
       )}
       <ToastBar />
+      <FloatingTooltipHost />
     </>
   );
 }

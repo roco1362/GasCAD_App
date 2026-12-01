@@ -148,7 +148,9 @@ export function FolderCard({
           setDraftName(folder.name);
           setEditing(true);
         }}
-        title="重新命名資料夾"
+        data-tooltip="重新命名資料夾"
+        data-tooltip-pos="top"
+        aria-label="重新命名資料夾"
         className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <Pencil className="w-3.5 h-3.5" />
@@ -160,7 +162,9 @@ export function FolderCard({
           onCloseActions();
           onOpenMoveMenu(folder.id, rect);
         }}
-        title="移動資料夾"
+        data-tooltip="移動資料夾"
+        data-tooltip-pos="top"
+        aria-label="移動資料夾"
         className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <FolderInput className="w-3.5 h-3.5" />
@@ -171,7 +175,9 @@ export function FolderCard({
           onCloseActions();
           onDelete(folder.id);
         }}
-        title="刪除資料夾"
+        data-tooltip="刪除資料夾"
+        data-tooltip-pos="top"
+        aria-label="刪除資料夾"
         className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
       >
         <Trash2 className="w-3.5 h-3.5" />

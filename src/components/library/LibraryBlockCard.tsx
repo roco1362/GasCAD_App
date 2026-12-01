@@ -112,10 +112,10 @@ export function LibraryBlockCard({
   };
 
   const tooltip = isGroupCard
-    ? `${def.name}（圖塊群共 ${groupCount} 個 · 點擊置入封面 · 長按向左展開全部 · 拖曳可排序或合併 · 右鍵管理）`
-    : inExpandedRow
-      ? `${def.name}${isCoverInRow ? '（群組封面）' : ''} · 點擊置入畫布 · 左右拖曳改順序（第一格為封面）· 拖回右側移出群組 · 右鍵管理`
-      : `${def.name}（點擊置入畫布 · 拖到他卡中央合併成圖塊群 · 上下拖曳排序 · 右鍵管理）`;
+    ? `${def.name}（${groupCount}）`
+    : inExpandedRow && isCoverInRow
+      ? `${def.name}（封面）`
+      : def.name;
 
   return (
     <div
@@ -123,7 +123,8 @@ export function LibraryBlockCard({
       data-lib-card-id={inExpandedRow ? undefined : resolvedEntryId}
       data-lib-row-block-id={inExpandedRow ? def.id : undefined}
       draggable
-      title={tooltip}
+      data-tooltip={tooltip}
+      data-tooltip-pos={inExpandedRow ? 'top' : 'left'}
       onDragStart={(e) => {
         clearLeftHold();
         clearRightHold();
@@ -261,7 +262,9 @@ export function LibraryBlockCard({
             e.stopPropagation();
             onToggleFavorite(def.id);
           }}
-          title={isFavorite ? '移出常用' : '加入常用'}
+          data-tooltip={isFavorite ? '移出常用' : '加入常用'}
+          data-tooltip-pos="left"
+          aria-label={isFavorite ? '移出常用' : '加入常用'}
           className={`absolute top-0.5 right-0.5 w-4 h-4 rounded-full flex items-center justify-center transition ${
             isFavorite
               ? 'text-amber-500 opacity-95'
