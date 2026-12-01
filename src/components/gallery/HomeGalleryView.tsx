@@ -8,6 +8,7 @@ import {
   FileUp,
   Folder,
   FolderPlus,
+  HardDrive,
   Home,
   LayoutGrid,
   List,
@@ -17,10 +18,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { restoreFullWorkspaceBackup } from '../../services/storage/fullBackup';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { sortFolders, sortProjects, useProjectStore } from '../../store/useProjectStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
+import { FullBackupModal } from '../modals/FullBackupModal';
 import { FolderCard } from './FolderCard';
 import {
   computeCursorDodgePillStyle,
@@ -134,6 +137,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [isExternalDragOver, setIsExternalDragOver] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(null);
   const [activeAction, setActiveAction] = useState<{
@@ -657,6 +661,16 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 >
                   <Search className="w-4 h-4" />
                 </button>
+                <div className="w-px h-4 bg-zinc-300/80 mx-0.5" />
+                <button
+                  type="button"
+                  onClick={() => setBackupModalOpen(true)}
+                  title="整站資料搬家／備份還原 (.gisobackup)"
+                  className="h-8 px-2.5 rounded-full hover:bg-white text-zinc-700 hover:text-blue-600 text-[11px] font-semibold flex items-center gap-1 transition"
+                >
+                  <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">備份搬家</span>
+                </button>
               </div>
             )}
           </div>
@@ -695,7 +709,26 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
             if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
               e.preventDefault();
               setIsExternalDragOver(false);
-              void importGisoFiles(Array.from(e.dataTransfer.files), currentFolderId).then((count) => {
+              const droppedFiles = Array.from(e.dataTransfer.files);
+              const backupFile = droppedFiles.find((f) =>
+                f.name.toLowerCase().endsWith('.gisobackup')
+              );
+              if (backupFile) {
+                void backupFile
+                  .text()
+                  .then((text) => restoreFullWorkspaceBackup(JSON.parse(text)))
+                  .then((summary) => {
+                    setViewModeState(loadViewMode());
+                    showToast(
+                      `✓ 已完整還原：${summary.folderCount} 個資料夾、${summary.projectCount} 份圖檔、${summary.customBlockCount} 個自訂圖塊、${summary.customCategoryCount} 個自訂類別`
+                    );
+                  })
+                  .catch((err) => {
+                    showToast(err instanceof Error ? err.message : '整站備份檔格式錯誤');
+                  });
+                return;
+              }
+              void importGisoFiles(droppedFiles, currentFolderId).then((count) => {
                 if (count > 0) showToast(`已匯入 ${count} 份 .giso 檔案`);
               });
             } else {
@@ -1510,6 +1543,12 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
           }
           e.target.value = '';
         }}
+      />
+
+      <FullBackupModal
+        open={backupModalOpen}
+        onClose={() => setBackupModalOpen(false)}
+        onRestored={() => setViewModeState(loadViewMode())}
       />
     </div>
   );

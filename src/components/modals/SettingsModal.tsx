@@ -1,9 +1,10 @@
-import { X } from 'lucide-react';
+import { HardDrive, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { SCALE_PRESETS } from '../../constants/canvas';
 import { getPxPerMeter, getScaleRatioText } from '../../engine/scale';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
+import { FullBackupModal } from './FullBackupModal';
 
 interface SettingsModalProps {
   onExportLibrary: () => void;
@@ -22,6 +23,7 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
 
   const [cmInput, setCmInput] = useState(scaleCm);
   const [mInput, setMInput] = useState(scaleM);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -30,7 +32,7 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
     }
   }, [open, scaleCm, scaleM]);
 
-  if (!open) return null;
+  if (!open && !backupModalOpen) return null;
 
   const previewCtx = { scaleCm: Math.max(0.05, cmInput || 1), scaleM: Math.max(0.05, mInput || 1) };
   const ratioText = getScaleRatioText(previewCtx);
@@ -43,6 +45,8 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
   };
 
   return (
+    <>
+    {open && (
     <div
       className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print"
       onClick={(e) => {
@@ -148,6 +152,17 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
               📥 匯入圖庫 (.gisolib)
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              setBackupModalOpen(true);
+            }}
+            className="mt-2 w-full px-2.5 py-2 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100/80 text-blue-700 text-[11px] font-bold flex items-center justify-center gap-1.5 transition"
+          >
+            <HardDrive className="w-3.5 h-3.5" />
+            <span>整站資料搬家／完整備份還原 (.gisobackup)</span>
+          </button>
         </div>
 
         <div className="flex justify-end gap-2">
@@ -164,5 +179,8 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
         </div>
       </div>
     </div>
+    )}
+    <FullBackupModal open={backupModalOpen} onClose={() => setBackupModalOpen(false)} />
+    </>
   );
 }
