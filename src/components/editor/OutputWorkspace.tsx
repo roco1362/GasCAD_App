@@ -173,7 +173,17 @@ export function OutputWorkspace({
     return () => window.removeEventListener('resize', fitPaperToPreview);
   }, [fitPaperToPreview]);
 
-  // 滑鼠滾輪：一般縮放檢視紙張，Shift+滾輪直接縮放遮罩內的貼圖作品
+  const outputTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const outputPinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    startMidX: number;
+    startMidY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+
+  // 滑鼠滾輪與 iOS 系統手勢阻擋
   useEffect(() => {
     const container = previewContainerRef.current;
     if (!container) return;
@@ -188,14 +198,55 @@ export function OutputWorkspace({
         setViewZoom((z) => Number(Math.min(2.4, Math.max(0.18, z * factor)).toFixed(3)));
       }
     };
+    const preventNativeGesture = (e: Event) => e.preventDefault();
     container.addEventListener('wheel', onWheel, { passive: false });
-    return () => container.removeEventListener('wheel', onWheel);
+    container.addEventListener('gesturestart', preventNativeGesture, { passive: false });
+    container.addEventListener('gesturechange', preventNativeGesture, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', onWheel);
+      container.removeEventListener('gesturestart', preventNativeGesture);
+      container.removeEventListener('gesturechange', preventNativeGesture);
+    };
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+
+    if (e.pointerType === 'touch') {
+      outputTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (outputTouchesRef.current.size >= 2) {
+        const pts = Array.from(outputTouchesRef.current.values());
+        const dist = Math.max(8, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        // 還原單指剛拖動的作品偏移，避免雙指縮放誤移作品
+        if (dragRef.current.mode === 'artwork') {
+          updateOutputConfig({
+            artworkOffsetX: dragRef.current.origOffsetX,
+            artworkOffsetY: dragRef.current.origOffsetY,
+          });
+        }
+        dragRef.current.mode = null;
+        setIsDraggingArtwork(false);
+        outputPinchRef.current = {
+          startDist: dist,
+          startZoom: viewZoom,
+          startMidX: midX,
+          startMidY: midY,
+          startPanX: viewPan.x,
+          startPanY: viewPan.y,
+        };
+        return;
+      }
+      if (outputPinchRef.current) return;
+    }
+
     const mode: 'artwork' | 'view' =
       e.button === 1 || dragTarget === 'view' ? 'view' : 'artwork';
-    e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       mode,
       startClientX: e.clientX,
@@ -209,6 +260,28 @@ export function OutputWorkspace({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' && outputTouchesRef.current.has(e.pointerId)) {
+      outputTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // 雙指捏合／外撥縮放預覽紙張（外撥放大、往內縮小，並同步跟隨雙指中點平移）
+    if (outputPinchRef.current && outputTouchesRef.current.size >= 2) {
+      const pts = Array.from(outputTouchesRef.current.values());
+      const curDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      const p = outputPinchRef.current;
+      const nextZoom = Number(
+        Math.min(2.6, Math.max(0.18, p.startZoom * (curDist / p.startDist))).toFixed(3)
+      );
+      setViewZoom(nextZoom);
+      setViewPan({
+        x: p.startPanX + (midX - p.startMidX),
+        y: p.startPanY + (midY - p.startMidY),
+      });
+      return;
+    }
+
     const d = dragRef.current;
     if (!d.mode) return;
     const dx = e.clientX - d.startClientX;
@@ -228,6 +301,21 @@ export function OutputWorkspace({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      outputTouchesRef.current.delete(e.pointerId);
+      if (outputPinchRef.current) {
+        if (outputTouchesRef.current.size < 2) {
+          outputPinchRef.current = null;
+        }
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+    }
+
     if (!dragRef.current.mode) return;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);

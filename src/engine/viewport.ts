@@ -55,3 +55,35 @@ export function computeZoomAtPoint(
   const panY = localY - (localY - vp.panY) * ratio;
   return { zoom: nextZoom, panX, panY };
 }
+
+/**
+ * 雙指觸控縮放與同步平移：
+ * - 2 指外撥（curDist > startDist）放大畫布
+ * - 2 指往內（curDist < startDist）縮小畫布
+ * - 確保起始雙指中點對應的世界座標 anchorWorld 精準跟隨目前雙指中點
+ */
+export function computePinchViewport(
+  startZoom: number,
+  canvasAngle: number,
+  anchorWorld: Point,
+  startDist: number,
+  curDist: number,
+  curLocalX: number,
+  curLocalY: number,
+  minZoom = 0.05,
+  maxZoom = 20
+): { zoom: number; panX: number; panY: number } {
+  const safeStart = Math.max(8, startDist);
+  const ratio = Math.max(0.1, curDist) / safeStart;
+  const nextZoom = Math.min(maxZoom, Math.max(minZoom, startZoom * ratio));
+  const rad = (canvasAngle * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const rx = anchorWorld.x * cos - anchorWorld.y * sin;
+  const ry = anchorWorld.x * sin + anchorWorld.y * cos;
+  return {
+    zoom: nextZoom,
+    panX: curLocalX - rx * nextZoom,
+    panY: curLocalY - ry * nextZoom,
+  };
+}
