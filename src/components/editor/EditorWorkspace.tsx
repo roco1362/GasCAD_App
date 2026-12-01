@@ -15,6 +15,7 @@ import { useUiStore } from '../../store/useUiStore';
 import type { LibraryStoragePayload } from '../../types/block';
 import type { Point } from '../../types/element';
 import type { ProjectStatus, SavedProject } from '../../types/project';
+import { createUniqueId } from '../../utils/id';
 import { FloatingActionBar } from '../floating/FloatingActionBar';
 import { RightLibraryPanel, type RightLibraryPanelHandle } from '../library/RightLibraryPanel';
 import { BomModal } from '../modals/BomModal';
@@ -232,7 +233,7 @@ export function EditorWorkspace() {
   ) => {
     const st = useEditorStore.getState();
     st.setProjectMeta(name, status);
-    const newId = isSaveAs ? `proj_${Date.now()}_${Math.floor(Math.random() * 1000)}` : st.projectId || undefined;
+    const newId = isSaveAs ? createUniqueId('proj') : st.projectId || undefined;
     const saved = persistCurrentProject(false, { id: newId, name, status });
     if (isSaveAs) {
       useEditorStore.setState({ projectId: saved.id });

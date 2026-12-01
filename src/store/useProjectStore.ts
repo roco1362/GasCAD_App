@@ -20,6 +20,7 @@ import type {
   ProjectStatus,
   SavedProject,
 } from '../types/project';
+import { createUniqueId } from '../utils/id';
 
 export interface FolderTreeItem {
   folder: ProjectFolder;
@@ -246,7 +247,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           : 0;
     const now = new Date().toISOString();
     const folder: ProjectFolder = {
-      id: `folder_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      id: createUniqueId('folder'),
       name: finalName,
       parentId: resolvedParent,
       sortOrder,
@@ -402,7 +403,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   createBlankProject: (folderId) => {
-    const id = `proj_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const id = createUniqueId('proj');
     const now = new Date();
     const stamp = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const resolvedFolderId = folderId !== undefined ? folderId : get().currentFolderId;
@@ -538,7 +539,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const src = get().projects.find((p) => p.id === id);
     if (!src) return null;
     const copy: SavedProject = {
-      id: `proj_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      id: createUniqueId('proj'),
       name: `${src.name} (副本)`,
       status: src.status,
       folderId: src.folderId ?? null,
@@ -583,7 +584,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         if (!payload) continue;
 
         imported.push({
-          id: `proj_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+          id: createUniqueId('proj'),
           name: parsed.name || file.name.replace(/\.(giso|json)$/i, ''),
           status: parsed.status === 'DONE' ? 'DONE' : 'PENDING',
           folderId: resolvedFolderId,

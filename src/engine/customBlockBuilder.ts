@@ -11,6 +11,7 @@ import {
 } from './geometry';
 import { getElementNodes } from './nodes';
 import { escXml } from './scale';
+import { createUniqueId } from '../utils/id';
 
 /**
  * 將畫布上框選的 1 個或多個物件打包為永久自訂圖塊：
@@ -92,7 +93,7 @@ export function buildCustomBlockFromElements(
     targetCategory === 'FAVORITES' ? 'PE' : targetCategory;
 
   return {
-    id: `custom_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    id: createUniqueId('custom'),
     name: baseName,
     category: resolvedCat,
     svgTemplate: `<g>${svgParts}</g>`,

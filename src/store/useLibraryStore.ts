@@ -15,6 +15,7 @@ import type {
   LibraryDisplayEntry,
   LibraryStoragePayload,
 } from '../types/block';
+import { createUniqueId } from '../utils/id';
 
 interface LibraryState {
   loaded: boolean;
@@ -293,7 +294,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }
 
     const created: CustomLibraryCategory = {
-      id: `cat_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      id: createUniqueId('cat'),
       name,
       createdAt: new Date().toISOString(),
     };
@@ -619,7 +620,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     } else {
       // 目標為單一圖塊：目標固定排在第 0 格當封面，拖入者排在其後
       resultGroup = {
-        id: `libgrp_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        id: createUniqueId('libgrp'),
         category,
         memberIds: Array.from(new Set([targetEntry.block.id, ...incomingIds])),
         createdAt: new Date().toISOString(),
