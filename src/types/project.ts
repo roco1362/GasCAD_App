@@ -1,3 +1,4 @@
+import type { LibraryCategoryId } from './block';
 import type { CanvasElement, FrameData } from './element';
 
 export type CanvasSizeKey = 'A4' | 'A3' | 'INFINITE';
@@ -57,6 +58,8 @@ export interface ProjectPayload {
   elements: CanvasElement[];
   /** v2：上次開啟的工作區模式 */
   workspaceMode?: WorkspaceMode;
+  /** v2：此檔案上次作業時選用的右側圖塊類別 ID */
+  lastLibraryCategory?: LibraryCategoryId;
   /** v2：繪圖區（白底）物件，供繪製圖塊與表格使用 */
   drawElements?: CanvasElement[];
   /** v2：貼圖區（淺灰底）物件，供圖塊貼上成圖使用 */

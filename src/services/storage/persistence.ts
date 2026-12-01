@@ -61,6 +61,7 @@ export function createDefaultLibraryPayload(): LibraryStoragePayload {
     blockGroups: [],
     customCategories: [],
     deletedBuiltinCategoryIds: [],
+    activeCategory: 'FAVORITES',
   };
 }
 
@@ -78,6 +79,10 @@ function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): LibrarySt
     deletedBuiltinCategoryIds: Array.isArray(raw.deletedBuiltinCategoryIds)
       ? raw.deletedBuiltinCategoryIds
       : [],
+    activeCategory:
+      typeof raw.activeCategory === 'string' && raw.activeCategory.trim()
+        ? raw.activeCategory
+        : def.activeCategory,
   };
 }
 

@@ -51,6 +51,7 @@ export function EditorWorkspace() {
 
   const upsertProject = useProjectStore((s) => s.upsertProject);
   const importGisoFiles = useProjectStore((s) => s.importGisoFiles);
+  const activeCategory = useLibraryStore((s) => s.activeCategory);
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const exportLibPayload = useLibraryStore((s) => s.exportPayload);
   const importLibPayload = useLibraryStore((s) => s.importPayload);
@@ -90,6 +91,7 @@ export function EditorWorkspace() {
   const persistCurrentProject = useCallback(
     (silent = true, override?: { id?: string; name?: string; status?: ProjectStatus }) => {
       const st = useEditorStore.getState();
+      const currentCategory = useLibraryStore.getState().activeCategory;
       const id = override?.id || st.projectId || `proj_${Date.now()}`;
       const name = override?.name || st.projectName;
       const status = override?.status || st.projectStatus;
@@ -98,7 +100,7 @@ export function EditorWorkspace() {
         name,
         status,
         updatedAt: new Date().toISOString(),
-        payload: st.buildPayload(),
+        payload: st.buildPayload(currentCategory),
       };
       upsertProject(saved);
       setAutoSaveState('saved');
@@ -116,7 +118,7 @@ export function EditorWorkspace() {
     persistCurrentProject(true);
   }, [projectId, persistCurrentProject]);
 
-  // 2) 新增物件、切換工作區或調整出圖區表格設定後即時自動儲存（150ms 防抖動）
+  // 2) 新增物件、切換工作區、更動圖塊類別或調整出圖區表格設定後即時自動儲存（150ms 防抖動）
   useEffect(() => {
     if (!projectId) return;
     setAutoSaveState('saving');
@@ -127,6 +129,7 @@ export function EditorWorkspace() {
   }, [
     projectId,
     workspaceMode,
+    activeCategory,
     elements,
     drawElements,
     stampElements,
@@ -415,7 +418,11 @@ export function EditorWorkspace() {
         onZoomStep={(factor) => canvasRef.current?.zoomByCenter(factor)}
         onExportGiso={() => {
           const st = useEditorStore.getState();
-          downloadGisoFile(st.projectName, st.projectStatus, st.buildPayload());
+          downloadGisoFile(
+            st.projectName,
+            st.projectStatus,
+            st.buildPayload(useLibraryStore.getState().activeCategory)
+          );
           showToast('已下載 .giso 專案檔');
         }}
         onExportPng={handleExportOutputPng}
