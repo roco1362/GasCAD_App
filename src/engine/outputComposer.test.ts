@@ -197,11 +197,11 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(useEditorStore.getState().activeTool).toBe('SELECT');
     expect(useEditorStore.getState().elements).toHaveLength(0);
 
-    // 貼圖區拒絕切換至直線／矩形等原始繪圖工具
+    // 貼圖區已取消左側繪圖列，工具固定維持 SELECT 供圖塊貼上與拖曳對位
     useEditorStore.getState().setActiveTool('RECT');
     expect(useEditorStore.getState().activeTool).toBe('SELECT');
     useEditorStore.getState().setActiveTool('PAN');
-    expect(useEditorStore.getState().activeTool).toBe('PAN');
+    expect(useEditorStore.getState().activeTool).toBe('SELECT');
 
     // 在貼圖區貼上圖塊
     useEditorStore.getState().createAndAddElement('pe_ball_valve', 50, 50);

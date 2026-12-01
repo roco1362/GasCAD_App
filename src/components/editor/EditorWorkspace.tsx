@@ -233,26 +233,21 @@ export function EditorWorkspace() {
         return;
       }
 
-      const keyMap: Record<string, Parameters<typeof st.setActiveTool>[0]> =
-        st.workspaceMode === 'STAMP'
-          ? {
-              v: 'SELECT',
-              h: 'PAN',
-              e: 'ERASER',
-            }
-          : {
-              v: 'SELECT',
-              h: 'PAN',
-              l: 'LINE',
-              p: 'FREEHAND',
-              r: 'RECT',
-              c: 'CIRCLE',
-              t: 'TEXT',
-              e: 'ERASER',
-            };
-      const tool = keyMap[e.key.toLowerCase()];
-      if (tool && !ctrl) {
-        st.setActiveTool(tool);
+      if (st.workspaceMode === 'DRAW') {
+        const keyMap: Record<string, Parameters<typeof st.setActiveTool>[0]> = {
+          v: 'SELECT',
+          h: 'PAN',
+          l: 'LINE',
+          p: 'FREEHAND',
+          r: 'RECT',
+          c: 'CIRCLE',
+          t: 'TEXT',
+          e: 'ERASER',
+        };
+        const tool = keyMap[e.key.toLowerCase()];
+        if (tool && !ctrl) {
+          st.setActiveTool(tool);
+        }
       }
     };
 
@@ -437,7 +432,7 @@ export function EditorWorkspace() {
           />
         ) : (
           <>
-            <LeftDrawToolbar />
+            {workspaceMode === 'DRAW' && <LeftDrawToolbar />}
 
             <CanvasViewport
               ref={canvasRef}

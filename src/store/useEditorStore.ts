@@ -25,7 +25,6 @@ import type {
 
 const MAX_HISTORY = 80;
 const GRID_PREFS_KEY = 'giso_grid_prefs_v1';
-const STAMP_ALLOWED_TOOLS: ReadonlySet<DrawTool> = new Set(['SELECT', 'PAN', 'ERASER']);
 
 interface GridPrefs {
   showGrid: boolean;
@@ -408,7 +407,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     if (nextMode === 'STAMP') {
       const vp = nextStampViewport;
-      const safeTool = STAMP_ALLOWED_TOOLS.has(s.activeTool) ? s.activeTool : 'SELECT';
       set({
         workspaceMode: 'STAMP',
         elements: nextStampElements,
@@ -424,7 +422,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         panY: vp ? vp.panY : s.panY,
         zoom: vp ? vp.zoom : s.zoom,
         canvasAngle: vp ? vp.canvasAngle : s.canvasAngle,
-        activeTool: safeTool,
+        activeTool: 'SELECT',
         selectedIds: [],
         floatDetailsOpen: false,
       });
@@ -630,8 +628,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setActiveTool: (tool) =>
     set((s) => ({
-      activeTool:
-        s.workspaceMode === 'STAMP' && !STAMP_ALLOWED_TOOLS.has(tool) ? 'SELECT' : tool,
+      activeTool: s.workspaceMode === 'STAMP' ? 'SELECT' : tool,
     })),
   setDrawColor: (hex) => set({ drawColor: hex }),
   cycleStrokeWidth: () =>
