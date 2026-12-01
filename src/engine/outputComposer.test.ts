@@ -1,0 +1,220 @@
+import { describe, expect, it } from 'vitest';
+import { createDemoProjectPayload } from '../data/demoProjects';
+import { useEditorStore } from '../store/useEditorStore';
+import type { CustomBlockRecord } from '../types/block';
+import type { CanvasElement } from '../types/element';
+import type { ProjectPayload, SavedProject } from '../types/project';
+import {
+  buildOutputCompositionSvg,
+  computeAutoFitArtworkTransform,
+  createDefaultOutputConfig,
+  getAvailableOutputTemplates,
+  getTableMaskClipRect,
+  resolveProjectLayers,
+} from './outputComposer';
+import { buildProjectThumbnailSvg } from './thumbnail';
+
+function makeEl(id: string, defId: string, x: number, y: number, extra: Partial<CanvasElement> = {}): CanvasElement {
+  return {
+    id,
+    defId,
+    x,
+    y,
+    angle: 0,
+    flipX: false,
+    flipY: false,
+    locked: false,
+    groupId: null,
+    material: 'PE',
+    diameter: 'Ø25',
+    lengthM: 2.0,
+    omitDraw: false,
+    customText: '',
+    showLabel: true,
+    labelAngle: 0,
+    ...extra,
+  };
+}
+
+describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮罩合成', () => {
+  it('可將 v1 舊檔自動升級為三區結構：圖框移至出圖區表格設定、管件移至貼圖區', () => {
+    const legacyPayload: ProjectPayload = {
+      format: 'GISO_PROJECT',
+      version: '3.0',
+      canvasSize: 'A4',
+      scaleCm: 1,
+      scaleM: 1,
+      nextId: 3,
+      nextGroupId: 1,
+      elements: [
+        makeEl('el_1', 'frame_sinchung_ext', 0, 0, {
+          frameData: {
+            zone: '808區',
+            date: '115.12.01',
+            permitNo: 'U999',
+            dispatchNo: 'D888',
+            jobNo: '工-99',
+            address: '中清路一段88號',
+            contractor: '欣中工程',
+            note: '測試備註',
+          },
+        }),
+        makeEl('el_2', 'pe_pipe_iso', 10, 20),
+      ],
+    };
+
+    const layers = resolveProjectLayers(legacyPayload, []);
+    expect(layers.drawElements).toHaveLength(0);
+    expect(layers.stampElements).toHaveLength(1);
+    expect(layers.stampElements[0].defId).toBe('pe_pipe_iso');
+    expect(layers.outputConfig.templateId).toBe('frame_sinchung_ext');
+    expect(layers.outputConfig.frameData.address).toBe('中清路一段88號');
+    expect(layers.outputConfig.frameData.note).toBe('測試備註');
+  });
+
+  it('出圖區支援內建表格遮罩與繪圖區自訂表格遮罩，且裁切視窗獨立計算', () => {
+    const customTable: CustomBlockRecord = {
+      id: 'custom_tbl_1',
+      name: '自訂A4施工表',
+      category: 'FRAME_BLOCK',
+      svgTemplate: '<g><rect x="-200" y="-280" width="400" height="560" fill="none" stroke="#0f172a" /></g>',
+      customBounds: { width: 400, height: 560 },
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+
+    const templates = getAvailableOutputTemplates([customTable]);
+    expect(templates.some((t) => t.id === 'frame_sinchung_std')).toBe(true);
+    expect(templates.some((t) => t.id === 'frame_sinchung_bom')).toBe(true);
+    expect(templates.some((t) => t.id === 'custom_tbl_1')).toBe(true);
+
+    const stdClip = getTableMaskClipRect(
+      createDefaultOutputConfig({ templateId: 'frame_sinchung_std', paperSize: 'A4' })
+    );
+    const bomClip = getTableMaskClipRect(
+      createDefaultOutputConfig({ templateId: 'frame_sinchung_bom', paperSize: 'A4' })
+    );
+    // 含 BOM 表格的遮罩繪圖視窗高度應小於標準表（為底部 BOM 明細騰出遮罩區）
+    expect(bomClip.height).toBeLessThan(stdClip.height);
+
+    const customCfg = createDefaultOutputConfig({
+      templateId: 'custom_tbl_1',
+      paperSize: 'A4',
+      maskInsetTop: 40,
+      maskInsetBottom: 160,
+      maskInsetLeft: 30,
+      maskInsetRight: 30,
+    });
+    const customClip = getTableMaskClipRect(customCfg, [customTable]);
+    expect(customClip.height).toBe(1123 - 40 - 160);
+    expect(customClip.width).toBe(794 - 30 - 30);
+
+    const payload: ProjectPayload = {
+      format: 'GISO_PROJECT',
+      version: '4.0',
+      canvasSize: 'INFINITE',
+      scaleCm: 1,
+      scaleM: 1,
+      nextId: 2,
+      nextGroupId: 1,
+      elements: [makeEl('el_1', 'pe_pipe_iso', 0, 0)],
+      drawElements: [makeEl('el_draw', 'draw_rect', 0, 0, { w: 120, h: 80 })],
+      stampElements: [makeEl('el_1', 'pe_pipe_iso', 0, 0)],
+      outputConfig: customCfg,
+    };
+
+    const { svg } = buildOutputCompositionSvg(payload, [customTable], { clipId: 'test_clip_1' });
+    expect(svg).toContain('clipPath id="test_clip_1"');
+    expect(svg).toContain('output-table-mask');
+    expect(svg).toContain('width="400" height="560"');
+  });
+
+  it('檔案總覽縮圖預覽以出圖區為主，顯示表格遮罩與貼圖區作品且不包含繪圖區草稿', () => {
+    const demo = createDemoProjectPayload({
+      zone: '711區',
+      date: '115.12.01',
+      permitNo: 'U151060173',
+      dispatchNo: '第D301020479號',
+      jobNo: '工 - 15 540344-1',
+      address: '測試出圖預覽地址',
+    });
+    demo.drawElements = [
+      makeEl('el_draft_only', 'draw_text', 0, 0, { customText: '繪圖區草稿不應出現在縮圖' }),
+    ];
+
+    const thumbSvg = buildProjectThumbnailSvg(demo, []);
+    expect(thumbSvg).toContain('output-table-mask');
+    expect(thumbSvg).toContain('測試出圖預覽地址');
+    expect(thumbSvg).not.toContain('繪圖區草稿不應出現在縮圖');
+  });
+
+  it('computeAutoFitArtworkTransform 可計算合理置中縮放參數', () => {
+    const els = [
+      makeEl('el_1', 'pe_pipe_iso', 300, 200),
+      makeEl('el_2', 'pe_ball_valve', 500, 400),
+    ];
+    const cfg = createDefaultOutputConfig({ templateId: 'frame_sinchung_std', paperSize: 'A4' });
+    const fit = computeAutoFitArtworkTransform(els, cfg, { scaleCm: 1, scaleM: 1 }, []);
+    expect(fit.artworkScale).toBeGreaterThanOrEqual(0.25);
+    expect(fit.artworkScale).toBeLessThanOrEqual(1.6);
+    expect(Number.isFinite(fit.artworkOffsetX)).toBe(true);
+    expect(Number.isFinite(fit.artworkOffsetY)).toBe(true);
+  });
+
+  it('useEditorStore 三區切換時繪圖區與貼圖區物件獨立隔離，且貼圖區限制不可啟用繪圖工具', () => {
+    const proj: SavedProject = {
+      id: 'proj_test_v2',
+      name: '三區測試案',
+      status: 'PENDING',
+      updatedAt: '2026-12-01T00:00:00Z',
+      payload: {
+        format: 'GISO_PROJECT',
+        version: '4.0',
+        canvasSize: 'INFINITE',
+        scaleCm: 1,
+        scaleM: 1,
+        nextId: 1,
+        nextGroupId: 1,
+        elements: [],
+        workspaceMode: 'DRAW',
+        drawElements: [],
+        stampElements: [],
+        outputConfig: createDefaultOutputConfig(),
+      },
+    };
+
+    useEditorStore.getState().loadProject(proj, []);
+    expect(useEditorStore.getState().workspaceMode).toBe('DRAW');
+
+    // 在繪圖區啟用直線工具並新增草稿物件
+    useEditorStore.getState().setActiveTool('LINE');
+    expect(useEditorStore.getState().activeTool).toBe('LINE');
+    useEditorStore.getState().createAndAddElement('draw_rect', 0, 0, [], { w: 100, h: 60 });
+    expect(useEditorStore.getState().elements).toHaveLength(1);
+
+    // 切換至貼圖區：繪圖工具自動退回 SELECT，畫布為獨立貼圖層（空）
+    useEditorStore.getState().setWorkspaceMode('STAMP');
+    expect(useEditorStore.getState().workspaceMode).toBe('STAMP');
+    expect(useEditorStore.getState().activeTool).toBe('SELECT');
+    expect(useEditorStore.getState().elements).toHaveLength(0);
+
+    // 貼圖區拒絕切換至直線／矩形等原始繪圖工具
+    useEditorStore.getState().setActiveTool('RECT');
+    expect(useEditorStore.getState().activeTool).toBe('SELECT');
+    useEditorStore.getState().setActiveTool('PAN');
+    expect(useEditorStore.getState().activeTool).toBe('PAN');
+
+    // 在貼圖區貼上圖塊
+    useEditorStore.getState().createAndAddElement('pe_ball_valve', 50, 50);
+    expect(useEditorStore.getState().elements).toHaveLength(1);
+
+    // 切換至出圖區並驗證 buildPayload 完整保留兩區物件與表格設定
+    useEditorStore.getState().setWorkspaceMode('OUTPUT');
+    useEditorStore.getState().updateOutputFrameField('address', '西屯區新案場');
+    const savedPayload = useEditorStore.getState().buildPayload();
+    expect(savedPayload.drawElements).toHaveLength(1);
+    expect(savedPayload.drawElements?.[0].defId).toBe('draw_rect');
+    expect(savedPayload.stampElements).toHaveLength(1);
+    expect(savedPayload.stampElements?.[0].defId).toBe('pe_ball_valve');
+    expect(savedPayload.outputConfig?.frameData.address).toBe('西屯區新案場');
+  });
+});

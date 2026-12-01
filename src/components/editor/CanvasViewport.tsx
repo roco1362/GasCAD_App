@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { CANVAS_SIZES, PX_PER_CM } from '../../constants/canvas';
+import { PX_PER_CM } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { extractElementsFromCustomBlock } from '../../engine/customBlockBuilder';
 import {
@@ -121,7 +121,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const elements = useEditorStore((s) => s.elements);
   const selectedIds = useEditorStore((s) => s.selectedIds);
-  const canvasSize = useEditorStore((s) => s.canvasSize);
+  const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
   const panX = useEditorStore((s) => s.panX);
@@ -644,8 +644,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
       if (!inter.dragMoved) return;
 
-      // 偵測是否拖入右側窄版圖塊區
-      const isOverLib = onLibraryDragHover(e.clientX, e.clientY);
+      // 僅在「繪圖區」開放將畫布物件拖入右側圖塊庫存成永久圖塊或表格
+      const isOverLib = st.workspaceMode === 'DRAW' && onLibraryDragHover(e.clientX, e.clientY);
       inter.overLibrary = isOverLib;
       if (isOverLib) {
         setHudText('放開以永久加入右側圖塊庫');
@@ -1091,7 +1091,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     return getUnionBounds(selectedElements, scaleCtx, customBlocks);
   }, [selectedElements, scaleCtx, customBlocks]);
 
-  const paperSpec = CANVAS_SIZES[canvasSize];
   const vpTransform = getViewportSvgTransform({ panX, panY, zoom, canvasAngle });
 
   const cursorClass =
@@ -1128,8 +1127,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     <section
       id="canvas-container"
       ref={containerRef}
-      className={`flex-1 relative overflow-hidden min-w-0 ${
-        canvasSize === 'INFINITE' ? 'bg-white' : 'bg-slate-200/80'
+      className={`flex-1 relative overflow-hidden min-w-0 transition-colors duration-150 ${
+        workspaceMode === 'STAMP' ? 'bg-[#eceff4]' : 'bg-white'
       }`}
     >
       <svg
@@ -1227,27 +1226,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               />
             )}
           </pattern>
-          <filter id="paper-shadow" x="-10%" y="-10%" width="120%" height="120%">
-            <feDropShadow dx="0" dy="4" stdDeviation="8" floodColor="#0f172a" floodOpacity="0.16" />
-          </filter>
         </defs>
 
         <g id="viewport-group" transform={vpTransform}>
-          {/* A4 / A3 紙張底板（無限畫布時隱藏） */}
-          {paperSpec.width > 0 && paperSpec.height > 0 && (
-            <g id="paper-layer">
-              <rect
-                x={-paperSpec.width / 2}
-                y={-paperSpec.height / 2}
-                width={paperSpec.width}
-                height={paperSpec.height}
-                fill="#ffffff"
-                stroke="#94a3b8"
-                strokeWidth={1.2}
-                filter="url(#paper-shadow)"
-              />
-            </g>
-          )}
 
           {/* 底層圖框元件 */}
           <g id="layer-frames">

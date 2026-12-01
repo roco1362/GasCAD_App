@@ -1,0 +1,703 @@
+import { OUTPUT_PAPER_SIZES, type OutputPaperSpec } from '../constants/canvas';
+import { getBlockSvgContent, getDefById } from '../data/blocks';
+import type { CustomBlockRecord, ScaleContext } from '../types/block';
+import type { CanvasElement, FrameData } from '../types/element';
+import type {
+  OutputPaperSize,
+  OutputTableConfig,
+  ProjectPayload,
+} from '../types/project';
+import { generateBomSummary } from './bom';
+import {
+  getElementLabelColor,
+  getElementLabelPose,
+  getElementLabelText,
+  getElementTransformAttr,
+  getUnionBounds,
+} from './geometry';
+import { escXml, getScaleRatioText } from './scale';
+
+export interface OutputTableTemplateMeta {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  defaultPaperSize: OutputPaperSize;
+  isBuiltin: boolean;
+  hasHeaderFields: boolean;
+  hasNoteField?: boolean;
+  customBlock?: CustomBlockRecord;
+}
+
+export interface ClipRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ResolvedProjectLayers {
+  drawElements: CanvasElement[];
+  stampElements: CanvasElement[];
+  outputConfig: OutputTableConfig;
+}
+
+export const DEFAULT_FRAME_DATA: FrameData = {
+  projectTitle: '欣中天然氣公司管線竣工圖',
+  zone: '711區',
+  date: '115.11.29',
+  permitNo: 'U151060173',
+  dispatchNo: '第D301020479號',
+  jobNo: '工 - 15 540344-1',
+  address: '西屯路二段103-12號',
+  contractor: '相互關懷',
+  note: '該案整壓器由內管安裝',
+};
+
+export const BUILTIN_OUTPUT_TEMPLATES: OutputTableTemplateMeta[] = [
+  {
+    id: 'frame_sinchung_std',
+    name: '欣中 A4 標準竣工圖框',
+    shortName: '欣中標準表',
+    description: 'A4 直式標準三列標題表（區域／日期／證號／工程資訊／審核欄）',
+    defaultPaperSize: 'A4',
+    isBuiltin: true,
+    hasHeaderFields: true,
+  },
+  {
+    id: 'frame_sinchung_ext',
+    name: '欣中 A4 延伸竣工圖框（含備註）',
+    shortName: '欣中延伸表',
+    description: 'A4 直式四列標題表，增加備註欄說明工程特殊事項',
+    defaultPaperSize: 'A4',
+    isBuiltin: true,
+    hasHeaderFields: true,
+    hasNoteField: true,
+  },
+  {
+    id: 'frame_sinchung_bom',
+    name: '欣中 A4 竣工圖＋材料統計表',
+    shortName: '竣工＋BOM表',
+    description: '上方圖面遮罩區，下方內嵌自動材料統計表 (BOM) 與標準標題欄',
+    defaultPaperSize: 'A4',
+    isBuiltin: true,
+    hasHeaderFields: true,
+  },
+  {
+    id: 'frame_sinchung_a3',
+    name: '欣中 A3 橫式大圖面表格',
+    shortName: 'A3 橫式表',
+    description: 'A3 橫式寬幅工程圖框，適合大範圍管線配置出圖',
+    defaultPaperSize: 'A3_LANDSCAPE',
+    isBuiltin: true,
+    hasHeaderFields: true,
+    hasNoteField: true,
+  },
+  {
+    id: 'frame_clean_a4',
+    name: '簡約純圖框遮罩（無表頭）',
+    shortName: '簡約純圖框',
+    description: '僅保留細線紙張外框與滿版遮罩視窗，不含工程標題欄',
+    defaultPaperSize: 'A4',
+    isBuiltin: true,
+    hasHeaderFields: false,
+  },
+];
+
+export function createDefaultOutputConfig(
+  override?: Partial<OutputTableConfig>
+): OutputTableConfig {
+  return {
+    templateId: override?.templateId || 'frame_sinchung_std',
+    paperSize: override?.paperSize || 'A4',
+    artworkOffsetX: override?.artworkOffsetX ?? 0,
+    artworkOffsetY: override?.artworkOffsetY ?? 0,
+    artworkScale: override?.artworkScale ?? 1,
+    artworkAngle: override?.artworkAngle ?? 0,
+    frameData: {
+      ...DEFAULT_FRAME_DATA,
+      ...(override?.frameData || {}),
+    },
+    maskInsetTop: override?.maskInsetTop ?? 24,
+    maskInsetRight: override?.maskInsetRight ?? 24,
+    maskInsetBottom: override?.maskInsetBottom ?? 24,
+    maskInsetLeft: override?.maskInsetLeft ?? 24,
+    showOverflowGhost: override?.showOverflowGhost ?? true,
+  };
+}
+
+/** 取得所有可用表格遮罩（內建表格 + 繪圖區建立並存於「圖表」分類之自訂表格） */
+export function getAvailableOutputTemplates(
+  customBlocks: CustomBlockRecord[] = [],
+  includeAllCustomBlocks = false
+): OutputTableTemplateMeta[] {
+  const customTableBlocks = includeAllCustomBlocks
+    ? customBlocks
+    : customBlocks.filter((cb) => cb.category === 'FRAME_BLOCK');
+
+  const customMetas: OutputTableTemplateMeta[] = customTableBlocks.map((cb) => {
+    const bw = cb.customBounds?.width ?? 200;
+    const bh = cb.customBounds?.height ?? 200;
+    return {
+      id: cb.id,
+      name: cb.name,
+      shortName: cb.name,
+      description: '由繪圖區繪製並加入圖庫的自訂表格遮罩',
+      defaultPaperSize: bw > bh * 1.15 ? 'A4_LANDSCAPE' : 'A4',
+      isBuiltin: false,
+      hasHeaderFields: false,
+      customBlock: cb,
+    };
+  });
+
+  return [...BUILTIN_OUTPUT_TEMPLATES, ...customMetas];
+}
+
+function isLegacyFrameElement(
+  el: CanvasElement,
+  customBlocks: CustomBlockRecord[]
+): boolean {
+  if (el.defId === 'frame_sinchung_std' || el.defId === 'frame_sinchung_ext') {
+    return true;
+  }
+  const def = getDefById(el.defId, customBlocks);
+  return Boolean(def?.isFrame);
+}
+
+/**
+ * 將任意專案 payload（含 v1 舊檔與 v2 新檔）統一解析為三區資料：
+ * - drawElements（繪圖區）
+ * - stampElements（貼圖區）
+ * - outputConfig（出圖區表格遮罩設定）
+ */
+export function resolveProjectLayers(
+  payload: ProjectPayload,
+  customBlocks: CustomBlockRecord[] = []
+): ResolvedProjectLayers {
+  const hasV2Layers = Array.isArray(payload.stampElements);
+  if (hasV2Layers) {
+    return {
+      drawElements: Array.isArray(payload.drawElements) ? payload.drawElements : [],
+      stampElements: payload.stampElements || [],
+      outputConfig: createDefaultOutputConfig(payload.outputConfig),
+    };
+  }
+
+  // v1 舊版檔案自動升級：將既有圖框抽離至出圖區表格設定，其餘管線／圖塊歸入貼圖區
+  const legacyElements = Array.isArray(payload.elements) ? payload.elements : [];
+  let extractedTemplateId =
+    payload.canvasSize === 'A3' ? 'frame_sinchung_a3' : 'frame_sinchung_std';
+  let extractedPaperSize: OutputPaperSize =
+    payload.canvasSize === 'A3' ? 'A3_LANDSCAPE' : 'A4';
+  let extractedFrameData: FrameData | undefined;
+  const stampElements: CanvasElement[] = [];
+
+  for (const el of legacyElements) {
+    if (isLegacyFrameElement(el, customBlocks)) {
+      if (!extractedFrameData) {
+        if (el.defId === 'frame_sinchung_ext') {
+          extractedTemplateId = 'frame_sinchung_ext';
+          extractedPaperSize = 'A4';
+        } else if (el.defId === 'frame_sinchung_std') {
+          extractedTemplateId = 'frame_sinchung_std';
+          extractedPaperSize = 'A4';
+        }
+        if (el.frameData) {
+          extractedFrameData = { ...DEFAULT_FRAME_DATA, ...el.frameData };
+        }
+      }
+      continue;
+    }
+    stampElements.push(el);
+  }
+
+  return {
+    drawElements: [],
+    stampElements,
+    outputConfig: createDefaultOutputConfig({
+      templateId: extractedTemplateId,
+      paperSize: extractedPaperSize,
+      frameData: extractedFrameData || DEFAULT_FRAME_DATA,
+    }),
+  };
+}
+
+export function getOutputPaperSpec(paperSize: OutputPaperSize): OutputPaperSpec {
+  return OUTPUT_PAPER_SIZES[paperSize] || OUTPUT_PAPER_SIZES.A4;
+}
+
+/** 計算表格遮罩內的「貼圖作品裁切視窗」座標（紙張中心為 0,0） */
+export function getTableMaskClipRect(
+  config: OutputTableConfig,
+  customBlocks: CustomBlockRecord[] = []
+): ClipRect {
+  const paper = getOutputPaperSpec(config.paperSize);
+  const x0 = -paper.width / 2;
+  const y0 = -paper.height / 2;
+
+  const isBuiltin = BUILTIN_OUTPUT_TEMPLATES.some((t) => t.id === config.templateId);
+  if (!isBuiltin) {
+    const cb = customBlocks.find((item) => item.id === config.templateId);
+    if (cb) {
+      const top = Math.max(0, config.maskInsetTop ?? 24);
+      const right = Math.max(0, config.maskInsetRight ?? 24);
+      const bottom = Math.max(0, config.maskInsetBottom ?? 24);
+      const left = Math.max(0, config.maskInsetLeft ?? 24);
+      return {
+        x: x0 + left,
+        y: y0 + top,
+        width: Math.max(80, paper.width - left - right),
+        height: Math.max(80, paper.height - top - bottom),
+      };
+    }
+  }
+
+  if (config.templateId === 'frame_clean_a4') {
+    const pad = 26;
+    return {
+      x: x0 + pad,
+      y: y0 + pad,
+      width: Math.max(100, paper.width - pad * 2),
+      height: Math.max(100, paper.height - pad * 2),
+    };
+  }
+
+  // 欣中系列標準外框與內框距
+  const outerMargin = 26;
+  const innerInset = 14;
+  const ix0 = x0 + outerMargin + innerInset;
+  const iy0 = y0 + outerMargin + innerInset;
+  const iw = paper.width - (outerMargin + innerInset) * 2;
+  const ih = paper.height - (outerMargin + innerInset) * 2;
+
+  if (config.templateId === 'frame_sinchung_ext' || config.templateId === 'frame_sinchung_a3') {
+    const tbH = 108;
+    const metaH = 38;
+    return {
+      x: ix0 + 2,
+      y: iy0 + 2,
+      width: Math.max(100, iw - 4),
+      height: Math.max(100, ih - tbH - metaH - 4),
+    };
+  }
+
+  if (config.templateId === 'frame_sinchung_bom') {
+    const tbH = 82;
+    const metaH = 34;
+    const bomH = 196;
+    return {
+      x: ix0 + 2,
+      y: iy0 + 2,
+      width: Math.max(100, iw - 4),
+      height: Math.max(100, ih - tbH - metaH - bomH - 8),
+    };
+  }
+
+  // frame_sinchung_std (預設)
+  const tbH = 82;
+  const metaH = 38;
+  return {
+    x: ix0 + 2,
+    y: iy0 + 2,
+    width: Math.max(100, iw - 4),
+    height: Math.max(100, ih - tbH - metaH - 4),
+  };
+}
+
+/** 計算將貼圖區作品自動置中並適配表格遮罩視窗所需的偏移與縮放 */
+export function computeAutoFitArtworkTransform(
+  stampElements: CanvasElement[],
+  config: OutputTableConfig,
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = []
+): { artworkOffsetX: number; artworkOffsetY: number; artworkScale: number } {
+  const clip = getTableMaskClipRect(config, customBlocks);
+  const clipCx = clip.x + clip.width / 2;
+  const clipCy = clip.y + clip.height / 2;
+
+  if (stampElements.length === 0) {
+    return { artworkOffsetX: 0, artworkOffsetY: 0, artworkScale: 1 };
+  }
+
+  const bounds = getUnionBounds(stampElements, scaleCtx, customBlocks);
+  if (!bounds) {
+    return { artworkOffsetX: 0, artworkOffsetY: 0, artworkScale: 1 };
+  }
+
+  const artW = Math.max(40, bounds.maxX - bounds.minX);
+  const artH = Math.max(40, bounds.maxY - bounds.minY);
+  const artCx = (bounds.minX + bounds.maxX) / 2;
+  const artCy = (bounds.minY + bounds.maxY) / 2;
+
+  const pad = 28;
+  const availW = Math.max(60, clip.width - pad * 2);
+  const availH = Math.max(60, clip.height - pad * 2);
+  const rawScale = Math.min(availW / artW, availH / artH);
+  const clampedScale = Number(Math.min(1.6, Math.max(0.25, rawScale)).toFixed(3));
+
+  const offsetX = Number((clipCx - artCx * clampedScale).toFixed(1));
+  const offsetY = Number((clipCy - artCy * clampedScale).toFixed(1));
+
+  return {
+    artworkOffsetX: offsetX,
+    artworkOffsetY: offsetY,
+    artworkScale: clampedScale,
+  };
+}
+
+/** 渲染貼圖區物件 SVG 群組內容（供出圖預覽、匯出與縮圖共用） */
+export function renderElementsToSvgString(
+  elements: CanvasElement[],
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = []
+): string {
+  const sorted = [...elements].sort((a, b) => {
+    const da = getDefById(a.defId, customBlocks);
+    const db = getDefById(b.defId, customBlocks);
+    return (da?.isFrame ? 0 : 1) - (db?.isFrame ? 0 : 1);
+  });
+
+  return sorted
+    .map((el) => {
+      const def = getDefById(el.defId, customBlocks);
+      if (!def) return '';
+      const inner = getBlockSvgContent(def, el, false, scaleCtx);
+      const label = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
+      const pose = label ? getElementLabelPose(el, def) : null;
+      const color = label ? getElementLabelColor(el) : '#dc2626';
+      const labelSvg =
+        label && pose
+          ? `<g transform="translate(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)}) rotate(${pose.angleDeg.toFixed(2)})">
+            <text x="0" y="${pose.offsetY}" text-anchor="middle" font-size="12.5" fill="${color}" font-weight="600" font-family="'Noto Sans TC','Inter',sans-serif">${escXml(label)}</text>
+          </g>`
+          : '';
+      return `<g transform="${getElementTransformAttr(el)}">${inner}</g>${labelSvg}`;
+    })
+    .join('\n');
+}
+
+function renderSinChungTableOverlaySvg(
+  config: OutputTableConfig,
+  stampElements: CanvasElement[],
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[],
+  options: { isExt?: boolean; includeBom?: boolean }
+): string {
+  const paper = getOutputPaperSpec(config.paperSize);
+  const outerMargin = 26;
+  const innerInset = 14;
+  const w = paper.width - outerMargin * 2;
+  const h = paper.height - outerMargin * 2;
+  const x0 = -w / 2;
+  const y0 = -h / 2;
+
+  const ix0 = x0 + innerInset;
+  const iy0 = y0 + innerInset;
+  const iw = w - innerInset * 2;
+  const ih = h - innerInset * 2;
+
+  const isExt = Boolean(options.isExt);
+  const includeBom = Boolean(options.includeBom);
+  const rowH = 27;
+  const tbH = isExt ? rowH * 4 : rowH * 3;
+  const tbY = iy0 + ih - tbH;
+  const metaH = includeBom ? 34 : 38;
+  const bomH = includeBom ? 196 : 0;
+
+  const d: FrameData = { ...DEFAULT_FRAME_DATA, ...(config.frameData || {}) };
+  const ratioTxt = getScaleRatioText(scaleCtx);
+  const titleText = d.projectTitle?.trim() || '欣中天然氣公司管線竣工圖';
+
+  // 標題欄比例化欄寬，支援 A4 直式 / 橫式 / A3 等不同寬度
+  const c1 = ix0 + Math.round(iw * 0.125); // 標籤 1
+  const c2 = ix0 + Math.round(iw * 0.52); // 主內容 1
+  const c3 = ix0 + Math.round(iw * 0.635); // 標籤 2
+  const c4 = ix0 + Math.round(iw * 0.785); // 主內容 2
+  const c5 = ix0 + Math.round(iw * 0.885); // 審核標籤
+
+  const mid1 = (ix0 + c1) / 2;
+  const mid3 = (c2 + c3) / 2;
+  const mid4 = (c3 + c4) / 2;
+  const mid5 = (c4 + c5) / 2;
+
+  // 遮罩底層白板：保護標題欄、中段文字與 BOM 區域不被下層圖面滲透
+  const protectedTopY = tbY - metaH - bomH;
+  const protectedHeight = iy0 + ih - protectedTopY;
+
+  let bomSvg = '';
+  if (includeBom) {
+    const bomY = tbY - metaH - bomH;
+    const summary = generateBomSummary(stampElements, customBlocks);
+    const bomRows: Array<{ col1: string; col2: string; col3: string; col4: string }> = [];
+    for (const p of summary.pipes.slice(0, 4)) {
+      bomRows.push({
+        col1: p.isExisting ? '既設管線' : '新設管線',
+        col2: `${p.material} ${p.diameter}`.trim(),
+        col3: `${p.segmentCount} 段`,
+        col4: `${p.totalLengthM.toFixed(2)} M`,
+      });
+    }
+    for (const f of summary.fittings.slice(0, Math.max(0, 6 - bomRows.length))) {
+      bomRows.push({
+        col1: '管件/設備',
+        col2: `${f.name} ${f.material} ${f.diameter}`.trim(),
+        col3: '數量',
+        col4: `${f.count} 只`,
+      });
+    }
+
+    const headerY = bomY + 24;
+    const rowStart = bomY + 46;
+    const bomRowH = 22;
+    const colA = ix0 + Math.round(iw * 0.18);
+    const colB = ix0 + Math.round(iw * 0.66);
+    const colC = ix0 + Math.round(iw * 0.82);
+
+    const rowsSvg =
+      bomRows.length > 0
+        ? bomRows
+            .map((r, idx) => {
+              const ry = rowStart + idx * bomRowH;
+              return `
+                <line x1="${ix0}" y1="${ry + bomRowH}" x2="${ix0 + iw}" y2="${ry + bomRowH}" stroke="#cbd5e1" stroke-width="0.8" />
+                <text x="${ix0 + 10}" y="${ry + 15}" font-size="10.5" fill="#334155">${escXml(r.col1)}</text>
+                <text x="${colA + 10}" y="${ry + 15}" font-size="10.5" fill="#0f172a" font-weight="600">${escXml(r.col2)}</text>
+                <text x="${colB + 10}" y="${ry + 15}" font-size="10.5" fill="#475569">${escXml(r.col3)}</text>
+                <text x="${ix0 + iw - 10}" y="${ry + 15}" text-anchor="end" font-size="10.5" fill="#0f172a" font-weight="700">${escXml(r.col4)}</text>
+              `;
+            })
+            .join('')
+        : `<text x="${ix0 + iw / 2}" y="${rowStart + 42}" text-anchor="middle" font-size="11.5" fill="#94a3b8">貼圖區尚未置入可統計之管線／管件物件</text>`;
+
+    bomSvg = `
+      <g>
+        <rect x="${ix0}" y="${bomY}" width="${iw}" height="${bomH}" fill="#ffffff" stroke="#1e293b" stroke-width="1.1" />
+        <rect x="${ix0}" y="${bomY}" width="${iw}" height="24" fill="#f1f5f9" stroke="#1e293b" stroke-width="1" />
+        <text x="${ix0 + 10}" y="${bomY + 16}" font-size="11.5" font-weight="700" fill="#0f172a">材料統計明細表 (BOM)</text>
+        <text x="${ix0 + iw - 10}" y="${bomY + 16}" text-anchor="end" font-size="10.5" font-weight="600" fill="#dc2626">
+          新設管 ${summary.totalNewPipeM.toFixed(2)}M ｜ 既設管 ${summary.totalExistingPipeM.toFixed(2)}M ｜ 管件 ${summary.totalFittingCount}只
+        </text>
+        <rect x="${ix0}" y="${headerY}" width="${iw}" height="22" fill="#f8fafc" stroke="#cbd5e1" stroke-width="0.9" />
+        <text x="${ix0 + 10}" y="${headerY + 15}" font-size="10.5" font-weight="600" fill="#475569">類別</text>
+        <text x="${colA + 10}" y="${headerY + 15}" font-size="10.5" font-weight="600" fill="#475569">品名 / 材質規格</text>
+        <text x="${colB + 10}" y="${headerY + 15}" font-size="10.5" font-weight="600" fill="#475569">備註</text>
+        <text x="${ix0 + iw - 10}" y="${headerY + 15}" text-anchor="end" font-size="10.5" font-weight="600" fill="#475569">合計</text>
+        <line x1="${colA}" y1="${headerY}" x2="${colA}" y2="${bomY + bomH}" stroke="#cbd5e1" stroke-width="0.8" />
+        <line x1="${colB}" y1="${headerY}" x2="${colB}" y2="${bomY + bomH}" stroke="#cbd5e1" stroke-width="0.8" />
+        <line x1="${colC}" y1="${headerY}" x2="${colC}" y2="${bomY + bomH}" stroke="#cbd5e1" stroke-width="0.8" />
+        ${rowsSvg}
+      </g>
+    `;
+  }
+
+  return `
+    <g id="output-table-mask">
+      <!-- 保護表格區域底色不透明，確保遮罩乾淨 -->
+      <rect x="${ix0}" y="${protectedTopY}" width="${iw}" height="${protectedHeight}" fill="#ffffff" />
+
+      <!-- 外藍框與內黑框（圖面視窗中空，呈現下方貼圖區作品） -->
+      <rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="none" stroke="#2563eb" stroke-width="2.2" />
+      <rect x="${ix0}" y="${iy0}" width="${iw}" height="${ih}" fill="none" stroke="#1e293b" stroke-width="1.3" />
+
+      ${bomSvg}
+
+      <!-- 表格上方基本工程資訊列 -->
+      <text x="${ix0 + 10}" y="${tbY - 10}" font-size="13" fill="#2563eb" font-weight="600">${escXml(d.zone || '')}</text>
+      <text x="${ix0 + Math.round(iw * 0.28)}" y="${tbY - 10}" font-size="13" fill="#2563eb">施工日期：${escXml(d.date || '')}</text>
+      <text x="${ix0 + iw - 10}" y="${tbY - 23}" text-anchor="end" font-size="11.5" fill="#2563eb">挖路許可證號：${escXml(d.permitNo || '')}</text>
+      <text x="${ix0 + iw - 10}" y="${tbY - 8}" text-anchor="end" font-size="11.5" fill="#2563eb">派工編號：${escXml(d.dispatchNo || '')}</text>
+
+      <!-- 欣中標準標題欄 -->
+      <rect x="${ix0}" y="${tbY}" width="${iw}" height="${tbH}" fill="#ffffff" stroke="#1e293b" stroke-width="1.2" />
+      <line x1="${ix0}" y1="${tbY + rowH}" x2="${ix0 + iw}" y2="${tbY + rowH}" stroke="#1e293b" stroke-width="1" />
+      <line x1="${ix0}" y1="${tbY + rowH * 2}" x2="${ix0 + iw}" y2="${tbY + rowH * 2}" stroke="#1e293b" stroke-width="1" />
+      ${isExt ? `<line x1="${ix0}" y1="${tbY + rowH * 3}" x2="${ix0 + iw}" y2="${tbY + rowH * 3}" stroke="#1e293b" stroke-width="1" />` : ''}
+
+      <line x1="${c1}" y1="${tbY}" x2="${c1}" y2="${tbY + tbH}" stroke="#1e293b" stroke-width="1" />
+      <line x1="${c2}" y1="${tbY}" x2="${c2}" y2="${tbY + rowH * 3}" stroke="#1e293b" stroke-width="1" />
+      <line x1="${c3}" y1="${tbY}" x2="${c3}" y2="${tbY + rowH * 3}" stroke="#1e293b" stroke-width="1" />
+      <line x1="${c4}" y1="${tbY}" x2="${c4}" y2="${tbY + rowH * 3}" stroke="#1e293b" stroke-width="1" />
+      <line x1="${c5}" y1="${tbY}" x2="${c5}" y2="${tbY + rowH * 3}" stroke="#1e293b" stroke-width="1" />
+
+      <!-- 第 1 列 -->
+      <text x="${mid1}" y="${tbY + 18}" text-anchor="middle" font-size="12" fill="#0f172a">工程類別</text>
+      <text x="${c1 + 10}" y="${tbY + 18}" font-size="13" fill="#0f172a" font-weight="700">${escXml(titleText)}</text>
+      <text x="${mid3}" y="${tbY + 18}" text-anchor="middle" font-size="12" fill="#0f172a">竣工日期</text>
+      <text x="${mid4}" y="${tbY + 18}" text-anchor="middle" font-size="12" fill="#0f172a">${escXml(d.date || '')}</text>
+      <text x="${mid5}" y="${tbY + 18}" text-anchor="middle" font-size="12" fill="#0f172a">監　工</text>
+
+      <!-- 第 2 列 -->
+      <text x="${mid1}" y="${tbY + rowH + 18}" text-anchor="middle" font-size="12" fill="#0f172a">工程編號</text>
+      <text x="${c1 + 10}" y="${tbY + rowH + 18}" font-size="12" fill="#0f172a">${escXml(d.jobNo || '')}</text>
+      <text x="${mid3}" y="${tbY + rowH + 18}" text-anchor="middle" font-size="12" fill="#0f172a">承裝商</text>
+      <text x="${mid4}" y="${tbY + rowH + 18}" text-anchor="middle" font-size="12" fill="#0f172a">${escXml(d.contractor || '')}</text>
+      <text x="${mid5}" y="${tbY + rowH + 18}" text-anchor="middle" font-size="12" fill="#0f172a">校　核</text>
+
+      <!-- 第 3 列 -->
+      <text x="${mid1}" y="${tbY + rowH * 2 + 18}" text-anchor="middle" font-size="12" fill="#0f172a">工程位置</text>
+      <text x="${c1 + 10}" y="${tbY + rowH * 2 + 18}" font-size="12" fill="#0f172a">${escXml(d.address || '')}</text>
+      <text x="${mid3}" y="${tbY + rowH * 2 + 18}" text-anchor="middle" font-size="12" fill="#0f172a">比　例</text>
+      <text x="${mid4}" y="${tbY + rowH * 2 + 18}" text-anchor="middle" font-size="12" fill="#0f172a">${escXml(ratioTxt)}</text>
+      <text x="${mid5}" y="${tbY + rowH * 2 + 18}" text-anchor="middle" font-size="12" fill="#0f172a">科　長</text>
+
+      ${
+        isExt
+          ? `
+      <!-- 第 4 列（備註） -->
+      <text x="${mid1}" y="${tbY + rowH * 3 + 18}" text-anchor="middle" font-size="12" fill="#0f172a">備　註</text>
+      <text x="${c1 + 10}" y="${tbY + rowH * 3 + 18}" font-size="11.5" fill="#475569">${escXml(d.note || '')}</text>`
+          : ''
+      }
+    </g>
+  `;
+}
+
+/** 渲染目前所選的表格遮罩圖層（支援所有內建表格與繪圖區建立的自訂表格） */
+export function renderOutputTableMaskSvg(
+  config: OutputTableConfig,
+  stampElements: CanvasElement[],
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = []
+): string {
+  const paper = getOutputPaperSpec(config.paperSize);
+
+  // 1. 自訂表格遮罩（使用者於繪圖區繪製並存入圖塊庫）
+  const customBlock = customBlocks.find((cb) => cb.id === config.templateId);
+  if (customBlock) {
+    const bw = Math.max(24, customBlock.customBounds?.width ?? 400);
+    const bh = Math.max(24, customBlock.customBounds?.height ?? 560);
+    const availW = Math.max(100, paper.width - 40);
+    const availH = Math.max(100, paper.height - 40);
+    const fitScale = Math.min(availW / bw, availH / bh);
+
+    return `
+      <g id="output-table-mask">
+        <g transform="scale(${fitScale.toFixed(4)})">
+          ${customBlock.svgTemplate}
+        </g>
+      </g>
+    `;
+  }
+
+  // 2. 簡約純圖框
+  if (config.templateId === 'frame_clean_a4') {
+    const pad = 24;
+    const x0 = -paper.width / 2 + pad;
+    const y0 = -paper.height / 2 + pad;
+    return `
+      <g id="output-table-mask">
+        <rect x="${x0}" y="${y0}" width="${paper.width - pad * 2}" height="${paper.height - pad * 2}" fill="none" stroke="#334155" stroke-width="1.5" />
+      </g>
+    `;
+  }
+
+  // 3. 欣中內建表格系列
+  if (config.templateId === 'frame_sinchung_ext' || config.templateId === 'frame_sinchung_a3') {
+    return renderSinChungTableOverlaySvg(config, stampElements, scaleCtx, customBlocks, {
+      isExt: true,
+    });
+  }
+
+  if (config.templateId === 'frame_sinchung_bom') {
+    return renderSinChungTableOverlaySvg(config, stampElements, scaleCtx, customBlocks, {
+      isExt: false,
+      includeBom: true,
+    });
+  }
+
+  return renderSinChungTableOverlaySvg(config, stampElements, scaleCtx, customBlocks, {
+    isExt: false,
+  });
+}
+
+let clipUidCounter = 0;
+
+export interface BuildOutputSvgOptions {
+  /** 供檔案總覽縮圖使用：額外繪製淡灰紙張外框襯底並使用響應式 class */
+  forThumbnail?: boolean;
+  /** 指定唯一 clipPath ID（避免多張縮圖同時渲染於 DOM 時 ID 衝突） */
+  clipId?: string;
+}
+
+/**
+ * 組合完整的「出圖區」SVG（紙張底板 + 表格視窗遮罩裁切之貼圖區作品 + 表格遮罩圖層）。
+ * 供「出圖匯出 PNG / SVG / 列印 PDF」與「檔案總覽縮圖預覽」共用，確保完全所見即所得。
+ */
+export function buildOutputCompositionSvg(
+  payload: ProjectPayload,
+  customBlocks: CustomBlockRecord[] = [],
+  options: BuildOutputSvgOptions = {}
+): { svg: string; width: number; height: number; paper: OutputPaperSpec } {
+  const { stampElements, outputConfig } = resolveProjectLayers(payload, customBlocks);
+  const scaleCtx: ScaleContext = {
+    scaleCm: payload.scaleCm || 1,
+    scaleM: payload.scaleM || 1,
+  };
+  const paper = getOutputPaperSpec(outputConfig.paperSize);
+  const clip = getTableMaskClipRect(outputConfig, customBlocks);
+  const clipId = options.clipId || `giso_out_clip_${++clipUidCounter}`;
+
+  const artX = outputConfig.artworkOffsetX || 0;
+  const artY = outputConfig.artworkOffsetY || 0;
+  const artScale = Math.max(0.05, outputConfig.artworkScale || 1);
+  const artAngle = outputConfig.artworkAngle || 0;
+
+  const elementsSvg = renderElementsToSvgString(stampElements, scaleCtx, customBlocks);
+  const tableMaskSvg = renderOutputTableMaskSvg(
+    outputConfig,
+    stampElements,
+    scaleCtx,
+    customBlocks
+  );
+
+  const px0 = -paper.width / 2;
+  const py0 = -paper.height / 2;
+
+  const artworkGroup = elementsSvg
+    ? `<g clip-path="url(#${clipId})">
+        <g transform="translate(${artX.toFixed(2)}, ${artY.toFixed(2)}) rotate(${artAngle.toFixed(2)}) scale(${artScale.toFixed(4)})">
+          ${elementsSvg}
+        </g>
+      </g>`
+    : '';
+
+  if (options.forThumbnail) {
+    // 檔案總覽縮圖：呈現乾淨紙張比例與完整表格遮罩預覽
+    const pad = Math.round(Math.max(paper.width, paper.height) * 0.045);
+    const vbX = px0 - pad;
+    const vbY = py0 - pad;
+    const vbW = paper.width + pad * 2;
+    const vbH = paper.height + pad * 2;
+
+    const svg = `<svg viewBox="${vbX.toFixed(1)} ${vbY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" class="w-full h-full">
+      <defs>
+        <clipPath id="${clipId}">
+          <rect x="${clip.x.toFixed(2)}" y="${clip.y.toFixed(2)}" width="${clip.width.toFixed(2)}" height="${clip.height.toFixed(2)}" />
+        </clipPath>
+      </defs>
+      <rect x="${vbX.toFixed(1)}" y="${vbY.toFixed(1)}" width="${vbW.toFixed(1)}" height="${vbH.toFixed(1)}" fill="#f1f5f9" />
+      <rect x="${px0.toFixed(2)}" y="${py0.toFixed(2)}" width="${paper.width.toFixed(2)}" height="${paper.height.toFixed(2)}" fill="#ffffff" stroke="#cbd5e1" stroke-width="4" />
+      ${artworkGroup}
+      ${tableMaskSvg}
+    </svg>`;
+
+    return { svg, width: paper.width, height: paper.height, paper };
+  }
+
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${paper.mmWidth}mm" height="${paper.mmHeight}mm" viewBox="${px0.toFixed(2)} ${py0.toFixed(2)} ${paper.width.toFixed(2)} ${paper.height.toFixed(2)}">
+  <defs>
+    <clipPath id="${clipId}">
+      <rect x="${clip.x.toFixed(2)}" y="${clip.y.toFixed(2)}" width="${clip.width.toFixed(2)}" height="${clip.height.toFixed(2)}" />
+    </clipPath>
+  </defs>
+  <style>
+    text { font-family: 'Noto Sans TC', 'Microsoft JhengHei', 'Inter', sans-serif; }
+  </style>
+  <rect x="${px0.toFixed(2)}" y="${py0.toFixed(2)}" width="${paper.width.toFixed(2)}" height="${paper.height.toFixed(2)}" fill="#ffffff" />
+  ${artworkGroup}
+  ${tableMaskSvg}
+</svg>`;
+
+  return { svg, width: paper.width, height: paper.height, paper };
+}

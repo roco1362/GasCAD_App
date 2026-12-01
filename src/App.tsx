@@ -31,7 +31,7 @@ export default function App() {
 
   const handleOpenProject = (proj: SavedProject) => {
     setCurrentProjectId(proj.id);
-    loadProjectIntoEditor(proj);
+    loadProjectIntoEditor(proj, useLibraryStore.getState().customBlocks);
     setActiveView('editor');
     showToast(`已開啟：${proj.name}`);
   };

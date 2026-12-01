@@ -14,6 +14,7 @@ export interface FrameData {
   address: string;
   contractor: string;
   note?: string;
+  projectTitle?: string;
 }
 
 export interface CanvasElement {

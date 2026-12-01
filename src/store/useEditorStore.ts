@@ -3,14 +3,29 @@ import { CANVAS_SIZES, STROKE_WIDTH_OPTIONS } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
 import { getElementLabelPose, getUnionBounds, isLineLikeElement } from '../engine/geometry';
+import {
+  BUILTIN_OUTPUT_TEMPLATES,
+  computeAutoFitArtworkTransform,
+  createDefaultOutputConfig,
+  DEFAULT_FRAME_DATA,
+  resolveProjectLayers,
+} from '../engine/outputComposer';
 import { computeZoomAtPoint } from '../engine/viewport';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, FrameData } from '../types/element';
 import type { DrawTool, GridStyle } from '../types/interaction';
-import type { CanvasSizeKey, ProjectPayload, ProjectStatus, SavedProject } from '../types/project';
+import type {
+  CanvasSizeKey,
+  OutputTableConfig,
+  ProjectPayload,
+  ProjectStatus,
+  SavedProject,
+  WorkspaceMode,
+} from '../types/project';
 
 const MAX_HISTORY = 80;
 const GRID_PREFS_KEY = 'giso_grid_prefs_v1';
+const STAMP_ALLOWED_TOOLS: ReadonlySet<DrawTool> = new Set(['SELECT', 'PAN', 'ERASER']);
 
 interface GridPrefs {
   showGrid: boolean;
@@ -59,6 +74,18 @@ interface HistorySnapshot {
   nextGroupId: number;
 }
 
+interface LayerHistoryCache {
+  past: HistorySnapshot[];
+  future: HistorySnapshot[];
+}
+
+interface ViewportCache {
+  panX: number;
+  panY: number;
+  zoom: number;
+  canvasAngle: number;
+}
+
 function cloneElements(els: CanvasElement[]): CanvasElement[] {
   return JSON.parse(JSON.stringify(els)) as CanvasElement[];
 }
@@ -69,6 +96,7 @@ export interface EditorState {
   projectName: string;
   projectStatus: ProjectStatus;
   canvasSize: CanvasSizeKey;
+  workspaceMode: WorkspaceMode;
   scaleCm: number;
   scaleM: number;
 
@@ -91,21 +119,39 @@ export interface EditorState {
   strokeWidth: number;
   strokeDash: boolean;
 
-  // 畫布物件與選取
+  // 畫布物件與選取（elements 為目前作用中分區之即時物件）
   elements: CanvasElement[];
+  drawElements: CanvasElement[];
+  stampElements: CanvasElement[];
+  outputConfig: OutputTableConfig;
   selectedIds: string[];
   nextId: number;
   nextGroupId: number;
   floatDetailsOpen: boolean;
 
-  // Undo / Redo 歷史
+  // 各分區獨立歷史與視角快取
+  drawHistory: LayerHistoryCache;
+  stampHistory: LayerHistoryCache;
+  drawViewport: ViewportCache | null;
+  stampViewport: ViewportCache | null;
+
+  // Undo / Redo 歷史（目前作用中分區）
   past: HistorySnapshot[];
   future: HistorySnapshot[];
 
   // 載入 / 序列化
-  loadProject: (project: SavedProject) => void;
+  loadProject: (project: SavedProject, customBlocks?: CustomBlockRecord[]) => void;
   buildPayload: () => ProjectPayload;
   setProjectMeta: (name: string, status: ProjectStatus) => void;
+  getStampElements: () => CanvasElement[];
+
+  // 工作區與出圖區控制
+  setWorkspaceMode: (mode: WorkspaceMode) => void;
+  updateOutputConfig: (patch: Partial<OutputTableConfig>) => void;
+  selectOutputTemplate: (templateId: string, customBlocks?: CustomBlockRecord[]) => void;
+  updateOutputFrameField: (field: keyof FrameData, value: string) => void;
+  resetOutputArtworkTransform: () => void;
+  autoFitOutputArtwork: (customBlocks?: CustomBlockRecord[]) => void;
 
   // 視角與設定控制
   setCanvasSize: (size: CanvasSizeKey) => void;
@@ -192,7 +238,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   projectId: null,
   projectName: '未命名竣工圖',
   projectStatus: 'PENDING',
-  canvasSize: 'A4',
+  canvasSize: 'INFINITE',
+  workspaceMode: 'DRAW',
   scaleCm: 1,
   scaleM: 1,
 
@@ -214,29 +261,61 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   strokeDash: false,
 
   elements: [],
+  drawElements: [],
+  stampElements: [],
+  outputConfig: createDefaultOutputConfig(),
   selectedIds: [],
   nextId: 1,
   nextGroupId: 1,
   floatDetailsOpen: false,
 
+  drawHistory: { past: [], future: [] },
+  stampHistory: { past: [], future: [] },
+  drawViewport: null,
+  stampViewport: null,
+
   past: [],
   future: [],
 
-  loadProject: (project) => {
+  loadProject: (project, customBlocks = []) => {
     const p = project.payload;
+    const { drawElements, stampElements, outputConfig } = resolveProjectLayers(p, customBlocks);
+    const clonedDraw = cloneElements(drawElements);
+    const clonedStamp = cloneElements(stampElements);
+
+    const savedMode = p.workspaceMode;
+    const initialMode: WorkspaceMode =
+      savedMode === 'DRAW' || savedMode === 'STAMP' || savedMode === 'OUTPUT'
+        ? savedMode
+        : clonedStamp.length > 0
+          ? 'STAMP'
+          : 'DRAW';
+
+    const activeElements = initialMode === 'DRAW' ? clonedDraw : clonedStamp;
+    const maxCount = clonedDraw.length + clonedStamp.length;
+
     set({
       projectId: project.id,
       projectName: project.name,
       projectStatus: project.status,
-      canvasSize: p.canvasSize || 'A4',
+      canvasSize: p.canvasSize || 'INFINITE',
+      workspaceMode: initialMode,
       scaleCm: p.scaleCm || 1,
       scaleM: p.scaleM || 1,
-      elements: cloneElements(p.elements || []),
-      nextId: Math.max(p.nextId || 1, (p.elements?.length || 0) + 1),
+      elements: activeElements,
+      drawElements: clonedDraw,
+      stampElements: clonedStamp,
+      outputConfig,
+      activeTool: 'SELECT',
+      nextId: Math.max(p.nextId || 1, maxCount + 1),
       nextGroupId: p.nextGroupId || 1,
       selectedIds: [],
       floatDetailsOpen: false,
       canvasAngle: 0,
+      drawHistory: { past: [], future: [] },
+      stampHistory: { past: [], future: [] },
+      drawViewport: null,
+      stampViewport: null,
       past: [],
       future: [],
     });
@@ -244,19 +323,201 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   buildPayload: () => {
     const s = get();
+    const finalDraw =
+      s.workspaceMode === 'DRAW' ? cloneElements(s.elements) : cloneElements(s.drawElements);
+    const finalStamp =
+      s.workspaceMode === 'STAMP' ? cloneElements(s.elements) : cloneElements(s.stampElements);
     return {
       format: 'GISO_PROJECT',
-      version: '3.0',
+      version: '4.0',
       canvasSize: s.canvasSize,
       scaleCm: s.scaleCm,
       scaleM: s.scaleM,
       nextId: s.nextId,
       nextGroupId: s.nextGroupId,
-      elements: cloneElements(s.elements),
+      elements: finalStamp,
+      workspaceMode: s.workspaceMode,
+      drawElements: finalDraw,
+      stampElements: finalStamp,
+      outputConfig: JSON.parse(JSON.stringify(s.outputConfig)) as OutputTableConfig,
     };
   },
 
   setProjectMeta: (name, status) => set({ projectName: name, projectStatus: status }),
+
+  getStampElements: () => {
+    const s = get();
+    return s.workspaceMode === 'STAMP' ? s.elements : s.stampElements;
+  },
+
+  setWorkspaceMode: (nextMode) => {
+    const s = get();
+    if (nextMode === s.workspaceMode) return;
+
+    let nextDrawElements = s.drawElements;
+    let nextStampElements = s.stampElements;
+    let nextDrawHistory = s.drawHistory;
+    let nextStampHistory = s.stampHistory;
+    let nextDrawViewport = s.drawViewport;
+    let nextStampViewport = s.stampViewport;
+
+    // 1. 保存目前分區狀態
+    if (s.workspaceMode === 'DRAW') {
+      nextDrawElements = s.elements;
+      nextDrawHistory = { past: s.past, future: s.future };
+      nextDrawViewport = {
+        panX: s.panX,
+        panY: s.panY,
+        zoom: s.zoom,
+        canvasAngle: s.canvasAngle,
+      };
+    } else if (s.workspaceMode === 'STAMP') {
+      nextStampElements = s.elements;
+      nextStampHistory = { past: s.past, future: s.future };
+      nextStampViewport = {
+        panX: s.panX,
+        panY: s.panY,
+        zoom: s.zoom,
+        canvasAngle: s.canvasAngle,
+      };
+    }
+
+    // 2. 切換至目標分區並還原其物件、歷史與視角
+    if (nextMode === 'DRAW') {
+      const vp = nextDrawViewport;
+      set({
+        workspaceMode: 'DRAW',
+        elements: nextDrawElements,
+        drawElements: nextDrawElements,
+        stampElements: nextStampElements,
+        drawHistory: nextDrawHistory,
+        stampHistory: nextStampHistory,
+        drawViewport: nextDrawViewport,
+        stampViewport: nextStampViewport,
+        past: nextDrawHistory.past,
+        future: nextDrawHistory.future,
+        panX: vp ? vp.panX : s.panX,
+        panY: vp ? vp.panY : s.panY,
+        zoom: vp ? vp.zoom : s.zoom,
+        canvasAngle: vp ? vp.canvasAngle : s.canvasAngle,
+        selectedIds: [],
+        floatDetailsOpen: false,
+      });
+      return;
+    }
+
+    if (nextMode === 'STAMP') {
+      const vp = nextStampViewport;
+      const safeTool = STAMP_ALLOWED_TOOLS.has(s.activeTool) ? s.activeTool : 'SELECT';
+      set({
+        workspaceMode: 'STAMP',
+        elements: nextStampElements,
+        drawElements: nextDrawElements,
+        stampElements: nextStampElements,
+        drawHistory: nextDrawHistory,
+        stampHistory: nextStampHistory,
+        drawViewport: nextDrawViewport,
+        stampViewport: nextStampViewport,
+        past: nextStampHistory.past,
+        future: nextStampHistory.future,
+        panX: vp ? vp.panX : s.panX,
+        panY: vp ? vp.panY : s.panY,
+        zoom: vp ? vp.zoom : s.zoom,
+        canvasAngle: vp ? vp.canvasAngle : s.canvasAngle,
+        activeTool: safeTool,
+        selectedIds: [],
+        floatDetailsOpen: false,
+      });
+      return;
+    }
+
+    // OUTPUT 模式
+    set({
+      workspaceMode: 'OUTPUT',
+      elements: nextStampElements,
+      drawElements: nextDrawElements,
+      stampElements: nextStampElements,
+      drawHistory: nextDrawHistory,
+      stampHistory: nextStampHistory,
+      drawViewport: nextDrawViewport,
+      stampViewport: nextStampViewport,
+      past: nextStampHistory.past,
+      future: nextStampHistory.future,
+      selectedIds: [],
+      floatDetailsOpen: false,
+    });
+  },
+
+  updateOutputConfig: (patch) =>
+    set((s) => ({
+      outputConfig: {
+        ...s.outputConfig,
+        ...patch,
+      },
+    })),
+
+  selectOutputTemplate: (templateId, customBlocks = []) =>
+    set((s) => {
+      const builtin = BUILTIN_OUTPUT_TEMPLATES.find((t) => t.id === templateId);
+      const custom = customBlocks.find((cb) => cb.id === templateId);
+      let nextPaper = s.outputConfig.paperSize;
+      if (builtin) {
+        nextPaper = builtin.defaultPaperSize;
+      } else if (custom?.customBounds) {
+        nextPaper =
+          custom.customBounds.width > custom.customBounds.height * 1.15 ? 'A4_LANDSCAPE' : 'A4';
+      }
+      return {
+        outputConfig: {
+          ...s.outputConfig,
+          templateId,
+          paperSize: nextPaper,
+        },
+      };
+    }),
+
+  updateOutputFrameField: (field, value) =>
+    set((s) => ({
+      outputConfig: {
+        ...s.outputConfig,
+        frameData: {
+          ...DEFAULT_FRAME_DATA,
+          ...s.outputConfig.frameData,
+          [field]: value,
+        },
+      },
+    })),
+
+  resetOutputArtworkTransform: () =>
+    set((s) => ({
+      outputConfig: {
+        ...s.outputConfig,
+        artworkOffsetX: 0,
+        artworkOffsetY: 0,
+        artworkScale: 1,
+        artworkAngle: 0,
+      },
+    })),
+
+  autoFitOutputArtwork: (customBlocks = []) => {
+    const s = get();
+    const stampEls = s.workspaceMode === 'STAMP' ? s.elements : s.stampElements;
+    const fit = computeAutoFitArtworkTransform(
+      stampEls,
+      s.outputConfig,
+      { scaleCm: s.scaleCm, scaleM: s.scaleM },
+      customBlocks
+    );
+    set({
+      outputConfig: {
+        ...s.outputConfig,
+        artworkOffsetX: fit.artworkOffsetX,
+        artworkOffsetY: fit.artworkOffsetY,
+        artworkScale: fit.artworkScale,
+        artworkAngle: 0,
+      },
+    });
+  },
 
   setCanvasSize: (size) => set({ canvasSize: size }),
 
@@ -281,12 +542,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   resetView: (viewportWidth, viewportHeight) => {
     const s = get();
-    const spec = CANVAS_SIZES[s.canvasSize];
     let targetZoom = 0.72;
-    if (spec.width > 0 && spec.height > 0 && viewportWidth > 0 && viewportHeight > 0) {
-      const zx = (viewportWidth - 64) / spec.width;
-      const zy = (viewportHeight - 64) / spec.height;
-      targetZoom = Math.min(1.3, Math.max(0.25, Math.min(zx, zy)));
+    if (s.workspaceMode !== 'DRAW' && s.workspaceMode !== 'STAMP') {
+      const spec = CANVAS_SIZES[s.canvasSize];
+      if (spec.width > 0 && spec.height > 0 && viewportWidth > 0 && viewportHeight > 0) {
+        const zx = (viewportWidth - 64) / spec.width;
+        const zy = (viewportHeight - 64) / spec.height;
+        targetZoom = Math.min(1.3, Math.max(0.25, Math.min(zx, zy)));
+      }
     }
     set({
       zoom: targetZoom,
@@ -365,7 +628,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
   toggleTriAxisLock: () => set((s) => ({ triAxisLock: !s.triAxisLock })),
 
-  setActiveTool: (tool) => set({ activeTool: tool }),
+  setActiveTool: (tool) =>
+    set((s) => ({
+      activeTool:
+        s.workspaceMode === 'STAMP' && !STAMP_ALLOWED_TOOLS.has(tool) ? 'SELECT' : tool,
+    })),
   setDrawColor: (hex) => set({ drawColor: hex }),
   cycleStrokeWidth: () =>
     set((s) => {

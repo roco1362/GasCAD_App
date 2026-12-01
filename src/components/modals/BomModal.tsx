@@ -11,7 +11,9 @@ export function BomModal() {
   const close = useUiStore((s) => s.closeBomModal);
   const showToast = useUiStore((s) => s.showToast);
 
-  const elements = useEditorStore((s) => s.elements);
+  const elements = useEditorStore((s) =>
+    s.workspaceMode === 'STAMP' ? s.elements : s.stampElements
+  );
   const projectName = useEditorStore((s) => s.projectName);
   const customBlocks = useLibraryStore((s) => s.customBlocks);
 

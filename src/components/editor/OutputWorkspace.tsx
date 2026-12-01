@@ -1,0 +1,1051 @@
+import {
+  ArrowRight,
+  Check,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  Hand,
+  Maximize2,
+  Move,
+  PenTool,
+  Printer,
+  RotateCcw,
+  RotateCw,
+  SlidersHorizontal,
+  Sparkles,
+  Table2,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { OUTPUT_PAPER_SIZES } from '../../constants/canvas';
+import {
+  BUILTIN_OUTPUT_TEMPLATES,
+  getAvailableOutputTemplates,
+  getOutputPaperSpec,
+  getTableMaskClipRect,
+  renderElementsToSvgString,
+  renderOutputTableMaskSvg,
+} from '../../engine/outputComposer';
+import { getScaleCompactLabel } from '../../engine/scale';
+import { useEditorStore } from '../../store/useEditorStore';
+import { useLibraryStore } from '../../store/useLibraryStore';
+import { useUiStore } from '../../store/useUiStore';
+import type { FrameData } from '../../types/element';
+import type { OutputPaperSize } from '../../types/project';
+
+interface OutputWorkspaceProps {
+  onExportPng: () => void;
+  onExportSvg: () => void;
+  onPrintPdf: () => void;
+}
+
+type PanelTab = 'templates' | 'fields' | 'align';
+
+const PAPER_SIZE_LIST: OutputPaperSize[] = ['A4', 'A4_LANDSCAPE', 'A3', 'A3_LANDSCAPE'];
+
+export function OutputWorkspace({
+  onExportPng,
+  onExportSvg,
+  onPrintPdf,
+}: OutputWorkspaceProps) {
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+
+  const stampElements = useEditorStore((s) =>
+    s.workspaceMode === 'STAMP' ? s.elements : s.stampElements
+  );
+  const outputConfig = useEditorStore((s) => s.outputConfig);
+  const scaleCm = useEditorStore((s) => s.scaleCm);
+  const scaleM = useEditorStore((s) => s.scaleM);
+  const setWorkspaceMode = useEditorStore((s) => s.setWorkspaceMode);
+  const updateOutputConfig = useEditorStore((s) => s.updateOutputConfig);
+  const selectOutputTemplate = useEditorStore((s) => s.selectOutputTemplate);
+  const updateOutputFrameField = useEditorStore((s) => s.updateOutputFrameField);
+  const resetOutputArtworkTransform = useEditorStore((s) => s.resetOutputArtworkTransform);
+  const autoFitOutputArtwork = useEditorStore((s) => s.autoFitOutputArtwork);
+
+  const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
+  const openBomModal = useUiStore((s) => s.openBomModal);
+  const openSettingsModal = useUiStore((s) => s.openSettingsModal);
+  const showToast = useUiStore((s) => s.showToast);
+
+  const [panelTab, setPanelTab] = useState<PanelTab>('templates');
+  const [showAllCustomBlocks, setShowAllCustomBlocks] = useState(false);
+  const [dragTarget, setDragTarget] = useState<'artwork' | 'view'>('artwork');
+  const [isDraggingArtwork, setIsDraggingArtwork] = useState(false);
+
+  // 預覽視窗縮放與平移狀態（獨立於貼圖作品偏移）
+  const [viewZoom, setViewZoom] = useState(0.62);
+  const [viewPan, setViewPan] = useState({ x: 0, y: 0 });
+
+  const dragRef = useRef<{
+    mode: 'artwork' | 'view' | null;
+    startClientX: number;
+    startClientY: number;
+    origOffsetX: number;
+    origOffsetY: number;
+    origPanX: number;
+    origPanY: number;
+  }>({
+    mode: null,
+    startClientX: 0,
+    startClientY: 0,
+    origOffsetX: 0,
+    origOffsetY: 0,
+    origPanX: 0,
+    origPanY: 0,
+  });
+
+  const paper = useMemo(
+    () => getOutputPaperSpec(outputConfig.paperSize),
+    [outputConfig.paperSize]
+  );
+
+  const clipRect = useMemo(
+    () => getTableMaskClipRect(outputConfig, customBlocks),
+    [outputConfig, customBlocks]
+  );
+
+  const templates = useMemo(
+    () => getAvailableOutputTemplates(customBlocks, showAllCustomBlocks),
+    [customBlocks, showAllCustomBlocks]
+  );
+
+  const customTableTemplates = useMemo(
+    () => templates.filter((t) => !t.isBuiltin),
+    [templates]
+  );
+
+  const activeTemplate = useMemo(
+    () =>
+      templates.find((t) => t.id === outputConfig.templateId) ||
+      BUILTIN_OUTPUT_TEMPLATES[0],
+    [templates, outputConfig.templateId]
+  );
+
+  const isCustomTemplate = !activeTemplate.isBuiltin;
+  const scaleCtx = useMemo(() => ({ scaleCm, scaleM }), [scaleCm, scaleM]);
+
+  const elementsSvgMarkup = useMemo(
+    () => renderElementsToSvgString(stampElements, scaleCtx, customBlocks),
+    [stampElements, scaleCtx, customBlocks]
+  );
+
+  const tableMaskSvgMarkup = useMemo(
+    () => renderOutputTableMaskSvg(outputConfig, stampElements, scaleCtx, customBlocks),
+    [outputConfig, stampElements, scaleCtx, customBlocks]
+  );
+
+  const fitPaperToPreview = useCallback(() => {
+    const el = previewContainerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const zx = (rect.width - 72) / paper.width;
+    const zy = (rect.height - 96) / paper.height;
+    const nextZoom = Math.min(1.25, Math.max(0.22, Math.min(zx, zy)));
+    setViewZoom(Number(nextZoom.toFixed(3)));
+    setViewPan({ x: 0, y: 0 });
+  }, [paper.width, paper.height]);
+
+  useEffect(() => {
+    fitPaperToPreview();
+    window.addEventListener('resize', fitPaperToPreview);
+    return () => window.removeEventListener('resize', fitPaperToPreview);
+  }, [fitPaperToPreview]);
+
+  // 滑鼠滾輪：一般縮放檢視紙張，Shift+滾輪直接縮放遮罩內的貼圖作品
+  useEffect(() => {
+    const container = previewContainerRef.current;
+    if (!container) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.1 : 0.9;
+      if (e.shiftKey) {
+        const cur = useEditorStore.getState().outputConfig.artworkScale || 1;
+        const nextScale = Number(Math.min(3, Math.max(0.15, cur * factor)).toFixed(3));
+        useEditorStore.getState().updateOutputConfig({ artworkScale: nextScale });
+      } else {
+        setViewZoom((z) => Number(Math.min(2.4, Math.max(0.18, z * factor)).toFixed(3)));
+      }
+    };
+    container.addEventListener('wheel', onWheel, { passive: false });
+    return () => container.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const mode: 'artwork' | 'view' =
+      e.button === 1 || dragTarget === 'view' ? 'view' : 'artwork';
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = {
+      mode,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origOffsetX: outputConfig.artworkOffsetX || 0,
+      origOffsetY: outputConfig.artworkOffsetY || 0,
+      origPanX: viewPan.x,
+      origPanY: viewPan.y,
+    };
+    if (mode === 'artwork') setIsDraggingArtwork(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d.mode) return;
+    const dx = e.clientX - d.startClientX;
+    const dy = e.clientY - d.startClientY;
+
+    if (d.mode === 'view') {
+      setViewPan({ x: d.origPanX + dx, y: d.origPanY + dy });
+      return;
+    }
+
+    const worldDx = dx / Math.max(0.1, viewZoom);
+    const worldDy = dy / Math.max(0.1, viewZoom);
+    updateOutputConfig({
+      artworkOffsetX: Number((d.origOffsetX + worldDx).toFixed(1)),
+      artworkOffsetY: Number((d.origOffsetY + worldDy).toFixed(1)),
+    });
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.mode) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    dragRef.current.mode = null;
+    setIsDraggingArtwork(false);
+  };
+
+  const handleFieldChange = (field: keyof FrameData, value: string) => {
+    updateOutputFrameField(field, value);
+  };
+
+  const artTransform = `translate(${(outputConfig.artworkOffsetX || 0).toFixed(2)}, ${(
+    outputConfig.artworkOffsetY || 0
+  ).toFixed(2)}) rotate(${(outputConfig.artworkAngle || 0).toFixed(2)}) scale(${Math.max(
+    0.05,
+    outputConfig.artworkScale || 1
+  ).toFixed(4)})`;
+
+  const scaleLabel = getScaleCompactLabel(scaleCtx);
+  const frameData = outputConfig.frameData;
+
+  return (
+    <div id="output-workspace" className="flex-1 flex min-h-0 overflow-hidden bg-slate-200/80">
+      {/* 左／中區：出圖表格遮罩即時預覽畫布 */}
+      <section className="flex-1 relative flex flex-col min-w-0 overflow-hidden">
+        {/* 預覽頂部浮動工具列 */}
+        <div className="shrink-0 px-3 py-2 bg-white/90 backdrop-blur-xs border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 z-10">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+              <Table2 className="w-3.5 h-3.5" />
+              <span>出圖預覽</span>
+            </span>
+            <span className="text-xs font-semibold text-slate-700 truncate">
+              {activeTemplate.name}
+            </span>
+            <span className="hidden md:inline text-[11px] text-slate-500">
+              · {paper.label} · 檔案總覽縮圖即以此畫面為準
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {/* 拖曳模式切換：移動作品 vs 平移紙張視角 */}
+            <div className="flex items-center bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setDragTarget('artwork')}
+                title="拖曳紙張可直接移動遮罩內的貼圖區作品"
+                className={`px-2 py-0.5 rounded-md font-semibold flex items-center gap-1 transition ${
+                  dragTarget === 'artwork'
+                    ? 'bg-white text-blue-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Move className="w-3 h-3" />
+                <span>對位作品</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDragTarget('view')}
+                title="拖曳平移整個預覽視角"
+                className={`px-2 py-0.5 rounded-md font-semibold flex items-center gap-1 transition ${
+                  dragTarget === 'view'
+                    ? 'bg-white text-blue-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Hand className="w-3 h-3" />
+                <span>平移檢視</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                updateOutputConfig({ showOverflowGhost: !outputConfig.showOverflowGhost })
+              }
+              title="切換是否以半透明顯示遮罩裁切範圍外的貼圖區作品（匯出／列印／縮圖永遠乾淨裁切）"
+              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition ${
+                outputConfig.showOverflowGhost
+                  ? 'border-blue-200 bg-blue-50 text-blue-700'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {outputConfig.showOverflowGhost ? (
+                <Eye className="w-3.5 h-3.5" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden lg:inline">裁切外透視</span>
+            </button>
+
+            <div className="flex items-center gap-0.5 bg-slate-50 border border-slate-200 rounded-lg p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setViewZoom((z) => Math.max(0.2, Number((z * 0.85).toFixed(3))))}
+                className="w-6 h-6 font-bold rounded hover:bg-white text-slate-700"
+                title="縮小檢視"
+              >
+                −
+              </button>
+              <span className="px-1 font-mono font-semibold text-slate-700 min-w-[42px] text-center">
+                {Math.round(viewZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setViewZoom((z) => Math.min(2.4, Number((z * 1.18).toFixed(3))))}
+                className="w-6 h-6 font-bold rounded hover:bg-white text-slate-700"
+                title="放大檢視"
+              >
+                ＋
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={fitPaperToPreview}
+              title="將出圖紙張置中適配檢視視窗"
+              className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold flex items-center gap-1"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">適配視窗</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 互動紙張預覽區域 */}
+        <div
+          ref={previewContainerRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          className={`flex-1 relative overflow-hidden flex items-center justify-center select-none ${
+            dragTarget === 'view' ? 'cursor-grab active:cursor-grabbing' : 'cursor-move'
+          }`}
+        >
+          <div
+            style={{
+              transform: `translate(${viewPan.x}px, ${viewPan.y}px) scale(${viewZoom})`,
+              transformOrigin: 'center center',
+              width: paper.width,
+              height: paper.height,
+            }}
+            className="shrink-0 bg-white shadow-2xl ring-1 ring-slate-300 relative"
+          >
+            <svg
+              width={paper.width}
+              height={paper.height}
+              viewBox={`${-paper.width / 2} ${-paper.height / 2} ${paper.width} ${paper.height}`}
+              xmlns="http://www.w3.org/2000/svg"
+              className="w-full h-full block"
+            >
+              <defs>
+                <clipPath id="output-live-mask-clip">
+                  <rect
+                    x={clipRect.x}
+                    y={clipRect.y}
+                    width={clipRect.width}
+                    height={clipRect.height}
+                  />
+                </clipPath>
+              </defs>
+
+              {/* 白色紙張基底 */}
+              <rect
+                x={-paper.width / 2}
+                y={-paper.height / 2}
+                width={paper.width}
+                height={paper.height}
+                fill="#ffffff"
+              />
+
+              {/* 編輯預覽輔助：半透明顯示超出遮罩區外的貼圖作品（方便拖曳對位） */}
+              {outputConfig.showOverflowGhost && elementsSvgMarkup && (
+                <g opacity={0.18} pointerEvents="none">
+                  <g
+                    transform={artTransform}
+                    dangerouslySetInnerHTML={{ __html: elementsSvgMarkup }}
+                  />
+                </g>
+              )}
+
+              {/* 表格視窗遮罩裁切後之貼圖區作品（100% 清晰呈現） */}
+              {elementsSvgMarkup && (
+                <g clipPath="url(#output-live-mask-clip)">
+                  <g
+                    transform={artTransform}
+                    dangerouslySetInnerHTML={{ __html: elementsSvgMarkup }}
+                  />
+                </g>
+              )}
+
+              {/* 拖曳對位時顯示遮罩視窗虛線框 */}
+              {isDraggingArtwork && (
+                <rect
+                  x={clipRect.x}
+                  y={clipRect.y}
+                  width={clipRect.width}
+                  height={clipRect.height}
+                  fill="none"
+                  stroke="#2563eb"
+                  strokeWidth={2}
+                  strokeDasharray="8 5"
+                />
+              )}
+
+              {/* 表格遮罩圖層（內建欣中表格或繪圖區自訂表格） */}
+              <g dangerouslySetInnerHTML={{ __html: tableMaskSvgMarkup }} />
+            </svg>
+          </div>
+
+          {/* 若貼圖區尚無物件，於底部浮動提示並提供快捷前往按鈕 */}
+          {stampElements.length === 0 && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs shadow-xl flex items-center gap-3 z-20"
+            >
+              <span>貼圖區目前尚無物件，請先貼上圖塊成圖</span>
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode('STAMP')}
+                className="px-2.5 py-1 rounded-full bg-blue-500 hover:bg-blue-400 text-white font-bold flex items-center gap-1 transition"
+              >
+                <span>前往貼圖區</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* 左下角互動提示 */}
+          <div className="pointer-events-none absolute bottom-3 left-3 px-2.5 py-1 rounded-lg bg-white/85 backdrop-blur-xs border border-slate-200 text-[10.5px] text-slate-600 shadow-2xs">
+            拖曳紙張移動貼圖作品 · 滾輪縮放檢視 · Shift＋滾輪縮放作品
+          </div>
+        </div>
+      </section>
+
+      {/* 右側：表格功能區控制面板 */}
+      <aside
+        id="output-table-panel"
+        className="w-80 lg:w-96 shrink-0 bg-white border-l border-slate-200 flex flex-col min-h-0 z-20 no-print"
+      >
+        {/* 面板標題與分頁切換 */}
+        <div className="shrink-0 px-3 pt-3 pb-2 border-b border-slate-200 bg-slate-50/70">
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <h2 className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                <Table2 className="w-4 h-4 text-emerald-600" />
+                <span>表格功能區</span>
+              </h2>
+              <p className="text-[10.5px] text-slate-500 mt-0.5">
+                套用不同表格遮罩貼圖區作品（共 {stampElements.length} 個貼圖物件）
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                autoFitOutputArtwork(customBlocks);
+                showToast('已自動將貼圖作品置中適配表格遮罩視窗');
+              }}
+              title="一鍵將貼圖區作品自動置中適配於表格遮罩內"
+              className="px-2 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 text-[11px] font-bold flex items-center gap-1 transition"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>自動適配</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 bg-slate-200/70 p-0.5 rounded-lg text-[11px]">
+            <button
+              type="button"
+              onClick={() => setPanelTab('templates')}
+              className={`py-1.5 rounded-md font-bold transition ${
+                panelTab === 'templates'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              表格遮罩
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanelTab('fields')}
+              className={`py-1.5 rounded-md font-bold transition ${
+                panelTab === 'fields'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              表頭欄位
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanelTab('align')}
+              className={`py-1.5 rounded-md font-bold flex items-center justify-center gap-1 transition ${
+                panelTab === 'align'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>遮罩對位</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 面板主內容捲動區 */}
+        <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
+          {/* ============ TAB 1：表格遮罩與紙張規格 ============ */}
+          {panelTab === 'templates' && (
+            <>
+              <div>
+                <div className="text-[11px] font-bold text-slate-600 mb-1.5">一、出圖紙張規格</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {PAPER_SIZE_LIST.map((sizeKey) => {
+                    const spec = OUTPUT_PAPER_SIZES[sizeKey];
+                    const active = outputConfig.paperSize === sizeKey;
+                    return (
+                      <button
+                        key={sizeKey}
+                        type="button"
+                        onClick={() => updateOutputConfig({ paperSize: sizeKey })}
+                        className={`px-2.5 py-1.5 rounded-lg border text-left transition ${
+                          active
+                            ? 'border-blue-500 bg-blue-50 text-blue-800 font-bold'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium'
+                        }`}
+                      >
+                        <div className="text-[11.5px]">{spec.shortLabel}</div>
+                        <div className="text-[10px] opacity-70 font-mono">
+                          {spec.mmWidth}×{spec.mmHeight}mm
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-bold text-slate-600 mb-1.5">
+                  二、內建表格遮罩樣式
+                </div>
+                <div className="space-y-1.5">
+                  {BUILTIN_OUTPUT_TEMPLATES.map((tpl) => {
+                    const active = outputConfig.templateId === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => {
+                          selectOutputTemplate(tpl.id, customBlocks);
+                          showToast(`已切換出圖表格：${tpl.name}`);
+                        }}
+                        className={`w-full text-left px-3 py-2 rounded-xl border transition flex items-start justify-between gap-2 ${
+                          active
+                            ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-200'
+                            : 'border-slate-200 bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-800 truncate">
+                            {tpl.name}
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 leading-snug mt-0.5">
+                            {tpl.description}
+                          </div>
+                        </div>
+                        {active && (
+                          <span className="shrink-0 w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center mt-0.5">
+                            <Check className="w-3 h-3" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 由繪圖區建立的自訂表格 */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-bold text-slate-600">
+                    三、自訂表格（由繪圖區建立）
+                  </span>
+                  {customBlocks.length > customTableTemplates.length && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCustomBlocks((v) => !v)}
+                      className="text-[10.5px] font-semibold text-blue-600 hover:underline"
+                    >
+                      {showAllCustomBlocks ? '僅顯示圖表分類' : '顯示全部自訂圖塊'}
+                    </button>
+                  )}
+                </div>
+
+                {customTableTemplates.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-center space-y-2">
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      尚無自訂表格。可於「繪圖區」繪製專屬表格後，框選拖曳至右側圖庫「6. 圖表」分類，即可在此套用為出圖遮罩。
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCategory('FRAME_BLOCK');
+                        setWorkspaceMode('DRAW');
+                        showToast('已切換至繪圖區並開啟「6. 圖表」分類，畫完框選拖至右側即可建立表格');
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:border-blue-400 text-slate-700 hover:text-blue-700 text-[11px] font-semibold transition"
+                    >
+                      <PenTool className="w-3 h-3" />
+                      <span>前往繪圖區自繪表格</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {customTableTemplates.map((tpl) => {
+                      const active = outputConfig.templateId === tpl.id;
+                      const cb = tpl.customBlock;
+                      const bw = Math.max(40, cb?.customBounds?.width ?? 120);
+                      const bh = Math.max(40, cb?.customBounds?.height ?? 120);
+                      const pad = Math.max(bw, bh) * 0.1;
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => {
+                            selectOutputTemplate(tpl.id, customBlocks);
+                            showToast(`已套用自訂表格遮罩：${tpl.name}`);
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-xl border transition flex items-center gap-2.5 ${
+                            active
+                              ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-200'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="w-10 h-12 shrink-0 rounded-md bg-white border border-slate-200 overflow-hidden flex items-center justify-center">
+                            {cb && (
+                              <svg
+                                viewBox={`${-bw / 2 - pad} ${-bh / 2 - pad} ${bw + pad * 2} ${bh + pad * 2}`}
+                                className="w-full h-full"
+                                dangerouslySetInnerHTML={{ __html: cb.svgTemplate }}
+                              />
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-bold text-slate-800 truncate">
+                              {tpl.name}
+                            </div>
+                            <div className="text-[10px] text-slate-500">自訂表格遮罩</div>
+                          </div>
+                          {active && (
+                            <span className="shrink-0 w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center">
+                              <Check className="w-3 h-3" />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* ============ TAB 2：表格表頭與工程資料欄位 ============ */}
+          {panelTab === 'fields' && (
+            <>
+              {!activeTemplate.hasHeaderFields ? (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-[11px] text-slate-600 space-y-2 leading-relaxed">
+                  <div className="font-bold text-slate-800">
+                    目前所選「{activeTemplate.name}」不含內建工程表頭欄位
+                  </div>
+                  <p>
+                    若要編輯欣中工程類別、施工日期、許可證號、派工編號、工程位置與承裝商，請於「表格遮罩」分頁選擇欣中內建表格；若使用自訂表格，文字可直接於繪圖區繪製。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPanelTab('templates')}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold"
+                  >
+                    返回選擇表格遮罩
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      工程類別標題
+                    </label>
+                    <input
+                      type="text"
+                      value={frameData.projectTitle ?? '欣中天然氣公司管線竣工圖'}
+                      onChange={(e) => handleFieldChange('projectTitle', e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        區域
+                      </label>
+                      <input
+                        type="text"
+                        value={frameData.zone}
+                        onChange={(e) => handleFieldChange('zone', e.target.value)}
+                        placeholder="例：711區"
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        施工／竣工日期
+                      </label>
+                      <input
+                        type="text"
+                        value={frameData.date}
+                        onChange={(e) => handleFieldChange('date', e.target.value)}
+                        placeholder="例：115.11.29"
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        挖路許可證號
+                      </label>
+                      <input
+                        type="text"
+                        value={frameData.permitNo}
+                        onChange={(e) => handleFieldChange('permitNo', e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        派工編號
+                      </label>
+                      <input
+                        type="text"
+                        value={frameData.dispatchNo}
+                        onChange={(e) => handleFieldChange('dispatchNo', e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        工程編號
+                      </label>
+                      <input
+                        type="text"
+                        value={frameData.jobNo}
+                        onChange={(e) => handleFieldChange('jobNo', e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        承裝商
+                      </label>
+                      <input
+                        type="text"
+                        value={frameData.contractor}
+                        onChange={(e) => handleFieldChange('contractor', e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      工程位置
+                    </label>
+                    <input
+                      type="text"
+                      value={frameData.address}
+                      onChange={(e) => handleFieldChange('address', e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      備註{activeTemplate.hasNoteField ? '' : '（切換延伸表／A3 表時顯示）'}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={frameData.note || ''}
+                      onChange={(e) => handleFieldChange('note', e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 resize-none"
+                    />
+                  </div>
+
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between">
+                    <div>
+                      <div className="text-[10.5px] text-slate-500">表格比例欄（同步專案比例）</div>
+                      <div className="text-xs font-bold text-slate-800">{scaleLabel}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openSettingsModal}
+                      className="px-2 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                    >
+                      調整比例
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* ============ TAB 3：貼圖作品遮罩對位與裁切微調 ============ */}
+          {panelTab === 'align' && (
+            <div className="space-y-4">
+              <div>
+                <div className="text-[11px] font-bold text-slate-600 mb-1.5">快速對位</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      autoFitOutputArtwork(customBlocks);
+                      showToast('已自動適配貼圖作品至表格遮罩視窗');
+                    }}
+                    className="px-2 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 font-bold text-[11px] transition"
+                  >
+                    自動適配
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateOutputConfig({ artworkScale: 1 })}
+                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-[11px]"
+                  >
+                    1:1 原比例
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetOutputArtworkTransform();
+                      showToast('已重設貼圖作品位置與比例');
+                    }}
+                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-[11px]"
+                  >
+                    歸零置中
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[11px] font-bold text-slate-600">作品縮放比例</span>
+                  <span className="font-mono font-bold text-blue-700">
+                    {Math.round((outputConfig.artworkScale || 1) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={250}
+                  step={1}
+                  value={Math.round((outputConfig.artworkScale || 1) * 100)}
+                  onChange={(e) =>
+                    updateOutputConfig({
+                      artworkScale: Number((Number(e.target.value) / 100).toFixed(3)),
+                    })
+                  }
+                  className="w-full accent-blue-600 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[11px] font-bold text-slate-600">作品旋轉角度</span>
+                  <span className="font-mono font-semibold text-slate-700">
+                    {outputConfig.artworkAngle || 0}°
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateOutputConfig({
+                        artworkAngle: ((outputConfig.artworkAngle || 0) - 90) % 360,
+                      })
+                    }
+                    className="py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center gap-0.5 text-[11px] font-semibold"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>-90°</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateOutputConfig({ artworkAngle: 0 })}
+                    className="py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold"
+                  >
+                    0°
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateOutputConfig({
+                        artworkAngle: ((outputConfig.artworkAngle || 0) + 90) % 360,
+                      })
+                    }
+                    className="py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center gap-0.5 text-[11px] font-semibold"
+                  >
+                    <RotateCw className="w-3 h-3" />
+                    <span>+90°</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateOutputConfig({ artworkAngle: 180 })}
+                    className="py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold"
+                  >
+                    180°
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    水平偏移 X (px)
+                  </label>
+                  <input
+                    type="number"
+                    step={5}
+                    value={Math.round(outputConfig.artworkOffsetX || 0)}
+                    onChange={(e) =>
+                      updateOutputConfig({ artworkOffsetX: Number(e.target.value) || 0 })
+                    }
+                    className="w-full px-2 py-1 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    垂直偏移 Y (px)
+                  </label>
+                  <input
+                    type="number"
+                    step={5}
+                    value={Math.round(outputConfig.artworkOffsetY || 0)}
+                    onChange={(e) =>
+                      updateOutputConfig({ artworkOffsetY: Number(e.target.value) || 0 })
+                    }
+                    className="w-full px-2 py-1 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              {/* 自訂表格遮罩邊距裁切設定 */}
+              {isCustomTemplate && (
+                <div className="pt-2 border-t border-slate-200 space-y-2">
+                  <div className="text-[11px] font-bold text-slate-700">
+                    自訂表格遮罩裁切邊距 (px)
+                  </div>
+                  <p className="text-[10.5px] text-slate-500">
+                    調整四邊內縮遮罩，可避免貼圖區作品重疊到自訂表格的標題欄或邊框。
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        ['maskInsetTop', '上方遮罩'],
+                        ['maskInsetBottom', '下方遮罩'],
+                        ['maskInsetLeft', '左側遮罩'],
+                        ['maskInsetRight', '右側遮罩'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <div key={key}>
+                        <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                          {label}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={600}
+                          step={8}
+                          value={outputConfig[key] ?? 24}
+                          onChange={(e) =>
+                            updateOutputConfig({
+                              [key]: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full px-2 py-1 text-xs font-mono border border-slate-300 rounded-lg"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 底部固定快速出圖區 */}
+        <div className="shrink-0 p-3 border-t border-slate-200 bg-slate-50 space-y-2">
+          <button
+            type="button"
+            onClick={onPrintPdf}
+            className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition"
+          >
+            <Printer className="w-4 h-4" />
+            <span>直接列印 / 另存 PDF（{paper.shortLabel}）</span>
+          </button>
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={onExportPng}
+              className="py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-semibold flex items-center justify-center gap-1 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>PNG</span>
+            </button>
+            <button
+              type="button"
+              onClick={onExportSvg}
+              className="py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-semibold flex items-center justify-center gap-1 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>SVG</span>
+            </button>
+            <button
+              type="button"
+              onClick={openBomModal}
+              className="py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold flex items-center justify-center gap-1 transition"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>BOM</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+}

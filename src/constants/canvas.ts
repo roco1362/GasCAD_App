@@ -1,5 +1,5 @@
 import type { GridOptionMeta } from '../types/interaction';
-import type { CanvasSizeKey } from '../types/project';
+import type { CanvasSizeKey, OutputPaperSize, WorkspaceMode } from '../types/project';
 
 /** 標準 CSS 96 DPI 換算：1 cm = 37.79527559 px */
 export const PX_PER_CM = 96 / 2.54;
@@ -34,6 +34,68 @@ export const CANVAS_SIZES: Record<CanvasSizeKey, CanvasSizeSpec> = {
     mmWidth: 0,
     mmHeight: 0,
   },
+};
+
+export interface OutputPaperSpec extends CanvasSizeSpec {
+  shortLabel: string;
+  pageCssRule: string;
+}
+
+export const OUTPUT_PAPER_SIZES: Record<OutputPaperSize, OutputPaperSpec> = {
+  A4: {
+    label: 'A4 直式 (210×297mm)',
+    shortLabel: 'A4 直式',
+    width: Math.round(21.0 * PX_PER_CM),
+    height: Math.round(29.7 * PX_PER_CM),
+    mmWidth: 210,
+    mmHeight: 297,
+    pageCssRule: 'A4 portrait',
+  },
+  A4_LANDSCAPE: {
+    label: 'A4 橫式 (297×210mm)',
+    shortLabel: 'A4 橫式',
+    width: Math.round(29.7 * PX_PER_CM),
+    height: Math.round(21.0 * PX_PER_CM),
+    mmWidth: 297,
+    mmHeight: 210,
+    pageCssRule: 'A4 landscape',
+  },
+  A3: {
+    label: 'A3 直式 (297×420mm)',
+    shortLabel: 'A3 直式',
+    width: Math.round(29.7 * PX_PER_CM),
+    height: Math.round(42.0 * PX_PER_CM),
+    mmWidth: 297,
+    mmHeight: 420,
+    pageCssRule: 'A3 portrait',
+  },
+  A3_LANDSCAPE: {
+    label: 'A3 橫式 (420×297mm)',
+    shortLabel: 'A3 橫式',
+    width: Math.round(42.0 * PX_PER_CM),
+    height: Math.round(29.7 * PX_PER_CM),
+    mmWidth: 420,
+    mmHeight: 297,
+    pageCssRule: 'A3 landscape',
+  },
+};
+
+export interface WorkspaceModeMeta {
+  id: WorkspaceMode;
+  label: string;
+  desc: string;
+}
+
+export const WORKSPACE_MODES: WorkspaceModeMeta[] = [
+  { id: 'DRAW', label: '繪圖區', desc: '純白畫布，繪製自訂圖塊及表格專用' },
+  { id: 'STAMP', label: '貼圖區', desc: '淺灰畫布，僅開放圖塊貼上成圖用' },
+  { id: 'OUTPUT', label: '出圖區', desc: '表格功能區，套用不同表格遮罩貼圖區作品並出圖' },
+];
+
+export const WORKSPACE_MODE_MAP: Record<WorkspaceMode, WorkspaceModeMeta> = {
+  DRAW: WORKSPACE_MODES[0],
+  STAMP: WORKSPACE_MODES[1],
+  OUTPUT: WORKSPACE_MODES[2],
 };
 
 export interface ScalePreset {

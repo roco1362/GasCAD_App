@@ -10,6 +10,7 @@ import {
   getElementTransformAttr,
   getUnionBounds,
 } from './geometry';
+import { buildOutputCompositionSvg } from './outputComposer';
 import { escXml } from './scale';
 
 function sanitizeFilename(name: string): string {
@@ -111,22 +112,22 @@ export function downloadSvgFile(
   triggerDownloadBlob(blob, `${sanitizeFilename(projectName)}.svg`);
 }
 
-export async function downloadPngFile(
+export function downloadOutputSvgFile(
   projectName: string,
-  elements: CanvasElement[],
-  canvasSize: CanvasSizeKey,
-  scaleCm: number,
-  scaleM: number,
+  payload: ProjectPayload,
   customBlocks: CustomBlockRecord[]
-): Promise<void> {
-  const { svg, width, height } = buildStandaloneSvgString(
-    elements,
-    canvasSize,
-    scaleCm,
-    scaleM,
-    customBlocks
-  );
-  const scaleFactor = 2.5;
+): void {
+  const { svg } = buildOutputCompositionSvg(payload, customBlocks);
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  triggerDownloadBlob(blob, `${sanitizeFilename(projectName)}.svg`);
+}
+
+async function renderSvgStringToPngBlob(
+  svg: string,
+  width: number,
+  height: number,
+  scaleFactor = 2.5
+): Promise<Blob> {
   const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(svgBlob);
 
@@ -152,10 +153,39 @@ export async function downloadPngFile(
       canvas.toBlob((b) => resolve(b), 'image/png', 1.0)
     );
     if (!pngBlob) throw new Error('PNG 編碼失敗');
-    triggerDownloadBlob(pngBlob, `${sanitizeFilename(projectName)}.png`);
+    return pngBlob;
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function downloadPngFile(
+  projectName: string,
+  elements: CanvasElement[],
+  canvasSize: CanvasSizeKey,
+  scaleCm: number,
+  scaleM: number,
+  customBlocks: CustomBlockRecord[]
+): Promise<void> {
+  const { svg, width, height } = buildStandaloneSvgString(
+    elements,
+    canvasSize,
+    scaleCm,
+    scaleM,
+    customBlocks
+  );
+  const pngBlob = await renderSvgStringToPngBlob(svg, width, height, 2.5);
+  triggerDownloadBlob(pngBlob, `${sanitizeFilename(projectName)}.png`);
+}
+
+export async function downloadOutputPngFile(
+  projectName: string,
+  payload: ProjectPayload,
+  customBlocks: CustomBlockRecord[]
+): Promise<void> {
+  const { svg, width, height } = buildOutputCompositionSvg(payload, customBlocks);
+  const pngBlob = await renderSvgStringToPngBlob(svg, width, height, 2.5);
+  triggerDownloadBlob(pngBlob, `${sanitizeFilename(projectName)}.png`);
 }
 
 export function downloadGisoFile(name: string, status: ProjectStatus, payload: ProjectPayload): void {
@@ -181,17 +211,7 @@ export function downloadLibraryFile(libPayload: LibraryStoragePayload): void {
   triggerDownloadBlob(blob, `sinchung_gas_library_${stamp}.gisolib`);
 }
 
-/** 開啟純淨的 A4 / A3 向量列印視窗供直接列印或另存 PDF（不受目前縮放/旋轉視角干擾） */
-export function printStandalonePdf(
-  projectName: string,
-  elements: CanvasElement[],
-  canvasSize: CanvasSizeKey,
-  scaleCm: number,
-  scaleM: number,
-  customBlocks: CustomBlockRecord[]
-): void {
-  const { svg } = buildStandaloneSvgString(elements, canvasSize, scaleCm, scaleM, customBlocks);
-  const pageRule = canvasSize === 'A3' ? 'A3 portrait' : 'A4 portrait';
+function openPrintIframe(projectName: string, svg: string, pageRule: string): void {
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
@@ -234,4 +254,28 @@ export function printStandalonePdf(
       }, 1500);
     }
   }, 180);
+}
+
+/** 開啟純淨的 A4 / A3 向量列印視窗供直接列印或另存 PDF（不受目前縮放/旋轉視角干擾） */
+export function printStandalonePdf(
+  projectName: string,
+  elements: CanvasElement[],
+  canvasSize: CanvasSizeKey,
+  scaleCm: number,
+  scaleM: number,
+  customBlocks: CustomBlockRecord[]
+): void {
+  const { svg } = buildStandaloneSvgString(elements, canvasSize, scaleCm, scaleM, customBlocks);
+  const pageRule = canvasSize === 'A3' ? 'A3 portrait' : 'A4 portrait';
+  openPrintIframe(projectName, svg, pageRule);
+}
+
+/** 以出圖區（表格遮罩＋貼圖區作品）直接列印或另存 PDF */
+export function printOutputStandalonePdf(
+  projectName: string,
+  payload: ProjectPayload,
+  customBlocks: CustomBlockRecord[]
+): void {
+  const { svg, paper } = buildOutputCompositionSvg(payload, customBlocks);
+  openPrintIframe(projectName, svg, paper.pageCssRule);
 }
