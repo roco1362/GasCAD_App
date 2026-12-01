@@ -8,6 +8,8 @@ import {
   Hand,
   Maximize2,
   Move,
+  PanelRightClose,
+  PanelRightOpen,
   PenTool,
   Printer,
   RotateCcw,
@@ -15,6 +17,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Table2,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OUTPUT_PAPER_SIZES } from '../../constants/canvas';
@@ -69,10 +72,24 @@ export function OutputWorkspace({
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const showToast = useUiStore((s) => s.showToast);
 
+  // 表格功能區預設隱藏，點擊需要時再展開
+  const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<PanelTab>('templates');
   const [showAllCustomBlocks, setShowAllCustomBlocks] = useState(false);
   const [dragTarget, setDragTarget] = useState<'artwork' | 'view'>('artwork');
   const [isDraggingArtwork, setIsDraggingArtwork] = useState(false);
+
+  // 按 Esc 快速收合表格功能區
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPanelOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [panelOpen]);
 
   // 預覽視窗縮放與平移狀態（獨立於貼圖作品偏移）
   const [viewZoom, setViewZoom] = useState(0.62);
@@ -234,8 +251,8 @@ export function OutputWorkspace({
   const frameData = outputConfig.frameData;
 
   return (
-    <div id="output-workspace" className="flex-1 flex min-h-0 overflow-hidden bg-slate-200/80">
-      {/* 左／中區：出圖表格遮罩即時預覽畫布 */}
+    <div id="output-workspace" className="flex-1 flex relative min-h-0 overflow-hidden bg-slate-200/80">
+      {/* 左／中區：出圖表格遮罩即時預覽畫布（預設全寬顯示） */}
       <section className="flex-1 relative flex flex-col min-w-0 overflow-hidden">
         {/* 預覽頂部浮動工具列 */}
         <div className="shrink-0 px-3 py-2 bg-white/90 backdrop-blur-xs border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 z-10">
@@ -334,6 +351,24 @@ export function OutputWorkspace({
               <Maximize2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">適配視窗</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setPanelOpen((v) => !v)}
+              title={panelOpen ? '收合表格功能區 (Esc)' : '展開表格功能區（切換表格遮罩／表頭欄位／對位設定）'}
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition ${
+                panelOpen
+                  ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+              }`}
+            >
+              {panelOpen ? (
+                <PanelRightClose className="w-3.5 h-3.5" />
+              ) : (
+                <PanelRightOpen className="w-3.5 h-3.5" />
+              )}
+              <span>表格功能</span>
+            </button>
           </div>
         </div>
 
@@ -422,6 +457,22 @@ export function OutputWorkspace({
             </svg>
           </div>
 
+          {/* 隱藏狀態下，於右側邊緣顯示精巧浮動拉把，方便隨時點出表格功能區 */}
+          {!panelOpen && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setPanelOpen(true)}
+              title="點擊展開表格功能區"
+              className="absolute right-0 top-1/2 -translate-y-1/2 z-20 px-2 py-3 rounded-l-xl bg-white/95 hover:bg-emerald-50 border border-r-0 border-slate-300 hover:border-emerald-400 shadow-lg text-emerald-700 flex flex-col items-center gap-1.5 transition"
+            >
+              <PanelRightOpen className="w-4 h-4" />
+              <span className="text-[11px] font-bold leading-tight [writing-mode:vertical-rl] tracking-widest">
+                表格功能
+              </span>
+            </button>
+          )}
+
           {/* 若貼圖區尚無物件，於底部浮動提示並提供快捷前往按鈕 */}
           {stampElements.length === 0 && (
             <div
@@ -447,36 +498,48 @@ export function OutputWorkspace({
         </div>
       </section>
 
-      {/* 右側：表格功能區控制面板 */}
-      <aside
-        id="output-table-panel"
-        className="w-80 lg:w-96 shrink-0 bg-white border-l border-slate-200 flex flex-col min-h-0 z-20 no-print"
-      >
-        {/* 面板標題與分頁切換 */}
-        <div className="shrink-0 px-3 pt-3 pb-2 border-b border-slate-200 bg-slate-50/70">
-          <div className="flex items-center justify-between mb-2">
-            <div>
-              <h2 className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                <Table2 className="w-4 h-4 text-emerald-600" />
-                <span>表格功能區</span>
-              </h2>
-              <p className="text-[10.5px] text-slate-500 mt-0.5">
-                套用不同表格遮罩貼圖區作品（共 {stampElements.length} 個貼圖物件）
-              </p>
+      {/* 右側：隱藏式表格功能區抽屜（點擊「表格功能」才展開，不擠壓預覽紙張） */}
+      {panelOpen && (
+        <aside
+          id="output-table-panel"
+          className="absolute top-0 right-0 bottom-0 w-80 lg:w-96 max-w-[92vw] bg-white border-l border-slate-200 shadow-2xl flex flex-col min-h-0 z-30 no-print"
+        >
+          {/* 面板標題與分頁切換 */}
+          <div className="shrink-0 px-3 pt-3 pb-2 border-b border-slate-200 bg-slate-50/90">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="min-w-0">
+                <h2 className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                  <Table2 className="w-4 h-4 text-emerald-600" />
+                  <span>表格功能區</span>
+                </h2>
+                <p className="text-[10.5px] text-slate-500 mt-0.5 truncate">
+                  套用不同表格遮罩貼圖區作品（共 {stampElements.length} 個貼圖物件）
+                </p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    autoFitOutputArtwork(customBlocks);
+                    showToast('已自動將貼圖作品置中適配表格遮罩視窗');
+                  }}
+                  title="一鍵將貼圖區作品自動置中適配於表格遮罩內"
+                  className="px-2 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 text-[11px] font-bold flex items-center gap-1 transition"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>自動適配</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPanelOpen(false)}
+                  title="隱藏表格功能區 (Esc)"
+                  aria-label="隱藏表格功能區"
+                  className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                autoFitOutputArtwork(customBlocks);
-                showToast('已自動將貼圖作品置中適配表格遮罩視窗');
-              }}
-              title="一鍵將貼圖區作品自動置中適配於表格遮罩內"
-              className="px-2 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 text-[11px] font-bold flex items-center gap-1 transition"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>自動適配</span>
-            </button>
-          </div>
 
           <div className="grid grid-cols-3 gap-1 bg-slate-200/70 p-0.5 rounded-lg text-[11px]">
             <button
@@ -1046,6 +1109,7 @@ export function OutputWorkspace({
           </div>
         </div>
       </aside>
+      )}
     </div>
   );
 }
