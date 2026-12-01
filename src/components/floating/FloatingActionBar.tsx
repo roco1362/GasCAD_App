@@ -302,13 +302,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               if (res === 'grouped') showToast('已鎖定群組');
               if (res === 'ungrouped') showToast('已解除群組');
             }}
-            title={
+            data-tooltip={
               canUngroupCustomBlock
-                ? '解除圖塊群組（拆解為獨立物件）(Ctrl+G)'
+                ? '解除圖塊群組 (Ctrl+G)'
                 : isSingleGroup
                   ? '解除群組 (Ctrl+G)'
                   : '鎖定群組 (Ctrl+G)'
             }
+            data-tooltip-pos="top"
+            aria-label="群組切換"
             className={`w-5 h-5 rounded-md flex items-center justify-center transition ${
               isGroupedVisual
                 ? 'bg-indigo-600 text-white hover:bg-indigo-700'
@@ -330,7 +332,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             duplicateSelected();
             showToast('已複製物件');
           }}
-          title="複製 (Ctrl+D)"
+          data-tooltip="複製 (Ctrl+D)"
+          data-tooltip-pos="top"
+          aria-label="複製"
           className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-slate-100 transition"
         >
           <Copy className="w-3 h-3" />
@@ -345,7 +349,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             const locked = toggleLockSelected();
             showToast(locked ? '已鎖定物件位置' : '已解鎖物件');
           }}
-          title={allLocked ? '點擊解鎖' : '鎖定位置'}
+          data-tooltip={allLocked ? '解鎖位置' : '鎖定位置'}
+          data-tooltip-pos="top"
+          aria-label={allLocked ? '解鎖位置' : '鎖定位置'}
           aria-pressed={allLocked}
           className={`w-5 h-5 rounded-md flex items-center justify-center transition ${
             allLocked
@@ -383,7 +389,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             deleteSelected();
             showToast('已刪除選取物件');
           }}
-          title="刪除 (Del)"
+          data-tooltip="刪除 (Del)"
+          data-tooltip-pos="top"
+          aria-label="刪除"
           className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35 transition"
         >
           <Trash2 className="w-3 h-3" />
@@ -396,7 +404,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           type="button"
           disabled={allLocked}
           onClick={() => mirrorSelected('X', customBlocks)}
-          title="左右鏡像反轉"
+          data-tooltip="左右鏡像"
+          data-tooltip-pos="top"
+          aria-label="左右鏡像"
           className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
         >
           <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
@@ -411,7 +421,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           type="button"
           disabled={allLocked}
           onClick={() => mirrorSelected('Y', customBlocks)}
-          title="上下反轉"
+          data-tooltip="上下反轉"
+          data-tooltip-pos="top"
+          aria-label="上下反轉"
           className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
         >
           <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
@@ -426,7 +438,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           type="button"
           disabled={allLocked}
           onClick={() => rotateSelected(45, customBlocks)}
-          title="旋轉 45°（按一次旋轉一次）"
+          data-tooltip="旋轉 45°"
+          data-tooltip-pos="top"
           aria-label="旋轉 45 度"
           className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
         >
@@ -439,7 +452,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         <button
           type="button"
           onClick={toggleFloatDetails}
-          title="展開 / 收合詳細屬性"
+          data-tooltip="詳細屬性"
+          data-tooltip-pos="top"
+          aria-label="詳細屬性"
           className={`w-5 h-5 rounded-md flex items-center justify-center transition ${
             floatDetailsOpen
               ? 'bg-blue-600 text-white'

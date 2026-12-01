@@ -126,7 +126,9 @@ export function ProjectCard({
           setDraftName(project.name);
           setEditing(true);
         }}
-        title="重新命名檔案"
+        data-tooltip="重新命名檔案"
+        data-tooltip-pos="top"
+        aria-label="重新命名檔案"
         className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <Pencil className="w-3.5 h-3.5" />
@@ -138,7 +140,9 @@ export function ProjectCard({
           onCloseActions();
           onOpenMoveMenu(project.id, rect);
         }}
-        title="移動至資料夾"
+        data-tooltip="移動至資料夾"
+        data-tooltip-pos="top"
+        aria-label="移動至資料夾"
         className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <FolderInput className="w-3.5 h-3.5" />
@@ -149,7 +153,9 @@ export function ProjectCard({
           onCloseActions();
           onDuplicate(project.id);
         }}
-        title="複製檔案"
+        data-tooltip="複製檔案"
+        data-tooltip-pos="top"
+        aria-label="複製檔案"
         className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
       >
         <Copy className="w-3.5 h-3.5" />
@@ -160,7 +166,9 @@ export function ProjectCard({
           onCloseActions();
           onDelete(project.id);
         }}
-        title="刪除檔案"
+        data-tooltip="刪除檔案"
+        data-tooltip-pos="top"
+        aria-label="刪除檔案"
         className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
       >
         <Trash2 className="w-3.5 h-3.5" />

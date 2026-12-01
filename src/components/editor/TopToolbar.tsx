@@ -2,21 +2,25 @@ import {
   Download,
   FileText,
   Home,
+  Layers,
   Lock,
   Magnet,
   Maximize2,
+  PenTool,
   Pencil,
   Redo2,
   RotateCcw,
   RotateCw,
   Settings,
+  Table2,
   Trash2,
   Undo2,
   Unlock,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { WORKSPACE_MODE_MAP } from '../../constants/canvas';
-import { getScaleCompactLabel } from '../../engine/scale';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { WorkspaceMode } from '../../types/project';
@@ -32,6 +36,16 @@ interface TopToolbarProps {
   onPrintPdf: () => void;
 }
 
+const MODE_BUTTONS: Array<{
+  id: WorkspaceMode;
+  icon: typeof PenTool;
+  activeClass: string;
+}> = [
+  { id: 'DRAW', icon: PenTool, activeClass: 'bg-white text-blue-600 shadow-xs' },
+  { id: 'STAMP', icon: Layers, activeClass: 'bg-white text-slate-900 shadow-xs' },
+  { id: 'OUTPUT', icon: Table2, activeClass: 'bg-emerald-600 text-white shadow-xs' },
+];
+
 export function TopToolbar({
   onReturnToGallery,
   onResetView,
@@ -45,8 +59,6 @@ export function TopToolbar({
     projectName,
     projectStatus,
     workspaceMode,
-    scaleCm,
-    scaleM,
     zoom,
     canvasAngle,
     angleLocked,
@@ -105,225 +117,229 @@ export function TopToolbar({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const scaleSubtitle = getScaleCompactLabel({ scaleCm, scaleM });
   const isOutputMode = workspaceMode === 'OUTPUT';
-  const modeSelectStyle =
-    workspaceMode === 'DRAW'
-      ? 'border-blue-400 bg-white text-slate-800 focus:border-blue-500'
-      : workspaceMode === 'STAMP'
-        ? 'border-slate-400 bg-slate-100 text-slate-800 focus:border-blue-500'
-        : 'border-emerald-500 bg-emerald-50 text-emerald-800 focus:border-emerald-600';
 
   return (
-    <header className="shrink-0 bg-white border-b border-slate-200 px-2 py-1.5 flex flex-wrap items-center gap-1.5 z-30 shadow-xs no-print">
-      {/* 返回專案牆 */}
+    <header className="shrink-0 h-11 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-2.5 flex items-center gap-1.5 z-30 no-print">
+      {/* 返回檔案總覽 */}
       <button
         type="button"
         onClick={onReturnToGallery}
-        title="返回已儲存檔案預覽牆（自動保存目前進度）"
-        className="px-2 py-1 text-xs font-bold rounded-lg bg-slate-800 text-white hover:bg-slate-700 flex items-center gap-1 transition"
+        data-tooltip="檔案總覽"
+        data-tooltip-pos="bottom"
+        aria-label="檔案總覽"
+        className="w-8 h-8 shrink-0 rounded-xl bg-slate-900 text-white hover:bg-slate-700 flex items-center justify-center transition"
       >
-        <Home className="w-3.5 h-3.5" />
-        <span className="hidden sm:inline">檔案總覽</span>
+        <Home className="w-4 h-4" />
       </button>
 
-      {/* 品牌與常駐檔名（點擊可直接原地改名並自動儲存） */}
-      <div className="flex items-center gap-1.5 mr-0.5 min-w-0">
-        <div className="w-6 h-6 shrink-0 rounded-md bg-red-600 text-white font-bold text-[11px] flex items-center justify-center">
-          瓦
-        </div>
-        <div className="leading-tight min-w-0">
-          {editingName ? (
-            <input
-              ref={nameInputRef}
-              type="text"
-              value={draftName}
-              onChange={(e) => setDraftName(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  commitRename();
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setDraftName(projectName);
-                  setEditingName(false);
-                }
-              }}
-              aria-label="修改檔名"
-              className="w-40 sm:w-56 px-1.5 py-0.5 text-xs font-bold text-slate-900 bg-white border border-blue-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-200"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
+      {/* 極簡常駐檔名（點擊原地改名） */}
+      <div className="min-w-0 max-w-[140px] sm:max-w-[220px]">
+        {editingName ? (
+          <input
+            ref={nameInputRef}
+            type="text"
+            value={draftName}
+            onChange={(e) => setDraftName(e.target.value)}
+            onBlur={commitRename}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitRename();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
                 setDraftName(projectName);
-                setEditingName(true);
-              }}
-              title="點擊直接修改檔名（自動儲存）"
-              className="group flex items-center gap-1 max-w-[160px] sm:max-w-[230px] px-1.5 py-0.5 -ml-1 rounded-md hover:bg-slate-100 text-left transition"
-            >
-              <span className="text-xs font-bold text-slate-800 group-hover:text-blue-700 truncate">
-                {projectName}
-              </span>
-              <Pencil className="w-3 h-3 shrink-0 text-slate-400 opacity-60 group-hover:opacity-100 group-hover:text-blue-600" />
-            </button>
-          )}
-          <div className="text-[10px] text-slate-400 hidden md:block pl-0.5">
-            {scaleSubtitle} · {WORKSPACE_MODE_MAP[workspaceMode].label}
-          </div>
-        </div>
+                setEditingName(false);
+              }
+            }}
+            aria-label="修改檔名"
+            className="w-36 sm:w-52 px-2 py-1 text-xs font-semibold text-slate-900 bg-white border border-blue-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setDraftName(projectName);
+              setEditingName(true);
+            }}
+            data-tooltip="點擊修改檔名"
+            data-tooltip-pos="bottom"
+            className="group flex items-center gap-1 w-full px-2 py-1 rounded-lg hover:bg-slate-100 text-left transition"
+          >
+            <span className="text-xs font-semibold text-slate-800 group-hover:text-blue-700 truncate">
+              {projectName}
+            </span>
+            <Pencil className="w-3 h-3 shrink-0 text-slate-400 opacity-0 group-hover:opacity-100 transition" />
+          </button>
+        )}
       </div>
 
-      <div className="h-5 w-px bg-slate-200" />
+      <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
 
-      {/* 三大工作區切換：繪圖區（白底）／貼圖區（淺灰底）／出圖區（表格遮罩功能區） */}
-      <select
-        value={workspaceMode}
-        onChange={(e) => {
-          const next = e.target.value as WorkspaceMode;
-          setWorkspaceMode(next);
-          showToast(`已切換至「${WORKSPACE_MODE_MAP[next].label}」— ${WORKSPACE_MODE_MAP[next].desc}`);
-        }}
-        title={WORKSPACE_MODE_MAP[workspaceMode].desc}
+      {/* 三大工作區純圖標切換：繪圖區（白底）／貼圖區（淺灰底）／出圖區（表格遮罩） */}
+      <div
+        role="group"
         aria-label="切換工作區"
-        className={`px-2 py-1 text-xs font-bold rounded-lg border focus:outline-none transition ${modeSelectStyle}`}
+        className="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-0.5 gap-0.5 shrink-0"
       >
-        <option value="DRAW">繪圖區</option>
-        <option value="STAMP">貼圖區</option>
-        <option value="OUTPUT">出圖區</option>
-      </select>
+        {MODE_BUTTONS.map(({ id, icon: Icon, activeClass }) => {
+          const active = workspaceMode === id;
+          const meta = WORKSPACE_MODE_MAP[id];
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setWorkspaceMode(id);
+                showToast(`${meta.label} · ${meta.desc}`);
+              }}
+              data-tooltip={`${meta.label}（${meta.desc}）`}
+              data-tooltip-pos="bottom"
+              aria-label={meta.label}
+              aria-pressed={active}
+              className={`w-8 h-7 rounded-lg flex items-center justify-center transition ${
+                active ? activeClass : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+            </button>
+          );
+        })}
+      </div>
 
-      {/* 無限縮放與一鍵恢復視角（繪圖區／貼圖區） */}
+      {/* 縮放、恢復視角與角度控制（僅繪圖區與貼圖區顯示） */}
       {!isOutputMode && (
         <>
-          <div className="flex items-center gap-0.5 bg-slate-50 border border-slate-200 rounded-lg p-0.5">
+          <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
+
+          <div className="flex items-center bg-slate-50 border border-slate-200/80 rounded-xl p-0.5 gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => onZoomStep(0.8)}
-              title="縮小"
-              className="w-6 h-6 text-xs font-bold rounded hover:bg-white text-slate-700"
+              data-tooltip="縮小畫布"
+              data-tooltip-pos="bottom"
+              aria-label="縮小畫布"
+              className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 hover:text-slate-900 flex items-center justify-center transition"
             >
-              −
+              <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="px-1 text-[11px] font-mono font-semibold text-slate-700 min-w-[44px] text-center">
+            <button
+              type="button"
+              onClick={onResetView}
+              data-tooltip="恢復最適視角 (0)"
+              data-tooltip-pos="bottom"
+              aria-label="恢復最適視角"
+              className="px-1.5 h-7 rounded-lg hover:bg-white text-[11px] font-mono font-semibold text-slate-700 min-w-[42px] text-center transition"
+            >
               {Math.round(zoom * 100)}%
-            </span>
+            </button>
             <button
               type="button"
               onClick={() => onZoomStep(1.25)}
-              title="放大"
-              className="w-6 h-6 text-xs font-bold rounded hover:bg-white text-slate-700"
+              data-tooltip="放大畫布"
+              data-tooltip-pos="bottom"
+              aria-label="放大畫布"
+              className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 hover:text-slate-900 flex items-center justify-center transition"
             >
-              ＋
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onResetView}
+              data-tooltip="置中適配視角"
+              data-tooltip-pos="bottom"
+              aria-label="置中適配視角"
+              className="w-7 h-7 rounded-lg hover:bg-white text-blue-600 flex items-center justify-center transition"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onResetView}
-            title="一鍵恢復最適視角 (0 / Home)"
-            className="px-2 py-1 text-xs font-semibold rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 flex items-center gap-1 transition"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">恢復視角</span>
-          </button>
-
-          {/* 畫布角度調整與鎖定 */}
-          <div className="hidden lg:flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-0.5">
+          {/* 精簡畫布角度純圖標群組 */}
+          <div className="hidden lg:flex items-center bg-slate-50 border border-slate-200/80 rounded-xl p-0.5 gap-0.5 shrink-0">
             <button
               type="button"
               disabled={angleLocked}
               onClick={() => adjustCanvasAngle(-15)}
-              title="逆時針 15°"
-              className="w-5 h-5 flex items-center justify-center rounded hover:bg-white text-slate-700 disabled:opacity-40"
+              data-tooltip="逆時針旋轉 15°"
+              data-tooltip-pos="bottom"
+              aria-label="逆時針旋轉 15 度"
+              className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 disabled:opacity-35 flex items-center justify-center transition"
             >
-              <RotateCcw className="w-3 h-3" />
-            </button>
-            <input
-              type="range"
-              min={-180}
-              max={180}
-              step={1}
-              value={canvasAngle}
-              disabled={angleLocked}
-              onChange={(e) => setCanvasAngle(Number(e.target.value))}
-              className="w-14 accent-blue-600 cursor-pointer disabled:opacity-40"
-            />
-            <input
-              type="number"
-              min={-180}
-              max={180}
-              step={1}
-              value={canvasAngle}
-              disabled={angleLocked}
-              onChange={(e) => setCanvasAngle(Number(e.target.value) || 0)}
-              className="w-11 px-1 py-0.5 text-[11px] font-mono text-center border border-slate-200 rounded bg-white disabled:bg-slate-100"
-            />
-            <button
-              type="button"
-              disabled={angleLocked}
-              onClick={() => adjustCanvasAngle(15)}
-              title="順時針 15°"
-              className="w-5 h-5 flex items-center justify-center rounded hover:bg-white text-slate-700 disabled:opacity-40"
-            >
-              <RotateCw className="w-3 h-3" />
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               disabled={angleLocked}
               onClick={() => setCanvasAngle(0)}
-              title="角度歸零"
-              className="px-1 py-0.5 text-[10px] font-semibold rounded hover:bg-white text-slate-600 disabled:opacity-40"
+              data-tooltip="畫布角度歸零"
+              data-tooltip-pos="bottom"
+              aria-label="畫布角度歸零"
+              className="px-1.5 h-7 rounded-lg hover:bg-white text-[11px] font-mono font-semibold text-slate-600 disabled:opacity-40 min-w-[34px] text-center transition"
             >
-              0°
+              {canvasAngle}°
+            </button>
+            <button
+              type="button"
+              disabled={angleLocked}
+              onClick={() => adjustCanvasAngle(15)}
+              data-tooltip="順時針旋轉 15°"
+              data-tooltip-pos="bottom"
+              aria-label="順時針旋轉 15 度"
+              className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 disabled:opacity-35 flex items-center justify-center transition"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               onClick={toggleAngleLock}
-              title="鎖定 / 解鎖畫布角度"
-              className={`px-1.5 py-0.5 text-[11px] font-semibold rounded border flex items-center gap-0.5 transition ${
+              data-tooltip={angleLocked ? '已鎖定畫布角度（點擊解鎖）' : '鎖定畫布角度'}
+              data-tooltip-pos="bottom"
+              aria-label={angleLocked ? '解鎖畫布角度' : '鎖定畫布角度'}
+              aria-pressed={angleLocked}
+              className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
                 angleLocked
-                  ? 'border-slate-900 bg-slate-900 text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-500 hover:bg-white hover:text-slate-800'
               }`}
             >
-              {angleLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-              <span>{angleLocked ? '已鎖' : '未鎖'}</span>
+              {angleLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
             </button>
           </div>
         </>
       )}
 
-      <div className="h-5 w-px bg-slate-200" />
+      <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
 
-      {/* Undo / Redo / Grid / Snap（僅繪圖區與貼圖區顯示） */}
+      {/* Undo / Redo / Grid / Snap（純圖標） */}
       {!isOutputMode && (
         <>
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               disabled={past.length === 0}
               onClick={() => {
-                if (undo()) showToast('已回上一步 (Undo)');
+                if (undo()) showToast('已回上一步');
               }}
-              title="回上一步 (Ctrl+Z / 畫布左鍵快點2下)"
-              className="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1"
+              data-tooltip="回上一步 (Ctrl+Z)"
+              data-tooltip-pos="bottom"
+              aria-label="回上一步"
+              className="w-8 h-8 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-700 disabled:opacity-30 flex items-center justify-center transition"
             >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">回上一步</span>
+              <Undo2 className="w-4 h-4" />
             </button>
             <button
               type="button"
               disabled={future.length === 0}
               onClick={() => {
-                if (redo()) showToast('已復原 (Redo)');
+                if (redo()) showToast('已復原');
               }}
-              title="復原 (Ctrl+Y / 畫布左鍵快點3下)"
-              className="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1"
+              data-tooltip="復原 (Ctrl+Y)"
+              data-tooltip-pos="bottom"
+              aria-label="復原"
+              className="w-8 h-8 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-700 disabled:opacity-30 flex items-center justify-center transition"
             >
-              <Redo2 className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">復原</span>
+              <Redo2 className="w-4 h-4" />
             </button>
           </div>
 
@@ -332,108 +348,121 @@ export function TopToolbar({
           <button
             type="button"
             onClick={toggleSnap}
-            title="開啟 / 關閉節點磁性吸附"
-            className={`px-2 py-1 text-xs font-medium rounded-lg border flex items-center gap-1 transition ${
+            data-tooltip={snapEnabled ? '節點磁性吸附：開啟' : '節點磁性吸附：關閉'}
+            data-tooltip-pos="bottom"
+            aria-label="節點磁性吸附"
+            aria-pressed={snapEnabled}
+            className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
               snapEnabled
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                : 'border-transparent text-slate-500 hover:border-slate-200 hover:bg-slate-50'
             }`}
           >
-            <Magnet className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">吸附</span>
+            <Magnet className="w-4 h-4" />
           </button>
         </>
       )}
 
-      <button
-        type="button"
-        onClick={openBomModal}
-        title="檢視材料統計表 (BOM)"
-        className="px-2 py-1 text-xs font-medium rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 flex items-center gap-1 transition"
-      >
-        <FileText className="w-3.5 h-3.5" />
-        <span>材料統計</span>
-      </button>
-
-      {/* 設定（已採用全自動即時儲存，無需手動儲存/另存鍵） */}
-      <button
-        type="button"
-        onClick={openSettingsModal}
-        title="設定畫布比例與永久圖庫"
-        className="px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1"
-      >
-        <Settings className="w-3.5 h-3.5" />
-        <span className="hidden md:inline">設定</span>
-      </button>
-
-      {/* 匯出選單（以出圖區表格遮罩成果為主） */}
-      <div className="relative" ref={exportRef}>
+      {/* 右側工具組：材料統計 / 設定 / 匯出 / 清空 */}
+      <div className="ml-auto flex items-center gap-1 shrink-0">
         <button
           type="button"
-          onClick={() => setExportOpen((o) => !o)}
-          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-800 text-white hover:bg-slate-700 flex items-center gap-1 transition"
+          onClick={openBomModal}
+          data-tooltip="材料統計表 (BOM)"
+          data-tooltip-pos="bottom"
+          aria-label="材料統計表"
+          className="w-8 h-8 rounded-xl border border-transparent hover:border-indigo-200 hover:bg-indigo-50 text-indigo-600 flex items-center justify-center transition"
         >
-          <Download className="w-3.5 h-3.5" />
-          <span>匯出 ▾</span>
+          <FileText className="w-4 h-4" />
         </button>
-        {exportOpen && (
-          <div className="absolute right-0 mt-1 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-50">
-            <button
-              type="button"
-              onClick={() => {
-                setExportOpen(false);
-                onExportGiso();
-              }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700"
-            >
-              下載 .giso 專案檔
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setExportOpen(false);
-                onExportPng();
-              }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700"
-            >
-              匯出出圖區 PNG 圖檔
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setExportOpen(false);
-                onExportSvg();
-              }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700"
-            >
-              匯出出圖區 SVG 向量檔
-            </button>
-            <div className="my-1 border-t border-slate-100" />
-            <button
-              type="button"
-              onClick={() => {
-                setExportOpen(false);
-                onPrintPdf();
-              }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 text-blue-700 font-semibold"
-            >
-              直接列印 / 另存 PDF
-            </button>
-          </div>
+
+        <button
+          type="button"
+          onClick={openSettingsModal}
+          data-tooltip="比例與圖庫設定"
+          data-tooltip-pos="bottom"
+          aria-label="設定"
+          className="w-8 h-8 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center transition"
+        >
+          <Settings className="w-4 h-4" />
+        </button>
+
+        {/* 匯出選單（純圖標觸發） */}
+        <div className="relative" ref={exportRef}>
+          <button
+            type="button"
+            onClick={() => setExportOpen((o) => !o)}
+            data-tooltip="匯出與列印"
+            data-tooltip-pos="bottom"
+            aria-label="匯出與列印"
+            className={`w-8 h-8 rounded-xl flex items-center justify-center transition ${
+              exportOpen
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'bg-slate-800 text-white hover:bg-slate-700'
+            }`}
+          >
+            <Download className="w-4 h-4" />
+          </button>
+          {exportOpen && (
+            <div className="absolute right-0 mt-1.5 w-48 bg-white/98 backdrop-blur-md border border-slate-200 rounded-xl shadow-xl py-1 z-50">
+              <button
+                type="button"
+                onClick={() => {
+                  setExportOpen(false);
+                  onExportGiso();
+                }}
+                className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700"
+              >
+                下載 .giso 專案檔
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExportOpen(false);
+                  onExportPng();
+                }}
+                className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700"
+              >
+                匯出出圖區 PNG 圖檔
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExportOpen(false);
+                  onExportSvg();
+                }}
+                className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700"
+              >
+                匯出出圖區 SVG 向量檔
+              </button>
+              <div className="my-1 border-t border-slate-100" />
+              <button
+                type="button"
+                onClick={() => {
+                  setExportOpen(false);
+                  onPrintPdf();
+                }}
+                className="w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 text-blue-700 font-semibold"
+              >
+                直接列印 / 另存 PDF
+              </button>
+            </div>
+          )}
+        </div>
+
+        {!isOutputMode && (
+          <button
+            type="button"
+            onClick={openClearModal}
+            data-tooltip={`清空${WORKSPACE_MODE_MAP[workspaceMode].label}`}
+            data-tooltip-pos="bottom"
+            aria-label={`清空${WORKSPACE_MODE_MAP[workspaceMode].label}`}
+            className="w-8 h-8 rounded-xl border border-transparent hover:border-rose-200 hover:bg-rose-50 text-rose-500 hover:text-rose-600 flex items-center justify-center transition"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
         )}
       </div>
-
-      {!isOutputMode && (
-        <button
-          type="button"
-          onClick={openClearModal}
-          title={`清空${WORKSPACE_MODE_MAP[workspaceMode].label}畫布`}
-          className="px-2 py-1 text-xs font-medium rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 ml-auto flex items-center gap-1 transition"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">清空</span>
-        </button>
-      )}
     </header>
   );
 }

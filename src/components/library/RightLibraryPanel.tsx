@@ -505,7 +505,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     setExpandedGroup(null);
                     setCategoryModalOpen(true);
                   }}
-                  title="新增或管理圖塊類別"
+                  data-tooltip="新增或管理類別"
+                  data-tooltip-pos="left"
+                  aria-label="新增或管理類別"
                   className="w-4 h-4 rounded flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-100/80 transition"
                 >
                   <Plus className="w-3 h-3 stroke-[2.5]" />
@@ -523,7 +525,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 }
                 setActiveCategory(val as LibraryCategoryId);
               }}
-              title="切換管件圖塊分類（可新增自訂類別）"
+              data-tooltip="切換圖塊分類"
+              data-tooltip-pos="left"
+              aria-label="切換圖塊分類"
               className="w-full px-0.5 py-0.5 text-[10px] font-semibold border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-400"
             >
               {visibleBuiltinCategories.map((cat) => (
@@ -564,11 +568,12 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                       deleteCategory(activeCategory);
                       showToast(`已刪除類別「${label}」`);
                     }}
-                    title={`刪除空的「${activeCategoryLabel}」類別`}
-                    className="w-full px-1 py-1 rounded-lg border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-600 font-semibold text-[9px] flex items-center justify-center gap-0.5 transition"
+                    data-tooltip={`刪除空的「${activeCategoryLabel}」類別`}
+                    data-tooltip-pos="left"
+                    aria-label="刪除空類別"
+                    className="w-8 h-8 rounded-lg border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-600 flex items-center justify-center transition"
                   >
-                    <Trash2 className="w-2.5 h-2.5 shrink-0" />
-                    <span>刪除類別</span>
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
                   </button>
                 )}
               </div>
@@ -670,7 +675,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             <button
               type="button"
               onClick={onExportLibrary}
-              title="匯出永久圖塊庫 (.gisolib)"
+              data-tooltip="匯出圖塊庫 (.gisolib)"
+              data-tooltip-pos="top"
+              aria-label="匯出圖塊庫"
               className="flex-1 h-6 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center transition"
             >
               <Download className="w-3 h-3" />
@@ -678,7 +685,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             <button
               type="button"
               onClick={onImportLibrary}
-              title="匯入圖塊庫 (.gisolib)"
+              data-tooltip="匯入圖塊庫 (.gisolib)"
+              data-tooltip-pos="top"
+              aria-label="匯入圖塊庫"
               className="flex-1 h-6 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center transition"
             >
               <Upload className="w-3 h-3" />

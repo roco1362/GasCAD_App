@@ -616,35 +616,39 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                   <button
                     type="button"
                     onClick={() => setViewMode('preview')}
-                    title="預覽模式（縮圖）"
+                    data-tooltip="縮圖預覽模式"
+                    data-tooltip-pos="bottom"
+                    aria-label="縮圖預覽模式"
                     aria-pressed={viewMode === 'preview'}
-                    className={`h-7 px-2 rounded-full text-[11px] font-semibold flex items-center gap-1 transition ${
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition ${
                       viewMode === 'preview'
                         ? 'bg-white text-zinc-900 shadow-xs'
                         : 'text-zinc-600 hover:text-zinc-900'
                     }`}
                   >
                     <LayoutGrid className="w-3.5 h-3.5" />
-                    <span className="hidden min-[460px]:inline">預覽</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setViewMode('list')}
-                    title="詳細資料（一列一列僅顯示檔名）"
+                    data-tooltip="清單模式"
+                    data-tooltip-pos="bottom"
+                    aria-label="清單模式"
                     aria-pressed={viewMode === 'list'}
-                    className={`h-7 px-2 rounded-full text-[11px] font-semibold flex items-center gap-1 transition ${
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition ${
                       viewMode === 'list'
                         ? 'bg-white text-zinc-900 shadow-xs'
                         : 'text-zinc-600 hover:text-zinc-900'
                     }`}
                   >
                     <List className="w-3.5 h-3.5" />
-                    <span className="hidden min-[460px]:inline">詳細資料</span>
                   </button>
                 </div>
                 <select
                   value={sort}
                   onChange={(e) => setSort(e.target.value as GallerySort)}
+                  data-tooltip="切換排序方式"
+                  data-tooltip-pos="bottom"
                   aria-label="排序方式"
                   className="bg-transparent pl-1.5 pr-1 text-xs font-semibold text-zinc-700 focus:outline-none cursor-pointer"
                 >
@@ -656,7 +660,9 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 <button
                   type="button"
                   onClick={() => setSearchOpen(true)}
-                  title="搜尋"
+                  data-tooltip="搜尋檔案"
+                  data-tooltip-pos="bottom"
+                  aria-label="搜尋檔案"
                   className="w-8 h-8 rounded-full hover:bg-white text-zinc-700 flex items-center justify-center transition"
                 >
                   <Search className="w-4 h-4" />
@@ -665,11 +671,12 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 <button
                   type="button"
                   onClick={() => setBackupModalOpen(true)}
-                  title="整站資料搬家／備份還原 (.gisobackup)"
-                  className="h-8 px-2.5 rounded-full hover:bg-white text-zinc-700 hover:text-blue-600 text-[11px] font-semibold flex items-center gap-1 transition"
+                  data-tooltip="整站資料搬家／備份還原"
+                  data-tooltip-pos="bottom"
+                  aria-label="整站資料搬家／備份還原"
+                  className="w-8 h-8 rounded-full hover:bg-white text-zinc-700 hover:text-blue-600 flex items-center justify-center transition"
                 >
-                  <HardDrive className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">備份搬家</span>
+                  <HardDrive className="w-4 h-4 shrink-0" />
                 </button>
               </div>
             )}
@@ -1515,7 +1522,8 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         <button
           type="button"
           onClick={() => setFabOpen((o) => !o)}
-          title={fabOpen ? '收合選單' : '新增檔案 / 新增資料夾 / 匯入'}
+          data-tooltip={fabOpen ? '收合選單' : '新增檔案 / 資料夾 / 匯入'}
+          data-tooltip-pos="left"
           aria-expanded={fabOpen}
           aria-label="新增功能選單"
           className={`w-13 h-13 rounded-full bg-white/95 hover:bg-white active:scale-95 backdrop-blur-md border border-black/8 text-zinc-900 shadow-xl shadow-black/15 flex items-center justify-center transition-all duration-200 ${
