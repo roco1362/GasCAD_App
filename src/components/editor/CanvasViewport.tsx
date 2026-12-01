@@ -19,7 +19,11 @@ import {
 } from '../../engine/nodes';
 import { escXml, getPipeHalfPx, pxToMeters } from '../../engine/scale';
 import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
-import { clientToWorldPoint, getViewportSvgTransform } from '../../engine/viewport';
+import {
+  clientToWorldPoint,
+  getViewportSvgTransform,
+  worldToContainerPoint,
+} from '../../engine/viewport';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
@@ -1064,6 +1068,32 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setHudText(null);
   };
 
+  const handlePointerCancel = (e: React.PointerEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    const inter = interactionRef.current;
+    if (!inter.mode) return;
+    try {
+      svg?.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    if (inter.overLibrary) {
+      onLibraryDragEnd();
+    }
+    inter.mode = null;
+    inter.overLibrary = false;
+    inter.startedFromEmptySpace = false;
+    inter.anchorOffset = null;
+    inter.resizeElId = null;
+    setMarquee(null);
+    setDraftShape(null);
+    setNearbyNodes([]);
+    setMovingSnapNodes([]);
+    setActiveSnapNode(null);
+    setGridSnapPoint(null);
+    setHudText(null);
+  };
+
   // 圖框排在底層，其餘管件在格線之上，確保 A4 紙張與圖框內皆能清楚看見格線
   const { frameElements, contentElements } = useMemo(() => {
     const frames: CanvasElement[] = [];
@@ -1090,6 +1120,25 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     if (selectedElements.length < 2) return null;
     return getUnionBounds(selectedElements, scaleCtx, customBlocks);
   }, [selectedElements, scaleCtx, customBlocks]);
+
+  // 以獨立 GPU 合成的 HTML 圖層繪製框選框，徹底避免 iOS Chrome/Safari (WebKit) SVG 虛線重繪殘影
+  const marqueeOverlay = useMemo(() => {
+    if (!marquee) return null;
+    const w = (marquee.maxX - marquee.minX) * zoom;
+    const h = (marquee.maxY - marquee.minY) * zoom;
+    const center = worldToContainerPoint(
+      (marquee.minX + marquee.maxX) / 2,
+      (marquee.minY + marquee.maxY) / 2,
+      { panX, panY, zoom, canvasAngle }
+    );
+    return {
+      left: center.x - w / 2,
+      top: center.y - h / 2,
+      width: w,
+      height: h,
+      mode: marquee.mode,
+    };
+  }, [marquee, panX, panY, zoom, canvasAngle]);
 
   const vpTransform = getViewportSvgTransform({ panX, panY, zoom, canvasAngle });
 
@@ -1127,20 +1176,22 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     <section
       id="canvas-container"
       ref={containerRef}
-      className={`flex-1 relative overflow-hidden min-w-0 transition-colors duration-150 ${
+      style={{ WebkitTouchCallout: 'none' }}
+      className={`flex-1 relative overflow-hidden min-w-0 touch-none select-none transition-colors duration-150 ${
         workspaceMode === 'STAMP' ? 'bg-[#eceff4]' : 'bg-white'
       }`}
     >
       <svg
         id="main-svg"
         ref={svgRef}
-        className={`w-full h-full block ${cursorClass}`}
+        className={`w-full h-full block touch-none ${cursorClass}`}
         xmlns="http://www.w3.org/2000/svg"
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         onPointerLeave={() => {
           if (!interactionRef.current.mode) {
             setHoverNode(null);
@@ -1393,22 +1444,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               />
             )}
 
-            {/* AutoCAD 雙向框選框：左→右藍框窗選 / 右→左綠框交錯框選 */}
-            {marquee && (
-              <rect
-                x={marquee.minX}
-                y={marquee.minY}
-                width={marquee.maxX - marquee.minX}
-                height={marquee.maxY - marquee.minY}
-                fill={marquee.mode === 'WINDOW' ? '#2563eb' : '#16a34a'}
-                fillOpacity={0.12}
-                stroke={marquee.mode === 'WINDOW' ? '#2563eb' : '#16a34a'}
-                strokeWidth={1.5 / Math.max(0.3, zoom)}
-                strokeDasharray={marquee.mode === 'CROSSING' ? `${6 / Math.max(0.3, zoom)} ${4 / Math.max(0.3, zoom)}` : undefined}
-                className="pointer-events-none"
-              />
-            )}
-
             {/* 懸停最近節點提示（端點圓圈 / 中點三角） */}
             {hoverNode && <NodeMarker node={hoverNode} color="#10b981" />}
 
@@ -1436,6 +1471,23 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           </g>
         </g>
       </svg>
+
+      {/* AutoCAD 雙向框選框（獨立 GPU 合成 HTML 圖層，徹底杜絕 iPhone Chrome / WebKit SVG 虛線殘影） */}
+      {marqueeOverlay && (
+        <div
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(${marqueeOverlay.left.toFixed(1)}px, ${marqueeOverlay.top.toFixed(1)}px, 0) rotate(${canvasAngle.toFixed(2)}deg)`,
+            width: `${Math.max(0, marqueeOverlay.width).toFixed(1)}px`,
+            height: `${Math.max(0, marqueeOverlay.height).toFixed(1)}px`,
+          }}
+          className={`no-print pointer-events-none absolute left-0 top-0 z-20 will-change-transform ${
+            marqueeOverlay.mode === 'WINDOW'
+              ? 'border-[1.5px] border-solid border-blue-600 bg-blue-600/12'
+              : 'border-[1.5px] border-dashed border-green-600 bg-green-600/12'
+          }`}
+        />
+      )}
 
       {/* 浮動功能列（由父層傳入渲染，避免版面跳動） */}
       {children}

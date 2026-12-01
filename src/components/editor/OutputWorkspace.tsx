@@ -415,7 +415,8 @@ export function OutputWorkspace({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          className={`flex-1 relative overflow-hidden flex items-center justify-center select-none ${
+          onPointerCancel={handlePointerUp}
+          className={`flex-1 relative overflow-hidden flex items-center justify-center select-none touch-none ${
             dragTarget === 'view' ? 'cursor-grab active:cursor-grabbing' : 'cursor-move'
           }`}
         >
