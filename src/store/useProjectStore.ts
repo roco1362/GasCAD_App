@@ -13,6 +13,7 @@ import {
   saveGallerySort,
   saveProjectsToStorage,
 } from '../services/storage/persistence';
+import type { CloudProjectsPayload } from '../services/storage/cloudSync';
 import type {
   GallerySort,
   ProjectFolder,
@@ -32,6 +33,8 @@ interface ProjectState {
   loaded: boolean;
   projects: SavedProject[];
   folders: ProjectFolder[];
+  deletedProjectIds: Record<string, string>;
+  deletedFolderIds: Record<string, string>;
   currentProjectId: string | null;
   /** 目前開啟中的資料夾 ID；null 代表根目錄 */
   currentFolderId: string | null;
@@ -40,6 +43,8 @@ interface ProjectState {
   searchQuery: string;
 
   hydrate: () => Promise<void>;
+  exportCloudProjectsPayload: () => CloudProjectsPayload;
+  applyCloudProjectsPayload: (payload: CloudProjectsPayload) => void;
   setGalleryNote: (note: string) => void;
   setSort: (sort: GallerySort) => void;
   setSearchQuery: (q: string) => void;
@@ -159,6 +164,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   loaded: false,
   projects: [],
   folders: syncFolders || [],
+  deletedProjectIds: {},
+  deletedFolderIds: {},
   currentProjectId: null,
   currentFolderId: null,
   galleryNote: '',
@@ -204,6 +211,50 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       galleryNote,
       sort: loadGallerySort(),
     });
+  },
+
+  exportCloudProjectsPayload: () => {
+    const s = get();
+    const latestMs = [
+      ...s.projects.map((p) => Date.parse(p.updatedAt) || 0),
+      ...s.folders.map((f) => Date.parse(f.updatedAt) || 0),
+      ...Object.values(s.deletedProjectIds).map((t) => Date.parse(t) || 0),
+      ...Object.values(s.deletedFolderIds).map((t) => Date.parse(t) || 0),
+    ].reduce((m, t) => Math.max(m, t), 0);
+    return {
+      format: 'GISO_CLOUD_PROJECTS',
+      version: '3.0',
+      updatedAt: latestMs > 0 ? new Date(latestMs).toISOString() : new Date(0).toISOString(),
+      projects: s.projects,
+      folders: s.folders,
+      galleryNote: s.galleryNote,
+      deletedProjectIds: s.deletedProjectIds,
+      deletedFolderIds: s.deletedFolderIds,
+    };
+  },
+
+  applyCloudProjectsPayload: (payload) => {
+    const nextProjects = Array.isArray(payload.projects) ? payload.projects : [];
+    const nextFolders = Array.isArray(payload.folders) ? payload.folders : [];
+    const nextNote = typeof payload.galleryNote === 'string' ? payload.galleryNote : '';
+    const curFid = get().currentFolderId;
+    const validCurFid = curFid && nextFolders.some((f) => f.id === curFid) ? curFid : null;
+    const curPid = get().currentProjectId;
+    const validCurPid = curPid && nextProjects.some((p) => p.id === curPid) ? curPid : null;
+
+    set({
+      loaded: true,
+      projects: nextProjects,
+      folders: nextFolders,
+      deletedProjectIds: payload.deletedProjectIds || {},
+      deletedFolderIds: payload.deletedFolderIds || {},
+      currentFolderId: validCurFid,
+      currentProjectId: validCurPid,
+      galleryNote: nextNote,
+    });
+    void saveFoldersToStorage(nextFolders);
+    void saveProjectsToStorage(nextProjects);
+    saveGalleryNote(nextNote);
   },
 
   setGalleryNote: (note) => {
@@ -392,9 +443,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       }
     }
 
+    const nextDeletedFolders = { ...get().deletedFolderIds, [folderId]: now };
+    const nextDeletedProjects = { ...get().deletedProjectIds };
+    if (deleteContents) {
+      for (const f of folders) {
+        if (!nextFolders.some((nf) => nf.id === f.id)) nextDeletedFolders[f.id] = now;
+      }
+      for (const p of projects) {
+        if (!nextProjects.some((np) => np.id === p.id)) nextDeletedProjects[p.id] = now;
+      }
+    }
+
     set({
       folders: nextFolders,
       projects: nextProjects,
+      deletedFolderIds: nextDeletedFolders,
+      deletedProjectIds: nextDeletedProjects,
       currentFolderId: nextCurrentFolderId,
       currentProjectId: nextCurrentProjectId,
     });
@@ -553,9 +617,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   deleteProject: (id) => {
+    const now = new Date().toISOString();
     const nextProjects = get().projects.filter((p) => p.id !== id);
     const nextCurrent = get().currentProjectId === id ? null : get().currentProjectId;
-    set({ projects: nextProjects, currentProjectId: nextCurrent });
+    set({
+      projects: nextProjects,
+      currentProjectId: nextCurrent,
+      deletedProjectIds: { ...get().deletedProjectIds, [id]: now },
+    });
     void saveProjectsToStorage(nextProjects);
   },
 

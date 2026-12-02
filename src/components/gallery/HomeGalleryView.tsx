@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Cloud,
   FilePlus2,
   FileText,
   FileUp,
@@ -14,11 +15,13 @@ import {
   List,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
 } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { restoreFullWorkspaceBackup } from '../../services/storage/fullBackup';
+import { useCloudSyncStore } from '../../store/useCloudSyncStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { sortFolders, sortProjects, useProjectStore } from '../../store/useProjectStore';
 import { useUiStore } from '../../store/useUiStore';
@@ -133,6 +136,9 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const showToast = useUiStore((s) => s.showToast);
+  const openCloudSyncModal = useUiStore((s) => s.openCloudSyncModal);
+  const cloudConfig = useCloudSyncStore((s) => s.config);
+  const cloudStatus = useCloudSyncStore((s) => s.status);
 
   const [isExternalDragOver, setIsExternalDragOver] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
@@ -666,6 +672,42 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                   className="w-8 h-8 rounded-full hover:bg-white text-zinc-700 flex items-center justify-center transition"
                 >
                   <Search className="w-4 h-4" />
+                </button>
+                <div className="w-px h-4 bg-zinc-300/80 mx-0.5" />
+                <button
+                  type="button"
+                  onClick={openCloudSyncModal}
+                  data-tooltip={
+                    cloudConfig
+                      ? cloudStatus === 'syncing'
+                        ? '正在雲端同步...'
+                        : cloudStatus === 'error'
+                          ? '雲端同步異常（點擊查看）'
+                          : `跨裝置雲端同步中 (${cloudConfig.ownerLogin || 'GitHub'})`
+                      : '跨裝置雲端自動同步（Windows ↔ iPhone）'
+                  }
+                  data-tooltip-pos="bottom"
+                  aria-label="跨裝置雲端同步"
+                  className={`relative w-8 h-8 rounded-full hover:bg-white flex items-center justify-center transition ${
+                    cloudConfig
+                      ? cloudStatus === 'error'
+                        ? 'text-rose-600'
+                        : 'text-emerald-600'
+                      : 'text-zinc-700 hover:text-blue-600'
+                  }`}
+                >
+                  {cloudStatus === 'syncing' ? (
+                    <RefreshCw className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+                  ) : (
+                    <Cloud className="w-4 h-4 shrink-0" />
+                  )}
+                  {cloudConfig && cloudStatus !== 'syncing' && (
+                    <span
+                      className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                        cloudStatus === 'error' ? 'bg-rose-500' : 'bg-emerald-500'
+                      }`}
+                    />
+                  )}
                 </button>
                 <div className="w-px h-4 bg-zinc-300/80 mx-0.5" />
                 <button

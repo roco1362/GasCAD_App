@@ -3,7 +3,9 @@ import { FloatingTooltipHost } from './components/common/FloatingTooltipHost';
 import { ToastBar } from './components/common/ToastBar';
 import { EditorWorkspace } from './components/editor/EditorWorkspace';
 import { HomeGalleryView } from './components/gallery/HomeGalleryView';
+import { CloudSyncModal } from './components/modals/CloudSyncModal';
 import { LIB_STORAGE_KEY, requestAndCheckPersistence } from './services/storage/persistence';
+import { useCloudSyncStore } from './store/useCloudSyncStore';
 import { useEditorStore } from './store/useEditorStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { useProjectStore } from './store/useProjectStore';
@@ -29,10 +31,14 @@ export default function App() {
       await Promise.all([hydrateLibrary(), hydrateProjects()]);
       const status = await requestAndCheckPersistence();
       setStorageStatus(status);
+      // 若已設定跨裝置雲端同步，啟動完成後立即雙向同步最新圖塊庫與案件
+      if (useCloudSyncStore.getState().config) {
+        void useCloudSyncStore.getState().syncNow('startup');
+      }
     })();
   }, [hydrateLibrary, hydrateProjects, setStorageStatus]);
 
-  // 監聽頁面切換背景、關閉分頁、重整與跨分頁同步，確保任何時候建立的圖塊與圖塊群都能即時落盤不遺失
+  // 監聽頁面切換背景、重返前景、關閉分頁、跨分頁同步與定時拉取，確保單機與跨裝置（Windows ↔ iPhone）皆不遺失
   useEffect(() => {
     const onFlush = () => {
       flushLibraryToStorage();
@@ -40,6 +46,10 @@ export default function App() {
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         flushLibraryToStorage();
+      } else if (document.visibilityState === 'visible') {
+        if (useCloudSyncStore.getState().config) {
+          void useCloudSyncStore.getState().syncNow('foreground');
+        }
       }
     };
     const onStorage = (e: StorageEvent) => {
@@ -48,12 +58,19 @@ export default function App() {
       }
     };
 
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && useCloudSyncStore.getState().config) {
+        void useCloudSyncStore.getState().syncNow('auto');
+      }
+    }, 45_000);
+
     window.addEventListener('pagehide', onFlush);
     window.addEventListener('beforeunload', onFlush);
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('storage', onStorage);
 
     return () => {
+      window.clearInterval(pollTimer);
       window.removeEventListener('pagehide', onFlush);
       window.removeEventListener('beforeunload', onFlush);
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -84,6 +101,7 @@ export default function App() {
       ) : (
         <EditorWorkspace />
       )}
+      <CloudSyncModal />
       <ToastBar />
       <FloatingTooltipHost />
     </>
