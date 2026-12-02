@@ -9,10 +9,12 @@ import {
   clientToPaperPoint,
   computeAutoFitArtworkTransform,
   computeOutputArtworkPinch,
+  computeOutputArtworkWheelZoom,
   createDefaultOutputConfig,
   getAvailableOutputTemplates,
   getTableMaskClipRect,
   isPointInClipRect,
+  resolveOutputPinchTarget,
   resolveProjectLayers,
 } from './outputComposer';
 import { buildProjectThumbnailSvg } from './thumbnail';
@@ -252,5 +254,22 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     // 縮放比例安全限制在 [0.15, 4]
     expect(computeOutputArtworkPinch(0.2, 0, 0, 0, 0, 300, 10, 0, 0).artworkScale).toBe(0.15);
     expect(computeOutputArtworkPinch(2, 0, 0, 0, 0, 20, 400, 0, 0).artworkScale).toBe(4);
+
+    // 遮罩啟用狀態下，滾輪以游標焦點放大／縮小遮罩內畫布
+    const wheelIn = computeOutputArtworkWheelZoom(1, 0, 0, 100, -50, 1.1);
+    expect(wheelIn.artworkScale).toBeCloseTo(1.1, 3);
+    expect(wheelIn.artworkOffsetX).toBeCloseTo(-10, 1);
+    expect(wheelIn.artworkOffsetY).toBeCloseTo(5, 1);
+
+    const wheelOut = computeOutputArtworkWheelZoom(1, 0, 0, 100, -50, 0.9);
+    expect(wheelOut.artworkScale).toBeCloseTo(0.9, 3);
+    expect(wheelOut.artworkOffsetX).toBeCloseTo(10, 1);
+    expect(wheelOut.artworkOffsetY).toBeCloseTo(-5, 1);
+
+    // 手指雙指縮放比照滑鼠點擊遮罩區啟用規則：
+    // 僅點擊遮罩區啟用後縮放遮罩畫布，點擊遮罩外（未啟用）恢復縮放整張紙張
+    expect(resolveOutputPinchTarget(true, 'artwork')).toBe('artwork');
+    expect(resolveOutputPinchTarget(false, 'artwork')).toBe('view');
+    expect(resolveOutputPinchTarget(true, 'view')).toBe('view');
   });
 });

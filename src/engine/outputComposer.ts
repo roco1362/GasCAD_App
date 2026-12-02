@@ -765,3 +765,41 @@ export function computeOutputArtworkPinch(
     artworkOffsetY: Number(nextOffsetY.toFixed(1)),
   };
 }
+
+/** 出圖區遮罩啟用時，滑鼠滾輪以指定紙張焦點縮放遮罩內畫布 */
+export function computeOutputArtworkWheelZoom(
+  curScale: number,
+  curOffsetX: number,
+  curOffsetY: number,
+  pivotPaperX: number,
+  pivotPaperY: number,
+  factor: number,
+  minScale = 0.15,
+  maxScale = 4
+): { artworkScale: number; artworkOffsetX: number; artworkOffsetY: number } {
+  return computeOutputArtworkPinch(
+    curScale,
+    curOffsetX,
+    curOffsetY,
+    pivotPaperX,
+    pivotPaperY,
+    100,
+    100 * factor,
+    pivotPaperX,
+    pivotPaperY,
+    minScale,
+    maxScale
+  );
+}
+
+/**
+ * 決定出圖區雙指縮放目標（比照滑鼠點擊遮罩區啟用規則）：
+ * - 已點擊啟用遮罩區（顯示虛線）且非手掌檢視模式 → 雙指縮放遮罩內畫布
+ * - 未啟用遮罩區（或點擊遮罩外恢復正常） → 雙指縮放整張預覽紙張
+ */
+export function resolveOutputPinchTarget(
+  maskActive: boolean,
+  dragTarget: 'artwork' | 'view'
+): 'artwork' | 'view' {
+  return maskActive && dragTarget !== 'view' ? 'artwork' : 'view';
+}
