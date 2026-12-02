@@ -78,21 +78,23 @@ interface PointerInteractionRef {
 }
 
 function NodeMarker({ node, color, strong }: { node: SnapNode; color: string; strong?: boolean }) {
-  const r = strong ? 6.5 : 4.8;
+  // 與端點手把保持一致的精緻比例（外徑約為 2.2px 標準線粗的 2 倍）
+  const r = strong ? 2.4 : 1.85;
+  const sw = strong ? 0.95 : 0.75;
   if (node.kind === 'midpoint') {
-    const s = strong ? 7.5 : 5.5;
+    const s = strong ? 3.2 : 2.5;
     const pts = `${node.x},${node.y - s} ${node.x - s * 0.9},${node.y + s * 0.72} ${node.x + s * 0.9},${node.y + s * 0.72}`;
     return (
       <g className="pointer-events-none">
-        {strong && <circle cx={node.x} cy={node.y} r={12} fill={color} fillOpacity={0.22} />}
-        <polygon points={pts} fill="#ffffff" stroke={color} strokeWidth={strong ? 2.4 : 1.8} />
+        {strong && <circle cx={node.x} cy={node.y} r={5.5} fill={color} fillOpacity={0.22} />}
+        <polygon points={pts} fill="#ffffff" stroke={color} strokeWidth={sw} />
       </g>
     );
   }
   return (
     <g className="pointer-events-none">
-      {strong && <circle cx={node.x} cy={node.y} r={12} fill={color} fillOpacity={0.22} />}
-      <circle cx={node.x} cy={node.y} r={r} fill="#ffffff" stroke={color} strokeWidth={strong ? 2.4 : 1.8} />
+      {strong && <circle cx={node.x} cy={node.y} r={5.5} fill={color} fillOpacity={0.22} />}
+      <circle cx={node.x} cy={node.y} r={r} fill="#ffffff" stroke={color} strokeWidth={sw} />
     </g>
   );
 }
@@ -1771,6 +1773,23 @@ interface SingleOverlayProps {
   customBlocks: ReturnType<typeof useLibraryStore.getState>['customBlocks'];
 }
 
+function getEndpointVisualMetrics(lineWidth: number) {
+  // 視覺端點外徑精準為線粗的 2 倍（outerDiameter = 2 * lineWidth → outerRadius = lineWidth）
+  const safeW = Math.max(1.2, lineWidth);
+  const strokeWidth = Math.max(0.6, Number((safeW * 0.36).toFixed(2)));
+  const radius = Math.max(0.8, Number((safeW - strokeWidth / 2).toFixed(2)));
+  const hitRadius = Math.max(9, safeW * 3);
+  return { radius, strokeWidth, hitRadius };
+}
+
+function getPipeLineWidth(defId: string, strokeWidth?: number): number {
+  if (strokeWidth && strokeWidth > 0) return strokeWidth;
+  if (defId.startsWith('cip_')) return 2.6;
+  if (defId.includes('main')) return 2.4;
+  if (defId.startsWith('gip_')) return 2.1;
+  return 2.2;
+}
+
 function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: SingleOverlayProps) {
   const def = getDefById(el.defId, customBlocks);
   if (!def) return null;
@@ -1779,6 +1798,8 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
   if (el.defId === 'draw_line') {
     const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
     const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+    const lineW = el.strokeWidth || 2.2;
+    const ep = getEndpointVisualMetrics(lineW);
     return (
       <g className="no-print">
         <line
@@ -1787,7 +1808,7 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
           x2={p2.x}
           y2={p2.y}
           stroke={el.locked ? '#0f172a' : '#2563eb'}
-          strokeWidth={5}
+          strokeWidth={Math.max(3.6, lineW * 2)}
           strokeOpacity={0.22}
           strokeLinecap="round"
           className="pointer-events-none"
@@ -1797,22 +1818,36 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
             <circle
               cx={p1.x}
               cy={p1.y}
-              r={6}
+              r={ep.hitRadius}
+              fill="transparent"
+              data-line-resize-side="1"
+              className="cursor-grab"
+            />
+            <circle
+              cx={p1.x}
+              cy={p1.y}
+              r={ep.radius}
               fill="#ffffff"
               stroke="#2563eb"
-              strokeWidth={2.2}
-              data-line-resize-side="1"
+              strokeWidth={ep.strokeWidth}
+              className="pointer-events-none"
+            />
+            <circle
+              cx={p2.x}
+              cy={p2.y}
+              r={ep.hitRadius}
+              fill="transparent"
+              data-line-resize-side="2"
               className="cursor-grab"
             />
             <circle
               cx={p2.x}
               cy={p2.y}
-              r={6}
+              r={ep.radius}
               fill="#ffffff"
               stroke="#2563eb"
-              strokeWidth={2.2}
-              data-line-resize-side="2"
-              className="cursor-grab"
+              strokeWidth={ep.strokeWidth}
+              className="pointer-events-none"
             />
           </>
         )}
@@ -1820,11 +1855,13 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
     );
   }
 
-  // 可伸縮管線：顯示兩端伸縮手把
+  // 可伸縮管線：顯示兩端伸縮手把（視覺外徑為線粗的 2 倍，保留透明擴大觸控熱區）
   if (def.isScalablePipe) {
     const half = getPipeHalfPx(el, false, scaleCtx);
     const p1 = localToWorld(el, -half, 0);
     const p2 = localToWorld(el, half, 0);
+    const lineW = getPipeLineWidth(el.defId, el.strokeWidth);
+    const ep = getEndpointVisualMetrics(lineW);
     return (
       <g className="no-print">
         <line
@@ -1833,7 +1870,7 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
           x2={p2.x}
           y2={p2.y}
           stroke={el.locked ? '#0f172a' : '#2563eb'}
-          strokeWidth={7}
+          strokeWidth={Math.max(4, lineW * 2.1)}
           strokeOpacity={0.2}
           strokeLinecap="round"
           className="pointer-events-none"
@@ -1843,22 +1880,36 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
             <circle
               cx={p1.x}
               cy={p1.y}
-              r={5.5}
+              r={ep.hitRadius}
+              fill="transparent"
+              data-pipe-resize-side="1"
+              className="cursor-ew-resize"
+            />
+            <circle
+              cx={p1.x}
+              cy={p1.y}
+              r={ep.radius}
               fill="#ffffff"
               stroke="#2563eb"
-              strokeWidth={2}
-              data-pipe-resize-side="1"
+              strokeWidth={ep.strokeWidth}
+              className="pointer-events-none"
+            />
+            <circle
+              cx={p2.x}
+              cy={p2.y}
+              r={ep.hitRadius}
+              fill="transparent"
+              data-pipe-resize-side="2"
               className="cursor-ew-resize"
             />
             <circle
               cx={p2.x}
               cy={p2.y}
-              r={5.5}
+              r={ep.radius}
               fill="#ffffff"
               stroke="#2563eb"
-              strokeWidth={2}
-              data-pipe-resize-side="2"
-              className="cursor-ew-resize"
+              strokeWidth={ep.strokeWidth}
+              className="pointer-events-none"
             />
           </>
         )}
