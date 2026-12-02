@@ -31,6 +31,7 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     });
     useLibraryStore.setState({
       loaded: false,
+      revision: 0,
       activeCategory: 'FAVORITES',
       favorites: ['pe_pipe_iso', 'pe_elbow_90', 'pe_ball_valve', 'valve_box_small'],
       deletedBuiltinIds: [],
@@ -39,6 +40,7 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
       blockGroups: [],
       customCategories: [],
       deletedBuiltinCategoryIds: [],
+      blockMetadata: {},
     });
   });
 
@@ -388,5 +390,69 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     expect(def45.diameter).toBe('Ø50');
     expect(def90.strokeColor).toBeUndefined();
     expect(def45.strokeColor).toBe('#1d4ed8');
+  });
+
+  it('任何時候建立的自訂圖塊、圖塊群與屬性在重啟 hydrate 後完整保留，且支援跨分頁同步', async () => {
+    const b1: CustomBlockRecord = {
+      id: 'custom_persist_1',
+      name: '自訂閥件A',
+      category: 'PE',
+      svgTemplate: '<g><line x1="-12" y1="0" x2="12" y2="0" stroke="#dc2626" /></g>',
+      createdAt: '2026-12-01T12:00:00Z',
+    };
+    const b2: CustomBlockRecord = {
+      id: 'custom_persist_2',
+      name: '自訂閥件B',
+      category: 'PE',
+      svgTemplate: '<g><circle cx="0" cy="0" r="8" stroke="#dc2626" fill="none" /></g>',
+      createdAt: '2026-12-01T12:00:01Z',
+    };
+
+    useLibraryStore.getState().setActiveCategory('PE');
+    useLibraryStore.getState().insertCustomBlock(b1, 'PE', 0);
+    useLibraryStore.getState().insertCustomBlock(b2, 'PE', 1);
+    const grp = useLibraryStore.getState().mergeIntoGroup(b2.id, b1.id, 'PE');
+    expect(grp).not.toBeNull();
+    useLibraryStore.getState().renameBlockGroup(grp!.id, '永久閥件群');
+    useLibraryStore.getState().updateBlockMetadata(b1.id, { partCode: 'V-001', spec: 'Ø25' });
+    useLibraryStore.getState().flushToStorage();
+
+    // 模擬完全重啟（記憶體清空）後重新 hydrate
+    useLibraryStore.setState({
+      loaded: false,
+      revision: 0,
+      activeCategory: 'FAVORITES',
+      customBlocks: [],
+      blockGroups: [],
+      blockMetadata: {},
+      categoryOrder: {},
+    });
+    await useLibraryStore.getState().hydrate();
+
+    const restored = useLibraryStore.getState();
+    expect(restored.customBlocks.map((b) => b.id)).toContain('custom_persist_1');
+    expect(restored.customBlocks.map((b) => b.id)).toContain('custom_persist_2');
+    expect(restored.blockGroups).toHaveLength(1);
+    expect(restored.blockGroups[0].name).toBe('永久閥件群');
+    expect(restored.blockMetadata[b1.id]?.partCode).toBe('V-001');
+    expect(restored.revision).toBeGreaterThan(0);
+
+    // 模擬另一分頁寫入更高 revision 的新圖塊，跨分頁同步應自動吸收
+    const externalSnapshot = {
+      ...restored.exportPayload(),
+      revision: restored.revision + 1,
+      customBlocks: [
+        ...restored.customBlocks,
+        {
+          id: 'custom_persist_tab2',
+          name: '分頁二新圖塊',
+          category: 'PE',
+          svgTemplate: '<g><rect x="-6" y="-6" width="12" height="12" stroke="#dc2626" /></g>',
+          createdAt: '2026-12-01T12:05:00Z',
+        },
+      ],
+    };
+    useLibraryStore.getState().syncFromExternalSnapshot(JSON.stringify(externalSnapshot));
+    expect(useLibraryStore.getState().customBlocks.map((b) => b.id)).toContain('custom_persist_tab2');
   });
 });

@@ -1,9 +1,13 @@
 const IDB_NAME = 'giso_permanent_db_v2';
 const IDB_STORE = 'kv';
 
+let cachedDbPromise: Promise<IDBDatabase | null> | null = null;
+
 function openIdb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (cachedDbPromise) return cachedDbPromise;
+
+  cachedDbPromise = new Promise((resolve) => {
     try {
       const req = indexedDB.open(IDB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -12,12 +16,36 @@ function openIdb(): Promise<IDBDatabase | null> {
           db.createObjectStore(IDB_STORE);
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {
+            // ignore
+          }
+          cachedDbPromise = null;
+        };
+        db.onclose = () => {
+          cachedDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        cachedDbPromise = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        cachedDbPromise = null;
+        resolve(null);
+      };
     } catch {
+      cachedDbPromise = null;
       resolve(null);
     }
   });
+
+  return cachedDbPromise;
 }
 
 export async function idbSet<T>(key: string, val: T): Promise<boolean> {
@@ -29,7 +57,9 @@ export async function idbSet<T>(key: string, val: T): Promise<boolean> {
       tx.objectStore(IDB_STORE).put(val, key);
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     } catch {
+      cachedDbPromise = null;
       resolve(false);
     }
   });
@@ -45,6 +75,7 @@ export async function idbGet<T>(key: string): Promise<T | null> {
       req.onsuccess = () => resolve((req.result as T) ?? null);
       req.onerror = () => resolve(null);
     } catch {
+      cachedDbPromise = null;
       resolve(null);
     }
   });

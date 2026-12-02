@@ -5,11 +5,16 @@ import type { GallerySort, ProjectFolder, SavedProject } from '../../types/proje
 import { idbGet, idbSet } from './idb';
 
 export const LIB_STORAGE_KEY = 'giso_permanent_library_v3';
+export const LIB_BACKUP_KEY = 'giso_permanent_library_backup_v3';
 export const PROJECTS_STORAGE_KEY = 'giso_saved_projects_v3';
 export const FOLDERS_STORAGE_KEY = 'giso_project_folders_v1';
 export const FOLDERS_MIGRATED_KEY = 'giso_folders_migrated_v1';
 export const GALLERY_NOTE_KEY = 'giso_gallery_note_v3';
 export const GALLERY_SORT_KEY = 'giso_gallery_sort_v1';
+
+const LIB_CACHE_NAME = 'giso_permanent_library_cache_v1';
+const LIB_CACHE_REQ_PATH = '/__giso_library_snapshot_v3__.json';
+const MAX_PROJECTS_LOCALSTORAGE_CHARS = 2_000_000;
 
 export interface StorageStatusInfo {
   persistentGranted: boolean;
@@ -18,12 +23,15 @@ export interface StorageStatusInfo {
   protocol: string;
 }
 
+let persistRequestedOnce = false;
+
 export async function requestAndCheckPersistence(): Promise<StorageStatusInfo> {
   let persistentGranted = false;
   if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
     try {
       const already = await navigator.storage.persisted?.();
       persistentGranted = already ? true : await navigator.storage.persist();
+      persistRequestedOnce = true;
     } catch {
       persistentGranted = false;
     }
@@ -49,11 +57,21 @@ export async function requestAndCheckPersistence(): Promise<StorageStatusInfo> {
   };
 }
 
+export function ensurePersistentStorageRequested(): void {
+  if (persistRequestedOnce) return;
+  if (typeof navigator === 'undefined' || !navigator.storage?.persist) return;
+  persistRequestedOnce = true;
+  void navigator.storage.persist().catch(() => {
+    // ignore unsupported environments
+  });
+}
+
 export function createDefaultLibraryPayload(): LibraryStoragePayload {
   return {
     format: 'GISO_LIBRARY',
     version: '3.0',
-    updatedAt: new Date().toISOString(),
+    updatedAt: new Date(0).toISOString(),
+    revision: 0,
     favorites: [...DEFAULT_FAVORITE_BLOCK_IDS],
     deletedBuiltinIds: [],
     customBlocks: [],
@@ -62,14 +80,20 @@ export function createDefaultLibraryPayload(): LibraryStoragePayload {
     customCategories: [],
     deletedBuiltinCategoryIds: [],
     activeCategory: 'FAVORITES',
+    blockMetadata: {},
   };
 }
 
-function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): LibraryStoragePayload {
+export function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): LibraryStoragePayload {
   const def = createDefaultLibraryPayload();
+  const rev = typeof raw.revision === 'number' && Number.isFinite(raw.revision) && raw.revision >= 0
+    ? Math.floor(raw.revision)
+    : 0;
   return {
     ...def,
     ...raw,
+    revision: rev,
+    updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : def.updatedAt,
     favorites: Array.isArray(raw.favorites) ? raw.favorites : def.favorites,
     deletedBuiltinIds: Array.isArray(raw.deletedBuiltinIds) ? raw.deletedBuiltinIds : [],
     customBlocks: Array.isArray(raw.customBlocks) ? raw.customBlocks : [],
@@ -83,6 +107,8 @@ function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): LibrarySt
       typeof raw.activeCategory === 'string' && raw.activeCategory.trim()
         ? raw.activeCategory
         : def.activeCategory,
+    blockMetadata:
+      raw.blockMetadata && typeof raw.blockMetadata === 'object' ? raw.blockMetadata : {},
   };
 }
 
@@ -92,11 +118,73 @@ function parseTimeMs(iso: string | undefined): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** 啟動瞬間同步讀取 localStorage，避免非同步載入前的空白或舊值閃爍 */
-export function loadLibrarySyncFromLocalStorage(): LibraryStoragePayload | null {
+/** 判斷圖庫快照是否包含使用者實際建立或修改過的資料（非空白初始預設） */
+export function hasUserLibraryData(p: LibraryStoragePayload): boolean {
+  if (p.customBlocks.length > 0) return true;
+  if ((p.blockGroups?.length || 0) > 0) return true;
+  if ((p.customCategories?.length || 0) > 0) return true;
+  if (p.deletedBuiltinIds.length > 0) return true;
+  if ((p.deletedBuiltinCategoryIds?.length || 0) > 0) return true;
+  if (p.blockMetadata && Object.keys(p.blockMetadata).length > 0) return true;
+  if (Object.keys(p.categoryOrder || {}).length > 0) return true;
+  return false;
+}
+
+function scoreLibraryRichness(p: LibraryStoragePayload): number {
+  return (
+    p.customBlocks.length * 10 +
+    (p.blockGroups?.length || 0) * 5 +
+    (p.customCategories?.length || 0) * 3 +
+    Object.keys(p.blockMetadata || {}).length * 2
+  );
+}
+
+/**
+ * 從多層儲存體（localStorage 主備份 / IndexedDB 主備份 / CacheStorage）中選出最可靠、最新的圖庫快照：
+ * 1. 絕不讓「空白未異動初始預設（revision=0 且無使用者資料）」覆蓋任何已存資料
+ * 2. 有單調版本號（revision > 0）者優先比對最高 revision
+ * 3. 若皆為舊版未帶 revision 資料，依最新 updatedAt 與資料豐富度（自訂圖塊＋圖塊群數）選出
+ */
+export function pickBestLibrarySnapshot(
+  candidates: Array<LibraryStoragePayload | null | undefined>
+): LibraryStoragePayload | null {
+  const valid = candidates.filter((c): c is LibraryStoragePayload => Boolean(c));
+  if (valid.length === 0) return null;
+
+  return valid.reduce((best, cur) => {
+    const bestRev = best.revision || 0;
+    const curRev = cur.revision || 0;
+    const bestHasData = hasUserLibraryData(best);
+    const curHasData = hasUserLibraryData(cur);
+
+    // 1. 具真實版本號（revision > 0）永遠優先於 revision === 0 的空白初始殼
+    if (curRev > 0 && bestRev === 0 && !bestHasData) return cur;
+    if (bestRev > 0 && curRev === 0 && !curHasData) return best;
+
+    // 2. 兩者皆有使用者異動版本號：版本號較高者勝出
+    if (curRev > 0 && bestRev > 0 && curRev !== bestRev) {
+      return curRev > bestRev ? cur : best;
+    }
+
+    // 3. 若一者有真實使用者資料而另一者是無資料的 revision=0 預設，保留有資料者
+    if (curHasData && !bestHasData && bestRev === 0) return cur;
+    if (bestHasData && !curHasData && curRev === 0) return best;
+
+    // 4. 若一者帶 revision > 0 而另一者是舊版無 revision 但有資料：比對時間戳與豐富度
+    const bestTime = parseTimeMs(best.updatedAt);
+    const curTime = parseTimeMs(cur.updatedAt);
+    if (curTime !== bestTime) {
+      return curTime > bestTime ? cur : best;
+    }
+
+    return scoreLibraryRichness(cur) > scoreLibraryRichness(best) ? cur : best;
+  });
+}
+
+function readLibraryFromLocalStorageKey(key: string): LibraryStoragePayload | null {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(LIB_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LibraryStoragePayload>;
     if (parsed && Array.isArray(parsed.customBlocks)) {
@@ -108,60 +196,155 @@ export function loadLibrarySyncFromLocalStorage(): LibraryStoragePayload | null 
   return null;
 }
 
-export async function loadLibraryFromStorage(): Promise<LibraryStoragePayload> {
-  const fromLs = loadLibrarySyncFromLocalStorage();
-  const rawIdb = await idbGet<Partial<LibraryStoragePayload>>(LIB_STORAGE_KEY);
-  const fromIdb = rawIdb && Array.isArray(rawIdb.customBlocks) ? normalizeLibraryPayload(rawIdb) : null;
+/** 啟動瞬間同步讀取 localStorage（同時比對主鍵與備份鍵），避免非同步載入前的空白或舊值閃爍 */
+export function loadLibrarySyncFromLocalStorage(): LibraryStoragePayload | null {
+  const primary = readLibraryFromLocalStorageKey(LIB_STORAGE_KEY);
+  const backup = readLibraryFromLocalStorageKey(LIB_BACKUP_KEY);
+  return pickBestLibrarySnapshot([primary, backup]);
+}
 
-  if (fromIdb && fromLs) {
-    // 雙層比對最新時間戳，若時間相同優先取包含較多自訂圖塊者，並回寫同步兩端
-    const idbTime = parseTimeMs(fromIdb.updatedAt);
-    const lsTime = parseTimeMs(fromLs.updatedAt);
-    const winner =
-      lsTime > idbTime
-        ? fromLs
-        : idbTime > lsTime
-          ? fromIdb
-          : fromLs.customBlocks.length >= fromIdb.customBlocks.length
-            ? fromLs
-            : fromIdb;
-    await saveLibraryToStorage(winner);
+async function readLibraryFromCacheStorage(): Promise<LibraryStoragePayload | null> {
+  if (typeof caches === 'undefined') return null;
+  try {
+    const cache = await caches.open(LIB_CACHE_NAME);
+    const res = await cache.match(LIB_CACHE_REQ_PATH);
+    if (!res) return null;
+    const parsed = (await res.json()) as Partial<LibraryStoragePayload>;
+    if (parsed && Array.isArray(parsed.customBlocks)) {
+      return normalizeLibraryPayload(parsed);
+    }
+  } catch {
+    // ignore CacheStorage unavailable (e.g. insecure context / private mode)
+  }
+  return null;
+}
+
+async function writeLibraryToCacheStorage(payload: LibraryStoragePayload): Promise<void> {
+  if (typeof caches === 'undefined' || typeof Response === 'undefined') return;
+  try {
+    const cache = await caches.open(LIB_CACHE_NAME);
+    const res = new Response(JSON.stringify(payload), {
+      headers: { 'Content-Type': 'application/json;charset=utf-8' },
+    });
+    await cache.put(LIB_CACHE_REQ_PATH, res);
+  } catch {
+    // ignore CacheStorage errors
+  }
+}
+
+/**
+ * 同步落盤至 localStorage（優先保障永久圖塊庫不因大型專案圖片配額滿載而寫入失敗）：
+ * - 若寫入主鍵遭遇 QuotaExceededError，先釋放 localStorage 內可由 IndexedDB 完整還原的專案快取，再立刻重試
+ */
+export function writeLibrarySyncToLocalStorage(payload: LibraryStoragePayload): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  const serialized = JSON.stringify(payload);
+  let primaryOk = false;
+
+  try {
+    localStorage.setItem(LIB_STORAGE_KEY, serialized);
+    primaryOk = true;
+  } catch {
+    // 專案檔若含大型地圖照片可能佔滿 iOS 5MB localStorage；IndexedDB 仍完整保存專案，優先釋放空間保住永久圖塊庫
+    try {
+      localStorage.removeItem(PROJECTS_STORAGE_KEY);
+      localStorage.setItem(LIB_STORAGE_KEY, serialized);
+      primaryOk = true;
+    } catch {
+      primaryOk = false;
+    }
+  }
+
+  // 同步寫一份滾動備份（若空間不足不影響主鍵）
+  if (primaryOk) {
+    try {
+      localStorage.setItem(LIB_BACKUP_KEY, serialized);
+    } catch {
+      // ignore backup quota
+    }
+  }
+
+  return primaryOk;
+}
+
+// 嚴格 FIFO 序列寫入佇列：避免連續操作（例如「新增圖塊 + 立即併入圖塊群」）在 IndexedDB 發生競態覆蓋
+let libraryWriteQueue: Promise<void> = Promise.resolve();
+
+export function flushLibraryWriteQueue(): Promise<void> {
+  return libraryWriteQueue;
+}
+
+export async function loadLibraryFromStorage(): Promise<LibraryStoragePayload> {
+  // 等候任何進行中的寫入落盤，避免讀到半舊狀態
+  await libraryWriteQueue;
+
+  const lsPrimary = readLibraryFromLocalStorageKey(LIB_STORAGE_KEY);
+  const lsBackup = readLibraryFromLocalStorageKey(LIB_BACKUP_KEY);
+
+  const [rawIdbPrimary, rawIdbBackup, fromCache] = await Promise.all([
+    idbGet<Partial<LibraryStoragePayload>>(LIB_STORAGE_KEY),
+    idbGet<Partial<LibraryStoragePayload>>(LIB_BACKUP_KEY),
+    readLibraryFromCacheStorage(),
+  ]);
+
+  const idbPrimary =
+    rawIdbPrimary && Array.isArray(rawIdbPrimary.customBlocks)
+      ? normalizeLibraryPayload(rawIdbPrimary)
+      : null;
+  const idbBackup =
+    rawIdbBackup && Array.isArray(rawIdbBackup.customBlocks)
+      ? normalizeLibraryPayload(rawIdbBackup)
+      : null;
+
+  const winner = pickBestLibrarySnapshot([
+    lsPrimary,
+    lsBackup,
+    idbPrimary,
+    idbBackup,
+    fromCache,
+  ]);
+
+  if (winner) {
+    // 修復同步所有儲存層（保持原始 revision 與 updatedAt 不偽造新時間）
+    writeLibrarySyncToLocalStorage(winner);
+    libraryWriteQueue = libraryWriteQueue
+      .then(async () => {
+        await idbSet(LIB_STORAGE_KEY, winner);
+        await idbSet(LIB_BACKUP_KEY, winner);
+        await writeLibraryToCacheStorage(winner);
+      })
+      .catch(() => {
+        // never break the queue
+      });
+    await libraryWriteQueue;
     return winner;
   }
 
-  if (fromLs) {
-    await idbSet(LIB_STORAGE_KEY, fromLs);
-    return fromLs;
-  }
-
-  if (fromIdb) {
-    try {
-      localStorage.setItem(LIB_STORAGE_KEY, JSON.stringify(fromIdb));
-    } catch {
-      // ignore quota
-    }
-    return fromIdb;
-  }
-
   const initial = createDefaultLibraryPayload();
-  await saveLibraryToStorage(initial);
   return initial;
 }
 
-export async function saveLibraryToStorage(payload: LibraryStoragePayload): Promise<void> {
-  const stamped: LibraryStoragePayload = {
+export function saveLibraryToStorage(payload: LibraryStoragePayload): Promise<void> {
+  const stamped: LibraryStoragePayload = normalizeLibraryPayload({
     ...payload,
     updatedAt: new Date().toISOString(),
-  };
-  // 先同步落盤 localStorage（避免使用者剛新增/排序即重整或關閉分頁導致資料來不及寫入）
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(LIB_STORAGE_KEY, JSON.stringify(stamped));
-    }
-  } catch {
-    // localStorage quota exceeded — IndexedDB still holds full data
-  }
-  await idbSet(LIB_STORAGE_KEY, stamped);
+  });
+
+  // 1. 先同步落盤 localStorage（就算使用者操作完下一毫秒就關閉 App／重整也不會遺失）
+  writeLibrarySyncToLocalStorage(stamped);
+
+  // 2. 排入嚴格 FIFO 佇列依序寫入 IndexedDB 主鍵、備份鍵與 CacheStorage
+  libraryWriteQueue = libraryWriteQueue
+    .then(async () => {
+      await idbSet(LIB_STORAGE_KEY, stamped);
+      await idbSet(LIB_BACKUP_KEY, stamped);
+      await writeLibraryToCacheStorage(stamped);
+    })
+    .catch(() => {
+      // keep queue alive
+    });
+
+  return libraryWriteQueue;
 }
 
 function getLatestProjectTimestamp(list: SavedProject[]): number {
@@ -204,7 +387,10 @@ export async function loadProjectsFromStorage(): Promise<SavedProject[]> {
 
   if (fromIdb) {
     try {
-      localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(fromIdb));
+      const serialized = JSON.stringify(fromIdb);
+      if (serialized.length <= MAX_PROJECTS_LOCALSTORAGE_CHARS) {
+        localStorage.setItem(PROJECTS_STORAGE_KEY, serialized);
+      }
     } catch {
       // ignore
     }
@@ -217,9 +403,13 @@ export async function loadProjectsFromStorage(): Promise<SavedProject[]> {
 }
 
 export async function saveProjectsToStorage(projects: SavedProject[]): Promise<void> {
+  // 大型專案（含地圖照片）避免塞爆 5MB localStorage，保留配額給永久圖塊庫；IndexedDB 完整保存全部專案
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
+      const serialized = JSON.stringify(projects);
+      if (serialized.length <= MAX_PROJECTS_LOCALSTORAGE_CHARS) {
+        localStorage.setItem(PROJECTS_STORAGE_KEY, serialized);
+      }
     }
   } catch {
     // IndexedDB fallback succeeds even for large projects
