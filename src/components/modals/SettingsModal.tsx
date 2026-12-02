@@ -1,7 +1,8 @@
-import { HardDrive, X } from 'lucide-react';
+import { Cloud, HardDrive, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { SCALE_PRESETS } from '../../constants/canvas';
 import { getPxPerMeter, getScaleRatioText } from '../../engine/scale';
+import { useCloudSyncStore } from '../../store/useCloudSyncStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
 import { FullBackupModal } from './FullBackupModal';
@@ -14,8 +15,10 @@ interface SettingsModalProps {
 export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModalProps) {
   const open = useUiStore((s) => s.settingsModalOpen);
   const close = useUiStore((s) => s.closeSettingsModal);
+  const openCloudSyncModal = useUiStore((s) => s.openCloudSyncModal);
   const storageStatus = useUiStore((s) => s.storageStatus);
   const showToast = useUiStore((s) => s.showToast);
+  const cloudConfig = useCloudSyncStore((s) => s.config);
 
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
@@ -156,9 +159,28 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
             type="button"
             onClick={() => {
               close();
+              openCloudSyncModal();
+            }}
+            className={`mt-2 w-full px-2.5 py-2 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${
+              cloudConfig
+                ? 'border-emerald-200 bg-emerald-50/80 hover:bg-emerald-100 text-emerald-700'
+                : 'border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700'
+            }`}
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            <span>
+              {cloudConfig
+                ? `跨裝置雲端同步中 (${cloudConfig.ownerLogin || 'GitHub'})`
+                : '設定跨裝置雲端自動同步（Windows ↔ iPhone）'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              close();
               setBackupModalOpen(true);
             }}
-            className="mt-2 w-full px-2.5 py-2 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100/80 text-blue-700 text-[11px] font-bold flex items-center justify-center gap-1.5 transition"
+            className="mt-1.5 w-full px-2.5 py-2 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100/80 text-blue-700 text-[11px] font-bold flex items-center justify-center gap-1.5 transition"
           >
             <HardDrive className="w-3.5 h-3.5" />
             <span>整站資料搬家／完整備份還原 (.gisobackup)</span>

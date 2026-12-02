@@ -1,9 +1,11 @@
 import {
+  Cloud,
   Download,
   Layers,
   LogOut,
   PanelLeftOpen,
   Plus,
+  RefreshCw,
   SlidersHorizontal,
   Star,
   Trash2,
@@ -12,6 +14,7 @@ import {
 } from 'lucide-react';
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { LIBRARY_CATEGORIES } from '../../constants/categories';
+import { useCloudSyncStore } from '../../store/useCloudSyncStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { LibraryCategoryId, LibraryDisplayEntry } from '../../types/block';
@@ -110,6 +113,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const getVisibleEntries = useLibraryStore((s) => s.getVisibleEntries);
 
     const showToast = useUiStore((s) => s.showToast);
+    const openCloudSyncModal = useUiStore((s) => s.openCloudSyncModal);
+    const cloudConfig = useCloudSyncStore((s) => s.config);
+    const cloudStatus = useCloudSyncStore((s) => s.status);
 
     // 外部畫布物件拖入時的讓位槽位或合併目標
     const [canvasDropIndex, setCanvasDropIndex] = useState<number | null>(null);
@@ -678,7 +684,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             )}
           </div>
 
-          {/* 底部 .gisolib 匯出 / 匯入按鈕 */}
+          {/* 底部 .gisolib 匯出 / 匯入 / 雲端同步按鈕 */}
           <div className="p-1 border-t border-slate-200 bg-slate-50 flex items-center justify-center gap-1 shrink-0">
             <button
               type="button"
@@ -699,6 +705,34 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
               className="flex-1 h-6 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center transition"
             >
               <Upload className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={openCloudSyncModal}
+              data-tooltip={
+                cloudConfig
+                  ? cloudStatus === 'syncing'
+                    ? '圖塊庫雲端同步中...'
+                    : cloudStatus === 'error'
+                      ? '雲端同步異常（點擊查看）'
+                      : '跨裝置雲端同步中（點擊設定／立即同步）'
+                  : '跨裝置雲端同步（Windows ↔ iPhone）'
+              }
+              data-tooltip-pos="top"
+              aria-label="跨裝置雲端同步"
+              className={`relative flex-1 h-6 rounded-md border flex items-center justify-center transition ${
+                cloudConfig
+                  ? cloudStatus === 'error'
+                    ? 'bg-rose-50 border-rose-200 text-rose-600'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-600 hover:bg-emerald-100'
+                  : 'bg-white hover:bg-blue-50 border-slate-200 text-slate-600 hover:text-blue-600'
+              }`}
+            >
+              {cloudStatus === 'syncing' ? (
+                <RefreshCw className="w-3 h-3 animate-spin text-blue-600" />
+              ) : (
+                <Cloud className="w-3 h-3" />
+              )}
             </button>
           </div>
         </aside>

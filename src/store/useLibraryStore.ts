@@ -39,6 +39,7 @@ interface LibraryState {
   hydrate: () => Promise<void>;
   flushToStorage: () => void;
   syncFromExternalSnapshot: (rawJson: string | null) => void;
+  applyCloudSnapshot: (payload: LibraryStoragePayload) => void;
   setActiveCategory: (cat: LibraryCategoryId) => void;
   restoreCategoryForProject: (cat?: LibraryCategoryId) => LibraryCategoryId;
   addCustomCategory: (name: string) => CustomLibraryCategory | null;
@@ -534,6 +535,47 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     } catch {
       // ignore invalid external JSON
     }
+  },
+
+  applyCloudSnapshot: (rawPayload) => {
+    const incoming = normalizeLibraryPayload(rawPayload);
+    const cur = get();
+    const nextCats = incoming.customCategories || [];
+    const nextDelCats = incoming.deletedBuiltinCategoryIds || [];
+    const nextMeta = incoming.blockMetadata || {};
+    const cleaned = cleanupGroupsAndOrders(
+      incoming.blockGroups || [],
+      incoming.categoryOrder || {},
+      incoming.favorites,
+      incoming.deletedBuiltinIds,
+      incoming.customBlocks,
+      nextMeta
+    );
+    const nextActiveCat: LibraryCategoryId = isValidCategoryId(
+      cur.activeCategory,
+      nextCats,
+      nextDelCats
+    )
+      ? cur.activeCategory
+      : isValidCategoryId(incoming.activeCategory, nextCats, nextDelCats)
+        ? incoming.activeCategory
+        : 'FAVORITES';
+
+    const finalRevision = incoming.revision || 0;
+    set({
+      loaded: true,
+      revision: finalRevision,
+      activeCategory: nextActiveCat,
+      favorites: incoming.favorites,
+      deletedBuiltinIds: incoming.deletedBuiltinIds,
+      customBlocks: incoming.customBlocks,
+      categoryOrder: cleaned.categoryOrder,
+      blockGroups: cleaned.blockGroups,
+      customCategories: nextCats,
+      deletedBuiltinCategoryIds: nextDelCats,
+      blockMetadata: nextMeta,
+    });
+    void saveLibraryToStorage(buildPayloadFromSlice(get(), finalRevision));
   },
 
   setActiveCategory: (cat) => {
