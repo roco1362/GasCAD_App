@@ -6,10 +6,13 @@ import type { CanvasElement } from '../types/element';
 import type { ProjectPayload, SavedProject } from '../types/project';
 import {
   buildOutputCompositionSvg,
+  clientToPaperPoint,
   computeAutoFitArtworkTransform,
+  computeOutputArtworkPinch,
   createDefaultOutputConfig,
   getAvailableOutputTemplates,
   getTableMaskClipRect,
+  isPointInClipRect,
   resolveProjectLayers,
 } from './outputComposer';
 import { buildProjectThumbnailSvg } from './thumbnail';
@@ -216,5 +219,38 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(savedPayload.stampElements).toHaveLength(1);
     expect(savedPayload.stampElements?.[0].defId).toBe('pe_ball_valve');
     expect(savedPayload.outputConfig?.frameData.address).toBe('西屯區新案場');
+  });
+
+  it('出圖區遮罩內雙指手勢：2 指外撥放大畫布、2 指往內縮小畫布，且焦點精準鎖定並正確判定遮罩邊界', () => {
+    const clip = { x: -450, y: -620, width: 900, height: 960 };
+    expect(isPointInClipRect({ x: 0, y: -100 }, clip)).toBe(true);
+    expect(isPointInClipRect({ x: 0, y: 420 }, clip)).toBe(false);
+
+    // clientToPaperPoint 將紙張中心對應到 (0, 0)、左上角對應到 (-w/2, -h/2)
+    const paperRect = { left: 100, top: 50, width: 500, height: 700 };
+    const center = clientToPaperPoint(350, 400, paperRect, 1000, 1400);
+    expect(center.x).toBeCloseTo(0, 4);
+    expect(center.y).toBeCloseTo(0, 4);
+    const topLeft = clientToPaperPoint(100, 50, paperRect, 1000, 1400);
+    expect(topLeft.x).toBeCloseTo(-500, 4);
+    expect(topLeft.y).toBeCloseTo(-700, 4);
+
+    // 2 指外撥（dist 100 -> 180）放大遮罩內畫布至 1.8 倍，且雙指焦點 (120, -80) 不偏移
+    const zoomIn = computeOutputArtworkPinch(1, 20, -30, 120, -80, 100, 180, 120, -80);
+    expect(zoomIn.artworkScale).toBeCloseTo(1.8, 3);
+    // 起始焦點相對原偏移量為 (100, -50)，放大 1.8x 後應在 (120 - 180, -80 - (-90)) = (-60, 10)
+    expect(zoomIn.artworkOffsetX).toBeCloseTo(-60, 1);
+    expect(zoomIn.artworkOffsetY).toBeCloseTo(10, 1);
+
+    // 2 指往內（dist 200 -> 100）縮小遮罩內畫布至一半，且同步跟隨雙指中點平移
+    const zoomOut = computeOutputArtworkPinch(1.6, 40, 20, 100, 60, 200, 100, 130, 80);
+    expect(zoomOut.artworkScale).toBeCloseTo(0.8, 3);
+    // ratio = 0.5；nextOffset = (130 - 60*0.5, 80 - 40*0.5) = (100, 60)
+    expect(zoomOut.artworkOffsetX).toBeCloseTo(100, 1);
+    expect(zoomOut.artworkOffsetY).toBeCloseTo(60, 1);
+
+    // 縮放比例安全限制在 [0.15, 4]
+    expect(computeOutputArtworkPinch(0.2, 0, 0, 0, 0, 300, 10, 0, 0).artworkScale).toBe(0.15);
+    expect(computeOutputArtworkPinch(2, 0, 0, 0, 0, 20, 400, 0, 0).artworkScale).toBe(4);
   });
 });

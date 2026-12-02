@@ -701,3 +701,67 @@ export function buildOutputCompositionSvg(
 
   return { svg, width: paper.width, height: paper.height, paper };
 }
+
+/** 判斷紙張 SVG 座標點 (paperX, paperY) 是否位於表格遮罩裁切視窗內 */
+export function isPointInClipRect(
+  point: { x: number; y: number },
+  clipRect: ClipRect
+): boolean {
+  return (
+    point.x >= clipRect.x &&
+    point.x <= clipRect.x + clipRect.width &&
+    point.y >= clipRect.y &&
+    point.y <= clipRect.y + clipRect.height
+  );
+}
+
+/** 將螢幕 client 座標換算為出圖紙張 SVG 座標（紙張中心為 0,0） */
+export function clientToPaperPoint(
+  clientX: number,
+  clientY: number,
+  paperRect: { left: number; top: number; width: number; height: number },
+  paperWidth: number,
+  paperHeight: number
+): { x: number; y: number } {
+  const safeW = Math.max(1, paperRect.width);
+  const safeH = Math.max(1, paperRect.height);
+  return {
+    x: ((clientX - paperRect.left) / safeW - 0.5) * paperWidth,
+    y: ((clientY - paperRect.top) / safeH - 0.5) * paperHeight,
+  };
+}
+
+/**
+ * 出圖區遮罩內雙指觸控縮放與平移計算：
+ * - 2 指外撥（curDist > startDist）放大遮罩內畫布作品
+ * - 2 指往內（curDist < startDist）縮小遮罩內畫布作品
+ * - 以起始雙指中點為焦點精準縮放並跟隨雙指中點平移
+ */
+export function computeOutputArtworkPinch(
+  startScale: number,
+  startOffsetX: number,
+  startOffsetY: number,
+  startPaperX: number,
+  startPaperY: number,
+  startDist: number,
+  curDist: number,
+  curPaperX: number,
+  curPaperY: number,
+  minScale = 0.15,
+  maxScale = 4
+): { artworkScale: number; artworkOffsetX: number; artworkOffsetY: number } {
+  const safeStartScale = Math.max(0.05, startScale);
+  const safeStartDist = Math.max(8, startDist);
+  const nextScale = Math.min(
+    maxScale,
+    Math.max(minScale, safeStartScale * (Math.max(0.1, curDist) / safeStartDist))
+  );
+  const ratio = nextScale / safeStartScale;
+  const nextOffsetX = curPaperX - (startPaperX - startOffsetX) * ratio;
+  const nextOffsetY = curPaperY - (startPaperY - startOffsetY) * ratio;
+  return {
+    artworkScale: Number(nextScale.toFixed(3)),
+    artworkOffsetX: Number(nextOffsetX.toFixed(1)),
+    artworkOffsetY: Number(nextOffsetY.toFixed(1)),
+  };
+}

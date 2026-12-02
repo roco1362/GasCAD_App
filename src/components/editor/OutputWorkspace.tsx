@@ -25,9 +25,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OUTPUT_PAPER_SIZES } from '../../constants/canvas';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
+  clientToPaperPoint,
+  computeOutputArtworkPinch,
   getAvailableOutputTemplates,
   getOutputPaperSpec,
   getTableMaskClipRect,
+  isPointInClipRect,
   renderElementsToSvgString,
   renderOutputTableMaskSvg,
 } from '../../engine/outputComposer';
@@ -54,6 +57,7 @@ export function OutputWorkspace({
   onPrintPdf,
 }: OutputWorkspaceProps) {
   const previewContainerRef = useRef<HTMLDivElement>(null);
+  const paperRef = useRef<HTMLDivElement>(null);
 
   const stampElements = useEditorStore((s) =>
     s.workspaceMode === 'STAMP' ? s.elements : s.stampElements
@@ -80,6 +84,7 @@ export function OutputWorkspace({
   const [showAllCustomBlocks, setShowAllCustomBlocks] = useState(false);
   const [dragTarget, setDragTarget] = useState<'artwork' | 'view'>('artwork');
   const [isDraggingArtwork, setIsDraggingArtwork] = useState(false);
+  const [isPinchingArtwork, setIsPinchingArtwork] = useState(false);
 
   // 按 Esc 快速收合表格功能區
   useEffect(() => {
@@ -174,14 +179,27 @@ export function OutputWorkspace({
   }, [fitPaperToPreview]);
 
   const outputTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const outputPinchRef = useRef<{
-    startDist: number;
-    startZoom: number;
-    startMidX: number;
-    startMidY: number;
-    startPanX: number;
-    startPanY: number;
-  } | null>(null);
+  const outputPinchRef = useRef<
+    | {
+        mode: 'artwork';
+        startDist: number;
+        startScale: number;
+        startOffsetX: number;
+        startOffsetY: number;
+        startPaperX: number;
+        startPaperY: number;
+      }
+    | {
+        mode: 'view';
+        startDist: number;
+        startZoom: number;
+        startMidX: number;
+        startMidY: number;
+        startPanX: number;
+        startPanY: number;
+      }
+    | null
+  >(null);
 
   // 滑鼠滾輪與 iOS 系統手勢阻擋
   useEffect(() => {
@@ -192,7 +210,7 @@ export function OutputWorkspace({
       const factor = e.deltaY < 0 ? 1.1 : 0.9;
       if (e.shiftKey) {
         const cur = useEditorStore.getState().outputConfig.artworkScale || 1;
-        const nextScale = Number(Math.min(3, Math.max(0.15, cur * factor)).toFixed(3));
+        const nextScale = Number(Math.min(4, Math.max(0.15, cur * factor)).toFixed(3));
         useEditorStore.getState().updateOutputConfig({ artworkScale: nextScale });
       } else {
         setViewZoom((z) => Number(Math.min(2.4, Math.max(0.18, z * factor)).toFixed(3)));
@@ -202,10 +220,12 @@ export function OutputWorkspace({
     container.addEventListener('wheel', onWheel, { passive: false });
     container.addEventListener('gesturestart', preventNativeGesture, { passive: false });
     container.addEventListener('gesturechange', preventNativeGesture, { passive: false });
+    container.addEventListener('gestureend', preventNativeGesture, { passive: false });
     return () => {
       container.removeEventListener('wheel', onWheel);
       container.removeEventListener('gesturestart', preventNativeGesture);
       container.removeEventListener('gesturechange', preventNativeGesture);
+      container.removeEventListener('gestureend', preventNativeGesture);
     };
   }, []);
 
@@ -223,23 +243,55 @@ export function OutputWorkspace({
         const dist = Math.max(8, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
         const midX = (pts[0].x + pts[1].x) / 2;
         const midY = (pts[0].y + pts[1].y) / 2;
-        // 還原單指剛拖動的作品偏移，避免雙指縮放誤移作品
-        if (dragRef.current.mode === 'artwork') {
+        const hadArtworkDrag = dragRef.current.mode === 'artwork';
+        const baseOffsetX = hadArtworkDrag
+          ? dragRef.current.origOffsetX
+          : outputConfig.artworkOffsetX || 0;
+        const baseOffsetY = hadArtworkDrag
+          ? dragRef.current.origOffsetY
+          : outputConfig.artworkOffsetY || 0;
+        // 還原單指剛拖動的作品偏移，避免雙指落下瞬間誤移作品
+        if (hadArtworkDrag) {
           updateOutputConfig({
-            artworkOffsetX: dragRef.current.origOffsetX,
-            artworkOffsetY: dragRef.current.origOffsetY,
+            artworkOffsetX: baseOffsetX,
+            artworkOffsetY: baseOffsetY,
           });
         }
         dragRef.current.mode = null;
-        setIsDraggingArtwork(false);
-        outputPinchRef.current = {
-          startDist: dist,
-          startZoom: viewZoom,
-          startMidX: midX,
-          startMidY: midY,
-          startPanX: viewPan.x,
-          startPanY: viewPan.y,
-        };
+
+        // 雙指中點位於表格遮罩視窗內（且非檢視平移模式）：雙指外撥放大遮罩內畫布、往內縮小
+        const paperRect = paperRef.current?.getBoundingClientRect();
+        const midPaper = paperRect
+          ? clientToPaperPoint(midX, midY, paperRect, paper.width, paper.height)
+          : null;
+        const pinchInsideMask =
+          dragTarget !== 'view' && midPaper !== null && isPointInClipRect(midPaper, clipRect);
+
+        if (pinchInsideMask && midPaper) {
+          setIsDraggingArtwork(true);
+          setIsPinchingArtwork(true);
+          outputPinchRef.current = {
+            mode: 'artwork',
+            startDist: dist,
+            startScale: outputConfig.artworkScale || 1,
+            startOffsetX: baseOffsetX,
+            startOffsetY: baseOffsetY,
+            startPaperX: midPaper.x,
+            startPaperY: midPaper.y,
+          };
+        } else {
+          setIsDraggingArtwork(false);
+          setIsPinchingArtwork(false);
+          outputPinchRef.current = {
+            mode: 'view',
+            startDist: dist,
+            startZoom: viewZoom,
+            startMidX: midX,
+            startMidY: midY,
+            startPanX: viewPan.x,
+            startPanY: viewPan.y,
+          };
+        }
         return;
       }
       if (outputPinchRef.current) return;
@@ -264,13 +316,34 @@ export function OutputWorkspace({
       outputTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // 雙指捏合／外撥縮放預覽紙張（外撥放大、往內縮小，並同步跟隨雙指中點平移）
+    // 雙指捏合／外撥手勢：遮罩內縮放平移貼圖畫布；遮罩外或檢視模式縮放平移預覽紙張
     if (outputPinchRef.current && outputTouchesRef.current.size >= 2) {
       const pts = Array.from(outputTouchesRef.current.values());
       const curDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const midX = (pts[0].x + pts[1].x) / 2;
       const midY = (pts[0].y + pts[1].y) / 2;
       const p = outputPinchRef.current;
+
+      if (p.mode === 'artwork') {
+        const paperRect = paperRef.current?.getBoundingClientRect();
+        if (paperRect) {
+          const curPaper = clientToPaperPoint(midX, midY, paperRect, paper.width, paper.height);
+          const next = computeOutputArtworkPinch(
+            p.startScale,
+            p.startOffsetX,
+            p.startOffsetY,
+            p.startPaperX,
+            p.startPaperY,
+            p.startDist,
+            curDist,
+            curPaper.x,
+            curPaper.y
+          );
+          updateOutputConfig(next);
+        }
+        return;
+      }
+
       const nextZoom = Number(
         Math.min(2.6, Math.max(0.18, p.startZoom * (curDist / p.startDist))).toFixed(3)
       );
@@ -306,6 +379,8 @@ export function OutputWorkspace({
       if (outputPinchRef.current) {
         if (outputTouchesRef.current.size < 2) {
           outputPinchRef.current = null;
+          setIsDraggingArtwork(false);
+          setIsPinchingArtwork(false);
         }
         try {
           e.currentTarget.releasePointerCapture(e.pointerId);
@@ -509,6 +584,7 @@ export function OutputWorkspace({
           }`}
         >
           <div
+            ref={paperRef}
             style={{
               transform: `translate(${viewPan.x}px, ${viewPan.y}px) scale(${viewZoom})`,
               transformOrigin: 'center center',
@@ -564,7 +640,7 @@ export function OutputWorkspace({
                 </g>
               )}
 
-              {/* 拖曳對位時顯示遮罩視窗虛線框 */}
+              {/* 拖曳對位或雙指縮放時顯示遮罩視窗虛線框 */}
               {isDraggingArtwork && (
                 <rect
                   x={clipRect.x}
@@ -582,6 +658,13 @@ export function OutputWorkspace({
               <g dangerouslySetInnerHTML={{ __html: tableMaskSvgMarkup }} />
             </svg>
           </div>
+
+          {/* 遮罩內雙指縮放時浮動顯示目前畫布比例 */}
+          {isPinchingArtwork && (
+            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-slate-900/75 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg z-20">
+              {Math.round((outputConfig.artworkScale || 1) * 100)}%
+            </div>
+          )}
 
           {/* 隱藏狀態下，於右側邊緣顯示極簡純圖標拉把，需要時一點即開 */}
           {!panelOpen && (
@@ -1055,8 +1138,8 @@ export function OutputWorkspace({
                 </div>
                 <input
                   type="range"
-                  min={20}
-                  max={250}
+                  min={15}
+                  max={400}
                   step={1}
                   value={Math.round((outputConfig.artworkScale || 1) * 100)}
                   onChange={(e) =>
