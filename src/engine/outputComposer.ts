@@ -130,6 +130,7 @@ export function createDefaultOutputConfig(
     maskInsetBottom: override?.maskInsetBottom ?? 24,
     maskInsetLeft: override?.maskInsetLeft ?? 24,
     showOverflowGhost: override?.showOverflowGhost ?? true,
+    showMapMask: override?.showMapMask ?? true,
     mapPhoto: override?.mapPhoto ?? null,
   };
 }
@@ -709,7 +710,7 @@ export function buildOutputCompositionSvg(
 
   const mapPhoto = outputConfig.mapPhoto;
   const mapPhotoGroup =
-    mapPhoto && mapPhoto.dataUrl
+    outputConfig.showMapMask !== false && mapPhoto && mapPhoto.dataUrl
       ? (() => {
           const { drawW, drawH, centerX, centerY } = computeMapPhotoDrawSize(mapPhoto, mapClip);
           const mScale = Math.max(0.15, mapPhoto.scale || 1);

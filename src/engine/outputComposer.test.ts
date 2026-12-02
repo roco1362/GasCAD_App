@@ -337,5 +337,16 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(composed.svg).toContain('id="test_map_clip_map"');
     expect(composed.svg).toContain('id="output-map-inset"');
     expect(composed.svg).toContain('data:image/png;base64,iVBORw0KGgo=');
+
+    // 隱藏小遮罩時，出圖 SVG 不輸出地圖圖層（但保留資料方便再次顯示）
+    const hiddenPayload: ProjectPayload = {
+      ...payloadWithMap,
+      outputConfig: {
+        ...payloadWithMap.outputConfig!,
+        showMapMask: false,
+      },
+    };
+    const hiddenComposed = buildOutputCompositionSvg(hiddenPayload, [], { clipId: 'test_map_hide' });
+    expect(hiddenComposed.svg).not.toContain('id="output-map-inset"');
   });
 });

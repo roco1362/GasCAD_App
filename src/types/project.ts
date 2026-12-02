@@ -47,6 +47,8 @@ export interface OutputTableConfig {
   maskInsetLeft?: number;
   /** 出圖區編輯時是否半透明顯示遮罩外的貼圖區作品以利對位 */
   showOverflowGhost?: boolean;
+  /** 是否顯示左上角地圖相片小遮罩（預設 true，隱藏時仍保留已匯入相片） */
+  showMapMask?: boolean;
   /** 左上角地圖相片小遮罩資料（A4：10×10cm、A3：15×15cm） */
   mapPhoto?: OutputMapPhotoConfig | null;
 }

@@ -7,6 +7,7 @@ import {
   FileText,
   Hand,
   ImagePlus,
+  Map as MapIcon,
   Maximize2,
   Move,
   PanelRightClose,
@@ -148,6 +149,7 @@ export function OutputWorkspace({
   );
 
   const mapSizeCm = getMapInsetMaskSizeCm(outputConfig.paperSize);
+  const showMapMask = outputConfig.showMapMask !== false;
   const mapPhoto = outputConfig.mapPhoto || null;
 
   const mapPhotoDraw = useMemo(
@@ -175,7 +177,7 @@ export function OutputWorkspace({
       const file = files[0];
       try {
         const imported = await readMapImageFile(file);
-        updateOutputConfig({ mapPhoto: imported });
+        updateOutputConfig({ mapPhoto: imported, showMapMask: true });
         setActiveMaskZone('map');
         showToast(`已匯入地圖相片：${file.name}（${mapSizeCm}×${mapSizeCm}cm）`);
       } catch (err) {
@@ -185,6 +187,14 @@ export function OutputWorkspace({
     },
     [updateOutputConfig, showToast, mapSizeCm]
   );
+
+  const handleToggleMapMask = useCallback(() => {
+    const nextShow = !(useEditorStore.getState().outputConfig.showMapMask !== false);
+    updateOutputConfig({ showMapMask: nextShow });
+    if (!nextShow) {
+      setActiveMaskZone((prev) => (prev === 'map' ? 'none' : prev));
+    }
+  }, [updateOutputConfig]);
 
   const handleClearMapPhoto = useCallback(() => {
     updateOutputConfig({ mapPhoto: null });
@@ -296,7 +306,7 @@ export function OutputWorkspace({
       const curPaper = paperSizeRef.current;
       const paperRect = paperRef.current?.getBoundingClientRect();
 
-      if (zone === 'map' && cfg.mapPhoto) {
+      if (zone === 'map' && cfg.showMapMask !== false && cfg.mapPhoto) {
         const curMapClip = mapClipRectRef.current;
         const mcx = curMapClip.x + curMapClip.width / 2;
         const mcy = curMapClip.y + curMapClip.height / 2;
@@ -439,7 +449,13 @@ export function OutputWorkspace({
           : null;
 
         // 1. 若已啟用地圖小遮罩：雙指縮放與平移地圖相片
-        if (touchSessionZoneRef.current === 'map' && dragTarget !== 'view' && mapPhoto && midPaper) {
+        if (
+          showMapMask &&
+          touchSessionZoneRef.current === 'map' &&
+          dragTarget !== 'view' &&
+          mapPhoto &&
+          midPaper
+        ) {
           const mcx = mapClipRect.x + mapClipRect.width / 2;
           const mcy = mapClipRect.y + mapClipRect.height / 2;
           setActiveMaskZone('map');
@@ -505,7 +521,7 @@ export function OutputWorkspace({
 
     const canEditMask = e.button !== 1 && dragTarget !== 'view' && downPaper !== null;
     const clickedMapMask = Boolean(
-      canEditMask && mapPhoto && downPaper && isPointInClipRect(downPaper, mapClipRect)
+      canEditMask && showMapMask && mapPhoto && downPaper && isPointInClipRect(downPaper, mapClipRect)
     );
     const clickedMainMask = Boolean(
       canEditMask && !clickedMapMask && downPaper && isPointInClipRect(downPaper, clipRect)
@@ -749,8 +765,27 @@ export function OutputWorkspace({
               </button>
             </div>
 
-            {/* 匯入／更換／移除左上角地圖相片小遮罩（PNG / JPEG） */}
+            {/* 顯示／隱藏與匯入左上角地圖相片小遮罩（PNG / JPEG） */}
             <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={handleToggleMapMask}
+                data-tooltip={
+                  showMapMask
+                    ? `隱藏地圖小遮罩（${mapSizeCm}×${mapSizeCm}cm）`
+                    : `顯示地圖小遮罩（${mapSizeCm}×${mapSizeCm}cm）`
+                }
+                data-tooltip-pos="bottom"
+                aria-label={showMapMask ? '隱藏地圖小遮罩' : '顯示地圖小遮罩'}
+                aria-pressed={showMapMask}
+                className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
+                  showMapMask
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    : 'border-transparent text-slate-400 hover:border-slate-200 hover:bg-slate-50 hover:text-slate-600'
+                }`}
+              >
+                <MapIcon className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => mapFileInputRef.current?.click()}
@@ -962,57 +997,58 @@ export function OutputWorkspace({
                 </g>
               )}
 
-              {/* 左上角地圖相片小遮罩（A4：10×10cm、A3：15×15cm） */}
-              {mapPhoto && mapPhotoDraw ? (
-                <g id="output-live-map-inset">
-                  <g clipPath="url(#output-live-map-clip)">
+              {/* 左上角地圖相片小遮罩（A4：10×10cm、A3：15×15cm，可自由顯示／隱藏） */}
+              {showMapMask &&
+                (mapPhoto && mapPhotoDraw ? (
+                  <g id="output-live-map-inset">
+                    <g clipPath="url(#output-live-map-clip)">
+                      <rect
+                        x={mapClipRect.x}
+                        y={mapClipRect.y}
+                        width={mapClipRect.width}
+                        height={mapClipRect.height}
+                        fill="#ffffff"
+                      />
+                      <g
+                        transform={`translate(${(mapPhotoDraw.centerX + (mapPhoto.offsetX || 0)).toFixed(
+                          2
+                        )}, ${(mapPhotoDraw.centerY + (mapPhoto.offsetY || 0)).toFixed(2)}) scale(${Math.max(
+                          0.15,
+                          mapPhoto.scale || 1
+                        ).toFixed(4)})`}
+                      >
+                        <image
+                          href={mapPhoto.dataUrl}
+                          x={-mapPhotoDraw.drawW / 2}
+                          y={-mapPhotoDraw.drawH / 2}
+                          width={mapPhotoDraw.drawW}
+                          height={mapPhotoDraw.drawH}
+                          preserveAspectRatio="none"
+                        />
+                      </g>
+                    </g>
                     <rect
                       x={mapClipRect.x}
                       y={mapClipRect.y}
                       width={mapClipRect.width}
                       height={mapClipRect.height}
-                      fill="#ffffff"
+                      fill="none"
+                      stroke="#0f172a"
+                      strokeWidth={1.5}
                     />
-                    <g
-                      transform={`translate(${(mapPhotoDraw.centerX + (mapPhoto.offsetX || 0)).toFixed(
-                        2
-                      )}, ${(mapPhotoDraw.centerY + (mapPhoto.offsetY || 0)).toFixed(2)}) scale(${Math.max(
-                        0.15,
-                        mapPhoto.scale || 1
-                      ).toFixed(4)})`}
-                    >
-                      <image
-                        href={mapPhoto.dataUrl}
-                        x={-mapPhotoDraw.drawW / 2}
-                        y={-mapPhotoDraw.drawH / 2}
-                        width={mapPhotoDraw.drawW}
-                        height={mapPhotoDraw.drawH}
-                        preserveAspectRatio="none"
-                      />
-                    </g>
                   </g>
+                ) : (
                   <rect
                     x={mapClipRect.x}
                     y={mapClipRect.y}
                     width={mapClipRect.width}
                     height={mapClipRect.height}
-                    fill="none"
-                    stroke="#0f172a"
+                    fill="rgba(248, 250, 252, 0.55)"
+                    stroke="#94a3b8"
                     strokeWidth={1.5}
+                    strokeDasharray="6 4"
                   />
-                </g>
-              ) : (
-                <rect
-                  x={mapClipRect.x}
-                  y={mapClipRect.y}
-                  width={mapClipRect.width}
-                  height={mapClipRect.height}
-                  fill="rgba(248, 250, 252, 0.55)"
-                  stroke="#94a3b8"
-                  strokeWidth={1.5}
-                  strokeDasharray="6 4"
-                />
-              )}
+                ))}
 
               {/* 表格遮罩圖層（內建欣中表格或繪圖區自訂表格） */}
               <g dangerouslySetInnerHTML={{ __html: tableMaskSvgMarkup }} />
@@ -1033,7 +1069,7 @@ export function OutputWorkspace({
               )}
 
               {/* 點擊左上角地圖小遮罩啟用時，於最上層清晰顯示地圖遮罩虛線框 */}
-              {activeMaskZone === 'map' && mapPhoto && (
+              {showMapMask && activeMaskZone === 'map' && mapPhoto && (
                 <rect
                   x={mapClipRect.x}
                   y={mapClipRect.y}
@@ -1048,8 +1084,8 @@ export function OutputWorkspace({
               )}
             </svg>
 
-            {/* 尚未匯入地圖相片時，於小遮罩中央顯示精簡純圖標匯入入口（僅預覽顯示，不列入出圖） */}
-            {!mapPhoto && (
+            {/* 尚未匯入地圖相片且小遮罩顯示中時，於小遮罩中央顯示精簡純圖標匯入入口（僅預覽顯示，不列入出圖） */}
+            {showMapMask && !mapPhoto && (
               <div
                 style={{
                   left: mapClipRect.x + paper.width / 2,
@@ -1084,7 +1120,7 @@ export function OutputWorkspace({
               <span>{Math.round((outputConfig.artworkScale || 1) * 100)}%</span>
             </div>
           )}
-          {activeMaskZone === 'map' && mapPhoto && (
+          {showMapMask && activeMaskZone === 'map' && mapPhoto && (
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-emerald-600/85 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg z-20 flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               <span>
@@ -1660,11 +1696,26 @@ export function OutputWorkspace({
 
               {/* 左上角地圖相片小遮罩（A4：10×10cm、A3：15×15cm） */}
               <div className="pt-2 border-t border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-slate-700">
                     地圖相片小遮罩（{mapSizeCm}×{mapSizeCm}cm）
                   </span>
-                  <span className="text-[10px] font-mono text-slate-400">PNG / JPEG</span>
+                  <button
+                    type="button"
+                    onClick={handleToggleMapMask}
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border flex items-center gap-1 transition ${
+                      showMapMask
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                        : 'border-slate-300 bg-slate-100 text-slate-500 hover:bg-slate-200'
+                    }`}
+                  >
+                    {showMapMask ? (
+                      <Eye className="w-3 h-3" />
+                    ) : (
+                      <EyeOff className="w-3 h-3" />
+                    )}
+                    <span>{showMapMask ? '顯示中' : '已隱藏'}</span>
+                  </button>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
