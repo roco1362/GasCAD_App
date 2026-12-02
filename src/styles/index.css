@@ -32,6 +32,17 @@ body,
   background: transparent;
 }
 
+/* 單列功能列橫向手指滑動軌道（隱藏捲軸、支援 iOS 慣性滑動） */
+.toolbar-scroll-rail {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.toolbar-scroll-rail::-webkit-scrollbar {
+  display: none;
+}
+
 .dark-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;

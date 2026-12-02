@@ -24,12 +24,13 @@ import { SaveProjectModal } from '../modals/SaveProjectModal';
 import { SettingsModal } from '../modals/SettingsModal';
 import { CanvasViewport, type CanvasViewportHandle } from './CanvasViewport';
 import { LeftDrawToolbar } from './LeftDrawToolbar';
-import { OutputWorkspace } from './OutputWorkspace';
+import { OutputWorkspace, type OutputWorkspaceHandle } from './OutputWorkspace';
 import { StatusFooter } from './StatusFooter';
 import { TopToolbar } from './TopToolbar';
 
 export function EditorWorkspace() {
   const canvasRef = useRef<CanvasViewportHandle>(null);
+  const outputRef = useRef<OutputWorkspaceHandle>(null);
   const libraryRef = useRef<RightLibraryPanelHandle>(null);
   const libFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -414,8 +415,20 @@ export function EditorWorkspace() {
     <div id="editor-workspace" className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 text-slate-800">
       <TopToolbar
         onReturnToGallery={handleReturnToGallery}
-        onResetView={() => canvasRef.current?.resetViewToFit()}
-        onZoomStep={(factor) => canvasRef.current?.zoomByCenter(factor)}
+        onResetView={() => {
+          if (useEditorStore.getState().workspaceMode === 'OUTPUT') {
+            outputRef.current?.fitPaperToPreview();
+          } else {
+            canvasRef.current?.resetViewToFit();
+          }
+        }}
+        onZoomStep={(factor) => {
+          if (useEditorStore.getState().workspaceMode === 'OUTPUT') {
+            outputRef.current?.zoomByStep(factor);
+          } else {
+            canvasRef.current?.zoomByCenter(factor);
+          }
+        }}
         onExportGiso={() => {
           const st = useEditorStore.getState();
           downloadGisoFile(
@@ -428,11 +441,15 @@ export function EditorWorkspace() {
         onExportPng={handleExportOutputPng}
         onExportSvg={handleExportOutputSvg}
         onPrintPdf={handlePrintOutputPdf}
+        onOutputImportMap={() => outputRef.current?.openMapFilePicker()}
+        onOutputClearMap={() => outputRef.current?.clearMapPhoto()}
+        onOutputToggleMapMask={() => outputRef.current?.toggleMapMask()}
       />
 
       <main id="editor-main" className="flex-1 flex min-h-0 overflow-hidden relative">
         {workspaceMode === 'OUTPUT' ? (
           <OutputWorkspace
+            ref={outputRef}
             onExportPng={handleExportOutputPng}
             onExportSvg={handleExportOutputSvg}
             onPrintPdf={handlePrintOutputPdf}
