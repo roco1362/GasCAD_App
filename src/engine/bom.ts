@@ -345,9 +345,9 @@ export function formatBomAsText(projectName: string, summary: BomSummary): strin
     `【瓦斯竣工圖材料統計表 (BOM)】`,
     `案件名稱：${projectName}`,
     `產生時間：${new Date().toLocaleString('zh-TW')}`,
-    `統計範圍：僅計出圖區遮罩內之全紅且已填編號圖塊（同編號累計）`,
+    `統計範圍：僅計出圖區遮罩內之全紅且已填物料編號圖塊（同物料編號累計）`,
     ``,
-    `一、管線長度彙總（M數）`,
+    `一、管線長度彙總（M）`,
   ];
 
   if (summary.pipes.length === 0) {
@@ -365,7 +365,7 @@ export function formatBomAsText(projectName: string, summary: BomSummary): strin
     lines.push(`  ▶ 新設管合計：${summary.totalNewPipeM.toFixed(2)} M`);
   }
 
-  lines.push('', '二、零件數量統計（個體）');
+  lines.push('', '二、零件數量統計（只）');
   if (summary.fittings.length === 0) {
     lines.push('  （無符合條件之零件資料）');
   } else {
@@ -383,27 +383,31 @@ export function formatBomAsText(projectName: string, summary: BomSummary): strin
 }
 
 export function formatBomAsCsv(summary: BomSummary): string {
-  const rows: string[][] = [['計量', '編號', '分類', '名稱', '材質', '規格', '數量/長度', '單位']];
+  const rows: string[][] = [['計量', '物料編號', '分類', '名稱', '規格', '數量/長度', '單位']];
   for (const p of summary.pipes) {
+    const spec = [p.material !== '-' ? p.material : '', p.diameter !== '-' ? p.diameter : '']
+      .filter(Boolean)
+      .join(' ') || '-';
     rows.push([
       'M數',
       p.partCode,
       p.category || '-',
       p.name,
-      p.material,
-      p.diameter,
+      spec,
       p.totalLengthM.toFixed(2),
       'M',
     ]);
   }
   for (const f of summary.fittings) {
+    const spec = [f.material !== '-' ? f.material : '', f.diameter !== '-' ? f.diameter : '']
+      .filter(Boolean)
+      .join(' ') || '-';
     rows.push([
       '個體',
       f.partCode,
       f.category || '-',
       f.name,
-      f.material,
-      f.diameter,
+      spec,
       String(f.count),
       '只',
     ]);

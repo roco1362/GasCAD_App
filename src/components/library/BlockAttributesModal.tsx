@@ -59,7 +59,6 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
 
   const [name, setName] = useState('');
   const [partCode, setPartCode] = useState('');
-  const [material, setMaterial] = useState('');
   const [spec, setSpec] = useState('');
   const [defaultColor, setDefaultColor] = useState<string>('');
   const [category, setCategory] = useState<Exclude<LibraryCategoryId, 'FAVORITES'>>('PE');
@@ -77,7 +76,6 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
     if (resolvedBlock) {
       setName(resolvedBlock.name || '');
       setPartCode(resolvedBlock.partCode || '');
-      setMaterial(resolvedBlock.material || '');
       setSpec(resolvedBlock.diameter || '');
       setDefaultColor(resolvedBlock.defaultColor || '');
       const validCat =
@@ -129,7 +127,7 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
 
           <div className="p-4 space-y-3 text-xs">
             <p className="text-[11px] text-slate-500 leading-relaxed">
-              同一個圖塊群（共 {ownerGroup.memberIds.length} 個圖塊）<strong>只同步「名稱」</strong>，群內各圖塊的編號、規格、顏色與計量方式各自獨立。
+              同一個圖塊群（共 {ownerGroup.memberIds.length} 個圖塊）<strong>只同步「名稱」</strong>，群內各圖塊的物料編號、規格、顏色與單位各自獨立。
             </p>
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -175,7 +173,6 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
     updateBlockMetadata(resolvedBlock.id, {
       name: name.trim() || resolvedBlock.name,
       partCode: partCode.trim(),
-      material: material.trim(),
       spec: spec.trim(),
       defaultColor: defaultColor || '',
       category,
@@ -207,7 +204,7 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
         </div>
 
         <div className="p-4 space-y-3 text-xs">
-          {/* 1. 名稱 + 2. 編號 */}
+          {/* 1. 名稱 + 2. 物料編號 */}
           <div className="grid grid-cols-5 gap-2">
             <div className="col-span-3">
               <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 mb-1">
@@ -228,7 +225,7 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
             </div>
             <div className="col-span-2">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                編號 <span className="text-[10px] font-normal text-slate-400">(BOM累計鍵)</span>
+                物料編號 <span className="text-[10px] font-normal text-slate-400">(BOM累計鍵)</span>
               </label>
               <input
                 type="text"
@@ -240,7 +237,7 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
             </div>
           </div>
 
-          {/* 3. 分類 + 4. 規格 / 材質 */}
+          {/* 3. 分類 + 4. 單位（M / 只） + 規格 */}
           <div className="grid grid-cols-5 gap-2">
             <div className="col-span-2">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">分類</label>
@@ -259,19 +256,14 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
               </select>
             </div>
             <div className="col-span-1">
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">材質</label>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">單位</label>
               <select
-                value={material}
-                onChange={(e) => setMaterial(e.target.value)}
+                value={measureMode}
+                onChange={(e) => setMeasureMode(e.target.value as BlockMeasureMode)}
                 className="w-full px-1.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
               >
-                <option value="PE">PE</option>
-                <option value="BPE">BPE</option>
-                <option value="GIP">GIP</option>
-                <option value="VI">VI</option>
-                <option value="CIP">CIP</option>
-                <option value="PVC">PVC</option>
-                <option value="">無</option>
+                <option value="METER">M</option>
+                <option value="UNIT">只</option>
               </select>
             </div>
             <div className="col-span-2">
@@ -356,37 +348,6 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
                   <span>原色</span>
                 </button>
               )}
-            </div>
-          </div>
-
-          {/* 6. 計量方式（個體 vs M數） */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
-              計量方式（零件個體 或 管長 M 數）
-            </label>
-            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 gap-0.5">
-              <button
-                type="button"
-                onClick={() => setMeasureMode('UNIT')}
-                className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition ${
-                  measureMode === 'UNIT'
-                    ? 'bg-white text-blue-700 shadow-xs border border-blue-200'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                個體（零件只數）
-              </button>
-              <button
-                type="button"
-                onClick={() => setMeasureMode('METER')}
-                className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition ${
-                  measureMode === 'METER'
-                    ? 'bg-white text-blue-700 shadow-xs border border-blue-200'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                M數（管長公尺）
-              </button>
             </div>
           </div>
         </div>
