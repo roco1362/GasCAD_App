@@ -1,8 +1,9 @@
-import { OUTPUT_PAPER_SIZES, type OutputPaperSpec } from '../constants/canvas';
+import { OUTPUT_PAPER_SIZES, PX_PER_CM, type OutputPaperSpec } from '../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, FrameData } from '../types/element';
 import type {
+  OutputMapPhotoConfig,
   OutputPaperSize,
   OutputTableConfig,
   ProjectPayload,
@@ -129,6 +130,8 @@ export function createDefaultOutputConfig(
     maskInsetBottom: override?.maskInsetBottom ?? 24,
     maskInsetLeft: override?.maskInsetLeft ?? 24,
     showOverflowGhost: override?.showOverflowGhost ?? true,
+    showMapMask: override?.showMapMask ?? true,
+    mapPhoto: override?.mapPhoto ?? null,
   };
 }
 
@@ -307,6 +310,42 @@ export function getTableMaskClipRect(
     y: iy0 + 2,
     width: Math.max(100, iw - 4),
     height: Math.max(100, ih - tbH - metaH - 4),
+  };
+}
+
+/** 取得出圖紙張對應的左上角地圖小遮罩邊長（公分）：A4 為 10cm、A3 為 15cm */
+export function getMapInsetMaskSizeCm(paperSize?: string): number {
+  return normalizeOutputPaperSize(paperSize) === 'A3_LANDSCAPE' ? 15 : 10;
+}
+
+/** 計算表格遮罩區左上角的「地圖相片小遮罩」座標（A4：10×10cm、A3：15×15cm） */
+export function getMapInsetMaskClipRect(
+  config: OutputTableConfig,
+  customBlocks: CustomBlockRecord[] = []
+): ClipRect {
+  const mainClip = getTableMaskClipRect(config, customBlocks);
+  const sizePx = Math.round(getMapInsetMaskSizeCm(config.paperSize) * PX_PER_CM);
+  return {
+    x: mainClip.x,
+    y: mainClip.y,
+    width: Math.min(sizePx, mainClip.width),
+    height: Math.min(sizePx, mainClip.height),
+  };
+}
+
+/** 計算地圖相片以 cover 比例鋪滿小遮罩時的基準繪製寬高與中心點 */
+export function computeMapPhotoDrawSize(
+  mapPhoto: Pick<OutputMapPhotoConfig, 'naturalWidth' | 'naturalHeight'>,
+  mapClip: ClipRect
+): { drawW: number; drawH: number; centerX: number; centerY: number } {
+  const natW = Math.max(1, mapPhoto.naturalWidth || 1);
+  const natH = Math.max(1, mapPhoto.naturalHeight || 1);
+  const baseScale = Math.max(mapClip.width / natW, mapClip.height / natH);
+  return {
+    drawW: natW * baseScale,
+    drawH: natH * baseScale,
+    centerX: mapClip.x + mapClip.width / 2,
+    centerY: mapClip.y + mapClip.height / 2,
   };
 }
 
@@ -641,7 +680,9 @@ export function buildOutputCompositionSvg(
   };
   const paper = getOutputPaperSpec(outputConfig.paperSize);
   const clip = getTableMaskClipRect(outputConfig, customBlocks);
+  const mapClip = getMapInsetMaskClipRect(outputConfig, customBlocks);
   const clipId = options.clipId || `giso_out_clip_${++clipUidCounter}`;
+  const mapClipId = `${clipId}_map`;
 
   const artX = outputConfig.artworkOffsetX || 0;
   const artY = outputConfig.artworkOffsetY || 0;
@@ -667,6 +708,27 @@ export function buildOutputCompositionSvg(
       </g>`
     : '';
 
+  const mapPhoto = outputConfig.mapPhoto;
+  const mapPhotoGroup =
+    outputConfig.showMapMask !== false && mapPhoto && mapPhoto.dataUrl
+      ? (() => {
+          const { drawW, drawH, centerX, centerY } = computeMapPhotoDrawSize(mapPhoto, mapClip);
+          const mScale = Math.max(0.15, mapPhoto.scale || 1);
+          const mOffX = mapPhoto.offsetX || 0;
+          const mOffY = mapPhoto.offsetY || 0;
+          const safeHref = escXml(mapPhoto.dataUrl);
+          return `<g id="output-map-inset">
+        <g clip-path="url(#${mapClipId})">
+          <rect x="${mapClip.x.toFixed(2)}" y="${mapClip.y.toFixed(2)}" width="${mapClip.width.toFixed(2)}" height="${mapClip.height.toFixed(2)}" fill="#ffffff" />
+          <g transform="translate(${(centerX + mOffX).toFixed(2)}, ${(centerY + mOffY).toFixed(2)}) scale(${mScale.toFixed(4)})">
+            <image href="${safeHref}" xlink:href="${safeHref}" x="${(-drawW / 2).toFixed(2)}" y="${(-drawH / 2).toFixed(2)}" width="${drawW.toFixed(2)}" height="${drawH.toFixed(2)}" preserveAspectRatio="none" />
+          </g>
+        </g>
+        <rect x="${mapClip.x.toFixed(2)}" y="${mapClip.y.toFixed(2)}" width="${mapClip.width.toFixed(2)}" height="${mapClip.height.toFixed(2)}" fill="none" stroke="#0f172a" stroke-width="1.5" />
+      </g>`;
+        })()
+      : '';
+
   if (options.forThumbnail) {
     // 檔案總覽縮圖：呈現乾淨紙張比例與完整表格遮罩預覽
     const pad = Math.round(Math.max(paper.width, paper.height) * 0.045);
@@ -675,15 +737,19 @@ export function buildOutputCompositionSvg(
     const vbW = paper.width + pad * 2;
     const vbH = paper.height + pad * 2;
 
-    const svg = `<svg viewBox="${vbX.toFixed(1)} ${vbY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" class="w-full h-full">
+    const svg = `<svg viewBox="${vbX.toFixed(1)} ${vbY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="w-full h-full">
       <defs>
         <clipPath id="${clipId}">
           <rect x="${clip.x.toFixed(2)}" y="${clip.y.toFixed(2)}" width="${clip.width.toFixed(2)}" height="${clip.height.toFixed(2)}" />
+        </clipPath>
+        <clipPath id="${mapClipId}">
+          <rect x="${mapClip.x.toFixed(2)}" y="${mapClip.y.toFixed(2)}" width="${mapClip.width.toFixed(2)}" height="${mapClip.height.toFixed(2)}" />
         </clipPath>
       </defs>
       <rect x="${vbX.toFixed(1)}" y="${vbY.toFixed(1)}" width="${vbW.toFixed(1)}" height="${vbH.toFixed(1)}" fill="#f1f5f9" />
       <rect x="${px0.toFixed(2)}" y="${py0.toFixed(2)}" width="${paper.width.toFixed(2)}" height="${paper.height.toFixed(2)}" fill="#ffffff" stroke="#cbd5e1" stroke-width="4" />
       ${artworkGroup}
+      ${mapPhotoGroup}
       ${tableMaskSvg}
     </svg>`;
 
@@ -691,10 +757,13 @@ export function buildOutputCompositionSvg(
   }
 
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${paper.mmWidth}mm" height="${paper.mmHeight}mm" viewBox="${px0.toFixed(2)} ${py0.toFixed(2)} ${paper.width.toFixed(2)} ${paper.height.toFixed(2)}">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${paper.mmWidth}mm" height="${paper.mmHeight}mm" viewBox="${px0.toFixed(2)} ${py0.toFixed(2)} ${paper.width.toFixed(2)} ${paper.height.toFixed(2)}">
   <defs>
     <clipPath id="${clipId}">
       <rect x="${clip.x.toFixed(2)}" y="${clip.y.toFixed(2)}" width="${clip.width.toFixed(2)}" height="${clip.height.toFixed(2)}" />
+    </clipPath>
+    <clipPath id="${mapClipId}">
+      <rect x="${mapClip.x.toFixed(2)}" y="${mapClip.y.toFixed(2)}" width="${mapClip.width.toFixed(2)}" height="${mapClip.height.toFixed(2)}" />
     </clipPath>
   </defs>
   <style>
@@ -702,6 +771,7 @@ export function buildOutputCompositionSvg(
   </style>
   <rect x="${px0.toFixed(2)}" y="${py0.toFixed(2)}" width="${paper.width.toFixed(2)}" height="${paper.height.toFixed(2)}" fill="#ffffff" />
   ${artworkGroup}
+  ${mapPhotoGroup}
   ${tableMaskSvg}
 </svg>`;
 

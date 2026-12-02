@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { PX_PER_CM } from '../constants/canvas';
 import { createDemoProjectPayload } from '../data/demoProjects';
 import { useEditorStore } from '../store/useEditorStore';
 import type { CustomBlockRecord } from '../types/block';
 import type { CanvasElement } from '../types/element';
 import type { ProjectPayload, SavedProject } from '../types/project';
+import { isAllowedMapImageFile } from '../utils/mapImageImport';
 import {
   buildOutputCompositionSvg,
   clientToPaperPoint,
@@ -12,6 +14,8 @@ import {
   computeOutputArtworkWheelZoom,
   createDefaultOutputConfig,
   getAvailableOutputTemplates,
+  getMapInsetMaskClipRect,
+  getMapInsetMaskSizeCm,
   getTableMaskClipRect,
   isPointInClipRect,
   resolveOutputPinchTarget,
@@ -271,5 +275,78 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(resolveOutputPinchTarget(true, 'artwork')).toBe('artwork');
     expect(resolveOutputPinchTarget(false, 'artwork')).toBe('view');
     expect(resolveOutputPinchTarget(true, 'view')).toBe('view');
+  });
+
+  it('左上角地圖相片小遮罩：A4 為 10×10cm、A3 為 15×15cm，僅接受 PNG/JPEG 並完整匯出至 SVG', () => {
+    const a4Cfg = createDefaultOutputConfig({ templateId: 'frame_sinchung_std', paperSize: 'A4' });
+    const a4Main = getTableMaskClipRect(a4Cfg);
+    const a4Map = getMapInsetMaskClipRect(a4Cfg);
+    expect(getMapInsetMaskSizeCm('A4')).toBe(10);
+    expect(a4Map.x).toBe(a4Main.x);
+    expect(a4Map.y).toBe(a4Main.y);
+    expect(a4Map.width).toBe(Math.round(10 * PX_PER_CM));
+    expect(a4Map.height).toBe(Math.round(10 * PX_PER_CM));
+
+    const a3Cfg = createDefaultOutputConfig({
+      templateId: 'frame_sinchung_a3',
+      paperSize: 'A3_LANDSCAPE',
+    });
+    const a3Main = getTableMaskClipRect(a3Cfg);
+    const a3Map = getMapInsetMaskClipRect(a3Cfg);
+    expect(getMapInsetMaskSizeCm('A3_LANDSCAPE')).toBe(15);
+    expect(a3Map.x).toBe(a3Main.x);
+    expect(a3Map.y).toBe(a3Main.y);
+    expect(a3Map.width).toBe(Math.round(15 * PX_PER_CM));
+    expect(a3Map.height).toBe(Math.round(15 * PX_PER_CM));
+
+    // 僅允許 PNG 與 JPEG 格式
+    expect(isAllowedMapImageFile({ name: 'map.png', type: 'image/png' })).toBe(true);
+    expect(isAllowedMapImageFile({ name: 'site.jpg', type: 'image/jpeg' })).toBe(true);
+    expect(isAllowedMapImageFile({ name: 'SITE.JPEG', type: '' })).toBe(true);
+    expect(isAllowedMapImageFile({ name: 'anim.gif', type: 'image/gif' })).toBe(false);
+    expect(isAllowedMapImageFile({ name: 'photo.webp', type: 'image/webp' })).toBe(false);
+    expect(isAllowedMapImageFile({ name: 'vector.svg', type: 'image/svg+xml' })).toBe(false);
+    expect(isAllowedMapImageFile({ name: 'ios.heic', type: 'image/heic' })).toBe(false);
+
+    // 匯入地圖相片後，出圖 SVG 與縮圖皆包含裁切後的地圖圖層
+    const payloadWithMap: ProjectPayload = {
+      format: 'GISO_PROJECT',
+      version: '4.0',
+      canvasSize: 'INFINITE',
+      scaleCm: 1,
+      scaleM: 1,
+      nextId: 1,
+      nextGroupId: 1,
+      elements: [],
+      drawElements: [],
+      stampElements: [],
+      outputConfig: createDefaultOutputConfig({
+        paperSize: 'A4',
+        mapPhoto: {
+          dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+          naturalWidth: 800,
+          naturalHeight: 600,
+          fileName: 'site_map.png',
+          offsetX: 12,
+          offsetY: -8,
+          scale: 1.2,
+        },
+      }),
+    };
+    const composed = buildOutputCompositionSvg(payloadWithMap, [], { clipId: 'test_map_clip' });
+    expect(composed.svg).toContain('id="test_map_clip_map"');
+    expect(composed.svg).toContain('id="output-map-inset"');
+    expect(composed.svg).toContain('data:image/png;base64,iVBORw0KGgo=');
+
+    // 隱藏小遮罩時，出圖 SVG 不輸出地圖圖層（但保留資料方便再次顯示）
+    const hiddenPayload: ProjectPayload = {
+      ...payloadWithMap,
+      outputConfig: {
+        ...payloadWithMap.outputConfig!,
+        showMapMask: false,
+      },
+    };
+    const hiddenComposed = buildOutputCompositionSvg(hiddenPayload, [], { clipId: 'test_map_hide' });
+    expect(hiddenComposed.svg).not.toContain('id="output-map-inset"');
   });
 });
