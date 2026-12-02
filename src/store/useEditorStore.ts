@@ -2,7 +2,12 @@ import { create } from 'zustand';
 import { CANVAS_SIZES, STROKE_WIDTH_OPTIONS } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
-import { getElementLabelPose, getUnionBounds } from '../engine/geometry';
+import {
+  computeResizedDrawLinePatch,
+  getElementLabelPose,
+  getUnionBounds,
+  type LineResizeAnchor,
+} from '../engine/geometry';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
   computeAutoFitArtworkTransform,
@@ -205,6 +210,10 @@ export interface EditorState {
   updateElementById: (id: string, patch: Partial<CanvasElement>) => void;
   updateSelectedProp: <K extends keyof CanvasElement>(key: K, value: CanvasElement[K]) => void;
   updateSelectedProps: (patch: Partial<CanvasElement>, recordHistory?: boolean) => void;
+  resizeSelectedDrawLine: (
+    opts: { lengthPx?: number; angleDeg?: number; anchor?: LineResizeAnchor },
+    recordHistory?: boolean
+  ) => void;
   setSelectedColor: (color: string | undefined, recordHistory?: boolean) => void;
   updateSelectedFrameField: (field: keyof FrameData, value: string) => void;
   toggleSelectedLabelVisibility: () => void;
@@ -944,6 +953,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (getDefById(el.defId)?.isFrame) return el;
         return { ...el, ...patch };
       }),
+    });
+  },
+
+  resizeSelectedDrawLine: (opts, recordHistory = true) => {
+    const s = get();
+    if (s.selectedIds.length !== 1) return;
+    const id = s.selectedIds[0];
+    const target = s.elements.find((el) => el.id === id);
+    if (!target || target.locked || target.defId !== 'draw_line') return;
+    if (recordHistory) s.pushHistory();
+    const patch = computeResizedDrawLinePatch(target, opts);
+    set({
+      elements: s.elements.map((el) => (el.id === id ? { ...el, ...patch } : el)),
     });
   },
 

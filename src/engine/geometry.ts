@@ -290,3 +290,101 @@ export function formatShortDate(iso: string): string {
     return '';
   }
 }
+
+export type LineResizeAnchor = 'start' | 'center' | 'end';
+
+export interface DrawLineMetrics {
+  p1: Point;
+  p2: Point;
+  lengthPx: number;
+  angleDeg: number;
+}
+
+/** 取得三向直線（draw_line）在世界座標下的真實起點、終點、像素長度與方向角 (-180, 180] */
+export function getDrawLineMetrics(el: CanvasElement): DrawLineMetrics {
+  const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+  const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const lengthPx = Math.hypot(dx, dy);
+  let angleDeg = lengthPx > 1e-6 ? (Math.atan2(dy, dx) * 180) / Math.PI : 0;
+  if (angleDeg <= -180) angleDeg += 360;
+  if (angleDeg > 180) angleDeg -= 360;
+  if (Math.abs(angleDeg) < 0.005) angleDeg = 0;
+  return {
+    p1,
+    p2,
+    lengthPx,
+    angleDeg: Number(angleDeg.toFixed(2)),
+  };
+}
+
+const MAX_DRAW_LINE_PX = 50000;
+
+/**
+ * 依據指定長度（px）、角度（deg）與伸縮基準點（start / center / end），
+ * 計算三向直線（draw_line）正規化後的更新欄位（angle 歸零、flip 清除、端點重新對齊世界座標）。
+ */
+export function computeResizedDrawLinePatch(
+  el: CanvasElement,
+  opts: {
+    lengthPx?: number;
+    angleDeg?: number;
+    anchor?: LineResizeAnchor;
+  }
+): Partial<CanvasElement> {
+  const { p1, p2, lengthPx } = getDrawLineMetrics(el);
+  const rawTarget =
+    opts.lengthPx !== undefined && Number.isFinite(opts.lengthPx)
+      ? opts.lengthPx
+      : lengthPx || 80;
+  const targetPx = Math.min(MAX_DRAW_LINE_PX, Math.max(1, rawTarget));
+
+  let ux: number;
+  let uy: number;
+  if (opts.angleDeg !== undefined && Number.isFinite(opts.angleDeg)) {
+    const rad = (opts.angleDeg * Math.PI) / 180;
+    ux = Math.cos(rad);
+    uy = Math.sin(rad);
+  } else if (lengthPx > 1e-6) {
+    ux = (p2.x - p1.x) / lengthPx;
+    uy = (p2.y - p1.y) / lengthPx;
+  } else {
+    ux = 1;
+    uy = 0;
+  }
+
+  const anchor: LineResizeAnchor = opts.anchor ?? 'start';
+  let nextP1: Point;
+  let nextP2: Point;
+
+  if (anchor === 'start') {
+    nextP1 = p1;
+    nextP2 = { x: p1.x + ux * targetPx, y: p1.y + uy * targetPx };
+  } else if (anchor === 'end') {
+    nextP2 = p2;
+    nextP1 = { x: p2.x - ux * targetPx, y: p2.y - uy * targetPx };
+  } else {
+    const mx = (p1.x + p2.x) / 2;
+    const my = (p1.y + p2.y) / 2;
+    nextP1 = { x: mx - (ux * targetPx) / 2, y: my - (uy * targetPx) / 2 };
+    nextP2 = { x: mx + (ux * targetPx) / 2, y: my + (uy * targetPx) / 2 };
+  }
+
+  const cx = (nextP1.x + nextP2.x) / 2;
+  const cy = (nextP1.y + nextP2.y) / 2;
+  const rawDeg = (Math.atan2(nextP2.y - nextP1.y, nextP2.x - nextP1.x) * 180) / Math.PI;
+
+  return {
+    x: cx,
+    y: cy,
+    angle: 0,
+    flipX: false,
+    flipY: false,
+    x1: nextP1.x - cx,
+    y1: nextP1.y - cy,
+    x2: nextP2.x - cx,
+    y2: nextP2.y - cy,
+    labelAngle: normalizeReadableLineAngle(rawDeg),
+  };
+}

@@ -79,7 +79,7 @@ export function BomModal() {
           <div>
             <h3 className="text-sm font-bold text-slate-800">出圖區材料統計表 (BOM)</h3>
             <p className="text-[11px] text-slate-500 truncate max-w-sm">
-              {projectName} · 僅統計出圖區遮罩內「全紅且具編號」圖塊（同編號累計）
+              {projectName} · 僅統計出圖區遮罩內「全紅且具物料編號」圖塊（同物料編號累計）
             </p>
           </div>
           <button type="button" onClick={close} className="text-slate-400 hover:text-slate-700">
@@ -108,21 +108,21 @@ export function BomModal() {
             <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200/80 px-3 py-2 text-[11px] text-amber-800">
               <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
               <span>
-                遮罩區內另有 <strong className="font-mono">{summary.unnumberedRedCount}</strong> 個全紅圖塊尚未填寫「編號」，依規則未記入 BOM（可於貼圖區或圖塊庫補填編號後自動統計）。
+                遮罩區內另有 <strong className="font-mono">{summary.unnumberedRedCount}</strong> 個全紅圖塊尚未填寫「物料編號」，依規則未記入 BOM（可於貼圖區或圖塊庫補填物料編號後自動統計）。
               </span>
             </div>
           )}
 
           {/* 管線明細表（M數） */}
           <div>
-            <h4 className="font-bold text-slate-700 mb-1.5">一、管線長度明細（M數 · 同編號累計）</h4>
+            <h4 className="font-bold text-slate-700 mb-1.5">一、管線長度明細（M · 同物料編號累計）</h4>
             {summary.pipes.length === 0 ? (
-              <p className="text-slate-400 py-2">遮罩區內尚無具編號之全紅管線圖塊。</p>
+              <p className="text-slate-400 py-2">遮罩區內尚無具物料編號之全紅管線圖塊。</p>
             ) : (
               <table className="w-full border-collapse border border-slate-200 text-[11px]">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600">
-                    <th className="border border-slate-200 px-2 py-1 text-left">編號</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left">物料編號</th>
                     <th className="border border-slate-200 px-2 py-1 text-left">名稱 / 分類</th>
                     <th className="border border-slate-200 px-2 py-1 text-left">規格</th>
                     <th className="border border-slate-200 px-2 py-1 text-right">段數</th>
@@ -161,14 +161,14 @@ export function BomModal() {
 
           {/* 管件與閥件明細表（個體） */}
           <div>
-            <h4 className="font-bold text-slate-700 mb-1.5">二、零件數量統計（個體 · 同編號累計）</h4>
+            <h4 className="font-bold text-slate-700 mb-1.5">二、零件數量統計（只 · 同物料編號累計）</h4>
             {summary.fittings.length === 0 ? (
-              <p className="text-slate-400 py-2">遮罩區內尚無具編號之全紅零件圖塊。</p>
+              <p className="text-slate-400 py-2">遮罩區內尚無具物料編號之全紅零件圖塊。</p>
             ) : (
               <table className="w-full border-collapse border border-slate-200 text-[11px]">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600">
-                    <th className="border border-slate-200 px-2 py-1 text-left">編號</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left">物料編號</th>
                     <th className="border border-slate-200 px-2 py-1 text-left">名稱 / 分類</th>
                     <th className="border border-slate-200 px-2 py-1 text-left">規格</th>
                     <th className="border border-slate-200 px-2 py-1 text-right">數量 (只)</th>
