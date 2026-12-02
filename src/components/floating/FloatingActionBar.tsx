@@ -133,8 +133,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
       const barEl = barRef.current;
       const barSize = {
-        width: barEl?.offsetWidth || 160,
-        height: 24,
+        width: barEl?.offsetWidth || 280,
+        height: barEl?.offsetHeight || 44,
       };
       const next = chooseFloatingBarPlacement({
         selectionBox: box,
@@ -208,8 +208,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         selectionBox,
         containerSize,
         barSize: {
-          width: barRef.current?.offsetWidth || 160,
-          height: 24,
+          width: barRef.current?.offsetWidth || 280,
+          height: barRef.current?.offsetHeight || 44,
         },
         cursor: cursorRef.current,
         currentSide: dodgeSide,
@@ -234,8 +234,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
     const cw = containerSize.width || 800;
     const ch = containerSize.height || 600;
-    const clampedX = Math.max(90, Math.min(cw - 90, topCenter.x));
-    const clampedY = Math.max(8, Math.min(ch - 36, topCenter.y - 34));
+    const halfBarW = Math.min(cw / 2 - 8, (barRef.current?.offsetWidth || 280) / 2 + 8);
+    const clampedX = Math.max(halfBarW, Math.min(cw - halfBarW, topCenter.x));
+    const clampedY = Math.max(8, Math.min(ch - 56, topCenter.y - 54));
 
     return { left: `${clampedX.toFixed(0)}px`, top: `${clampedY.toFixed(0)}px` };
   }, [
@@ -282,8 +283,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       }}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      {/* 主極簡微型小圖示膠囊列（精巧縮小版，不擋繪圖視線） */}
-      <div className="flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-lg shadow-md px-0.5 py-0.5 gap-0.5">
+      {/* 主極簡小圖示膠囊列（加大 2/3，兼顧觸控好點與精簡視覺） */}
+      <div className="flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-lg px-1.5 py-1 gap-1">
         {/* 多選或自訂圖塊時自動顯示：鎖定群組 / 解除群組（拆解自訂圖塊） */}
         {showGroupBtn && (
           <button
@@ -311,13 +312,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             }
             data-tooltip-pos="top"
             aria-label="群組切換"
-            className={`w-5 h-5 rounded-md flex items-center justify-center transition ${
+            className={`w-[34px] h-[34px] rounded-lg flex items-center justify-center transition ${
               isGroupedVisual
                 ? 'bg-indigo-600 text-white hover:bg-indigo-700'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
           >
-            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
               <rect x="3" y="3" width="7" height="7" rx="1.5" fill={isGroupedVisual ? 'currentColor' : 'none'} />
               <rect x="14" y="14" width="7" height="7" rx="1.5" fill={isGroupedVisual ? 'currentColor' : 'none'} />
               <path d="M10 6.5h4.5a3 3 0 0 1 3 3V14M14 17.5H9.5a3 3 0 0 1-3-3V10" />
@@ -335,12 +336,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           data-tooltip="複製 (Ctrl+D)"
           data-tooltip-pos="top"
           aria-label="複製"
-          className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-slate-100 transition"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 transition"
         >
-          <Copy className="w-3 h-3" />
+          <Copy className="w-5 h-5" />
         </button>
 
-        <div className="w-px h-3 bg-slate-200 mx-0.5" />
+        <div className="w-px h-5 bg-slate-200 mx-0.5" />
 
         {/* 鎖定 / 解鎖（鎖定時鎖頭必須封閉且實心反黑） */}
         <button
@@ -353,7 +354,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           data-tooltip-pos="top"
           aria-label={allLocked ? '解鎖位置' : '鎖定位置'}
           aria-pressed={allLocked}
-          className={`w-5 h-5 rounded-md flex items-center justify-center transition ${
+          className={`w-[34px] h-[34px] rounded-lg flex items-center justify-center transition ${
             allLocked
               ? 'bg-slate-950 text-white shadow-xs hover:bg-slate-800'
               : 'text-slate-700 hover:bg-slate-100'
@@ -361,11 +362,11 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         >
           {allLocked ? (
             /* 鎖定狀態：鎖頭完全封閉且實心反黑 */
-            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none">
               <path
                 d="M7 11V7a5 5 0 0 1 10 0v4"
                 stroke="currentColor"
-                strokeWidth="2.5"
+                strokeWidth="2.4"
                 strokeLinecap="round"
               />
               <rect x="4" y="10.5" width="16" height="11" rx="2.5" fill="currentColor" />
@@ -374,7 +375,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             </svg>
           ) : (
             /* 未鎖定狀態：開啟線框鎖頭 */
-            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
               <rect x="5" y="11" width="14" height="10" rx="2" />
               <path d="M8 11V7a4 4 0 0 1 7.4-2" strokeLinecap="round" />
             </svg>
@@ -392,12 +393,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           data-tooltip="刪除 (Del)"
           data-tooltip-pos="top"
           aria-label="刪除"
-          className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35 transition"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35 transition"
         >
-          <Trash2 className="w-3 h-3" />
+          <Trash2 className="w-5 h-5" />
         </button>
 
-        <div className="w-px h-3 bg-slate-200 mx-0.5" />
+        <div className="w-px h-5 bg-slate-200 mx-0.5" />
 
         {/* 左右鏡像反轉 */}
         <button
@@ -407,9 +408,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           data-tooltip="左右鏡像"
           data-tooltip-pos="top"
           aria-label="左右鏡像"
-          className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
         >
-          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
             <line x1="12" y1="3" x2="12" y2="21" strokeDasharray="2.5 2" />
             <polygon points="9,6 4,18 9,18" fill="currentColor" />
             <polygon points="15,6 20,18 15,18" fill="none" />
@@ -424,9 +425,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           data-tooltip="上下反轉"
           data-tooltip-pos="top"
           aria-label="上下反轉"
-          className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
         >
-          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
             <line x1="3" y1="12" x2="21" y2="12" strokeDasharray="2.5 2" />
             <polygon points="6,9 18,4 18,9" fill="currentColor" />
             <polygon points="6,15 18,20 18,15" fill="none" />
@@ -441,12 +442,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           data-tooltip="旋轉 45°"
           data-tooltip-pos="top"
           aria-label="旋轉 45 度"
-          className="w-5 h-5 rounded-md flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
         >
-          <RotateCw className="w-3 h-3" />
+          <RotateCw className="w-5 h-5" />
         </button>
 
-        <div className="w-px h-3 bg-slate-200 mx-0.5" />
+        <div className="w-px h-5 bg-slate-200 mx-0.5" />
 
         {/* 按需展開詳細屬性（平時收納不佔空間） */}
         <button
@@ -455,13 +456,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           data-tooltip="詳細屬性"
           data-tooltip-pos="top"
           aria-label="詳細屬性"
-          className={`w-5 h-5 rounded-md flex items-center justify-center transition ${
+          className={`w-[34px] h-[34px] rounded-lg flex items-center justify-center transition ${
             floatDetailsOpen
               ? 'bg-blue-600 text-white'
               : 'text-slate-700 hover:bg-slate-100'
           }`}
         >
-          <SlidersHorizontal className="w-3 h-3" />
+          <SlidersHorizontal className="w-5 h-5" />
         </button>
       </div>
 
