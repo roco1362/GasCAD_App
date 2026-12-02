@@ -2,9 +2,13 @@ import { create } from 'zustand';
 import { DEFAULT_FAVORITE_BLOCK_IDS, LIBRARY_CATEGORIES } from '../constants/categories';
 import { BUILTIN_BLOCK_DEFS, customRecordToBlockDef } from '../data/blocks';
 import {
+  ensurePersistentStorageRequested,
+  hasUserLibraryData,
   loadLibraryFromStorage,
   loadLibrarySyncFromLocalStorage,
+  normalizeLibraryPayload,
   saveLibraryToStorage,
+  writeLibrarySyncToLocalStorage,
 } from '../services/storage/persistence';
 import type {
   BlockAttributesConfig,
@@ -21,6 +25,7 @@ import { createUniqueId } from '../utils/id';
 
 interface LibraryState {
   loaded: boolean;
+  revision: number;
   activeCategory: LibraryCategoryId;
   favorites: string[];
   deletedBuiltinIds: string[];
@@ -32,6 +37,8 @@ interface LibraryState {
   blockMetadata: Record<string, BlockAttributesConfig>;
 
   hydrate: () => Promise<void>;
+  flushToStorage: () => void;
+  syncFromExternalSnapshot: (rawJson: string | null) => void;
   setActiveCategory: (cat: LibraryCategoryId) => void;
   restoreCategoryForProject: (cat?: LibraryCategoryId) => LibraryCategoryId;
   addCustomCategory: (name: string) => CustomLibraryCategory | null;
@@ -296,24 +303,28 @@ function isValidCategoryId(
   return customCategories.some((c) => c.id === catId);
 }
 
-function persistState(
-  s: Pick<
-    LibraryState,
-    | 'activeCategory'
-    | 'favorites'
-    | 'deletedBuiltinIds'
-    | 'customBlocks'
-    | 'categoryOrder'
-    | 'blockGroups'
-    | 'customCategories'
-    | 'deletedBuiltinCategoryIds'
-    | 'blockMetadata'
-  >
-) {
-  void saveLibraryToStorage({
+type PersistableLibrarySlice = Pick<
+  LibraryState,
+  | 'revision'
+  | 'activeCategory'
+  | 'favorites'
+  | 'deletedBuiltinIds'
+  | 'customBlocks'
+  | 'categoryOrder'
+  | 'blockGroups'
+  | 'customCategories'
+  | 'deletedBuiltinCategoryIds'
+  | 'blockMetadata'
+>;
+
+let dirtyBeforeHydrate = false;
+
+function buildPayloadFromSlice(s: PersistableLibrarySlice, revision: number): LibraryStoragePayload {
+  return {
     format: 'GISO_LIBRARY',
     version: '3.0',
     updatedAt: new Date().toISOString(),
+    revision,
     activeCategory: s.activeCategory,
     favorites: s.favorites,
     deletedBuiltinIds: s.deletedBuiltinIds,
@@ -323,7 +334,26 @@ function persistState(
     customCategories: s.customCategories,
     deletedBuiltinCategoryIds: s.deletedBuiltinCategoryIds,
     blockMetadata: s.blockMetadata,
-  });
+  };
+}
+
+function persistState(s: PersistableLibrarySlice, options?: { bumpRevision?: boolean }) {
+  const bump = options?.bumpRevision !== false;
+  const current = useLibraryStore.getState();
+  const baseRev = Math.max(s.revision || 0, current.revision || 0);
+  const nextRev = bump ? baseRev + 1 : baseRev;
+
+  if (bump) {
+    if (!current.loaded) {
+      dirtyBeforeHydrate = true;
+    }
+    if (current.revision !== nextRev) {
+      useLibraryStore.setState({ revision: nextRev });
+    }
+    ensurePersistentStorageRequested();
+  }
+
+  void saveLibraryToStorage(buildPayloadFromSlice(s, nextRev));
 }
 
 const syncSeed = loadLibrarySyncFromLocalStorage();
@@ -339,6 +369,7 @@ const initialActiveCategory: LibraryCategoryId = isValidCategoryId(
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   loaded: Boolean(syncSeed),
+  revision: syncSeed?.revision || 0,
   activeCategory: initialActiveCategory,
   favorites: syncSeed ? syncSeed.favorites : [...DEFAULT_FAVORITE_BLOCK_IDS],
   deletedBuiltinIds: syncSeed ? syncSeed.deletedBuiltinIds : [],
@@ -351,41 +382,158 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   hydrate: async () => {
     const data = await loadLibraryFromStorage();
-    const nextCustomCategories = Array.isArray(data.customCategories) ? data.customCategories : [];
-    const nextDeletedBuiltinCats = Array.isArray(data.deletedBuiltinCategoryIds)
+    const cur = get();
+    const wasDirtyBeforeHydrate = dirtyBeforeHydrate;
+    dirtyBeforeHydrate = false;
+
+    const storageCats = Array.isArray(data.customCategories) ? data.customCategories : [];
+    const storageDeletedCats = Array.isArray(data.deletedBuiltinCategoryIds)
       ? data.deletedBuiltinCategoryIds
       : [];
-    const nextBlockMetadata = data.blockMetadata && typeof data.blockMetadata === 'object' ? data.blockMetadata : {};
+    const storageMetadata =
+      data.blockMetadata && typeof data.blockMetadata === 'object' ? data.blockMetadata : {};
+
+    const storageBlockIds = new Set(data.customBlocks.map((b) => b.id));
+    const storageGroupIds = new Set((data.blockGroups || []).map((g) => g.id));
+    const storageCatIds = new Set(storageCats.map((c) => c.id));
+
+    const hasUnsavedInMemoryAdditions =
+      wasDirtyBeforeHydrate &&
+      (cur.customBlocks.some((b) => !storageBlockIds.has(b.id)) ||
+        cur.blockGroups.some((g) => !storageGroupIds.has(g.id)) ||
+        cur.customCategories.some((c) => !storageCatIds.has(c.id)));
+
+    let nextCustomBlocks = data.customBlocks;
+    let nextBlockGroups = data.blockGroups || [];
+    let nextCustomCategories = storageCats;
+    let nextDeletedBuiltinCats = storageDeletedCats;
+    let nextDeletedBuiltinIds = data.deletedBuiltinIds;
+    let nextFavorites = data.favorites;
+    let nextCategoryOrder = data.categoryOrder || {};
+    let nextBlockMetadata = storageMetadata;
+
+    // 若使用者在 hydrate 完成前就已建立新的圖塊／圖塊群／自訂分類，無損聯集合併（絕不遺失任何一邊）
+    if (hasUnsavedInMemoryAdditions) {
+      const seenBlockIds = new Set(cur.customBlocks.map((b) => b.id));
+      nextCustomBlocks = [
+        ...cur.customBlocks,
+        ...data.customBlocks.filter((b) => !seenBlockIds.has(b.id)),
+      ];
+
+      const seenGroupIds = new Set(cur.blockGroups.map((g) => g.id));
+      nextBlockGroups = [
+        ...cur.blockGroups,
+        ...(data.blockGroups || []).filter((g) => !seenGroupIds.has(g.id)),
+      ];
+
+      const seenCatIds = new Set(cur.customCategories.map((c) => c.id));
+      nextCustomCategories = [
+        ...cur.customCategories,
+        ...storageCats.filter((c) => !seenCatIds.has(c.id)),
+      ];
+
+      nextFavorites = Array.from(new Set([...cur.favorites, ...data.favorites]));
+      nextBlockMetadata = { ...storageMetadata, ...cur.blockMetadata };
+    }
+
     const cleaned = cleanupGroupsAndOrders(
-      data.blockGroups || [],
-      data.categoryOrder || {},
-      data.favorites,
-      data.deletedBuiltinIds,
-      data.customBlocks,
+      nextBlockGroups,
+      nextCategoryOrder,
+      nextFavorites,
+      nextDeletedBuiltinIds,
+      nextCustomBlocks,
       nextBlockMetadata
     );
-    const curCat = get().activeCategory;
+
     const nextActiveCategory: LibraryCategoryId = isValidCategoryId(
       data.activeCategory,
       nextCustomCategories,
       nextDeletedBuiltinCats
     )
       ? data.activeCategory
-      : isValidCategoryId(curCat, nextCustomCategories, nextDeletedBuiltinCats)
-        ? curCat
+      : isValidCategoryId(cur.activeCategory, nextCustomCategories, nextDeletedBuiltinCats)
+        ? cur.activeCategory
         : 'FAVORITES';
+
+    const resolvedRevision = hasUnsavedInMemoryAdditions
+      ? Math.max(cur.revision || 0, data.revision || 0) + 1
+      : data.revision || 0;
+
     set({
       loaded: true,
+      revision: resolvedRevision,
       activeCategory: nextActiveCategory,
-      favorites: data.favorites,
-      deletedBuiltinIds: data.deletedBuiltinIds,
-      customBlocks: data.customBlocks,
+      favorites: nextFavorites,
+      deletedBuiltinIds: nextDeletedBuiltinIds,
+      customBlocks: nextCustomBlocks,
       categoryOrder: cleaned.categoryOrder,
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
       blockMetadata: nextBlockMetadata,
     });
+
+    if (hasUnsavedInMemoryAdditions) {
+      void saveLibraryToStorage(buildPayloadFromSlice(get(), resolvedRevision));
+    }
+  },
+
+  flushToStorage: () => {
+    const s = get();
+    const payload = buildPayloadFromSlice(s, s.revision);
+    // 僅在已載入完成或確有使用者資料時落盤，絕不以空白未載入狀態覆蓋既定資料
+    if (!s.loaded && !dirtyBeforeHydrate && !hasUserLibraryData(payload) && s.revision === 0) {
+      return;
+    }
+    writeLibrarySyncToLocalStorage(payload);
+    void saveLibraryToStorage(payload);
+  },
+
+  syncFromExternalSnapshot: (rawJson) => {
+    if (!rawJson) return;
+    try {
+      const parsed = JSON.parse(rawJson) as Partial<LibraryStoragePayload>;
+      if (!parsed || !Array.isArray(parsed.customBlocks)) return;
+      const incoming = normalizeLibraryPayload(parsed);
+      const cur = get();
+      // 僅接收版本號嚴格較新的跨分頁異動，避免覆蓋本分頁更新的資料
+      if ((incoming.revision || 0) <= (cur.revision || 0)) return;
+      const nextCats = incoming.customCategories || [];
+      const nextDelCats = incoming.deletedBuiltinCategoryIds || [];
+      const nextMeta = incoming.blockMetadata || {};
+      const cleaned = cleanupGroupsAndOrders(
+        incoming.blockGroups || [],
+        incoming.categoryOrder || {},
+        incoming.favorites,
+        incoming.deletedBuiltinIds,
+        incoming.customBlocks,
+        nextMeta
+      );
+      const nextActiveCat: LibraryCategoryId = isValidCategoryId(
+        cur.activeCategory,
+        nextCats,
+        nextDelCats
+      )
+        ? cur.activeCategory
+        : isValidCategoryId(incoming.activeCategory, nextCats, nextDelCats)
+          ? incoming.activeCategory
+          : 'FAVORITES';
+      set({
+        loaded: true,
+        revision: incoming.revision || 0,
+        activeCategory: nextActiveCat,
+        favorites: incoming.favorites,
+        deletedBuiltinIds: incoming.deletedBuiltinIds,
+        customBlocks: incoming.customBlocks,
+        categoryOrder: cleaned.categoryOrder,
+        blockGroups: cleaned.blockGroups,
+        customCategories: nextCats,
+        deletedBuiltinCategoryIds: nextDelCats,
+        blockMetadata: nextMeta,
+      });
+    } catch {
+      // ignore invalid external JSON
+    }
   },
 
   setActiveCategory: (cat) => {
@@ -1094,6 +1242,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       format: 'GISO_LIBRARY',
       version: '3.0',
       updatedAt: new Date().toISOString(),
+      revision: s.revision,
       activeCategory: s.activeCategory,
       favorites: s.favorites,
       deletedBuiltinIds: s.deletedBuiltinIds,

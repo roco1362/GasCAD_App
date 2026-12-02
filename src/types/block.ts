@@ -124,4 +124,6 @@ export interface LibraryStoragePayload {
   activeCategory?: LibraryCategoryId;
   /** 各圖塊（內建與自訂）的 6 大預設屬性覆寫設定 */
   blockMetadata?: Record<string, BlockAttributesConfig>;
+  /** 單調遞增版本號（每次實質異動 +1，防止舊快取或空白預設覆蓋已存圖塊與圖塊群） */
+  revision?: number;
 }
