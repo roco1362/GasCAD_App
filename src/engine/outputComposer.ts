@@ -791,3 +791,15 @@ export function computeOutputArtworkWheelZoom(
     maxScale
   );
 }
+
+/**
+ * 決定出圖區雙指縮放目標（比照滑鼠點擊遮罩區啟用規則）：
+ * - 已點擊啟用遮罩區（顯示虛線）且非手掌檢視模式 → 雙指縮放遮罩內畫布
+ * - 未啟用遮罩區（或點擊遮罩外恢復正常） → 雙指縮放整張預覽紙張
+ */
+export function resolveOutputPinchTarget(
+  maskActive: boolean,
+  dragTarget: 'artwork' | 'view'
+): 'artwork' | 'view' {
+  return maskActive && dragTarget !== 'view' ? 'artwork' : 'view';
+}

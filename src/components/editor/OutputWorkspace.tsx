@@ -34,6 +34,7 @@ import {
   isPointInClipRect,
   renderElementsToSvgString,
   renderOutputTableMaskSvg,
+  resolveOutputPinchTarget,
 } from '../../engine/outputComposer';
 import { getScaleCompactLabel } from '../../engine/scale';
 import { useEditorStore } from '../../store/useEditorStore';
@@ -206,6 +207,7 @@ export function OutputWorkspace({
 
   const maskActiveRef = useRef(maskActive);
   maskActiveRef.current = maskActive;
+  const touchSessionMaskActiveRef = useRef(false);
   const paperSizeRef = useRef(paper);
   paperSizeRef.current = paper;
   const clipRectRef = useRef(clipRect);
@@ -275,6 +277,10 @@ export function OutputWorkspace({
     }
 
     if (e.pointerType === 'touch') {
+      // 記錄此輪觸控開始前的遮罩啟用狀態（確保雙指落下時比照滑鼠模式，不因第 1 指先落而誤改狀態）
+      if (outputTouchesRef.current.size === 0) {
+        touchSessionMaskActiveRef.current = maskActiveRef.current;
+      }
       outputTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (outputTouchesRef.current.size >= 2) {
         const pts = Array.from(outputTouchesRef.current.values());
@@ -282,30 +288,39 @@ export function OutputWorkspace({
         const midX = (pts[0].x + pts[1].x) / 2;
         const midY = (pts[0].y + pts[1].y) / 2;
         const hadArtworkDrag = dragRef.current.mode === 'artwork';
+        const hadViewDrag = dragRef.current.mode === 'view';
         const baseOffsetX = hadArtworkDrag
           ? dragRef.current.origOffsetX
           : outputConfig.artworkOffsetX || 0;
         const baseOffsetY = hadArtworkDrag
           ? dragRef.current.origOffsetY
           : outputConfig.artworkOffsetY || 0;
-        // 還原單指剛拖動的作品偏移，避免雙指落下瞬間誤移作品
+        const basePanX = hadViewDrag ? dragRef.current.origPanX : viewPan.x;
+        const basePanY = hadViewDrag ? dragRef.current.origPanY : viewPan.y;
+
+        // 還原第 1 指落下瞬間的微小拖動偏移
         if (hadArtworkDrag) {
           updateOutputConfig({
             artworkOffsetX: baseOffsetX,
             artworkOffsetY: baseOffsetY,
           });
         }
+        if (hadViewDrag) {
+          setViewPan({ x: basePanX, y: basePanY });
+        }
         dragRef.current.mode = null;
 
-        // 雙指中點位於表格遮罩視窗內（且非檢視平移模式）：雙指外撥放大遮罩內畫布、往內縮小
+        // 比照滑鼠規則：已點選啟用遮罩區時雙指縮放遮罩內畫布；否則維持正常縮放整張預覽紙張
+        const pinchTarget = resolveOutputPinchTarget(
+          touchSessionMaskActiveRef.current,
+          dragTarget
+        );
         const paperRect = paperRef.current?.getBoundingClientRect();
         const midPaper = paperRect
           ? clientToPaperPoint(midX, midY, paperRect, paper.width, paper.height)
           : null;
-        const pinchInsideMask =
-          dragTarget !== 'view' && midPaper !== null && isPointInClipRect(midPaper, clipRect);
 
-        if (pinchInsideMask && midPaper) {
+        if (pinchTarget === 'artwork' && midPaper) {
           setMaskActive(true);
           setIsDraggingArtwork(true);
           setIsPinchingArtwork(true);
@@ -328,8 +343,8 @@ export function OutputWorkspace({
             startZoom: viewZoom,
             startMidX: midX,
             startMidY: midY,
-            startPanX: viewPan.x,
-            startPanY: viewPan.y,
+            startPanX: basePanX,
+            startPanY: basePanY,
           };
         }
         return;

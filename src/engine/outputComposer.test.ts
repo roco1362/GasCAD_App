@@ -14,6 +14,7 @@ import {
   getAvailableOutputTemplates,
   getTableMaskClipRect,
   isPointInClipRect,
+  resolveOutputPinchTarget,
   resolveProjectLayers,
 } from './outputComposer';
 import { buildProjectThumbnailSvg } from './thumbnail';
@@ -264,5 +265,11 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(wheelOut.artworkScale).toBeCloseTo(0.9, 3);
     expect(wheelOut.artworkOffsetX).toBeCloseTo(10, 1);
     expect(wheelOut.artworkOffsetY).toBeCloseTo(-5, 1);
+
+    // 手指雙指縮放比照滑鼠點擊遮罩區啟用規則：
+    // 僅點擊遮罩區啟用後縮放遮罩畫布，點擊遮罩外（未啟用）恢復縮放整張紙張
+    expect(resolveOutputPinchTarget(true, 'artwork')).toBe('artwork');
+    expect(resolveOutputPinchTarget(false, 'artwork')).toBe('view');
+    expect(resolveOutputPinchTarget(true, 'view')).toBe('view');
   });
 });
