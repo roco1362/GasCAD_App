@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { CANVAS_SIZES, STROKE_WIDTH_OPTIONS } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
-import { getElementLabelPose, getUnionBounds, isLineLikeElement } from '../engine/geometry';
+import { getElementLabelPose, getUnionBounds } from '../engine/geometry';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
   computeAutoFitArtworkTransform,
@@ -815,7 +815,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       lengthM: extra.lengthM !== undefined ? extra.lengthM : def?.defaultLengthM || 1.0,
       omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : Boolean(def?.defaultOmit),
       customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
-      showLabel: extra.showLabel !== undefined ? extra.showLabel : !isLineLikeElement(defId, def),
+      // 圖塊區貼上圖塊後文字屬性預設隱藏（僅獨立文字工具 draw_text 預設顯示）
+      showLabel: extra.showLabel !== undefined ? extra.showLabel : defId === 'draw_text',
       labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
       x1: extra.x1,
       y1: extra.y1,
@@ -876,6 +877,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ...item,
           groupId: newGroupId,
           locked: false,
+          showLabel:
+            extra.showLabel !== undefined
+              ? extra.showLabel
+              : item.defId === 'draw_text'
+                ? item.showLabel
+                : false,
           sourceBlockId: def.id,
           sourceBlockName: resolvedBlockName,
           blockName: resolvedBlockName,
