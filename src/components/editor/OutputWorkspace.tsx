@@ -51,7 +51,7 @@ interface OutputWorkspaceProps {
 
 type PanelTab = 'templates' | 'fields' | 'align';
 
-const PAPER_SIZE_LIST: OutputPaperSize[] = ['A4', 'A4_LANDSCAPE', 'A3', 'A3_LANDSCAPE'];
+const PAPER_SIZE_LIST: OutputPaperSize[] = ['A4', 'A3_LANDSCAPE'];
 
 export function OutputWorkspace({
   onExportPng,

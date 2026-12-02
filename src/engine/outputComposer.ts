@@ -104,12 +104,18 @@ export const BUILTIN_OUTPUT_TEMPLATES: OutputTableTemplateMeta[] = [
   },
 ];
 
+/** 將出圖紙張規格標準化為目前僅支援的兩種規格：A4 直式、A3 橫式（相容舊檔） */
+export function normalizeOutputPaperSize(paperSize?: string): OutputPaperSize {
+  if (paperSize === 'A3_LANDSCAPE' || paperSize === 'A3') return 'A3_LANDSCAPE';
+  return 'A4';
+}
+
 export function createDefaultOutputConfig(
   override?: Partial<OutputTableConfig>
 ): OutputTableConfig {
   return {
     templateId: override?.templateId || 'frame_sinchung_std',
-    paperSize: override?.paperSize || 'A4',
+    paperSize: normalizeOutputPaperSize(override?.paperSize),
     artworkOffsetX: override?.artworkOffsetX ?? 0,
     artworkOffsetY: override?.artworkOffsetY ?? 0,
     artworkScale: override?.artworkScale ?? 1,
@@ -143,7 +149,7 @@ export function getAvailableOutputTemplates(
       name: cb.name,
       shortName: cb.name,
       description: '由繪圖區繪製並加入圖庫的自訂表格遮罩',
-      defaultPaperSize: bw > bh * 1.15 ? 'A4_LANDSCAPE' : 'A4',
+      defaultPaperSize: bw > bh * 1.15 ? 'A3_LANDSCAPE' : 'A4',
       isBuiltin: false,
       hasHeaderFields: false,
       customBlock: cb,
@@ -223,7 +229,7 @@ export function resolveProjectLayers(
 }
 
 export function getOutputPaperSpec(paperSize: OutputPaperSize): OutputPaperSpec {
-  return OUTPUT_PAPER_SIZES[paperSize] || OUTPUT_PAPER_SIZES.A4;
+  return OUTPUT_PAPER_SIZES[normalizeOutputPaperSize(paperSize)];
 }
 
 /** 計算表格遮罩內的「貼圖作品裁切視窗」座標（紙張中心為 0,0） */

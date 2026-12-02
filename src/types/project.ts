@@ -6,7 +6,7 @@ export type CanvasSizeKey = 'A4' | 'A3' | 'INFINITE';
 /** v2 三大工作區：繪圖區（繪製圖塊與表格）／貼圖區（圖塊貼上成圖）／出圖區（表格遮罩出圖） */
 export type WorkspaceMode = 'DRAW' | 'STAMP' | 'OUTPUT';
 
-export type OutputPaperSize = 'A4' | 'A4_LANDSCAPE' | 'A3' | 'A3_LANDSCAPE';
+export type OutputPaperSize = 'A4' | 'A3_LANDSCAPE';
 
 export interface OutputTableConfig {
   /** 選用的表格遮罩 ID（內建表格 ID 或自訂圖塊 ID） */
