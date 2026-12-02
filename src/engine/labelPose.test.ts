@@ -40,6 +40,34 @@ describe('線段文字預設隱藏與永遠平行於線方向', () => {
     }
   });
 
+  it('圖塊區貼上管件／閥件／設備等所有圖塊後文字屬性一律預設隱藏，僅文字工具 draw_text 預設顯示', () => {
+    const store = useEditorStore.getState();
+    store.replaceElements([]);
+
+    const blockIds = [
+      'pe_socket',
+      'pe_elbow_90',
+      'pe_elbow_45',
+      'pe_tee_saddle',
+      'pe_reducer',
+      'pe_ball_valve',
+      'gip_flange_trans',
+      'gip_screw_tee',
+      'cip_saddle_branch',
+      'valve_box_small',
+      'regulator_r1',
+      'spec_leader',
+      'gps_of_dp',
+    ];
+    for (const defId of blockIds) {
+      const created = store.createAndAddElement(defId, 0, 0, [], {}, false);
+      expect(created.showLabel).toBe(false);
+    }
+
+    const textEl = store.createAndAddElement('draw_text', 0, 0, [], { customText: '測試文字' }, false);
+    expect(textEl.showLabel).toBe(true);
+  });
+
   it('三向角度歸一化後永遠平行於線且正向可讀（不倒立）', () => {
     expect(normalizeReadableLineAngle(0)).toBe(0);
     expect(normalizeReadableLineAngle(180)).toBe(0);
