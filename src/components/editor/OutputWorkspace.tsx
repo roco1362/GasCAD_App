@@ -1027,15 +1027,6 @@ export function OutputWorkspace({
                         />
                       </g>
                     </g>
-                    <rect
-                      x={mapClipRect.x}
-                      y={mapClipRect.y}
-                      width={mapClipRect.width}
-                      height={mapClipRect.height}
-                      fill="none"
-                      stroke="#0f172a"
-                      strokeWidth={1.5}
-                    />
                   </g>
                 ) : (
                   <rect
@@ -1043,10 +1034,8 @@ export function OutputWorkspace({
                     y={mapClipRect.y}
                     width={mapClipRect.width}
                     height={mapClipRect.height}
-                    fill="rgba(248, 250, 252, 0.55)"
-                    stroke="#94a3b8"
-                    strokeWidth={1.5}
-                    strokeDasharray="6 4"
+                    fill="rgba(248, 250, 252, 0.4)"
+                    stroke="none"
                   />
                 ))}
 
