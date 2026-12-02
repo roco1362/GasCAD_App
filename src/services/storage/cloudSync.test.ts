@@ -274,8 +274,9 @@ describe('GitHub 私有 Gist 跨裝置雲端同步 (mergeLibraryForCloud / merge
   });
 
   it('connectWithToken 首次連線自動建立私有 (public: false) Gist，第二台裝置同金鑰自動拉取合併', async () => {
-    let createdBody: { public?: boolean; description?: string; files?: Record<string, { content: string }> } | null =
-      null;
+    const captured: {
+      body: { public?: boolean; description?: string; files?: Record<string, { content: string }> } | null;
+    } = { body: null };
 
     // 裝置 A（Windows）本地先有一個自訂圖塊
     useLibraryStore.setState({
@@ -300,7 +301,7 @@ describe('GitHub 私有 Gist 跨裝置雲端同步 (mergeLibraryForCloud / merge
         return new Response(JSON.stringify({ login: 'roco1362' }), { status: 200 });
       }
       if (url.startsWith('https://api.github.com/gists?per_page=100') && method === 'GET') {
-        if (!createdBody) {
+        if (!captured.body) {
           return new Response(JSON.stringify([]), { status: 200 });
         }
         return new Response(
@@ -316,7 +317,7 @@ describe('GitHub 私有 Gist 跨裝置雲端同步 (mergeLibraryForCloud / merge
         );
       }
       if (url === 'https://api.github.com/gists' && method === 'POST') {
-        createdBody = JSON.parse(String(init?.body || '{}'));
+        captured.body = JSON.parse(String(init?.body || '{}'));
         return new Response(JSON.stringify({ id: 'gist_secret_123' }), { status: 201 });
       }
       if (url === 'https://api.github.com/gists/gist_secret_123' && method === 'GET') {
@@ -325,9 +326,9 @@ describe('GitHub 私有 Gist 跨裝置雲端同步 (mergeLibraryForCloud / merge
             id: 'gist_secret_123',
             updated_at: '2026-12-01T10:05:00.000Z',
             files: {
-              [GIST_LIB_FILENAME]: { content: createdBody?.files?.[GIST_LIB_FILENAME]?.content },
+              [GIST_LIB_FILENAME]: { content: captured.body?.files?.[GIST_LIB_FILENAME]?.content },
               [GIST_PROJECTS_FILENAME]: {
-                content: createdBody?.files?.[GIST_PROJECTS_FILENAME]?.content,
+                content: captured.body?.files?.[GIST_PROJECTS_FILENAME]?.content,
               },
             },
           }),
@@ -344,7 +345,7 @@ describe('GitHub 私有 Gist 跨裝置雲端同步 (mergeLibraryForCloud / merge
     // 1. 裝置 A 連線 → 建立私有 Gist
     const r1 = await useCloudSyncStore.getState().connectWithToken('ghp_test_token', true);
     expect(r1.ok).toBe(true);
-    expect(createdBody?.public).toBe(false);
+    expect(captured.body?.public).toBe(false);
     expect(useCloudSyncStore.getState().config?.gistId).toBe('gist_secret_123');
     expect(useCloudSyncStore.getState().status).toBe('synced');
 
