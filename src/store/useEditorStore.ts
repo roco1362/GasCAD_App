@@ -15,6 +15,7 @@ import {
   DEFAULT_FRAME_DATA,
   resolveProjectLayers,
 } from '../engine/outputComposer';
+import { pxToMeters } from '../engine/scale';
 import { computeZoomAtPoint } from '../engine/viewport';
 import type { CustomBlockRecord, LibraryCategoryId, ScaleContext } from '../types/block';
 import type { CanvasElement, FrameData } from '../types/element';
@@ -964,8 +965,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!target || target.locked || target.defId !== 'draw_line') return;
     if (recordHistory) s.pushHistory();
     const patch = computeResizedDrawLinePatch(target, opts);
+    const lenPx = Math.hypot(
+      (patch.x2 ?? 0) - (patch.x1 ?? 0),
+      (patch.y2 ?? 0) - (patch.y1 ?? 0)
+    );
+    const syncedLengthM = Math.max(
+      0.01,
+      Number(pxToMeters(lenPx, { scaleCm: s.scaleCm, scaleM: s.scaleM }).toFixed(2))
+    );
     set({
-      elements: s.elements.map((el) => (el.id === id ? { ...el, ...patch } : el)),
+      elements: s.elements.map((el) =>
+        el.id === id ? { ...el, ...patch, lengthM: syncedLengthM } : el
+      ),
     });
   },
 

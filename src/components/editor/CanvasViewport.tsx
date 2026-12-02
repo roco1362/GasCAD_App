@@ -1322,18 +1322,30 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const pad = def.isFrame ? 6 : 10;
       const hw = def.isFrame
         ? 360
-        : def.isCustom && def.customBounds
-          ? def.customBounds.width / 2
-          : el.defId === 'building_line' || el.defId === 'ditch_line'
-            ? 110
-            : 28;
+        : el.defId === 'draw_rect'
+          ? Math.max(8, el.w || 60) / 2
+          : el.defId === 'draw_circle'
+            ? Math.max(6, el.r || 24)
+            : el.defId === 'draw_text'
+              ? Math.max(20, ((el.customText?.length || 4) * (el.fontSize || 14) * 0.7) / 2)
+              : def.isCustom && def.customBounds
+                ? def.customBounds.width / 2
+                : el.defId === 'building_line' || el.defId === 'ditch_line'
+                  ? 110
+                  : 28;
       const hh = def.isFrame
         ? 520
-        : def.isCustom && def.customBounds
-          ? def.customBounds.height / 2
-          : el.defId === 'valve_box_small'
-            ? 32
-            : 24;
+        : el.defId === 'draw_rect'
+          ? Math.max(8, el.h || 40) / 2
+          : el.defId === 'draw_circle'
+            ? Math.max(6, el.r || 24)
+            : el.defId === 'draw_text'
+              ? ((el.fontSize || 14) * 1.4) / 2
+              : def.isCustom && def.customBounds
+                ? def.customBounds.height / 2
+                : el.defId === 'valve_box_small'
+                  ? 32
+                  : 24;
       const w = (hw + pad) * 2 * zoom;
       const h = (hh + pad) * 2 * zoom;
       const center = worldToContainerPoint(el.x, el.y, vp);
