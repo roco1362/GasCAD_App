@@ -78,7 +78,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const mirrorSelected = useEditorStore((s) => s.mirrorSelected);
   const rotateSelected = useEditorStore((s) => s.rotateSelected);
   const toggleFloatDetails = useEditorStore((s) => s.toggleFloatDetails);
-  const setFloatDetailsOpen = useEditorStore((s) => s.setFloatDetailsOpen);
   const updateSelectedProp = useEditorStore((s) => s.updateSelectedProp);
   const updateSelectedProps = useEditorStore((s) => s.updateSelectedProps);
   const resizeSelectedDrawLine = useEditorStore((s) => s.resizeSelectedDrawLine);
@@ -98,11 +97,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [dyCm, setDyCm] = useState(0);
   const [dodgeSide, setDodgeSide] = useState<FloatingBarSide | null>(null);
   const [isHoldingDraw, setIsHoldingDraw] = useState(false);
-  const [colorPanelOpen, setColorPanelOpen] = useState(false);
   const [lineUnit, setLineUnit] = useState<'m' | 'cm' | 'mm'>('m');
   const [lineAnchor, setLineAnchor] = useState<LineResizeAnchor>('start');
   const [lineLengthDraft, setLineLengthDraft] = useState('');
   const [lineAngleDraft, setLineAngleDraft] = useState('');
+  const [rectWDraft, setRectWDraft] = useState('');
+  const [rectHDraft, setRectHDraft] = useState('');
+  const [circleRDraft, setCircleRDraft] = useState('');
+  const [pipeLenDraft, setPipeLenDraft] = useState('');
+  const [textSizeDraft, setTextSizeDraft] = useState('');
 
   const barRef = useRef<HTMLDivElement | null>(null);
   const cursorRef = useRef<Point | null>(null);
@@ -111,14 +114,23 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const colorPickerPushedRef = useRef(false);
   const lineLengthFocusedRef = useRef(false);
   const lineAngleFocusedRef = useRef(false);
+  const rectWFocusedRef = useRef(false);
+  const rectHFocusedRef = useRef(false);
+  const circleRFocusedRef = useRef(false);
+  const pipeLenFocusedRef = useRef(false);
+  const textSizeFocusedRef = useRef(false);
   const lineDimPushedRef = useRef(false);
   dodgeSideRef.current = dodgeSide;
 
   const selectedKey = selectedIds.join(',');
   useEffect(() => {
-    setColorPanelOpen(false);
     lineLengthFocusedRef.current = false;
     lineAngleFocusedRef.current = false;
+    rectWFocusedRef.current = false;
+    rectHFocusedRef.current = false;
+    circleRFocusedRef.current = false;
+    pipeLenFocusedRef.current = false;
+    textSizeFocusedRef.current = false;
     lineDimPushedRef.current = false;
   }, [selectedKey, workspaceMode]);
 
@@ -131,6 +143,23 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     selectedElements.length === 1 && selectedElements[0].defId === 'draw_line'
       ? selectedElements[0]
       : null;
+
+  const singleRectEl =
+    selectedElements.length === 1 && selectedElements[0].defId === 'draw_rect'
+      ? selectedElements[0]
+      : null;
+
+  const singleCircleEl =
+    selectedElements.length === 1 && selectedElements[0].defId === 'draw_circle'
+      ? selectedElements[0]
+      : null;
+
+  const singleTextEl =
+    selectedElements.length === 1 && selectedElements[0].defId === 'draw_text'
+      ? selectedElements[0]
+      : null;
+
+  const leadElementForLength = selectedElements[0] ?? null;
 
   const drawLineMetrics = useMemo(
     () => (singleDrawLineEl ? getDrawLineMetrics(singleDrawLineEl) : null),
@@ -150,17 +179,44 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   };
 
   useEffect(() => {
-    if (!drawLineMetrics) return;
-    if (!lineLengthFocusedRef.current) {
-      setLineLengthDraft(formatLineLengthValue(drawLineMetrics.lengthPx, lineUnit));
+    if (drawLineMetrics) {
+      if (!lineLengthFocusedRef.current) {
+        setLineLengthDraft(formatLineLengthValue(drawLineMetrics.lengthPx, lineUnit));
+      }
+      if (!lineAngleFocusedRef.current) {
+        setLineAngleDraft(String(Number(drawLineMetrics.angleDeg.toFixed(1))));
+      }
     }
-    if (!lineAngleFocusedRef.current) {
-      setLineAngleDraft(String(Number(drawLineMetrics.angleDeg.toFixed(1))));
+    if (singleRectEl) {
+      if (!rectWFocusedRef.current) {
+        setRectWDraft(formatLineLengthValue(Math.max(8, singleRectEl.w || 60), lineUnit));
+      }
+      if (!rectHFocusedRef.current) {
+        setRectHDraft(formatLineLengthValue(Math.max(8, singleRectEl.h || 40), lineUnit));
+      }
+    }
+    if (singleCircleEl && !circleRFocusedRef.current) {
+      setCircleRDraft(formatLineLengthValue(Math.max(6, singleCircleEl.r || 24), lineUnit));
+    }
+    if (singleTextEl && !textSizeFocusedRef.current) {
+      setTextSizeDraft(String(singleTextEl.fontSize || 14));
+    }
+    if (leadElementForLength && !pipeLenFocusedRef.current) {
+      setPipeLenDraft(Number(leadElementForLength.lengthM || 1).toFixed(2));
     }
   }, [
     singleDrawLineEl?.id,
     drawLineMetrics?.lengthPx,
     drawLineMetrics?.angleDeg,
+    singleRectEl?.id,
+    singleRectEl?.w,
+    singleRectEl?.h,
+    singleCircleEl?.id,
+    singleCircleEl?.r,
+    singleTextEl?.id,
+    singleTextEl?.fontSize,
+    leadElementForLength?.id,
+    leadElementForLength?.lengthM,
     lineUnit,
     scaleCm,
     scaleM,
@@ -235,13 +291,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     selectionBox,
     containerSize,
     activeTool,
-    panelOpen: floatDetailsOpen || colorPanelOpen,
+    panelOpen: floatDetailsOpen,
   });
   latestCalcRef.current = {
     selectionBox,
     containerSize,
     activeTool,
-    panelOpen: floatDetailsOpen || colorPanelOpen,
+    panelOpen: floatDetailsOpen,
   };
 
   // 僅於「按住畫線／繪圖期間」讓浮動功能列即時跳開閃避游標；其餘所有狀況維持原位不跳動
@@ -323,10 +379,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const positionStyle = useMemo(() => {
     if (selectedElements.length === 0) return null;
-    const anyPanelOpen = floatDetailsOpen || colorPanelOpen;
 
     // 僅按住畫線期間套用閃避游標的方位；其他狀況完全維持原本固定的正上方位置
-    if (isHoldingDraw && dodgeSide && selectionBox && !anyPanelOpen) {
+    if (isHoldingDraw && dodgeSide && selectionBox && !floatDetailsOpen) {
       const placed = chooseFloatingBarPlacement({
         selectionBox,
         containerSize,
@@ -376,7 +431,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     dodgeSide,
     selectionBox,
     floatDetailsOpen,
-    colorPanelOpen,
   ]);
 
   if (selectedElements.length === 0 || !positionStyle) return null;
@@ -629,9 +683,19 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const selectLineUnit = (nextUnit: 'm' | 'cm' | 'mm') => {
     lineLengthFocusedRef.current = false;
+    rectWFocusedRef.current = false;
+    rectHFocusedRef.current = false;
+    circleRFocusedRef.current = false;
     setLineUnit(nextUnit);
     if (drawLineMetrics) {
       setLineLengthDraft(formatLineLengthValue(drawLineMetrics.lengthPx, nextUnit));
+    }
+    if (singleRectEl) {
+      setRectWDraft(formatLineLengthValue(Math.max(8, singleRectEl.w || 60), nextUnit));
+      setRectHDraft(formatLineLengthValue(Math.max(8, singleRectEl.h || 40), nextUnit));
+    }
+    if (singleCircleEl) {
+      setCircleRDraft(formatLineLengthValue(Math.max(6, singleCircleEl.r || 24), nextUnit));
     }
   };
 
@@ -656,6 +720,55 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     resizeSelectedDrawLine({ angleDeg: deg, anchor: lineAnchor }, true);
     setLineAngleDraft(String(deg));
   };
+
+  const handleRectDimChange = (axis: 'w' | 'h', raw: string) => {
+    if (axis === 'w') setRectWDraft(raw);
+    else setRectHDraft(raw);
+    const val = parseFloat(raw);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const px = Math.min(50000, Math.max(8, lineLengthValueToPx(val, lineUnit)));
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    updateSelectedProps(axis === 'w' ? { w: px } : { h: px }, record);
+  };
+
+  const handleCircleRChange = (raw: string) => {
+    setCircleRDraft(raw);
+    const val = parseFloat(raw);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const px = Math.min(25000, Math.max(6, lineLengthValueToPx(val, lineUnit)));
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    updateSelectedProps({ r: px }, record);
+  };
+
+  const handlePipeLenChange = (raw: string) => {
+    setPipeLenDraft(raw);
+    const val = parseFloat(raw);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const clamped = Math.min(500, Math.max(0.05, Number(val.toFixed(2))));
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    updateSelectedProps({ lengthM: clamped }, record);
+  };
+
+  const handleTextSizeChange = (raw: string) => {
+    setTextSizeDraft(raw);
+    const val = parseInt(raw, 10);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const clamped = Math.max(8, Math.min(72, val));
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    updateSelectedProps({ fontSize: clamped }, record);
+  };
+
+  const canQuickEditPipeLength =
+    !drawLineMetrics &&
+    !singleRectEl &&
+    !singleCircleEl &&
+    !singleTextEl &&
+    !singleDef?.isFrame &&
+    (Boolean(singleDef?.isScalablePipe) || effectiveMeasureMode === 'METER');
 
   const lineReadoutText = (() => {
     if (!drawLineMetrics) return '';
@@ -845,106 +958,310 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           <RotateCw className="w-5 h-5" />
         </button>
 
-        {/* 三向直線：直接在浮動功能列內輸入修改長度尺寸（支援 m / cm / mm） */}
-        {drawLineMetrics && (
-          <>
-            <div className="w-px h-5 bg-slate-200 mx-0.5 shrink-0" />
-            <div
-              data-tooltip={`修改直線尺寸（目前 ${lineLengthDraft} ${lineUnit} ${lineReadoutText}）`}
-              data-tooltip-pos="top"
-              className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
-                allLocked
-                  ? 'border-slate-200 bg-slate-100/70 opacity-45'
-                  : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20'
-              }`}
-            >
-              <input
-                type="number"
-                inputMode="decimal"
-                step={lineUnit === 'mm' ? 1 : 0.1}
-                min={lineUnit === 'mm' ? 0.5 : 0.01}
-                disabled={allLocked}
-                value={lineLengthDraft}
-                onFocus={(e) => {
-                  lineLengthFocusedRef.current = true;
-                  lineDimPushedRef.current = false;
-                  e.currentTarget.select();
-                }}
-                onBlur={() => {
-                  lineLengthFocusedRef.current = false;
-                  lineDimPushedRef.current = false;
-                  setLineLengthDraft(formatLineLengthValue(drawLineMetrics.lengthPx, lineUnit));
-                }}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === 'Enter' || e.key === 'Escape') {
-                    e.currentTarget.blur();
-                  }
-                }}
-                onChange={(e) => handleLineLengthDraftChange(e.target.value)}
-                aria-label="直線長度尺寸"
-                className="w-[46px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-              />
-              <button
-                type="button"
-                disabled={allLocked}
-                onClick={cycleLineUnit}
-                data-tooltip="點擊切換單位（m / cm / mm）"
-                data-tooltip-pos="top"
-                aria-label={`目前單位 ${lineUnit}，點擊切換單位`}
-                className="px-1 py-0.5 rounded text-[10px] font-mono font-bold text-blue-600 hover:bg-blue-100/80 disabled:opacity-40 transition"
-              >
-                {lineUnit}
-              </button>
-            </div>
-          </>
-        )}
-
         <div className="w-px h-5 bg-slate-200 mx-0.5 shrink-0" />
 
-        {/* 快速變更物件／圖塊內部顏色 */}
+        {/* 紅／藍快速切換按鈕（點擊只在紅・新設與藍・既設兩色中切換） */}
         {selectionColorSummary.canColor && (
           <button
             type="button"
             disabled={allLocked}
             onClick={() => {
-              const next = !colorPanelOpen;
-              setColorPanelOpen(next);
-              if (next && floatDetailsOpen) {
-                setFloatDetailsOpen(false);
-              }
+              const nextHex =
+                selectionColorSummary.role === 'NEW'
+                  ? ELEMENT_COLOR_EXISTING
+                  : ELEMENT_COLOR_NEW;
+              applyColorChoice(nextHex);
             }}
-            data-tooltip={`變更物件顏色（目前：${selectionColorSummary.meta.label}）`}
+            data-tooltip={
+              selectionColorSummary.role === 'NEW'
+                ? '目前：紅・新設（點擊切換為藍・既設）'
+                : '目前：藍・既設（點擊切換為紅・新設）'
+            }
             data-tooltip-pos="top"
-            aria-label="變更物件顏色"
-            aria-pressed={colorPanelOpen}
-            className={`w-[34px] h-[34px] rounded-lg flex items-center justify-center transition disabled:opacity-35 ${
-              colorPanelOpen
-                ? 'bg-slate-900/10 ring-1 ring-slate-300'
-                : 'hover:bg-slate-100'
-            }`}
+            aria-label="紅藍兩色快速切換"
+            className="w-[34px] h-[34px] rounded-lg flex items-center justify-center hover:bg-slate-100 transition disabled:opacity-35 shrink-0"
           >
             <span
               className="w-[18px] h-[18px] rounded-full border-2 border-white shadow-xs ring-1 ring-slate-300"
               style={
-                selectionColorSummary.uniformHex
-                  ? { backgroundColor: selectionColorSummary.uniformHex }
-                  : {
-                      background:
-                        'conic-gradient(#dc2626 0deg 120deg, #1d4ed8 120deg 240deg, #64748b 240deg 360deg)',
-                    }
+                selectionColorSummary.role === 'NEW'
+                  ? { backgroundColor: ELEMENT_COLOR_NEW }
+                  : selectionColorSummary.role === 'EXISTING'
+                    ? { backgroundColor: ELEMENT_COLOR_EXISTING }
+                    : selectionColorSummary.uniformHex
+                      ? { backgroundColor: selectionColorSummary.uniformHex }
+                      : {
+                          background:
+                            'conic-gradient(#dc2626 0deg 180deg, #1d4ed8 180deg 360deg)',
+                        }
               }
             />
           </button>
         )}
 
+        {/* 緊鄰紅藍按鈕右側：快速變更尺寸輸入框（直線／管線 M 數／矩形／圓形／文字） */}
+        {drawLineMetrics && (
+          <div
+            data-tooltip={`快速修改直線尺寸（目前 ${lineLengthDraft} ${lineUnit} ${lineReadoutText}）`}
+            data-tooltip-pos="top"
+            className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
+              allLocked
+                ? 'border-slate-200 bg-slate-100/70 opacity-45'
+                : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20'
+            }`}
+          >
+            <input
+              type="number"
+              inputMode="decimal"
+              step={lineUnit === 'mm' ? 1 : 0.1}
+              min={lineUnit === 'mm' ? 0.5 : 0.01}
+              disabled={allLocked}
+              value={lineLengthDraft}
+              onFocus={(e) => {
+                lineLengthFocusedRef.current = true;
+                lineDimPushedRef.current = false;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                lineLengthFocusedRef.current = false;
+                lineDimPushedRef.current = false;
+                setLineLengthDraft(formatLineLengthValue(drawLineMetrics.lengthPx, lineUnit));
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter' || e.key === 'Escape') {
+                  e.currentTarget.blur();
+                }
+              }}
+              onChange={(e) => handleLineLengthDraftChange(e.target.value)}
+              aria-label="直線長度尺寸"
+              className="w-[46px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <button
+              type="button"
+              disabled={allLocked}
+              onClick={cycleLineUnit}
+              data-tooltip="點擊切換單位（m / cm / mm）"
+              data-tooltip-pos="top"
+              aria-label={`目前單位 ${lineUnit}，點擊切換單位`}
+              className="px-1 py-0.5 rounded text-[10px] font-mono font-bold text-blue-600 hover:bg-blue-100/80 disabled:opacity-40 transition"
+            >
+              {lineUnit}
+            </button>
+          </div>
+        )}
+
+        {singleRectEl && (
+          <div
+            data-tooltip="快速修改矩形寬 × 高尺寸"
+            data-tooltip-pos="top"
+            className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
+              allLocked
+                ? 'border-slate-200 bg-slate-100/70 opacity-45'
+                : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20'
+            }`}
+          >
+            <input
+              type="number"
+              inputMode="decimal"
+              step={lineUnit === 'mm' ? 1 : 0.1}
+              min={lineUnit === 'mm' ? 1 : 0.1}
+              disabled={allLocked}
+              value={rectWDraft}
+              onFocus={(e) => {
+                rectWFocusedRef.current = true;
+                lineDimPushedRef.current = false;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                rectWFocusedRef.current = false;
+                lineDimPushedRef.current = false;
+                setRectWDraft(formatLineLengthValue(Math.max(8, singleRectEl.w || 60), lineUnit));
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+              }}
+              onChange={(e) => handleRectDimChange('w', e.target.value)}
+              aria-label="矩形寬度"
+              className="w-[40px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <span className="text-[10px] text-slate-400 font-semibold">×</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              step={lineUnit === 'mm' ? 1 : 0.1}
+              min={lineUnit === 'mm' ? 1 : 0.1}
+              disabled={allLocked}
+              value={rectHDraft}
+              onFocus={(e) => {
+                rectHFocusedRef.current = true;
+                lineDimPushedRef.current = false;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                rectHFocusedRef.current = false;
+                lineDimPushedRef.current = false;
+                setRectHDraft(formatLineLengthValue(Math.max(8, singleRectEl.h || 40), lineUnit));
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+              }}
+              onChange={(e) => handleRectDimChange('h', e.target.value)}
+              aria-label="矩形高度"
+              className="w-[40px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <button
+              type="button"
+              disabled={allLocked}
+              onClick={cycleLineUnit}
+              data-tooltip="點擊切換單位（m / cm / mm）"
+              data-tooltip-pos="top"
+              aria-label={`目前單位 ${lineUnit}，點擊切換單位`}
+              className="px-1 py-0.5 rounded text-[10px] font-mono font-bold text-blue-600 hover:bg-blue-100/80 disabled:opacity-40 transition"
+            >
+              {lineUnit}
+            </button>
+          </div>
+        )}
+
+        {singleCircleEl && (
+          <div
+            data-tooltip="快速修改圓形半徑尺寸"
+            data-tooltip-pos="top"
+            className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
+              allLocked
+                ? 'border-slate-200 bg-slate-100/70 opacity-45'
+                : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20'
+            }`}
+          >
+            <span className="text-[10px] text-slate-400 font-mono font-semibold pl-0.5">r</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              step={lineUnit === 'mm' ? 1 : 0.1}
+              min={lineUnit === 'mm' ? 1 : 0.1}
+              disabled={allLocked}
+              value={circleRDraft}
+              onFocus={(e) => {
+                circleRFocusedRef.current = true;
+                lineDimPushedRef.current = false;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                circleRFocusedRef.current = false;
+                lineDimPushedRef.current = false;
+                setCircleRDraft(
+                  formatLineLengthValue(Math.max(6, singleCircleEl.r || 24), lineUnit)
+                );
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+              }}
+              onChange={(e) => handleCircleRChange(e.target.value)}
+              aria-label="圓形半徑"
+              className="w-[44px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <button
+              type="button"
+              disabled={allLocked}
+              onClick={cycleLineUnit}
+              data-tooltip="點擊切換單位（m / cm / mm）"
+              data-tooltip-pos="top"
+              aria-label={`目前單位 ${lineUnit}，點擊切換單位`}
+              className="px-1 py-0.5 rounded text-[10px] font-mono font-bold text-blue-600 hover:bg-blue-100/80 disabled:opacity-40 transition"
+            >
+              {lineUnit}
+            </button>
+          </div>
+        )}
+
+        {singleTextEl && (
+          <div
+            data-tooltip="快速修改文字字級 (px)"
+            data-tooltip-pos="top"
+            className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
+              allLocked
+                ? 'border-slate-200 bg-slate-100/70 opacity-45'
+                : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20'
+            }`}
+          >
+            <input
+              type="number"
+              inputMode="numeric"
+              step={1}
+              min={8}
+              max={72}
+              disabled={allLocked}
+              value={textSizeDraft}
+              onFocus={(e) => {
+                textSizeFocusedRef.current = true;
+                lineDimPushedRef.current = false;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                textSizeFocusedRef.current = false;
+                lineDimPushedRef.current = false;
+                setTextSizeDraft(String(singleTextEl.fontSize || 14));
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+              }}
+              onChange={(e) => handleTextSizeChange(e.target.value)}
+              aria-label="文字大小"
+              className="w-[36px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <span className="px-0.5 text-[10px] font-mono font-semibold text-slate-500">px</span>
+          </div>
+        )}
+
+        {canQuickEditPipeLength && (
+          <div
+            data-tooltip="快速修改管線長度 (M)"
+            data-tooltip-pos="top"
+            className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
+              allLocked
+                ? 'border-slate-200 bg-slate-100/70 opacity-45'
+                : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20'
+            }`}
+          >
+            <input
+              type="number"
+              inputMode="decimal"
+              step={0.1}
+              min={0.05}
+              max={500}
+              disabled={allLocked}
+              value={pipeLenDraft}
+              onFocus={(e) => {
+                pipeLenFocusedRef.current = true;
+                lineDimPushedRef.current = false;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                pipeLenFocusedRef.current = false;
+                lineDimPushedRef.current = false;
+                setPipeLenDraft(Number(leadEl.lengthM || 1).toFixed(2));
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+              }}
+              onChange={(e) => handlePipeLenChange(e.target.value)}
+              aria-label="管線長度尺寸"
+              className="w-[46px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <span className="px-1 text-[10px] font-mono font-bold text-blue-600">M</span>
+          </div>
+        )}
+
         {/* 按需展開屬性區（繪圖區：物件屬性區；貼圖區：圖塊屬性區） */}
         <button
           type="button"
-          onClick={() => {
-            if (!floatDetailsOpen) setColorPanelOpen(false);
-            toggleFloatDetails();
-          }}
+          onClick={toggleFloatDetails}
           data-tooltip={workspaceMode === 'DRAW' ? '物件屬性區' : '圖塊屬性區'}
           data-tooltip-pos="top"
           aria-label={workspaceMode === 'DRAW' ? '物件屬性區' : '圖塊屬性區'}
@@ -957,30 +1274,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           <SlidersHorizontal className="w-5 h-5" />
         </button>
       </div>
-
-      {/* 一鍵快選顏色氣泡列 */}
-      {colorPanelOpen && selectionColorSummary.canColor && (
-        <div className="mt-1.5 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-2.5 text-xs w-[280px] max-w-[92vw]">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-slate-700">變更物件顏色</span>
-            <span
-              className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${
-                selectionColorSummary.role === 'NEW'
-                  ? 'bg-red-50 text-red-700 border-red-200'
-                  : selectionColorSummary.role === 'EXISTING'
-                    ? 'bg-blue-50 text-blue-700 border-blue-200'
-                    : 'bg-slate-100 text-slate-600 border-slate-200'
-              }`}
-            >
-              {selectionColorSummary.meta.label}
-            </span>
-          </div>
-          {renderColorControls(true)}
-          <div className="mt-2 pt-1.5 border-t border-slate-100 text-[10px] text-slate-500">
-            紅＝新設、藍＝既設、其他＝其他（出圖區 BOM 只計全紅且具物料編號圖塊）
-          </div>
-        </div>
-      )}
 
       {/* 按需展開的詳細屬性氣泡抽屜：依工作區區分為「物件屬性區 (DRAW)」與「圖塊屬性區 (STAMP)」 */}
       {floatDetailsOpen && (
