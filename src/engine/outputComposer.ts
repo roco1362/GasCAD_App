@@ -1,19 +1,20 @@
 import { OUTPUT_PAPER_SIZES, PX_PER_CM, type OutputPaperSpec } from '../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
-import type { CanvasElement, FrameData } from '../types/element';
+import type { CanvasElement, FrameData, WorldBounds } from '../types/element';
 import type {
   OutputMapPhotoConfig,
   OutputPaperSize,
   OutputTableConfig,
   ProjectPayload,
 } from '../types/project';
-import { generateBomSummary } from './bom';
+import { generateBomSummary, type BomResolveOptions } from './bom';
 import {
   getElementLabelColor,
   getElementLabelPose,
   getElementLabelText,
   getElementTransformAttr,
+  getElementWorldBounds,
   getUnionBounds,
 } from './geometry';
 import { escXml, getScaleRatioText } from './scale';
@@ -390,6 +391,98 @@ export function computeAutoFitArtworkTransform(
   };
 }
 
+/** 將貼圖區世界座標轉換至出圖區紙張座標（與 buildOutputCompositionSvg 之 transform 完全一致） */
+export function stampWorldToOutputPaperPoint(
+  wx: number,
+  wy: number,
+  config: Pick<OutputTableConfig, 'artworkOffsetX' | 'artworkOffsetY' | 'artworkScale' | 'artworkAngle'>
+): { x: number; y: number } {
+  const artX = config.artworkOffsetX || 0;
+  const artY = config.artworkOffsetY || 0;
+  const artScale = Math.max(0.05, config.artworkScale || 1);
+  const rad = ((config.artworkAngle || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const sx = wx * artScale;
+  const sy = wy * artScale;
+  return {
+    x: artX + sx * cos - sy * sin,
+    y: artY + sx * sin + sy * cos,
+  };
+}
+
+/** 判斷貼圖區世界包圍盒在套用出圖區位移／縮放／旋轉後，是否落在出圖表格主遮罩區內 */
+export function isWorldBoundsInOutputMask(
+  bounds: WorldBounds,
+  config: OutputTableConfig,
+  customBlocks: CustomBlockRecord[] = []
+): boolean {
+  const clip = getTableMaskClipRect(config, customBlocks);
+  const corners = [
+    stampWorldToOutputPaperPoint(bounds.minX, bounds.minY, config),
+    stampWorldToOutputPaperPoint(bounds.maxX, bounds.minY, config),
+    stampWorldToOutputPaperPoint(bounds.maxX, bounds.maxY, config),
+    stampWorldToOutputPaperPoint(bounds.minX, bounds.maxY, config),
+  ];
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const c of corners) {
+    if (c.x < minX) minX = c.x;
+    if (c.x > maxX) maxX = c.x;
+    if (c.y < minY) minY = c.y;
+    if (c.y > maxY) maxY = c.y;
+  }
+
+  const eps = 1;
+  return (
+    maxX > clip.x + eps &&
+    minX < clip.x + clip.width - eps &&
+    maxY > clip.y + eps &&
+    minY < clip.y + clip.height - eps
+  );
+}
+
+/**
+ * 篩選出實際落在「出圖區表格主遮罩」內的圖塊物件（供 BOM 統計使用）：
+ * - 超出出圖區遮罩範圍外的物件全部排除
+ * - 由自訂圖塊展開的群組以整體聯集包圍盒一次判定，確保群組完整納入或排除
+ */
+export function filterElementsInOutputMask(
+  stampElements: CanvasElement[],
+  config: OutputTableConfig,
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = []
+): CanvasElement[] {
+  if (stampElements.length === 0) return [];
+
+  const groupBuckets = new Map<string, CanvasElement[]>();
+  for (const el of stampElements) {
+    if (el.sourceBlockId && el.groupId) {
+      const key = `${el.groupId}|${el.sourceBlockId}`;
+      const list = groupBuckets.get(key);
+      if (list) list.push(el);
+      else groupBuckets.set(key, [el]);
+    }
+  }
+
+  const groupInMask = new Map<string, boolean>();
+  for (const [key, members] of groupBuckets.entries()) {
+    const union = getUnionBounds(members, scaleCtx, customBlocks);
+    groupInMask.set(key, Boolean(union && isWorldBoundsInOutputMask(union, config, customBlocks)));
+  }
+
+  return stampElements.filter((el) => {
+    if (el.sourceBlockId && el.groupId) {
+      return Boolean(groupInMask.get(`${el.groupId}|${el.sourceBlockId}`));
+    }
+    const bounds = getElementWorldBounds(el, scaleCtx, customBlocks);
+    return isWorldBoundsInOutputMask(bounds, config, customBlocks);
+  });
+}
+
 /** 渲染貼圖區物件 SVG 群組內容（供出圖預覽、匯出與縮圖共用） */
 export function renderElementsToSvgString(
   elements: CanvasElement[],
@@ -426,7 +519,7 @@ function renderSinChungTableOverlaySvg(
   stampElements: CanvasElement[],
   scaleCtx: ScaleContext,
   customBlocks: CustomBlockRecord[],
-  options: { isExt?: boolean; includeBom?: boolean }
+  options: { isExt?: boolean; includeBom?: boolean; bomOptions?: BomResolveOptions }
 ): string {
   const paper = getOutputPaperSpec(config.paperSize);
   const outerMargin = 26;
@@ -472,21 +565,33 @@ function renderSinChungTableOverlaySvg(
   let bomSvg = '';
   if (includeBom) {
     const bomY = tbY - metaH - bomH;
-    const summary = generateBomSummary(stampElements, customBlocks);
+    const maskedElements = filterElementsInOutputMask(
+      stampElements,
+      config,
+      scaleCtx,
+      customBlocks
+    );
+    const summary = generateBomSummary(maskedElements, customBlocks, options.bomOptions);
     const bomRows: Array<{ col1: string; col2: string; col3: string; col4: string }> = [];
     for (const p of summary.pipes.slice(0, 4)) {
+      const spec = [p.material !== '-' ? p.material : '', p.diameter !== '-' ? p.diameter : '']
+        .filter(Boolean)
+        .join(' ');
       bomRows.push({
-        col1: p.isExisting ? '既設管線' : '新設管線',
-        col2: `${p.material} ${p.diameter}`.trim(),
+        col1: p.partCode,
+        col2: `${p.name}${spec ? ` (${spec})` : ''}`,
         col3: `${p.segmentCount} 段`,
         col4: `${p.totalLengthM.toFixed(2)} M`,
       });
     }
     for (const f of summary.fittings.slice(0, Math.max(0, 6 - bomRows.length))) {
+      const spec = [f.material !== '-' ? f.material : '', f.diameter !== '-' ? f.diameter : '']
+        .filter(Boolean)
+        .join(' ');
       bomRows.push({
-        col1: '管件/設備',
-        col2: `${f.name} ${f.material} ${f.diameter}`.trim(),
-        col3: '數量',
+        col1: f.partCode,
+        col2: `${f.name}${spec ? ` (${spec})` : ''}`,
+        col3: f.category || '個體',
         col4: `${f.count} 只`,
       });
     }
@@ -512,7 +617,7 @@ function renderSinChungTableOverlaySvg(
               `;
             })
             .join('')
-        : `<text x="${ix0 + iw / 2}" y="${rowStart + 42}" text-anchor="middle" font-size="11.5" fill="#94a3b8">貼圖區尚未置入可統計之管線／管件物件</text>`;
+        : `<text x="${ix0 + iw / 2}" y="${rowStart + 42}" text-anchor="middle" font-size="11.5" fill="#94a3b8">遮罩區內尚無具編號之全紅圖塊</text>`;
 
     bomSvg = `
       <g>
@@ -520,12 +625,12 @@ function renderSinChungTableOverlaySvg(
         <rect x="${ix0}" y="${bomY}" width="${iw}" height="24" fill="#f1f5f9" stroke="#1e293b" stroke-width="1" />
         <text x="${ix0 + 10}" y="${bomY + 16}" font-size="11.5" font-weight="700" fill="#0f172a">材料統計明細表 (BOM)</text>
         <text x="${ix0 + iw - 10}" y="${bomY + 16}" text-anchor="end" font-size="10.5" font-weight="600" fill="#dc2626">
-          新設管 ${summary.totalNewPipeM.toFixed(2)}M ｜ 既設管 ${summary.totalExistingPipeM.toFixed(2)}M ｜ 管件 ${summary.totalFittingCount}只
+          新設管 ${summary.totalNewPipeM.toFixed(2)}M ｜ 新設零件 ${summary.totalFittingCount}只
         </text>
         <rect x="${ix0}" y="${headerY}" width="${iw}" height="22" fill="#f8fafc" stroke="#cbd5e1" stroke-width="0.9" />
-        <text x="${ix0 + 10}" y="${headerY + 15}" font-size="10.5" font-weight="600" fill="#475569">類別</text>
-        <text x="${colA + 10}" y="${headerY + 15}" font-size="10.5" font-weight="600" fill="#475569">品名 / 材質規格</text>
-        <text x="${colB + 10}" y="${headerY + 15}" font-size="10.5" font-weight="600" fill="#475569">備註</text>
+        <text x="${ix0 + 10}" y="${headerY + 15}" font-size="10.5" font-weight="600" fill="#475569">編號</text>
+        <text x="${colA + 10}" y="${headerY + 15}" font-size="10.5" font-weight="600" fill="#475569">名稱 / 規格</text>
+        <text x="${colB + 10}" y="${headerY + 15}" font-size="10.5" font-weight="600" fill="#475569">分類/段數</text>
         <text x="${ix0 + iw - 10}" y="${headerY + 15}" text-anchor="end" font-size="10.5" font-weight="600" fill="#475569">合計</text>
         <line x1="${colA}" y1="${headerY}" x2="${colA}" y2="${bomY + bomH}" stroke="#cbd5e1" stroke-width="0.8" />
         <line x1="${colB}" y1="${headerY}" x2="${colB}" y2="${bomY + bomH}" stroke="#cbd5e1" stroke-width="0.8" />
@@ -602,7 +707,8 @@ export function renderOutputTableMaskSvg(
   config: OutputTableConfig,
   stampElements: CanvasElement[],
   scaleCtx: ScaleContext,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  bomOptions?: BomResolveOptions
 ): string {
   const paper = getOutputPaperSpec(config.paperSize);
 
@@ -640,6 +746,7 @@ export function renderOutputTableMaskSvg(
   if (config.templateId === 'frame_sinchung_ext' || config.templateId === 'frame_sinchung_a3') {
     return renderSinChungTableOverlaySvg(config, stampElements, scaleCtx, customBlocks, {
       isExt: true,
+      bomOptions,
     });
   }
 
@@ -647,11 +754,13 @@ export function renderOutputTableMaskSvg(
     return renderSinChungTableOverlaySvg(config, stampElements, scaleCtx, customBlocks, {
       isExt: false,
       includeBom: true,
+      bomOptions,
     });
   }
 
   return renderSinChungTableOverlaySvg(config, stampElements, scaleCtx, customBlocks, {
     isExt: false,
+    bomOptions,
   });
 }
 
@@ -662,6 +771,8 @@ export interface BuildOutputSvgOptions {
   forThumbnail?: boolean;
   /** 指定唯一 clipPath ID（避免多張縮圖同時渲染於 DOM 時 ID 衝突） */
   clipId?: string;
+  /** 供內嵌 BOM 表解析圖塊群共享名稱與圖塊庫預設屬性 */
+  bomOptions?: BomResolveOptions;
 }
 
 /**
@@ -694,7 +805,8 @@ export function buildOutputCompositionSvg(
     outputConfig,
     stampElements,
     scaleCtx,
-    customBlocks
+    customBlocks,
+    options.bomOptions
   );
 
   const px0 = -paper.width / 2;

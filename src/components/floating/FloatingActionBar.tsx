@@ -1,7 +1,20 @@
-import { Copy, Eye, EyeOff, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Copy, Eye, EyeOff, RotateCcw, RotateCw, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PX_PER_CM } from '../../constants/canvas';
-import { getDefById } from '../../data/blocks';
+import {
+  ELEMENT_COLOR_EXISTING,
+  ELEMENT_COLOR_NEW,
+  ELEMENT_COLOR_PRESETS,
+  PX_PER_CM,
+  STROKE_WIDTH_OPTIONS,
+} from '../../constants/canvas';
+import { LIBRARY_CATEGORIES } from '../../constants/categories';
+import { getBlockSvgContent, getDefById } from '../../data/blocks';
+import {
+  extractVisibleSvgColors,
+  getColorRoleFromColors,
+  getColorRoleMeta,
+  getUniformHexFromColors,
+} from '../../engine/elementColor';
 import {
   chooseFloatingBarPlacement,
   type FloatingBarSide,
@@ -13,8 +26,11 @@ import { worldToContainerPoint } from '../../engine/viewport';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
+import type { BlockMeasureMode, LibraryCategoryId } from '../../types/block';
 import type { Point } from '../../types/element';
 import type { DrawTool } from '../../types/interaction';
+
+const OTHER_COLOR_SWATCHES = ELEMENT_COLOR_PRESETS.filter((p) => p.role === 'OTHER');
 
 function isDrawingTool(tool: DrawTool): boolean {
   return (
@@ -31,13 +47,13 @@ interface FloatingActionBarProps {
 }
 
 /**
- * 極簡小圖示浮動功能列（Concepts 風格）：
- * - 僅顯示必要小圖示：複製、鎖定/解鎖（鎖定時封閉實心反黑鎖頭）、刪除、左右鏡像、上下反轉
- * - 選取 >= 2 物件時自動顯示「鎖定群組 / 解除群組」
- * - 支援智慧閃避游標：繪圖工具模式下游標逼近會自動滑移至對側，拖曳／畫線途中自動淡出穿透不擋視線
- * - 詳細屬性按需展開
+ * 浮動功能列（依工作區自動切換「物件屬性區［繪圖區］」與「圖塊屬性區［貼圖區］」）：
+ * - 主膠囊列：群組、複製、鎖定、刪除、左右鏡像、上下反轉、旋轉 45°、快速變色、詳細屬性
+ * - 繪圖區 (DRAW)：物件屬性區（顏色、線寬、實線/虛線、文字/字級、管長）
+ * - 貼圖區 (STAMP)：圖塊屬性區（名稱、編號、規格、顏色［改圖塊內物件顏色］、分類、M數/個體）
  */
 export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
+  const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const elements = useEditorStore((s) => s.elements);
   const selectedIds = useEditorStore((s) => s.selectedIds);
   const scaleCm = useEditorStore((s) => s.scaleCm);
@@ -58,29 +74,82 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const mirrorSelected = useEditorStore((s) => s.mirrorSelected);
   const rotateSelected = useEditorStore((s) => s.rotateSelected);
   const toggleFloatDetails = useEditorStore((s) => s.toggleFloatDetails);
+  const setFloatDetailsOpen = useEditorStore((s) => s.setFloatDetailsOpen);
   const updateSelectedProp = useEditorStore((s) => s.updateSelectedProp);
+  const updateSelectedProps = useEditorStore((s) => s.updateSelectedProps);
+  const setSelectedColor = useEditorStore((s) => s.setSelectedColor);
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
   const toggleSelectedLabelVisibility = useEditorStore((s) => s.toggleSelectedLabelVisibility);
   const nudgeSelected = useEditorStore((s) => s.nudgeSelected);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const blockGroups = useLibraryStore((s) => s.blockGroups);
+  const customCategories = useLibraryStore((s) => s.customCategories);
+  const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
+  const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
   const showToast = useUiStore((s) => s.showToast);
 
   const [dxCm, setDxCm] = useState(0);
   const [dyCm, setDyCm] = useState(0);
   const [dodgeSide, setDodgeSide] = useState<FloatingBarSide | null>(null);
   const [isHoldingDraw, setIsHoldingDraw] = useState(false);
+  const [colorPanelOpen, setColorPanelOpen] = useState(false);
 
   const barRef = useRef<HTMLDivElement | null>(null);
   const cursorRef = useRef<Point | null>(null);
   const dodgeSideRef = useRef<FloatingBarSide | null>(null);
   const holdingDrawRef = useRef(false);
+  const colorPickerPushedRef = useRef(false);
   dodgeSideRef.current = dodgeSide;
+
+  const selectedKey = selectedIds.join(',');
+  useEffect(() => {
+    setColorPanelOpen(false);
+  }, [selectedKey, workspaceMode]);
 
   const selectedElements = useMemo(() => {
     const set = new Set(selectedIds);
     return elements.filter((el) => set.has(el.id));
   }, [elements, selectedIds]);
+
+  const categoryOptions = useMemo(() => {
+    const builtins = LIBRARY_CATEGORIES.filter(
+      (c) => c.id !== 'FAVORITES' && !deletedBuiltinCategoryIds.includes(c.id)
+    ).map((c) => ({ id: c.id as Exclude<LibraryCategoryId, 'FAVORITES'>, label: c.shortLabel }));
+    const customs = customCategories.map((c) => ({
+      id: c.id as Exclude<LibraryCategoryId, 'FAVORITES'>,
+      label: c.name,
+    }));
+    return [...builtins, ...customs];
+  }, [customCategories, deletedBuiltinCategoryIds]);
+
+  const selectionColorSummary = useMemo(() => {
+    const colors: string[] = [];
+    let hasRestorableOverride = false;
+    let canColor = false;
+    const scaleCtx = { scaleCm, scaleM };
+
+    for (const el of selectedElements) {
+      const def = getDefById(el.defId, customBlocks);
+      if (!def || def.isFrame) continue;
+      canColor = true;
+      if (!def.isDrawShape && el.strokeColor) {
+        hasRestorableOverride = true;
+      }
+      const svg = getBlockSvgContent(def, el, false, scaleCtx);
+      colors.push(...extractVisibleSvgColors(svg));
+    }
+
+    const role = getColorRoleFromColors(colors);
+    const uniformHex = getUniformHexFromColors(colors);
+    return {
+      canColor,
+      role,
+      meta: getColorRoleMeta(role),
+      uniformHex,
+      hasRestorableOverride,
+    };
+  }, [selectedElements, scaleCm, scaleM, customBlocks]);
 
   const selectionBox = useMemo<ScreenBox | null>(() => {
     if (selectedElements.length === 0) return null;
@@ -112,13 +181,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     selectionBox,
     containerSize,
     activeTool,
-    floatDetailsOpen,
+    panelOpen: floatDetailsOpen || colorPanelOpen,
   });
   latestCalcRef.current = {
     selectionBox,
     containerSize,
     activeTool,
-    floatDetailsOpen,
+    panelOpen: floatDetailsOpen || colorPanelOpen,
   };
 
   // 僅於「按住畫線／繪圖期間」讓浮動功能列即時跳開閃避游標；其餘所有狀況維持原位不跳動
@@ -127,13 +196,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     if (!container) return;
 
     const evaluateDrawDodge = () => {
-      const { selectionBox: box, containerSize: cSize, floatDetailsOpen: details } =
-        latestCalcRef.current;
-      if (!holdingDrawRef.current || !box || details) return;
+      const { selectionBox: box, containerSize: cSize, panelOpen } = latestCalcRef.current;
+      if (!holdingDrawRef.current || !box || panelOpen) return;
 
       const barEl = barRef.current;
       const barSize = {
-        width: barEl?.offsetWidth || 280,
+        width: barEl?.offsetWidth || 316,
         height: barEl?.offsetHeight || 44,
       };
       const next = chooseFloatingBarPlacement({
@@ -201,14 +269,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const positionStyle = useMemo(() => {
     if (selectedElements.length === 0) return null;
+    const anyPanelOpen = floatDetailsOpen || colorPanelOpen;
 
     // 僅按住畫線期間套用閃避游標的方位；其他狀況完全維持原本固定的正上方位置
-    if (isHoldingDraw && dodgeSide && selectionBox && !floatDetailsOpen) {
+    if (isHoldingDraw && dodgeSide && selectionBox && !anyPanelOpen) {
       const placed = chooseFloatingBarPlacement({
         selectionBox,
         containerSize,
         barSize: {
-          width: barRef.current?.offsetWidth || 280,
+          width: barRef.current?.offsetWidth || 316,
           height: barRef.current?.offsetHeight || 44,
         },
         cursor: cursorRef.current,
@@ -234,7 +303,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
     const cw = containerSize.width || 800;
     const ch = containerSize.height || 600;
-    const halfBarW = Math.min(cw / 2 - 8, (barRef.current?.offsetWidth || 280) / 2 + 8);
+    const halfBarW = Math.min(cw / 2 - 8, (barRef.current?.offsetWidth || 316) / 2 + 8);
     const clampedX = Math.max(halfBarW, Math.min(cw - halfBarW, topCenter.x));
     const clampedY = Math.max(8, Math.min(ch - 56, topCenter.y - 54));
 
@@ -253,6 +322,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     dodgeSide,
     selectionBox,
     floatDetailsOpen,
+    colorPanelOpen,
   ]);
 
   if (selectedElements.length === 0 || !positionStyle) return null;
@@ -266,8 +336,208 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const showGroupBtn = isMulti || canUngroupCustomBlock;
   const isGroupedVisual = isSingleGroup || canUngroupCustomBlock;
 
+  // 判斷目前選取是否為「單一自訂圖塊展開後的整組物件」
+  const firstEl = selectedElements[0];
+  const isSingleCustomBlockGroup =
+    isSingleGroup &&
+    Boolean(firstEl.sourceBlockId) &&
+    selectedElements.every((el) => el.sourceBlockId === firstEl.sourceBlockId);
+
+  // 對應到右側圖塊庫的來源 ID（用於同步預設屬性／識別圖塊群）
+  const backingDefId = singleEl
+    ? singleEl.sourceBlockId || (!singleDef?.isDrawShape && !singleDef?.isFrame ? singleEl.defId : null)
+    : isSingleCustomBlockGroup
+      ? firstEl.sourceBlockId || null
+      : null;
+
+  const ownerLibraryGroup = backingDefId
+    ? blockGroups.find((g) => g.memberIds.includes(backingDefId)) || null
+    : null;
+
+  const backingDef = backingDefId ? getDefById(backingDefId, customBlocks) : singleDef;
+
+  // 代表物件（單選或單一自訂圖塊群組的屬性基準）
+  const leadEl = singleEl || firstEl;
+  const effectiveBlockName =
+    leadEl.blockName ??
+    leadEl.sourceBlockName ??
+    ownerLibraryGroup?.name ??
+    backingDef?.name ??
+    '';
+  const effectivePartCode = leadEl.partCode ?? backingDef?.partCode ?? '';
+  const effectiveCategory =
+    leadEl.blockCategory ??
+    (backingDef?.category && backingDef.category !== '_DRAW_' ? backingDef.category : '');
+  const effectiveMaterial = leadEl.material ?? backingDef?.material ?? '';
+  const effectiveSpec = leadEl.diameter ?? backingDef?.diameter ?? '';
+  const effectiveMeasureMode: BlockMeasureMode =
+    leadEl.measureMode ||
+    backingDef?.measureMode ||
+    (singleDef?.isScalablePipe ? 'METER' : 'UNIT');
+
   const pxPerM = getPxPerMeter({ scaleCm, scaleM });
-  const singleLenCm = singleEl ? ((singleEl.lengthM || 1) * pxPerM) / PX_PER_CM : 0;
+  const singleLenCm = ((leadEl.lengthM || 1) * pxPerM) / PX_PER_CM;
+
+  const hasStrokeDrawShape = selectedElements.some((el) =>
+    ['draw_line', 'draw_freehand', 'draw_rect', 'draw_circle'].includes(el.defId)
+  );
+  const isSingleDrawText = singleEl?.defId === 'draw_text';
+
+  const applyColorChoice = (hex: string | undefined, toastText?: string) => {
+    setSelectedColor(hex, true);
+    if (toastText) showToast(toastText);
+  };
+
+  const renderColorControls = (compact = false) => {
+    const activeHex = selectionColorSummary.uniformHex?.toLowerCase() || '';
+    const isRedActive = selectionColorSummary.role === 'NEW';
+    const isBlueActive = selectionColorSummary.role === 'EXISTING';
+
+    return (
+      <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={allLocked}
+            onClick={() => applyColorChoice(ELEMENT_COLOR_NEW)}
+            className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition disabled:opacity-35 ${
+              isRedActive
+                ? 'border-red-500 bg-red-50 text-red-700 ring-1 ring-red-400'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <span className="w-2.5 h-2.5 rounded-full bg-[#dc2626] shrink-0" />
+            <span>紅・新設</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={allLocked}
+            onClick={() => applyColorChoice(ELEMENT_COLOR_EXISTING)}
+            className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition disabled:opacity-35 ${
+              isBlueActive
+                ? 'border-blue-500 bg-blue-50 text-blue-700 ring-1 ring-blue-400'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <span className="w-2.5 h-2.5 rounded-full bg-[#1d4ed8] shrink-0" />
+            <span>藍・既設</span>
+          </button>
+
+          {selectionColorSummary.hasRestorableOverride && (
+            <button
+              type="button"
+              disabled={allLocked}
+              onClick={() => applyColorChoice(undefined, '已恢復圖塊原色')}
+              className="px-1.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[10px] text-slate-600 hover:bg-slate-100 disabled:opacity-35 flex items-center gap-0.5"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>原色</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] text-slate-400 font-medium">其他</span>
+          {OTHER_COLOR_SWATCHES.map((sw) => (
+            <button
+              key={sw.hex}
+              type="button"
+              disabled={allLocked}
+              onClick={() => applyColorChoice(sw.hex)}
+              data-tooltip={sw.title}
+              data-tooltip-pos="top"
+              aria-label={sw.title}
+              style={{ backgroundColor: sw.hex }}
+              className={`w-5 h-5 rounded-full transition disabled:opacity-35 ${
+                activeHex === sw.hex
+                  ? 'ring-2 ring-offset-1 ring-slate-800 scale-110'
+                  : 'border border-black/15 opacity-90 hover:opacity-100 hover:scale-105'
+              }`}
+            />
+          ))}
+          <label
+            data-tooltip="自訂其他顏色"
+            data-tooltip-pos="top"
+            className="relative w-5 h-5 rounded-full border border-slate-300 cursor-pointer overflow-hidden flex items-center justify-center shrink-0"
+            style={{
+              background:
+                'conic-gradient(#dc2626, #d97706, #16a34a, #0ea5e9, #1d4ed8, #7c3aed, #dc2626)',
+            }}
+          >
+            <input
+              type="color"
+              disabled={allLocked}
+              value={selectionColorSummary.uniformHex || ELEMENT_COLOR_NEW}
+              onPointerDown={() => {
+                colorPickerPushedRef.current = false;
+              }}
+              onFocus={() => {
+                colorPickerPushedRef.current = false;
+              }}
+              onBlur={() => {
+                colorPickerPushedRef.current = false;
+              }}
+              onChange={(e) => {
+                const record = !colorPickerPushedRef.current;
+                colorPickerPushedRef.current = true;
+                setSelectedColor(e.target.value, record);
+              }}
+              aria-label="自訂其他顏色"
+              className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+            />
+          </label>
+        </div>
+      </div>
+    );
+  };
+
+  const handleSaveToLibraryDefaults = () => {
+    if (!backingDefId) return;
+    const validCat =
+      effectiveCategory && effectiveCategory !== 'FAVORITES'
+        ? (effectiveCategory as Exclude<LibraryCategoryId, 'FAVORITES'>)
+        : undefined;
+    updateBlockMetadata(backingDefId, {
+      name: effectiveBlockName.trim() || backingDef?.name,
+      partCode: effectivePartCode.trim(),
+      material: effectiveMaterial.trim(),
+      spec: effectiveSpec.trim(),
+      defaultColor: leadEl.strokeColor || '',
+      category: validCat,
+      measureMode: effectiveMeasureMode,
+    });
+    showToast(
+      ownerLibraryGroup
+        ? `已存為預設（圖塊群只同步名稱「${effectiveBlockName.trim() || backingDef?.name}」）`
+        : `已將「${effectiveBlockName.trim() || backingDef?.name}」屬性存為圖塊庫預設`
+    );
+  };
+
+  const stampBomBadge = (() => {
+    if (selectionColorSummary.role === 'NEW') {
+      if (effectivePartCode.trim()) {
+        return {
+          text: '全紅・計入BOM',
+          cls: 'bg-red-50 text-red-700 border-red-200',
+        };
+      }
+      return {
+        text: '全紅・未填編號',
+        cls: 'bg-amber-50 text-amber-700 border-amber-200',
+      };
+    }
+    if (selectionColorSummary.role === 'EXISTING') {
+      return {
+        text: '既設・不計BOM',
+        cls: 'bg-blue-50 text-blue-700 border-blue-200',
+      };
+    }
+    return {
+      text: '其他・不計BOM',
+      cls: 'bg-slate-100 text-slate-600 border-slate-200',
+    };
+  })();
 
   return (
     <div
@@ -449,13 +719,52 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
         <div className="w-px h-5 bg-slate-200 mx-0.5" />
 
-        {/* 按需展開詳細屬性（平時收納不佔空間） */}
+        {/* 快速變更物件／圖塊內部顏色 */}
+        {selectionColorSummary.canColor && (
+          <button
+            type="button"
+            disabled={allLocked}
+            onClick={() => {
+              const next = !colorPanelOpen;
+              setColorPanelOpen(next);
+              if (next && floatDetailsOpen) {
+                setFloatDetailsOpen(false);
+              }
+            }}
+            data-tooltip={`變更物件顏色（目前：${selectionColorSummary.meta.label}）`}
+            data-tooltip-pos="top"
+            aria-label="變更物件顏色"
+            aria-pressed={colorPanelOpen}
+            className={`w-[34px] h-[34px] rounded-lg flex items-center justify-center transition disabled:opacity-35 ${
+              colorPanelOpen
+                ? 'bg-slate-900/10 ring-1 ring-slate-300'
+                : 'hover:bg-slate-100'
+            }`}
+          >
+            <span
+              className="w-[18px] h-[18px] rounded-full border-2 border-white shadow-xs ring-1 ring-slate-300"
+              style={
+                selectionColorSummary.uniformHex
+                  ? { backgroundColor: selectionColorSummary.uniformHex }
+                  : {
+                      background:
+                        'conic-gradient(#dc2626 0deg 120deg, #1d4ed8 120deg 240deg, #64748b 240deg 360deg)',
+                    }
+              }
+            />
+          </button>
+        )}
+
+        {/* 按需展開屬性區（繪圖區：物件屬性區；貼圖區：圖塊屬性區） */}
         <button
           type="button"
-          onClick={toggleFloatDetails}
-          data-tooltip="詳細屬性"
+          onClick={() => {
+            if (!floatDetailsOpen) setColorPanelOpen(false);
+            toggleFloatDetails();
+          }}
+          data-tooltip={workspaceMode === 'DRAW' ? '物件屬性區' : '圖塊屬性區'}
           data-tooltip-pos="top"
-          aria-label="詳細屬性"
+          aria-label={workspaceMode === 'DRAW' ? '物件屬性區' : '圖塊屬性區'}
           className={`w-[34px] h-[34px] rounded-lg flex items-center justify-center transition ${
             floatDetailsOpen
               ? 'bg-blue-600 text-white'
@@ -466,44 +775,196 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         </button>
       </div>
 
-      {/* 按需展開的詳細屬性氣泡抽屜 */}
-      {floatDetailsOpen && (
-        <div className="mt-1.5 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-2.5 text-xs max-w-[92vw] sm:max-w-xl">
-          {singleEl && singleDef ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200 text-[11px]">
-                {singleDef.name}
-              </span>
+      {/* 一鍵快選顏色氣泡列 */}
+      {colorPanelOpen && selectionColorSummary.canColor && (
+        <div className="mt-1.5 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-2.5 text-xs w-[280px] max-w-[92vw]">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-slate-700">變更物件顏色</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${
+                selectionColorSummary.role === 'NEW'
+                  ? 'bg-red-50 text-red-700 border-red-200'
+                  : selectionColorSummary.role === 'EXISTING'
+                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                    : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {selectionColorSummary.meta.label}
+            </span>
+          </div>
+          {renderColorControls(true)}
+          <div className="mt-2 pt-1.5 border-t border-slate-100 text-[10px] text-slate-500">
+            紅＝新設、藍＝既設、其他＝其他（出圖區 BOM 只計全紅且具編號圖塊）
+          </div>
+        </div>
+      )}
 
-              {/* 管材 / 管徑 */}
-              {!singleDef.isFrame && !singleDef.isDrawShape && !singleDef.isCustom && (
-                <div className="flex items-center gap-1">
-                  <select
-                    value={singleEl.material || ''}
-                    onChange={(e) => updateSelectedProp('material', e.target.value)}
-                    className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs font-semibold"
-                  >
-                    <option value="PE">PE</option>
-                    <option value="BPE">BPE</option>
-                    <option value="GIP">GIP</option>
-                    <option value="VI">VI</option>
-                    <option value="CIP">CIP</option>
-                    <option value="PVC">PVC</option>
-                    <option value="">無</option>
-                  </select>
+      {/* 按需展開的詳細屬性氣泡抽屜：依工作區區分為「物件屬性區 (DRAW)」與「圖塊屬性區 (STAMP)」 */}
+      {floatDetailsOpen && (
+        <div className="mt-1.5 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-2.5 text-xs w-[304px] sm:w-[360px] max-w-[92vw] space-y-2">
+          {singleEl && singleDef?.isFrame ? (
+            /* 欣中 A4 竣工圖框表頭欄位 */
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200 text-[11px]">
+                  {singleDef.name}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="text"
+                  placeholder="區別 (如 711區)"
+                  value={singleEl.frameData?.zone || ''}
+                  onChange={(e) => updateSelectedFrameField('zone', e.target.value)}
+                  className="w-20 px-1.5 py-1 rounded border border-slate-300 bg-white text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="施工日期"
+                  value={singleEl.frameData?.date || ''}
+                  onChange={(e) => updateSelectedFrameField('date', e.target.value)}
+                  className="w-24 px-1.5 py-1 rounded border border-slate-300 bg-white text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="挖路許可證號"
+                  value={singleEl.frameData?.permitNo || ''}
+                  onChange={(e) => updateSelectedFrameField('permitNo', e.target.value)}
+                  className="w-28 px-1.5 py-1 rounded border border-slate-300 bg-white text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="派工編號"
+                  value={singleEl.frameData?.dispatchNo || ''}
+                  onChange={(e) => updateSelectedFrameField('dispatchNo', e.target.value)}
+                  className="w-28 px-1.5 py-1 rounded border border-slate-300 bg-white text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="工程編號"
+                  value={singleEl.frameData?.jobNo || ''}
+                  onChange={(e) => updateSelectedFrameField('jobNo', e.target.value)}
+                  className="w-28 px-1.5 py-1 rounded border border-slate-300 bg-white text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="工程位置"
+                  value={singleEl.frameData?.address || ''}
+                  onChange={(e) => updateSelectedFrameField('address', e.target.value)}
+                  className="w-36 px-1.5 py-1 rounded border border-slate-300 bg-white text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="承裝商"
+                  value={singleEl.frameData?.contractor || ''}
+                  onChange={(e) => updateSelectedFrameField('contractor', e.target.value)}
+                  className="w-20 px-1.5 py-1 rounded border border-slate-300 bg-white text-xs"
+                />
+                {singleDef.id === 'frame_sinchung_ext' && (
                   <input
                     type="text"
-                    value={singleEl.diameter || ''}
-                    placeholder="Ø25"
-                    onChange={(e) => updateSelectedProp('diameter', e.target.value)}
-                    className="w-16 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono"
+                    placeholder="備註"
+                    value={singleEl.frameData?.note || ''}
+                    onChange={(e) => updateSelectedFrameField('note', e.target.value)}
+                    className="w-40 px-1.5 py-1 rounded border border-slate-300 bg-white text-xs"
                   />
+                )}
+              </div>
+            </div>
+          ) : workspaceMode === 'DRAW' ? (
+            /* ==================== 繪圖區：物件屬性區 ==================== */
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-bold text-slate-800 text-[11px] shrink-0">物件屬性</span>
+                  <span className="font-semibold text-blue-800 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200 text-[10px] truncate">
+                    {singleDef ? singleDef.name : `已選取 ${selectedElements.length} 件`}
+                  </span>
+                </div>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${
+                    selectionColorSummary.role === 'NEW'
+                      ? 'bg-red-50 text-red-700 border-red-200'
+                      : selectionColorSummary.role === 'EXISTING'
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}
+                >
+                  {selectionColorSummary.meta.label}
+                </span>
+              </div>
+
+              {/* 物件顏色 */}
+              {selectionColorSummary.canColor && (
+                <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80">
+                  <div className="text-[10px] font-semibold text-slate-500 mb-1.5">物件顏色</div>
+                  {renderColorControls(true)}
                 </div>
               )}
 
-              {/* 直管長度與省略繪製 */}
-              {singleDef.isScalablePipe && (
-                <div className="flex items-center gap-1 bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-200">
+              {/* 線寬與線型（繪圖線段／矩形／圓形／手繪） */}
+              {hasStrokeDrawShape && (
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
+                  <span className="text-[10px] font-semibold text-slate-500">線寬</span>
+                  {STROKE_WIDTH_OPTIONS.map((wOpt) => {
+                    const active = Math.abs((leadEl.strokeWidth || 2.2) - wOpt) < 0.1;
+                    return (
+                      <button
+                        key={wOpt}
+                        type="button"
+                        disabled={allLocked}
+                        onClick={() => updateSelectedProps({ strokeWidth: wOpt }, true)}
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {wOpt.toFixed(1)}
+                      </button>
+                    );
+                  })}
+                  <div className="w-px h-4 bg-slate-200 mx-0.5" />
+                  <button
+                    type="button"
+                    disabled={allLocked}
+                    onClick={() => updateSelectedProps({ strokeDash: !leadEl.strokeDash }, true)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition ${
+                      leadEl.strokeDash
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {leadEl.strokeDash ? '虛線' : '實線'}
+                  </button>
+                </div>
+              )}
+
+              {/* 獨立文字物件：內容與字體大小 */}
+              {isSingleDrawText && singleEl && (
+                <div className="flex items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
+                  <span className="text-[10px] font-semibold text-slate-500 shrink-0">字級</span>
+                  <input
+                    type="number"
+                    min={8}
+                    max={48}
+                    step={1}
+                    value={singleEl.fontSize || 14}
+                    onChange={(e) =>
+                      updateSelectedProp(
+                        'fontSize',
+                        Math.max(8, Math.min(48, parseInt(e.target.value, 10) || 14))
+                      )
+                    }
+                    className="w-14 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
+                  />
+                  <span className="text-[10px] text-slate-400">px</span>
+                </div>
+              )}
+
+              {/* 直管長度與省略繪製（若在繪圖區編輯管件） */}
+              {singleEl && singleDef?.isScalablePipe && (
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
                   <span className="text-[11px] text-slate-500">長度(M)</span>
                   <input
                     type="number"
@@ -512,14 +973,17 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     max={500}
                     value={singleEl.lengthM}
                     onChange={(e) =>
-                      updateSelectedProp('lengthM', Math.max(0.05, parseFloat(e.target.value) || 0.05))
+                      updateSelectedProp(
+                        'lengthM',
+                        Math.max(0.05, parseFloat(e.target.value) || 0.05)
+                      )
                     }
                     className="w-14 px-1 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
                   />
                   <span className="text-[10px] font-mono text-blue-700 font-semibold">
                     {singleEl.omitDraw ? '省略' : `${singleLenCm.toFixed(1)}cm`}
                   </span>
-                  <label className="flex items-center gap-1 text-[11px] text-slate-600 ml-1 cursor-pointer">
+                  <label className="flex items-center gap-1 text-[11px] text-slate-600 ml-auto cursor-pointer">
                     <input
                       type="checkbox"
                       checked={Boolean(singleEl.omitDraw)}
@@ -531,10 +995,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 </div>
               )}
 
-              {/* 標註文字：方向統一平行於線，預設線段不顯示、可按需開啟 */}
-              {!singleDef.isFrame && (
-                <div className="flex items-center gap-1 bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-200">
-                  <span className="text-[11px] text-slate-500">文字</span>
+              {/* 標註文字 */}
+              {singleEl && (
+                <div className="flex items-center gap-1 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
+                  <span className="text-[11px] text-slate-500 shrink-0">文字</span>
                   <input
                     type="text"
                     value={singleEl.customText || ''}
@@ -545,12 +1009,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                         updateSelectedProp('showLabel', true);
                       }
                     }}
-                    className="w-28 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
+                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
                   />
                   <button
                     type="button"
                     onClick={toggleSelectedLabelVisibility}
-                    className={`px-1.5 py-0.5 rounded text-[11px] font-semibold border flex items-center gap-0.5 ${
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border flex items-center gap-0.5 shrink-0 ${
                       singleEl.showLabel === true
                         ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
                         : 'border-slate-300 bg-slate-100 text-slate-500'
@@ -566,109 +1030,326 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       </>
                     )}
                   </button>
-                  <span className="px-1.5 py-0.5 text-[10px] rounded bg-blue-50 text-blue-700 font-semibold border border-blue-100">
-                    平行於線
-                  </span>
                 </div>
               )}
 
-              {/* 欣中 A4 竣工圖框表頭欄位 */}
-              {singleDef.isFrame && (
-                <div className="flex flex-wrap items-center gap-1.5">
+              {/* 多選位移微調 */}
+              {isMulti && (
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
+                  <span className="text-[10px] text-slate-500">位移(cm) ΔX</span>
                   <input
-                    type="text"
-                    placeholder="區別 (如 711區)"
-                    value={singleEl.frameData?.zone || ''}
-                    onChange={(e) => updateSelectedFrameField('zone', e.target.value)}
-                    className="w-20 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
+                    type="number"
+                    step={0.5}
+                    value={dxCm}
+                    onChange={(e) => setDxCm(parseFloat(e.target.value) || 0)}
+                    className="w-12 px-1 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center"
                   />
+                  <span className="text-[10px] text-slate-500">ΔY</span>
                   <input
-                    type="text"
-                    placeholder="施工日期"
-                    value={singleEl.frameData?.date || ''}
-                    onChange={(e) => updateSelectedFrameField('date', e.target.value)}
-                    className="w-24 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
+                    type="number"
+                    step={0.5}
+                    value={dyCm}
+                    onChange={(e) => setDyCm(parseFloat(e.target.value) || 0)}
+                    className="w-12 px-1 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center"
                   />
-                  <input
-                    type="text"
-                    placeholder="挖路許可證號"
-                    value={singleEl.frameData?.permitNo || ''}
-                    onChange={(e) => updateSelectedFrameField('permitNo', e.target.value)}
-                    className="w-28 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                  />
-                  <input
-                    type="text"
-                    placeholder="派工編號"
-                    value={singleEl.frameData?.dispatchNo || ''}
-                    onChange={(e) => updateSelectedFrameField('dispatchNo', e.target.value)}
-                    className="w-28 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                  />
-                  <input
-                    type="text"
-                    placeholder="工程編號"
-                    value={singleEl.frameData?.jobNo || ''}
-                    onChange={(e) => updateSelectedFrameField('jobNo', e.target.value)}
-                    className="w-28 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                  />
-                  <input
-                    type="text"
-                    placeholder="工程位置"
-                    value={singleEl.frameData?.address || ''}
-                    onChange={(e) => updateSelectedFrameField('address', e.target.value)}
-                    className="w-36 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                  />
-                  <input
-                    type="text"
-                    placeholder="承裝商"
-                    value={singleEl.frameData?.contractor || ''}
-                    onChange={(e) => updateSelectedFrameField('contractor', e.target.value)}
-                    className="w-20 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                  />
-                  {singleDef.id === 'frame_sinchung_ext' && (
-                    <input
-                      type="text"
-                      placeholder="備註"
-                      value={singleEl.frameData?.note || ''}
-                      onChange={(e) => updateSelectedFrameField('note', e.target.value)}
-                      className="w-40 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                    />
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      nudgeSelected(dxCm * PX_PER_CM, dyCm * PX_PER_CM, true);
+                      setDxCm(0);
+                      setDyCm(0);
+                    }}
+                    className="ml-auto px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700"
+                  >
+                    移動
+                  </button>
                 </div>
               )}
             </div>
           ) : (
-            /* 多選精準位移微調 */
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-bold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-200 text-[11px]">
-                已選取 {selectedElements.length} 件
-              </span>
-              <span className="text-[11px] text-slate-500">位移(cm) ΔX</span>
-              <input
-                type="number"
-                step={0.5}
-                value={dxCm}
-                onChange={(e) => setDxCm(parseFloat(e.target.value) || 0)}
-                className="w-14 px-1 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center"
-              />
-              <span className="text-[11px] text-slate-500">ΔY</span>
-              <input
-                type="number"
-                step={0.5}
-                value={dyCm}
-                onChange={(e) => setDyCm(parseFloat(e.target.value) || 0)}
-                className="w-14 px-1 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  nudgeSelected(dxCm * PX_PER_CM, dyCm * PX_PER_CM, true);
-                  setDxCm(0);
-                  setDyCm(0);
-                }}
-                className="px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700"
-              >
-                移動
-              </button>
+            /* ==================== 貼圖區：圖塊屬性區（6 大屬性） ==================== */
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-100">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-bold text-slate-800 text-[11px] shrink-0">
+                    {isMulti && !isSingleCustomBlockGroup
+                      ? `多選圖塊 (${selectedElements.length})`
+                      : '圖塊屬性'}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${stampBomBadge.cls}`}
+                  >
+                    {stampBomBadge.text}
+                  </span>
+                </div>
+                {backingDefId && (
+                  <button
+                    type="button"
+                    onClick={handleSaveToLibraryDefaults}
+                    data-tooltip="將這組屬性存回右側圖塊庫預設（圖塊群只同步名稱）"
+                    data-tooltip-pos="top"
+                    className="px-1.5 py-0.5 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-semibold flex items-center gap-0.5 shrink-0 transition"
+                  >
+                    <Save className="w-3 h-3" />
+                    <span>存為預設</span>
+                  </button>
+                )}
+              </div>
+
+              {/* 1. 名稱 & 2. 編號 */}
+              <div className="grid grid-cols-5 gap-1.5">
+                <div className="col-span-3">
+                  <label className="flex items-center gap-1 text-[10px] font-semibold text-slate-500 mb-0.5">
+                    <span>名稱</span>
+                    {ownerLibraryGroup && (
+                      <span className="px-1 rounded bg-indigo-50 text-indigo-700 text-[9px] border border-indigo-200">
+                        群組同名
+                      </span>
+                    )}
+                  </label>
+                  <input
+                    type="text"
+                    disabled={allLocked}
+                    value={effectiveBlockName}
+                    placeholder="圖塊名稱"
+                    onChange={(e) =>
+                      updateSelectedProps({ blockName: e.target.value })
+                    }
+                    className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                    編號
+                  </label>
+                  <input
+                    type="text"
+                    disabled={allLocked}
+                    value={effectivePartCode}
+                    placeholder="填編號計BOM"
+                    onChange={(e) =>
+                      updateSelectedProps({ partCode: e.target.value })
+                    }
+                    className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* 3. 分類 & 4. 規格（材質 + 規格） */}
+              <div className="grid grid-cols-12 gap-1.5">
+                <div className="col-span-4">
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                    分類
+                  </label>
+                  <select
+                    disabled={allLocked}
+                    value={effectiveCategory}
+                    onChange={(e) =>
+                      updateSelectedProps({ blockCategory: e.target.value })
+                    }
+                    className="w-full px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs"
+                  >
+                    {categoryOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                    <option value="">無</option>
+                  </select>
+                </div>
+                <div className="col-span-3">
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                    材質
+                  </label>
+                  <select
+                    disabled={allLocked}
+                    value={effectiveMaterial}
+                    onChange={(e) =>
+                      updateSelectedProps({ material: e.target.value })
+                    }
+                    className="w-full px-1 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                  >
+                    <option value="PE">PE</option>
+                    <option value="BPE">BPE</option>
+                    <option value="GIP">GIP</option>
+                    <option value="VI">VI</option>
+                    <option value="CIP">CIP</option>
+                    <option value="PVC">PVC</option>
+                    <option value="">無</option>
+                  </select>
+                </div>
+                <div className="col-span-5">
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                    規格
+                  </label>
+                  <input
+                    type="text"
+                    disabled={allLocked}
+                    value={effectiveSpec}
+                    placeholder="如 Ø25"
+                    onChange={(e) =>
+                      updateSelectedProps({ diameter: e.target.value })
+                    }
+                    className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* 5. 顏色（變更圖塊內物件顏色） */}
+              {selectionColorSummary.canColor && (
+                <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80">
+                  <div className="text-[10px] font-semibold text-slate-500 mb-1.5">
+                    顏色（圖塊內物件顏色）
+                  </div>
+                  {renderColorControls(true)}
+                </div>
+              )}
+
+              {/* 6. 計量方式（個體 vs M數） */}
+              <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold text-slate-500">計量</span>
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 gap-0.5">
+                    <button
+                      type="button"
+                      disabled={allLocked}
+                      onClick={() => updateSelectedProps({ measureMode: 'UNIT' }, true)}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition ${
+                        effectiveMeasureMode === 'UNIT'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      個體
+                    </button>
+                    <button
+                      type="button"
+                      disabled={allLocked}
+                      onClick={() => updateSelectedProps({ measureMode: 'METER' }, true)}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition ${
+                        effectiveMeasureMode === 'METER'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      M數
+                    </button>
+                  </div>
+                </div>
+
+                {effectiveMeasureMode === 'METER' && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/60">
+                    <span className="text-[11px] text-slate-500">長度(M)</span>
+                    <input
+                      type="number"
+                      step={0.05}
+                      min={0.05}
+                      max={500}
+                      disabled={allLocked}
+                      value={leadEl.lengthM}
+                      onChange={(e) =>
+                        updateSelectedProps({
+                          lengthM: Math.max(0.05, parseFloat(e.target.value) || 0.05),
+                        })
+                      }
+                      className="w-14 px-1 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
+                    />
+                    {singleDef?.isScalablePipe && (
+                      <>
+                        <span className="text-[10px] font-mono text-blue-700 font-semibold">
+                          {leadEl.omitDraw ? '省略' : `${singleLenCm.toFixed(1)}cm`}
+                        </span>
+                        <label className="flex items-center gap-1 text-[11px] text-slate-600 ml-auto cursor-pointer">
+                          <input
+                            type="checkbox"
+                            disabled={allLocked}
+                            checked={Boolean(leadEl.omitDraw)}
+                            onChange={(e) =>
+                              updateSelectedProps({ omitDraw: e.target.checked })
+                            }
+                            className="accent-blue-600"
+                          />
+                          省略繪製
+                        </label>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 標註文字（單選非圖框物件） */}
+              {singleEl && (
+                <div className="flex items-center gap-1 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
+                  <span className="text-[11px] text-slate-500 shrink-0">文字</span>
+                  <input
+                    type="text"
+                    value={singleEl.customText || ''}
+                    placeholder="自動 / 自訂"
+                    onChange={(e) => {
+                      updateSelectedProp('customText', e.target.value);
+                      if (e.target.value.trim() !== '' && singleEl.showLabel === false) {
+                        updateSelectedProp('showLabel', true);
+                      }
+                    }}
+                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={toggleSelectedLabelVisibility}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border flex items-center gap-0.5 shrink-0 ${
+                      singleEl.showLabel === true
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                        : 'border-slate-300 bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {singleEl.showLabel === true ? (
+                      <>
+                        <Eye className="w-3 h-3" /> 顯示
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="w-3 h-3" /> 隱藏
+                      </>
+                    )}
+                  </button>
+                  <span className="px-1.5 py-0.5 text-[10px] rounded bg-blue-50 text-blue-700 font-semibold border border-blue-100 shrink-0">
+                    平行
+                  </span>
+                </div>
+              )}
+
+              {/* 多選精準位移微調 */}
+              {isMulti && (
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
+                  <span className="text-[10px] text-slate-500">位移(cm) ΔX</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    value={dxCm}
+                    onChange={(e) => setDxCm(parseFloat(e.target.value) || 0)}
+                    className="w-12 px-1 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center"
+                  />
+                  <span className="text-[10px] text-slate-500">ΔY</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    value={dyCm}
+                    onChange={(e) => setDyCm(parseFloat(e.target.value) || 0)}
+                    className="w-12 px-1 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      nudgeSelected(dxCm * PX_PER_CM, dyCm * PX_PER_CM, true);
+                      setDxCm(0);
+                      setDyCm(0);
+                    }}
+                    className="ml-auto px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700"
+                  >
+                    移動
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

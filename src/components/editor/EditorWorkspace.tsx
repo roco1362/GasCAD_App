@@ -302,12 +302,13 @@ export function EditorWorkspace() {
       targetX = visibleCenter.x;
       targetY = visibleCenter.y;
     }
+    const libSt = useLibraryStore.getState();
     st.createAndAddElement(
       defId,
       targetX,
       targetY,
-      useLibraryStore.getState().customBlocks,
-      {},
+      libSt.customBlocks,
+      libSt.getBlockEffectiveDefaults(defId),
       true,
       false
     );
@@ -393,22 +394,31 @@ export function EditorWorkspace() {
     if (count > 0) showToast(`已匯入 ${count} 份 .giso 專案至檔案總覽`);
   };
 
+  const getBomOptions = () => {
+    const lib = useLibraryStore.getState();
+    return {
+      blockGroups: lib.blockGroups,
+      blockMetadata: lib.blockMetadata,
+      customCategories: lib.customCategories,
+    };
+  };
+
   const handleExportOutputPng = () => {
     const st = useEditorStore.getState();
-    void downloadOutputPngFile(st.projectName, st.buildPayload(), customBlocks)
+    void downloadOutputPngFile(st.projectName, st.buildPayload(), customBlocks, getBomOptions())
       .then(() => showToast('已匯出出圖區高解析 PNG 圖檔'))
       .catch(() => showToast('PNG 匯出失敗'));
   };
 
   const handleExportOutputSvg = () => {
     const st = useEditorStore.getState();
-    downloadOutputSvgFile(st.projectName, st.buildPayload(), customBlocks);
+    downloadOutputSvgFile(st.projectName, st.buildPayload(), customBlocks, getBomOptions());
     showToast('已匯出出圖區 SVG 向量圖檔');
   };
 
   const handlePrintOutputPdf = () => {
     const st = useEditorStore.getState();
-    printOutputStandalonePdf(st.projectName, st.buildPayload(), customBlocks);
+    printOutputStandalonePdf(st.projectName, st.buildPayload(), customBlocks, getBomOptions());
   };
 
   return (

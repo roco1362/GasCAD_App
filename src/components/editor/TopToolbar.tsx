@@ -758,18 +758,7 @@ export function TopToolbar({
 
                 <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
 
-                {/* BOM / 設定 / 匯出 / 清空 */}
-                <button
-                  type="button"
-                  onClick={openBomModal}
-                  data-tooltip="材料統計表 (BOM)"
-                  data-tooltip-pos="bottom"
-                  aria-label="材料統計表"
-                  className="w-8 h-8 rounded-xl border border-transparent hover:border-indigo-200 hover:bg-indigo-50 text-indigo-600 flex items-center justify-center transition shrink-0"
-                >
-                  <FileText className="w-4 h-4" />
-                </button>
-
+                {/* 設定 / 匯出 / 清空（BOM 僅於出圖區統計顯示） */}
                 <button
                   type="button"
                   onClick={openSettingsModal}

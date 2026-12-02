@@ -204,6 +204,8 @@ export interface EditorState {
   replaceElements: (elements: CanvasElement[]) => void;
   updateElementById: (id: string, patch: Partial<CanvasElement>) => void;
   updateSelectedProp: <K extends keyof CanvasElement>(key: K, value: CanvasElement[K]) => void;
+  updateSelectedProps: (patch: Partial<CanvasElement>, recordHistory?: boolean) => void;
+  setSelectedColor: (color: string | undefined, recordHistory?: boolean) => void;
   updateSelectedFrameField: (field: keyof FrameData, value: string) => void;
   toggleSelectedLabelVisibility: () => void;
   alignSelectedLabelToBlock: () => void;
@@ -736,7 +738,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (isGrouped) {
       const selSet = new Set(s.selectedIds);
       set({
-        elements: s.elements.map((el) => (selSet.has(el.id) ? { ...el, groupId: null } : el)),
+        elements: s.elements.map((el) =>
+          selSet.has(el.id)
+            ? { ...el, groupId: null, sourceBlockId: undefined, sourceBlockName: undefined }
+            : el
+        ),
       });
       return 'ungrouped';
     } else {
@@ -823,6 +829,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       strokeWidth: extra.strokeWidth,
       strokeDash: extra.strokeDash,
       fontSize: extra.fontSize,
+      blockName: extra.blockName !== undefined ? extra.blockName : def?.name,
+      partCode: extra.partCode !== undefined ? extra.partCode : def?.partCode || '',
+      blockCategory:
+        extra.blockCategory !== undefined
+          ? extra.blockCategory
+          : def?.category && def.category !== '_DRAW_'
+            ? def.category
+            : '',
+      measureMode:
+        extra.measureMode !== undefined
+          ? extra.measureMode
+          : def?.measureMode || (def?.isScalablePipe ? 'METER' : 'UNIT'),
       frameData:
         extra.frameData ||
         (def?.isFrame
@@ -842,7 +860,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     el.labelAngle = getElementLabelPose(el, def).angleDeg;
 
     // 自訂圖塊點出／拖入畫布時：將圖塊內的所有組成物件直接還原為一個實體群組（共用同一 groupId），
-    // 保留完整端點／中點吸附、單鍵解除／鎖定群組、BOM 統計與個別編輯彈性
+    // 保留完整端點／中點吸附、單鍵解除／鎖定群組、6 大圖塊屬性、BOM 統計與個別編輯彈性
     if (def?.isCustom) {
       const { elements: extracted, nextId } = extractElementsFromCustomBlock(
         el,
@@ -853,10 +871,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (extracted.length >= 1) {
         const assignGroup = extracted.length >= 2;
         const newGroupId = assignGroup ? `grp_${s.nextGroupId}` : null;
+        const resolvedBlockName = el.blockName || def.name;
         const grouped = extracted.map((item) => ({
           ...item,
           groupId: newGroupId,
           locked: false,
+          sourceBlockId: def.id,
+          sourceBlockName: resolvedBlockName,
+          blockName: resolvedBlockName,
+          partCode: el.partCode ?? item.partCode ?? '',
+          material: el.material || item.material || '',
+          diameter: el.diameter || item.diameter || '',
+          blockCategory: el.blockCategory || item.blockCategory || '',
+          measureMode: el.measureMode || item.measureMode || 'UNIT',
         }));
         set({
           nextId,
@@ -891,6 +918,44 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const id = s.selectedIds[0];
     set({
       elements: s.elements.map((el) => (el.id === id ? { ...el, [key]: value } : el)),
+    });
+  },
+
+  updateSelectedProps: (patch, recordHistory = false) => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    const selSet = new Set(s.selectedIds);
+    const hasEditable = s.elements.some((el) => {
+      if (!selSet.has(el.id) || el.locked) return false;
+      return !getDefById(el.defId)?.isFrame;
+    });
+    if (!hasEditable) return;
+    if (recordHistory) s.pushHistory();
+    set({
+      elements: s.elements.map((el) => {
+        if (!selSet.has(el.id) || el.locked) return el;
+        if (getDefById(el.defId)?.isFrame) return el;
+        return { ...el, ...patch };
+      }),
+    });
+  },
+
+  setSelectedColor: (color, recordHistory = true) => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    const selSet = new Set(s.selectedIds);
+    const hasEditable = s.elements.some((el) => {
+      if (!selSet.has(el.id) || el.locked) return false;
+      return !getDefById(el.defId)?.isFrame;
+    });
+    if (!hasEditable) return;
+    if (recordHistory) s.pushHistory();
+    set({
+      elements: s.elements.map((el) => {
+        if (!selSet.has(el.id) || el.locked) return el;
+        if (getDefById(el.defId)?.isFrame) return el;
+        return { ...el, strokeColor: color };
+      }),
     });
   },
 

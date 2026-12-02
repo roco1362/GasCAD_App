@@ -4,6 +4,7 @@ import {
   LogOut,
   PanelLeftOpen,
   Plus,
+  SlidersHorizontal,
   Star,
   Trash2,
   Ungroup,
@@ -14,6 +15,10 @@ import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { LibraryCategoryId, LibraryDisplayEntry } from '../../types/block';
+import {
+  BlockAttributesModal,
+  type BlockAttributesModalTarget,
+} from './BlockAttributesModal';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import {
   LIB_GROUP_MEMBER_MIME,
@@ -90,6 +95,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const blockGroups = useLibraryStore((s) => s.blockGroups);
     const customCategories = useLibraryStore((s) => s.customCategories);
     const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
+    const blockMetadata = useLibraryStore((s) => s.blockMetadata);
 
     const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
     const deleteCategory = useLibraryStore((s) => s.deleteCategory);
@@ -126,6 +132,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
     const [contextMenu, setContextMenu] = useState<LibraryContextMenuState | null>(null);
     const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+    const [attrModalTarget, setAttrModalTarget] = useState<BlockAttributesModalTarget | null>(null);
 
     const visibleEntries = useMemo(
       () => getVisibleEntries(),
@@ -137,6 +144,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
         deletedBuiltinIds,
         categoryOrder,
         blockGroups,
+        blockMetadata,
       ]
     );
 
@@ -793,6 +801,28 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 <button
                   type="button"
                   onClick={() => {
+                    setAttrModalTarget({ kind: 'group', groupId: contextMenu.groupId });
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-blue-700 hover:bg-blue-50 flex items-center gap-1.5 font-medium"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>修改圖塊群名稱</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttrModalTarget({ kind: 'block', defId: contextMenu.coverDefId });
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 font-medium"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+                  <span>編輯封面圖塊屬性</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     dissolveGroup(contextMenu.groupId);
                     setExpandedGroup(null);
                     showToast('已解散此圖塊群');
@@ -836,6 +866,17 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   <div className="px-2.5 py-1 text-[10px] text-slate-400 truncate border-b border-slate-100">
                     {contextMenu.name}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttrModalTarget({ kind: 'block', defId: contextMenu.defId });
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left text-blue-700 hover:bg-blue-50 flex items-center gap-1.5 font-medium"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>編輯圖塊屬性</span>
+                  </button>
                   {allowBlockGroups &&
                     existingGroupsInCategory.map((gEntry) => (
                       <button
@@ -880,7 +921,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                       <span className="truncate">與「{neighborLabel}」合成圖塊群</span>
                     </button>
                   )}
-                  {allowBlockGroups && <div className="my-1 border-t border-slate-100" />}
+                  <div className="my-1 border-t border-slate-100" />
                   <button
                     type="button"
                     onClick={() => {
@@ -902,6 +943,17 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 <div className="px-2.5 py-1 text-[10px] text-slate-400 truncate border-b border-slate-100">
                   {contextMenu.name}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttrModalTarget({ kind: 'block', defId: contextMenu.defId });
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-blue-700 hover:bg-blue-50 flex items-center gap-1.5 font-medium"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>編輯圖塊屬性</span>
+                </button>
                 {!contextMenu.isCover && (
                   <button
                     type="button"
@@ -949,6 +1001,12 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
         <CategoryManagerModal
           open={categoryModalOpen}
           onClose={() => setCategoryModalOpen(false)}
+        />
+
+        <BlockAttributesModal
+          target={attrModalTarget}
+          onClose={() => setAttrModalTarget(null)}
+          onSaved={(msg) => showToast(msg)}
         />
       </>
     );

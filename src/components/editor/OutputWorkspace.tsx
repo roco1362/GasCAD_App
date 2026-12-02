@@ -90,6 +90,9 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   const autoFitOutputArtwork = useEditorStore((s) => s.autoFitOutputArtwork);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const blockGroups = useLibraryStore((s) => s.blockGroups);
+  const blockMetadata = useLibraryStore((s) => s.blockMetadata);
+  const customCategories = useLibraryStore((s) => s.customCategories);
   const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
   const openBomModal = useUiStore((s) => s.openBomModal);
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
@@ -248,8 +251,21 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   );
 
   const tableMaskSvgMarkup = useMemo(
-    () => renderOutputTableMaskSvg(outputConfig, stampElements, scaleCtx, customBlocks),
-    [outputConfig, stampElements, scaleCtx, customBlocks]
+    () =>
+      renderOutputTableMaskSvg(outputConfig, stampElements, scaleCtx, customBlocks, {
+        blockGroups,
+        blockMetadata,
+        customCategories,
+      }),
+    [
+      outputConfig,
+      stampElements,
+      scaleCtx,
+      customBlocks,
+      blockGroups,
+      blockMetadata,
+      customCategories,
+    ]
   );
 
   const fitPaperToPreview = useCallback(() => {

@@ -1,7 +1,8 @@
-import { Copy, FileSpreadsheet, X } from 'lucide-react';
+import { Copy, FileSpreadsheet, Info, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { formatBomAsCsv, formatBomAsText, generateBomSummary } from '../../engine/bom';
 import { triggerDownloadBlob } from '../../engine/exporter';
+import { filterElementsInOutputMask } from '../../engine/outputComposer';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
@@ -11,13 +12,41 @@ export function BomModal() {
   const close = useUiStore((s) => s.closeBomModal);
   const showToast = useUiStore((s) => s.showToast);
 
-  const elements = useEditorStore((s) =>
+  const stampElements = useEditorStore((s) =>
     s.workspaceMode === 'STAMP' ? s.elements : s.stampElements
   );
+  const outputConfig = useEditorStore((s) => s.outputConfig);
+  const scaleCm = useEditorStore((s) => s.scaleCm);
+  const scaleM = useEditorStore((s) => s.scaleM);
   const projectName = useEditorStore((s) => s.projectName);
-  const customBlocks = useLibraryStore((s) => s.customBlocks);
 
-  const summary = useMemo(() => generateBomSummary(elements, customBlocks), [elements, customBlocks]);
+  const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const blockGroups = useLibraryStore((s) => s.blockGroups);
+  const blockMetadata = useLibraryStore((s) => s.blockMetadata);
+  const customCategories = useLibraryStore((s) => s.customCategories);
+
+  const summary = useMemo(() => {
+    const maskedElements = filterElementsInOutputMask(
+      stampElements,
+      outputConfig,
+      { scaleCm, scaleM },
+      customBlocks
+    );
+    return generateBomSummary(maskedElements, customBlocks, {
+      blockGroups,
+      blockMetadata,
+      customCategories,
+    });
+  }, [
+    stampElements,
+    outputConfig,
+    scaleCm,
+    scaleM,
+    customBlocks,
+    blockGroups,
+    blockMetadata,
+    customCategories,
+  ]);
 
   if (!open) return null;
 
@@ -45,11 +74,13 @@ export function BomModal() {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[82vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[82vh] flex flex-col overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div>
-            <h3 className="text-sm font-bold text-slate-800">竣工圖材料統計表 (BOM)</h3>
-            <p className="text-[11px] text-slate-500 truncate max-w-xs">{projectName}</p>
+            <h3 className="text-sm font-bold text-slate-800">出圖區材料統計表 (BOM)</h3>
+            <p className="text-[11px] text-slate-500 truncate max-w-sm">
+              {projectName} · 僅統計出圖區遮罩內「全紅且具編號」圖塊（同編號累計）
+            </p>
           </div>
           <button type="button" onClick={close} className="text-slate-400 hover:text-slate-700">
             <X className="w-4 h-4" />
@@ -57,57 +88,63 @@ export function BomModal() {
         </div>
 
         <div className="p-4 overflow-y-auto text-xs space-y-4">
-          {/* 摘要數字卡 */}
-          <div className="grid grid-cols-3 gap-2">
+          {/* 摘要數字卡（BOM 僅計算全紅圖塊） */}
+          <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-xl bg-red-50 border border-red-100 p-2.5">
-              <div className="text-[10px] text-red-700 font-semibold">新設管總長</div>
+              <div className="text-[10px] text-red-700 font-semibold">新設管長合計 (M數)</div>
               <div className="text-base font-bold font-mono text-red-700">
                 {summary.totalNewPipeM.toFixed(2)} <span className="text-[11px]">M</span>
               </div>
             </div>
-            <div className="rounded-xl bg-blue-50 border border-blue-100 p-2.5">
-              <div className="text-[10px] text-blue-700 font-semibold">既設管標示</div>
-              <div className="text-base font-bold font-mono text-blue-700">
-                {summary.totalExistingPipeM.toFixed(2)} <span className="text-[11px]">M</span>
-              </div>
-            </div>
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
-              <div className="text-[10px] text-slate-600 font-semibold">管件/設備合計</div>
-              <div className="text-base font-bold font-mono text-slate-800">
+            <div className="rounded-xl bg-rose-50/70 border border-rose-200/80 p-2.5">
+              <div className="text-[10px] text-rose-700 font-semibold">新設零件合計 (個體)</div>
+              <div className="text-base font-bold font-mono text-rose-800">
                 {summary.totalFittingCount} <span className="text-[11px]">只</span>
               </div>
             </div>
           </div>
 
-          {/* 管線明細表 */}
+          {summary.unnumberedRedCount > 0 && (
+            <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200/80 px-3 py-2 text-[11px] text-amber-800">
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+              <span>
+                遮罩區內另有 <strong className="font-mono">{summary.unnumberedRedCount}</strong> 個全紅圖塊尚未填寫「編號」，依規則未記入 BOM（可於貼圖區或圖塊庫補填編號後自動統計）。
+              </span>
+            </div>
+          )}
+
+          {/* 管線明細表（M數） */}
           <div>
-            <h4 className="font-bold text-slate-700 mb-1.5">一、管線長度明細</h4>
+            <h4 className="font-bold text-slate-700 mb-1.5">一、管線長度明細（M數 · 同編號累計）</h4>
             {summary.pipes.length === 0 ? (
-              <p className="text-slate-400 py-2">畫布上尚無管線物件。</p>
+              <p className="text-slate-400 py-2">遮罩區內尚無具編號之全紅管線圖塊。</p>
             ) : (
               <table className="w-full border-collapse border border-slate-200 text-[11px]">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600">
-                    <th className="border border-slate-200 px-2 py-1 text-left">類型</th>
-                    <th className="border border-slate-200 px-2 py-1 text-left">材質 / 管徑</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left">編號</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left">名稱 / 分類</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left">規格</th>
                     <th className="border border-slate-200 px-2 py-1 text-right">段數</th>
-                    <th className="border border-slate-200 px-2 py-1 text-right">合計長度 (M)</th>
+                    <th className="border border-slate-200 px-2 py-1 text-right">合計 (M)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {summary.pipes.map((p) => (
                     <tr key={p.key} className="hover:bg-slate-50">
-                      <td className="border border-slate-200 px-2 py-1">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                            p.isExisting ? 'bg-blue-50 text-blue-700' : 'bg-red-50 text-red-700'
-                          }`}
-                        >
-                          {p.isExisting ? '既設' : '新設'}
-                        </span>
+                      <td className="border border-slate-200 px-2 py-1 font-mono font-semibold text-red-700">
+                        {p.partCode}
                       </td>
-                      <td className="border border-slate-200 px-2 py-1 font-mono font-semibold text-slate-800">
-                        {p.material} {p.diameter}
+                      <td className="border border-slate-200 px-2 py-1 text-slate-800">
+                        <span className="font-medium">{p.name}</span>
+                        {p.category && (
+                          <span className="ml-1 text-[10px] text-slate-400">({p.category})</span>
+                        )}
+                      </td>
+                      <td className="border border-slate-200 px-2 py-1 font-mono text-slate-600">
+                        {[p.material !== '-' ? p.material : '', p.diameter !== '-' ? p.diameter : '']
+                          .filter(Boolean)
+                          .join(' ') || '-'}
                       </td>
                       <td className="border border-slate-200 px-2 py-1 text-right font-mono text-slate-600">
                         {p.segmentCount}
@@ -122,26 +159,37 @@ export function BomModal() {
             )}
           </div>
 
-          {/* 管件與閥件明細表 */}
+          {/* 管件與閥件明細表（個體） */}
           <div>
-            <h4 className="font-bold text-slate-700 mb-1.5">二、管件 / 閥件數量統計</h4>
+            <h4 className="font-bold text-slate-700 mb-1.5">二、零件數量統計（個體 · 同編號累計）</h4>
             {summary.fittings.length === 0 ? (
-              <p className="text-slate-400 py-2">畫布上尚無管件物件。</p>
+              <p className="text-slate-400 py-2">遮罩區內尚無具編號之全紅零件圖塊。</p>
             ) : (
               <table className="w-full border-collapse border border-slate-200 text-[11px]">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600">
-                    <th className="border border-slate-200 px-2 py-1 text-left">管件名稱</th>
-                    <th className="border border-slate-200 px-2 py-1 text-left">材質 / 規格</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left">編號</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left">名稱 / 分類</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left">規格</th>
                     <th className="border border-slate-200 px-2 py-1 text-right">數量 (只)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {summary.fittings.map((f) => (
                     <tr key={f.key} className="hover:bg-slate-50">
-                      <td className="border border-slate-200 px-2 py-1 font-medium text-slate-800">{f.name}</td>
+                      <td className="border border-slate-200 px-2 py-1 font-mono font-semibold text-red-700">
+                        {f.partCode}
+                      </td>
+                      <td className="border border-slate-200 px-2 py-1 text-slate-800">
+                        <span className="font-medium">{f.name}</span>
+                        {f.category && (
+                          <span className="ml-1 text-[10px] text-slate-400">({f.category})</span>
+                        )}
+                      </td>
                       <td className="border border-slate-200 px-2 py-1 font-mono text-slate-600">
-                        {f.material} {f.diameter}
+                        {[f.material !== '-' ? f.material : '', f.diameter !== '-' ? f.diameter : '']
+                          .filter(Boolean)
+                          .join(' ') || '-'}
                       </td>
                       <td className="border border-slate-200 px-2 py-1 text-right font-mono font-bold text-slate-900">
                         {f.count}

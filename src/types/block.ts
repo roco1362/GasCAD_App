@@ -24,6 +24,19 @@ export interface ScaleContext {
   scaleM: number;
 }
 
+export type BlockMeasureMode = 'METER' | 'UNIT';
+
+/** 圖塊 6 大預設屬性（名稱 / 編號 / 規格 / 顏色 / 分類 / M數或個體） */
+export interface BlockAttributesConfig {
+  name?: string;
+  partCode?: string;
+  spec?: string;
+  material?: string;
+  defaultColor?: string;
+  category?: Exclude<LibraryCategoryId, 'FAVORITES'>;
+  measureMode?: BlockMeasureMode;
+}
+
 export interface BlockDef {
   id: string;
   name: string;
@@ -32,8 +45,11 @@ export interface BlockDef {
   isScalablePipe?: boolean;
   isFrame?: boolean;
   isCustom?: boolean;
+  partCode?: string;
   material?: string;
   diameter?: string;
+  defaultColor?: string;
+  measureMode?: BlockMeasureMode;
   defaultLengthM?: number;
   defaultAngle?: number;
   defaultOmit?: boolean;
@@ -53,6 +69,11 @@ export interface CustomBlockRecord {
   id: string;
   name: string;
   category: Exclude<LibraryCategoryId, 'FAVORITES'>;
+  partCode?: string;
+  spec?: string;
+  material?: string;
+  defaultColor?: string;
+  measureMode?: BlockMeasureMode;
   svgTemplate: string;
   ports?: Point[];
   customBounds?: { width: number; height: number };
@@ -60,10 +81,12 @@ export interface CustomBlockRecord {
   createdAt: string;
 }
 
-/** 右側圖塊庫的「圖塊群」（同類型多個圖塊收納於一格，第 0 顆固定為代表封面，長按往左橫向展開列） */
+/** 右側圖塊庫的「圖塊群」（同類型多個圖塊收納於一格，第 0 顆固定為代表封面，長按往左橫向展開列；群內圖塊共享同一個名稱） */
 export interface LibraryBlockGroup {
   id: string;
   category: LibraryCategoryId;
+  /** 圖塊群共享名稱（群內所有圖塊皆屬於同一個名稱） */
+  name?: string;
   /** 群內圖塊 ID 列表（依序排列，第 0 顆固定作為封面） */
   memberIds: string[];
   createdAt: string;
@@ -99,4 +122,6 @@ export interface LibraryStoragePayload {
   deletedBuiltinCategoryIds?: string[];
   /** 上次選用的圖塊類別 ID（跨重開持久化記憶） */
   activeCategory?: LibraryCategoryId;
+  /** 各圖塊（內建與自訂）的 6 大預設屬性覆寫設定 */
+  blockMetadata?: Record<string, BlockAttributesConfig>;
 }

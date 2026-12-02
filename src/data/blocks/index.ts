@@ -1,3 +1,4 @@
+import { applyColorOverrideToSvg } from '../../engine/elementColor';
 import type { BlockDef, CustomBlockRecord, ScaleContext } from '../../types/block';
 import type { CanvasElement } from '../../types/element';
 import { CIP_BLOCK_DEFS } from './cipBlocks';
@@ -24,6 +25,11 @@ export function customRecordToBlockDef(rec: CustomBlockRecord): BlockDef {
     name: rec.name,
     category: rec.category,
     isCustom: true,
+    partCode: rec.partCode,
+    material: rec.material,
+    diameter: rec.spec,
+    defaultColor: rec.defaultColor,
+    measureMode: rec.measureMode,
     defaultAngle: 0,
     ports: rec.ports || [],
     svgTemplate: rec.svgTemplate,
@@ -50,8 +56,14 @@ export function getBlockSvgContent(
   scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 }
 ): string {
   if (!def) return '';
-  if (def.isCustom) {
-    return def.svgTemplate || '';
+  const raw = def.isCustom
+    ? def.svgTemplate || ''
+    : def.renderSvg
+      ? def.renderSvg(el, isThumb, scaleCtx)
+      : '';
+  const colorOverride = el?.strokeColor || (isThumb ? def.defaultColor : undefined);
+  if (!def.isFrame && !def.isDrawShape && colorOverride) {
+    return applyColorOverrideToSvg(raw, colorOverride);
   }
-  return def.renderSvg ? def.renderSvg(el, isThumb, scaleCtx) : '';
+  return raw;
 }

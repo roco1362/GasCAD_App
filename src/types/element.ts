@@ -55,6 +55,16 @@ export interface CanvasElement {
 
   // 欣中竣工圖框表頭資料
   frameData?: FrameData;
+
+  // 圖塊 6 大工程屬性（名稱 / 編號 / 規格[material+diameter] / 顏色[strokeColor] / 分類 / M數或個體）
+  blockName?: string;
+  partCode?: string;
+  blockCategory?: string;
+  measureMode?: 'METER' | 'UNIT';
+
+  // 若此物件由自訂圖塊展開置入，記錄來源圖塊 ID 與名稱（供全紅圖塊零件統計）
+  sourceBlockId?: string;
+  sourceBlockName?: string;
 }
 
 export interface SnapNode {

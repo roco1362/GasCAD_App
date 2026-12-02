@@ -7,6 +7,7 @@ import {
   saveLibraryToStorage,
 } from '../services/storage/persistence';
 import type {
+  BlockAttributesConfig,
   BlockDef,
   CustomBlockRecord,
   CustomLibraryCategory,
@@ -15,6 +16,7 @@ import type {
   LibraryDisplayEntry,
   LibraryStoragePayload,
 } from '../types/block';
+import type { CanvasElement } from '../types/element';
 import { createUniqueId } from '../utils/id';
 
 interface LibraryState {
@@ -27,6 +29,7 @@ interface LibraryState {
   blockGroups: LibraryBlockGroup[];
   customCategories: CustomLibraryCategory[];
   deletedBuiltinCategoryIds: string[];
+  blockMetadata: Record<string, BlockAttributesConfig>;
 
   hydrate: () => Promise<void>;
   setActiveCategory: (cat: LibraryCategoryId) => void;
@@ -39,6 +42,11 @@ interface LibraryState {
   insertCustomBlock: (block: CustomBlockRecord, targetCategory: LibraryCategoryId, insertIndex: number) => void;
   reorderBlock: (draggedEntryId: string, targetCategory: LibraryCategoryId, toIndex: number) => void;
   deleteBlock: (defId: string) => void;
+
+  // 圖塊 6 大屬性（名稱 / 編號 / 規格 / 顏色 / 分類 / M數或個體）與圖塊群共享名稱
+  updateBlockMetadata: (defId: string, patch: Partial<BlockAttributesConfig>) => void;
+  renameBlockGroup: (groupId: string, rawName: string) => boolean;
+  getBlockEffectiveDefaults: (defId: string) => Partial<CanvasElement>;
 
   // 圖塊群管理（合併、展開列調整順序、設為封面、移出、解散）
   mergeIntoGroup: (
@@ -57,23 +65,65 @@ interface LibraryState {
   importPayload: (data: LibraryStoragePayload, merge?: boolean) => void;
 }
 
+export function resolveEffectiveBlockDef(
+  base: BlockDef,
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  blockGroups: LibraryBlockGroup[] = [],
+  allBaseBlocks?: BlockDef[]
+): BlockDef {
+  const meta = blockMetadata[base.id];
+  const ownerGroup = blockGroups.find((g) => g.memberIds.includes(base.id));
+
+  let resolvedName = meta?.name?.trim() || base.name;
+  if (ownerGroup) {
+    if (ownerGroup.name?.trim()) {
+      resolvedName = ownerGroup.name.trim();
+    } else if (ownerGroup.memberIds[0]) {
+      const coverId = ownerGroup.memberIds[0];
+      const coverMetaName = blockMetadata[coverId]?.name?.trim();
+      if (coverMetaName) {
+        resolvedName = coverMetaName;
+      } else if (allBaseBlocks) {
+        const coverBase = allBaseBlocks.find((b) => b.id === coverId);
+        if (coverBase) resolvedName = coverBase.name;
+      }
+    }
+  }
+
+  return {
+    ...base,
+    name: resolvedName,
+    category: meta?.category || base.category,
+    partCode: meta?.partCode !== undefined ? meta.partCode : base.partCode,
+    diameter: meta?.spec !== undefined ? meta.spec : base.diameter,
+    material: meta?.material !== undefined ? meta.material : base.material,
+    defaultColor: meta?.defaultColor !== undefined ? meta.defaultColor : base.defaultColor,
+    measureMode: meta?.measureMode || base.measureMode || (base.isScalablePipe ? 'METER' : 'UNIT'),
+  };
+}
+
 function getAllPublicBlocks(
   deletedBuiltinIds: string[],
-  customBlocks: CustomBlockRecord[]
+  customBlocks: CustomBlockRecord[],
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  blockGroups: LibraryBlockGroup[] = []
 ): BlockDef[] {
-  return [
+  const raw: BlockDef[] = [
     ...BUILTIN_BLOCK_DEFS.filter((b) => !b.isDrawShape && !deletedBuiltinIds.includes(b.id)),
     ...customBlocks.map(customRecordToBlockDef),
   ];
+  return raw.map((b) => resolveEffectiveBlockDef(b, blockMetadata, blockGroups, raw));
 }
 
 function getCategoryBaseBlocks(
   category: LibraryCategoryId,
   favorites: string[],
   deletedBuiltinIds: string[],
-  customBlocks: CustomBlockRecord[]
+  customBlocks: CustomBlockRecord[],
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  blockGroups: LibraryBlockGroup[] = []
 ): BlockDef[] {
-  const allPublic = getAllPublicBlocks(deletedBuiltinIds, customBlocks);
+  const allPublic = getAllPublicBlocks(deletedBuiltinIds, customBlocks, blockMetadata, blockGroups);
   if (category === 'FAVORITES') {
     return favorites
       .map((id) => allPublic.find((b) => b.id === id))
@@ -89,9 +139,17 @@ function buildCategoryEntries(
   deletedBuiltinIds: string[],
   customBlocks: CustomBlockRecord[],
   categoryOrder: Partial<Record<LibraryCategoryId, string[]>>,
-  blockGroups: LibraryBlockGroup[]
+  blockGroups: LibraryBlockGroup[],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): LibraryDisplayEntry[] {
-  const baseBlocks = getCategoryBaseBlocks(category, favorites, deletedBuiltinIds, customBlocks);
+  const baseBlocks = getCategoryBaseBlocks(
+    category,
+    favorites,
+    deletedBuiltinIds,
+    customBlocks,
+    blockMetadata,
+    blockGroups
+  );
   const byId = new Map(baseBlocks.map((b) => [b.id, b]));
   const baseRank = new Map(baseBlocks.map((b, i) => [b.id, i]));
 
@@ -106,12 +164,14 @@ function buildCategoryEntries(
         .map((id) => byId.get(id))
         .filter((b): b is BlockDef => Boolean(b));
       if (members.length >= 2) {
-        members.forEach((m) => groupedMemberIds.add(m.id));
+        const sharedName = g.name?.trim() || members[0].name;
+        const unifiedMembers = members.map((m) => ({ ...m, name: sharedName }));
+        unifiedMembers.forEach((m) => groupedMemberIds.add(m.id));
         entries.push({
           kind: 'group',
           entryId: g.id,
-          group: { ...g, memberIds: members.map((m) => m.id) },
-          members,
+          group: { ...g, name: sharedName, memberIds: unifiedMembers.map((m) => m.id) },
+          members: unifiedMembers,
         });
       }
     }
@@ -155,7 +215,8 @@ function cleanupGroupsAndOrders(
   categoryOrder: Partial<Record<LibraryCategoryId, string[]>>,
   favorites: string[],
   deletedBuiltinIds: string[],
-  customBlocks: CustomBlockRecord[]
+  customBlocks: CustomBlockRecord[],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): {
   blockGroups: LibraryBlockGroup[];
   categoryOrder: Partial<Record<LibraryCategoryId, string[]>>;
@@ -175,7 +236,14 @@ function cleanupGroupsAndOrders(
       continue;
     }
     const baseIds = new Set(
-      getCategoryBaseBlocks(g.category, favorites, deletedBuiltinIds, customBlocks).map((b) => b.id)
+      getCategoryBaseBlocks(
+        g.category,
+        favorites,
+        deletedBuiltinIds,
+        customBlocks,
+        blockMetadata,
+        blockGroups
+      ).map((b) => b.id)
     );
     const validMembers = Array.from(new Set(g.memberIds)).filter((id) => baseIds.has(id));
     if (validMembers.length >= 2) {
@@ -239,6 +307,7 @@ function persistState(
     | 'blockGroups'
     | 'customCategories'
     | 'deletedBuiltinCategoryIds'
+    | 'blockMetadata'
   >
 ) {
   void saveLibraryToStorage({
@@ -253,6 +322,7 @@ function persistState(
     blockGroups: s.blockGroups,
     customCategories: s.customCategories,
     deletedBuiltinCategoryIds: s.deletedBuiltinCategoryIds,
+    blockMetadata: s.blockMetadata,
   });
 }
 
@@ -277,6 +347,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   blockGroups: syncSeed?.blockGroups || [],
   customCategories: initialCustomCategories,
   deletedBuiltinCategoryIds: initialDeletedBuiltinCats,
+  blockMetadata: syncSeed?.blockMetadata || {},
 
   hydrate: async () => {
     const data = await loadLibraryFromStorage();
@@ -284,12 +355,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const nextDeletedBuiltinCats = Array.isArray(data.deletedBuiltinCategoryIds)
       ? data.deletedBuiltinCategoryIds
       : [];
+    const nextBlockMetadata = data.blockMetadata && typeof data.blockMetadata === 'object' ? data.blockMetadata : {};
     const cleaned = cleanupGroupsAndOrders(
       data.blockGroups || [],
       data.categoryOrder || {},
       data.favorites,
       data.deletedBuiltinIds,
-      data.customBlocks
+      data.customBlocks,
+      nextBlockMetadata
     );
     const curCat = get().activeCategory;
     const nextActiveCategory: LibraryCategoryId = isValidCategoryId(
@@ -311,6 +384,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
+      blockMetadata: nextBlockMetadata,
     });
   },
 
@@ -417,7 +491,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       rawOrders,
       nextFavorites,
       s.deletedBuiltinIds,
-      nextCustomBlocks
+      nextCustomBlocks,
+      s.blockMetadata
     );
     const nextActiveCategory = s.activeCategory === id ? 'FAVORITES' : s.activeCategory;
 
@@ -456,7 +531,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       { ...s.categoryOrder, FAVORITES: rawFavOrder },
       nextFavorites,
       s.deletedBuiltinIds,
-      s.customBlocks
+      s.customBlocks,
+      s.blockMetadata
     );
 
     set({
@@ -490,7 +566,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       state.deletedBuiltinIds,
       state.customBlocks,
       state.categoryOrder,
-      state.blockGroups
+      state.blockGroups,
+      state.blockMetadata
     );
     const nextCatOrderIds = entriesBefore.map((e) => e.entryId).filter((id) => id !== block.id);
     const clampedIdx = Math.max(0, Math.min(insertIndex, nextCatOrderIds.length));
@@ -508,7 +585,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         state.deletedBuiltinIds,
         state.customBlocks,
         state.categoryOrder,
-        state.blockGroups
+        state.blockGroups,
+        state.blockMetadata
       ).map((e) => e.entryId);
       nextCategoryOrder[block.category] = [block.id, ...subBefore.filter((id) => id !== block.id)];
     }
@@ -534,7 +612,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       state.deletedBuiltinIds,
       state.customBlocks,
       state.categoryOrder,
-      state.blockGroups
+      state.blockGroups,
+      state.blockMetadata
     ).map((e) => e.entryId);
 
     const fromIndex = fullIds.indexOf(draggedEntryId);
@@ -599,7 +678,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       rawCategoryOrder,
       nextFavorites,
       nextDeletedBuiltins,
-      nextCustomBlocks
+      nextCustomBlocks,
+      state.blockMetadata
     );
 
     set({
@@ -619,6 +699,140 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     });
   },
 
+  updateBlockMetadata: (defId, patch) => {
+    const state = get();
+    const prevMeta = state.blockMetadata[defId] || {};
+    const mergedMeta: BlockAttributesConfig = { ...prevMeta, ...patch };
+    if (mergedMeta.name !== undefined) {
+      mergedMeta.name = mergedMeta.name.trim();
+      if (!mergedMeta.name) delete mergedMeta.name;
+    }
+    if (mergedMeta.defaultColor === '') {
+      delete mergedMeta.defaultColor;
+    }
+
+    let nextMetadata: Record<string, BlockAttributesConfig> = {
+      ...state.blockMetadata,
+      [defId]: mergedMeta,
+    };
+
+    // 若此圖塊屬於某個「圖塊群」且修改了名稱，圖塊群內所有圖塊同步共享同一個名稱
+    let nextGroups = state.blockGroups;
+    const ownerGroup = state.blockGroups.find((g) => g.memberIds.includes(defId));
+    const renamedTo = patch.name?.trim();
+    if (ownerGroup && renamedTo) {
+      nextGroups = state.blockGroups.map((g) =>
+        g.id === ownerGroup.id ? { ...g, name: renamedTo } : g
+      );
+      for (const memberId of ownerGroup.memberIds) {
+        nextMetadata = {
+          ...nextMetadata,
+          [memberId]: {
+            ...(nextMetadata[memberId] || {}),
+            name: renamedTo,
+          },
+        };
+      }
+    }
+
+    // 若為自訂圖塊，同步更新 customBlocks 紀錄（名稱 / 分類 / 預設屬性）
+    const nextCustomBlocks = state.customBlocks.map((cb) => {
+      if (ownerGroup && renamedTo && ownerGroup.memberIds.includes(cb.id) && cb.id !== defId) {
+        return { ...cb, name: renamedTo };
+      }
+      if (cb.id !== defId) return cb;
+      return {
+        ...cb,
+        name: renamedTo || cb.name,
+        category: patch.category || cb.category,
+        partCode: patch.partCode !== undefined ? patch.partCode : cb.partCode,
+        spec: patch.spec !== undefined ? patch.spec : cb.spec,
+        material: patch.material !== undefined ? patch.material : cb.material,
+        defaultColor: patch.defaultColor !== undefined ? patch.defaultColor || undefined : cb.defaultColor,
+        measureMode: patch.measureMode || cb.measureMode,
+      };
+    });
+
+    const cleaned = cleanupGroupsAndOrders(
+      nextGroups,
+      state.categoryOrder,
+      state.favorites,
+      state.deletedBuiltinIds,
+      nextCustomBlocks,
+      nextMetadata
+    );
+
+    set({
+      blockMetadata: nextMetadata,
+      customBlocks: nextCustomBlocks,
+      blockGroups: cleaned.blockGroups,
+      categoryOrder: cleaned.categoryOrder,
+    });
+    persistState({
+      ...get(),
+      blockMetadata: nextMetadata,
+      customBlocks: nextCustomBlocks,
+      blockGroups: cleaned.blockGroups,
+      categoryOrder: cleaned.categoryOrder,
+    });
+  },
+
+  renameBlockGroup: (groupId, rawName) => {
+    const name = rawName.trim();
+    if (!name) return false;
+    const state = get();
+    const target = state.blockGroups.find((g) => g.id === groupId);
+    if (!target) return false;
+
+    const nextGroups = state.blockGroups.map((g) =>
+      g.id === groupId ? { ...g, name } : g
+    );
+    const nextMetadata: Record<string, BlockAttributesConfig> = { ...state.blockMetadata };
+    for (const memberId of target.memberIds) {
+      nextMetadata[memberId] = {
+        ...(nextMetadata[memberId] || {}),
+        name,
+      };
+    }
+    const memberSet = new Set(target.memberIds);
+    const nextCustomBlocks = state.customBlocks.map((cb) =>
+      memberSet.has(cb.id) ? { ...cb, name } : cb
+    );
+
+    set({
+      blockGroups: nextGroups,
+      blockMetadata: nextMetadata,
+      customBlocks: nextCustomBlocks,
+    });
+    persistState({
+      ...get(),
+      blockGroups: nextGroups,
+      blockMetadata: nextMetadata,
+      customBlocks: nextCustomBlocks,
+    });
+    return true;
+  },
+
+  getBlockEffectiveDefaults: (defId) => {
+    const state = get();
+    const raw: BlockDef[] = [
+      ...BUILTIN_BLOCK_DEFS,
+      ...state.customBlocks.map(customRecordToBlockDef),
+    ];
+    const base = raw.find((b) => b.id === defId);
+    if (!base) return {};
+    const resolved = resolveEffectiveBlockDef(base, state.blockMetadata, state.blockGroups, raw);
+    return {
+      blockName: resolved.name,
+      partCode: resolved.partCode || '',
+      diameter: resolved.diameter ?? '',
+      material: resolved.material ?? '',
+      strokeColor: resolved.defaultColor || undefined,
+      blockCategory: resolved.category !== '_DRAW_' ? resolved.category : '',
+      measureMode: resolved.measureMode || (resolved.isScalablePipe ? 'METER' : 'UNIT'),
+    };
+  },
+
   mergeIntoGroup: (sourceEntryId, targetEntryId, category) => {
     if (category === 'FAVORITES') return null;
     if (!sourceEntryId || !targetEntryId || sourceEntryId === targetEntryId) return null;
@@ -629,7 +843,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       state.deletedBuiltinIds,
       state.customBlocks,
       state.categoryOrder,
-      state.blockGroups
+      state.blockGroups,
+      state.blockMetadata
     );
     const currentOrder = entries.map((e) => e.entryId);
 
@@ -674,13 +889,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     let resultGroup: LibraryBlockGroup;
     if (targetEntry.kind === 'group') {
       const mergedMembers = Array.from(new Set([...targetEntry.group.memberIds, ...incomingIds]));
-      resultGroup = { ...targetEntry.group, memberIds: mergedMembers };
+      const sharedName = targetEntry.group.name?.trim() || targetEntry.members[0]?.name || '圖塊群';
+      resultGroup = { ...targetEntry.group, name: sharedName, memberIds: mergedMembers };
       nextGroups = nextGroups.map((g) => (g.id === resultGroup.id ? resultGroup : g));
     } else {
-      // 目標為單一圖塊：目標固定排在第 0 格當封面，拖入者排在其後
+      // 目標為單一圖塊：目標固定排在第 0 格當封面，且全群共享目標圖塊名稱
       resultGroup = {
         id: createUniqueId('libgrp'),
         category,
+        name: targetEntry.block.name,
         memberIds: Array.from(new Set([targetEntry.block.id, ...incomingIds])),
         createdAt: new Date().toISOString(),
       };
@@ -693,7 +910,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       { ...state.categoryOrder, [category]: nextOrder },
       state.favorites,
       state.deletedBuiltinIds,
-      state.customBlocks
+      state.customBlocks,
+      state.blockMetadata
     );
 
     set({
@@ -720,7 +938,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       state.deletedBuiltinIds,
       state.customBlocks,
       state.categoryOrder,
-      state.blockGroups
+      state.blockGroups,
+      state.blockMetadata
     );
     const currentOrder = entries.map((e) => e.entryId);
     const remaining = target.memberIds.filter((id) => id !== blockId);
@@ -781,7 +1000,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       state.deletedBuiltinIds,
       state.customBlocks,
       state.categoryOrder,
-      state.blockGroups
+      state.blockGroups,
+      state.blockMetadata
     );
     const currentOrder = entries.map((e) => e.entryId);
     const nextOrder = currentOrder.flatMap((id) => (id === groupId ? target.memberIds : [id]));
@@ -849,6 +1069,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       customBlocks,
       categoryOrder,
       blockGroups,
+      blockMetadata,
     } = get();
 
     return buildCategoryEntries(
@@ -857,7 +1078,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinIds,
       customBlocks,
       categoryOrder,
-      blockGroups
+      blockGroups,
+      blockMetadata
     );
   },
 
@@ -880,6 +1102,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       blockGroups: s.blockGroups,
       customCategories: s.customCategories,
       deletedBuiltinCategoryIds: s.deletedBuiltinCategoryIds,
+      blockMetadata: s.blockMetadata,
     };
   },
 
@@ -923,12 +1146,19 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         ? data.deletedBuiltinCategoryIds
         : [];
 
+    const incomingMetadata =
+      data.blockMetadata && typeof data.blockMetadata === 'object' ? data.blockMetadata : {};
+    const nextBlockMetadata = merge
+      ? { ...incomingMetadata, ...s.blockMetadata }
+      : incomingMetadata;
+
     const cleaned = cleanupGroupsAndOrders(
       nextBlockGroups,
       nextCategoryOrder,
       nextFavorites,
       nextDeletedBuiltins,
-      nextCustomBlocks
+      nextCustomBlocks,
+      nextBlockMetadata
     );
 
     const nextActiveCategory: LibraryCategoryId =
@@ -947,6 +1177,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
+      blockMetadata: nextBlockMetadata,
     });
     persistState({
       ...get(),
@@ -958,6 +1189,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
+      blockMetadata: nextBlockMetadata,
     });
   },
 }));
