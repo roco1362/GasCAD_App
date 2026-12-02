@@ -724,7 +724,6 @@ export function buildOutputCompositionSvg(
             <image href="${safeHref}" xlink:href="${safeHref}" x="${(-drawW / 2).toFixed(2)}" y="${(-drawH / 2).toFixed(2)}" width="${drawW.toFixed(2)}" height="${drawH.toFixed(2)}" preserveAspectRatio="none" />
           </g>
         </g>
-        <rect x="${mapClip.x.toFixed(2)}" y="${mapClip.y.toFixed(2)}" width="${mapClip.width.toFixed(2)}" height="${mapClip.height.toFixed(2)}" fill="none" stroke="#0f172a" stroke-width="1.5" />
       </g>`;
         })()
       : '';
