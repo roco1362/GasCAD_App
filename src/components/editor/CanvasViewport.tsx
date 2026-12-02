@@ -145,6 +145,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const showToast = useUiStore((s) => s.showToast);
+  const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
 
   // 即時互動疊層狀態（懸停節點、鄰近靜止/移動節點、吸附目標、網格吸附點、框選矩形、繪圖草稿、HUD）
   const [hoverNode, setHoverNode] = useState<SnapNode | null>(null);
@@ -1769,9 +1770,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       {/* 浮動功能列（由父層傳入渲染，避免版面跳動） */}
       {children}
 
-      {/* 左下角即時互動 HUD */}
+      {/* 左下角即時互動 HUD（繪圖欄展開時自動右移避讓） */}
       {hudText && (
-        <div className="no-print absolute bottom-3 left-3 px-2.5 py-1 rounded-lg bg-slate-900/85 text-white text-xs font-mono shadow-md pointer-events-none z-20">
+        <div
+          className={`no-print absolute bottom-3 px-2.5 py-1 rounded-lg bg-slate-900/85 text-white text-xs font-mono shadow-md pointer-events-none z-20 transition-[left] duration-200 ${
+            workspaceMode === 'DRAW' && drawToolbarOpen ? 'left-14' : 'left-3'
+          }`}
+        >
           {hudText}
         </div>
       )}

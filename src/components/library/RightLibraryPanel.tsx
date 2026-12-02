@@ -1,4 +1,6 @@
 import {
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   Download,
   Layers,
@@ -114,6 +116,8 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
     const showToast = useUiStore((s) => s.showToast);
     const openCloudSyncModal = useUiStore((s) => s.openCloudSyncModal);
+    const libraryPanelOpen = useUiStore((s) => s.libraryPanelOpen);
+    const toggleLibraryPanel = useUiStore((s) => s.toggleLibraryPanel);
     const cloudConfig = useCloudSyncStore((s) => s.config);
     const cloudStatus = useCloudSyncStore((s) => s.status);
 
@@ -238,6 +242,15 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       window.addEventListener('click', close);
       return () => window.removeEventListener('click', close);
     }, [contextMenu]);
+
+    useEffect(() => {
+      if (libraryPanelOpen) return;
+      setExpandedGroup(null);
+      setContextMenu(null);
+      setCanvasDropIndex(null);
+      setCanvasMergeTargetId(null);
+      setRowDropIndex(null);
+    }, [libraryPanelOpen]);
 
     /** 判定拖曳懸停在右側清單時：卡片上下 24% 為排序插入，中間 52% 為重疊合併成圖塊群 */
     const computeListDropIntent = (
@@ -496,35 +509,68 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
     return (
       <>
+        {/* 收合狀態：右上角精簡展開鈕（顯示圖塊圖示與目前分類，不佔繪圖空間） */}
+        {!libraryPanelOpen && (
+          <button
+            type="button"
+            onClick={toggleLibraryPanel}
+            onPointerDown={(e) => e.stopPropagation()}
+            data-tooltip={`展開圖塊區（目前：${activeCategoryLabel || '圖塊'} · ${totalBlockCount} 個）`}
+            data-tooltip-pos="left"
+            aria-label="展開圖塊區"
+            aria-expanded={false}
+            className="no-print absolute top-2.5 right-2 z-20 h-9 px-2 rounded-xl bg-white/94 backdrop-blur-md border border-slate-200/90 shadow-md shadow-slate-900/10 text-slate-700 hover:bg-white hover:text-blue-600 hover:border-blue-300 flex items-center gap-1 transition"
+          >
+            <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+            <Layers className="w-4 h-4 text-blue-600" />
+            <span className="text-[11px] font-bold text-slate-700 max-w-[48px] truncate">
+              {activeCategoryLabel || '圖塊'}
+            </span>
+          </button>
+        )}
+
+        {/* 展開狀態：右側浮動覆蓋式圖塊區（滑入／滑出，畫布永遠維持 100% 滿版寬度） */}
         <aside
           id="right-library-panel"
           ref={panelRef}
-          className={`w-[74px] sm:w-[78px] shrink-0 bg-white border-l flex flex-col min-h-0 z-20 relative no-print transition-colors ${
+          aria-hidden={!libraryPanelOpen}
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`absolute top-0 bottom-0 right-0 w-[74px] sm:w-[78px] bg-white/96 backdrop-blur-md border-l shadow-lg shadow-slate-900/10 flex flex-col min-h-0 z-20 no-print transition-[transform,border-color,background-color] duration-200 ease-out ${
+            libraryPanelOpen ? 'translate-x-0 pointer-events-auto' : 'translate-x-full pointer-events-none'
+          } ${
             activeDropIndex !== null || effectiveMergeTargetId
-              ? 'border-blue-500 bg-blue-50/40'
+              ? 'border-blue-500 bg-blue-50/60'
               : 'border-slate-200'
           }`}
         >
-          {/* 頂部精簡標題與下拉分類 */}
+          {/* 頂部精簡標題、收合鈕與下拉分類 */}
           <div className="p-1 border-b border-slate-200 bg-slate-50/90 flex flex-col gap-1 shrink-0">
             <div className="flex items-center justify-between px-0.5 gap-0.5">
-              <span className="text-[10px] font-bold text-slate-700 truncate">圖塊</span>
+              <button
+                type="button"
+                onClick={toggleLibraryPanel}
+                data-tooltip="隱藏圖塊區（加大繪圖空間）"
+                data-tooltip-pos="left"
+                aria-label="隱藏圖塊區"
+                aria-expanded={libraryPanelOpen}
+                className="h-5 px-1 rounded bg-slate-200/80 hover:bg-blue-100 text-slate-600 hover:text-blue-700 flex items-center gap-0.5 transition shrink-0"
+              >
+                <span className="text-[10px] font-bold">圖塊</span>
+                <ChevronRight className="w-3 h-3" />
+              </button>
               <div className="flex items-center gap-0.5 shrink-0">
-                <span className="text-[9px] px-1 rounded-full bg-slate-200 text-slate-600 font-semibold font-mono">
-                  {totalBlockCount}
-                </span>
                 <button
                   type="button"
                   onClick={() => {
                     setExpandedGroup(null);
                     setCategoryModalOpen(true);
                   }}
-                  data-tooltip="新增或管理類別"
+                  data-tooltip={`新增或管理類別（目前 ${totalBlockCount} 個圖塊）`}
                   data-tooltip-pos="left"
                   aria-label="新增或管理類別"
-                  className="w-4 h-4 rounded flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-100/80 transition"
+                  className="w-5 h-5 rounded flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-100/80 transition"
                 >
-                  <Plus className="w-3 h-3 stroke-[2.5]" />
+                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                 </button>
               </div>
             </div>

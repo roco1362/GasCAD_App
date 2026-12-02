@@ -314,14 +314,16 @@ export function EditorWorkspace() {
     );
   };
 
-  // 從畫布拖曳框選物件進入右側窄版圖塊區（僅「繪圖區」開放繪製圖塊與表格入庫）
+  // 從畫布拖曳框選物件進入右側窄版圖塊區（僅「繪圖區」且圖塊區展開時開放拖曳入庫）
   const handleLibraryDragHover = (clientX: number, clientY: number) => {
     if (useEditorStore.getState().workspaceMode !== 'DRAW') return false;
+    if (!useUiStore.getState().libraryPanelOpen) return false;
     return libraryRef.current?.updateDropIndicator(clientX, clientY) ?? false;
   };
 
   const handleLibraryDragDrop = (clientX: number, clientY: number) => {
     if (useEditorStore.getState().workspaceMode !== 'DRAW') return false;
+    if (!useUiStore.getState().libraryPanelOpen) return false;
     const dropRes = libraryRef.current?.commitDrop(clientX, clientY);
     if (!dropRes) return false;
 

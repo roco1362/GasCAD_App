@@ -1,4 +1,6 @@
 import {
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Eraser,
   Hand,
@@ -10,6 +12,7 @@ import {
 } from 'lucide-react';
 import { DRAW_COLOR_SWATCHES } from '../../constants/canvas';
 import { useEditorStore } from '../../store/useEditorStore';
+import { useUiStore } from '../../store/useUiStore';
 import type { DrawTool } from '../../types/interaction';
 
 const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: typeof MousePointer2 }> = [
@@ -37,33 +40,83 @@ export function LeftDrawToolbar() {
     setDrawColor,
   } = useEditorStore();
 
+  const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
+  const toggleDrawToolbar = useUiStore((s) => s.toggleDrawToolbar);
+
+  const activeToolMeta = TOOLS.find((t) => t.id === activeTool) || TOOLS[0];
+  const ActiveToolIcon = activeToolMeta.icon;
+
   return (
-    <aside
-      id="left-draw-toolbar"
-      className="w-11 shrink-0 bg-white/95 backdrop-blur-md border-r border-slate-200/90 flex flex-col items-center py-2 gap-1 overflow-y-auto no-scrollbar z-20 no-print"
-    >
-      {TOOLS.map((tool) => {
-        const Icon = tool.icon;
-        const active = activeTool === tool.id;
-        return (
-          <button
-            key={tool.id}
-            type="button"
-            onClick={() => setActiveTool(tool.id)}
-            data-tooltip={tool.tooltip}
-            data-tooltip-pos="right"
-            aria-label={tool.tooltip}
-            aria-pressed={active}
-            className={`w-8 h-8 rounded-xl flex items-center justify-center transition ${
-              active
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <Icon className="w-4 h-4" />
-          </button>
-        );
-      })}
+    <>
+      {/* 收合狀態：左上角精簡展開鈕（顯示目前作用中工具與畫筆顏色，不佔繪圖空間） */}
+      {!drawToolbarOpen && (
+        <button
+          type="button"
+          onClick={toggleDrawToolbar}
+          onPointerDown={(e) => e.stopPropagation()}
+          data-tooltip={`展開繪圖欄（目前：${activeToolMeta.tooltip}）`}
+          data-tooltip-pos="right"
+          aria-label="展開繪圖欄"
+          aria-expanded={false}
+          className="no-print absolute top-2.5 left-2 z-20 h-9 px-2 rounded-xl bg-white/94 backdrop-blur-md border border-slate-200/90 shadow-md shadow-slate-900/10 text-slate-700 hover:bg-white hover:text-blue-600 hover:border-blue-300 flex items-center gap-1 transition"
+        >
+          <span className="relative flex items-center justify-center">
+            <ActiveToolIcon className="w-4 h-4 text-blue-600" />
+            <span
+              className="w-2 h-2 rounded-full border border-white absolute -bottom-1 -right-1 shadow-xs"
+              style={{ backgroundColor: drawColor }}
+            />
+          </span>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+        </button>
+      )}
+
+      {/* 展開狀態：左側浮動覆蓋式繪圖欄（滑入／滑出，畫布永遠維持 100% 滿版寬度） */}
+      <aside
+        id="left-draw-toolbar"
+        aria-hidden={!drawToolbarOpen}
+        onPointerDown={(e) => e.stopPropagation()}
+        className={`absolute top-0 bottom-0 left-0 w-11 bg-white/96 backdrop-blur-md border-r border-slate-200/90 shadow-lg shadow-slate-900/10 flex flex-col items-center py-1.5 gap-1 overflow-y-auto no-scrollbar z-20 no-print transition-transform duration-200 ease-out ${
+          drawToolbarOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-full pointer-events-none'
+        }`}
+      >
+        {/* 頂部收合繪圖欄按鈕 */}
+        <button
+          type="button"
+          onClick={toggleDrawToolbar}
+          data-tooltip="隱藏繪圖欄（加大繪圖空間）"
+          data-tooltip-pos="right"
+          aria-label="隱藏繪圖欄"
+          aria-expanded={drawToolbarOpen}
+          className="w-8 h-7 rounded-lg bg-slate-100/90 text-slate-500 hover:bg-blue-50 hover:text-blue-600 flex items-center justify-center transition shrink-0"
+        >
+          <ChevronLeft className="w-4 h-4" />
+        </button>
+
+        <div className="w-6 h-px bg-slate-200 my-0.5 shrink-0" />
+
+        {TOOLS.map((tool) => {
+          const Icon = tool.icon;
+          const active = activeTool === tool.id;
+          return (
+            <button
+              key={tool.id}
+              type="button"
+              onClick={() => setActiveTool(tool.id)}
+              data-tooltip={tool.tooltip}
+              data-tooltip-pos="right"
+              aria-label={tool.tooltip}
+              aria-pressed={active}
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition shrink-0 ${
+                active
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+            </button>
+          );
+        })}
 
       <div className="w-6 h-px bg-slate-200 my-1" />
 
@@ -159,5 +212,6 @@ export function LeftDrawToolbar() {
         ))}
       </div>
     </aside>
+    </>
   );
 }
