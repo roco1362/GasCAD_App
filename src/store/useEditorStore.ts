@@ -469,7 +469,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         nextPaper = builtin.defaultPaperSize;
       } else if (custom?.customBounds) {
         nextPaper =
-          custom.customBounds.width > custom.customBounds.height * 1.15 ? 'A4_LANDSCAPE' : 'A4';
+          custom.customBounds.width > custom.customBounds.height * 1.15 ? 'A3_LANDSCAPE' : 'A4';
       }
       return {
         outputConfig: {
