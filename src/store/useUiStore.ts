@@ -12,6 +12,9 @@ interface UiState {
   bomModalOpen: boolean;
   clearModalOpen: boolean;
   storageStatus: StorageStatusInfo | null;
+  outputPanelOpen: boolean;
+  outputDragTarget: 'artwork' | 'view';
+  outputViewZoom: number;
 
   setActiveView: (view: ActiveView) => void;
   showToast: (msg: string) => void;
@@ -24,6 +27,10 @@ interface UiState {
   openClearModal: () => void;
   closeClearModal: () => void;
   setStorageStatus: (status: StorageStatusInfo) => void;
+  setOutputPanelOpen: (open: boolean) => void;
+  toggleOutputPanel: () => void;
+  setOutputDragTarget: (target: 'artwork' | 'view') => void;
+  setOutputViewZoom: (zoom: number) => void;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -37,6 +44,9 @@ export const useUiStore = create<UiState>((set) => ({
   bomModalOpen: false,
   clearModalOpen: false,
   storageStatus: null,
+  outputPanelOpen: false,
+  outputDragTarget: 'artwork',
+  outputViewZoom: 0.62,
 
   setActiveView: (view) => set({ activeView: view }),
 
@@ -57,4 +67,8 @@ export const useUiStore = create<UiState>((set) => ({
   openClearModal: () => set({ clearModalOpen: true }),
   closeClearModal: () => set({ clearModalOpen: false }),
   setStorageStatus: (status) => set({ storageStatus: status }),
+  setOutputPanelOpen: (open) => set({ outputPanelOpen: open }),
+  toggleOutputPanel: () => set((s) => ({ outputPanelOpen: !s.outputPanelOpen })),
+  setOutputDragTarget: (target) => set({ outputDragTarget: target }),
+  setOutputViewZoom: (zoom) => set({ outputViewZoom: zoom }),
 }));

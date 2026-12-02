@@ -1,5 +1,6 @@
 import { ChevronDown, Grid3X3 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { GRID_SPACING_PRESETS_CM, GRID_STYLE_OPTIONS, PX_PER_CM } from '../../constants/canvas';
 import { pxToMeters } from '../../engine/scale';
 import { useEditorStore } from '../../store/useEditorStore';
@@ -70,24 +71,45 @@ export function GridPopoverMenu() {
   const setGridOpacity = useEditorStore((s) => s.setGridOpacity);
 
   const [open, setOpen] = useState(false);
+  const [popoverPos, setPopoverPos] = useState<{ left: number; top: number }>({ left: 8, top: 48 });
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  const syncPosition = () => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = 288;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    setPopoverPos({ left, top: rect.bottom + 6 });
+  };
 
   useEffect(() => {
     if (!open) return;
+    syncPosition();
     const onDocDown = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        wrapperRef.current &&
+        !wrapperRef.current.contains(target) &&
+        (!popoverRef.current || !popoverRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
+    const onResize = () => syncPosition();
     document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('resize', onResize);
+    };
   }, [open]);
 
   const currentMeta = GRID_STYLE_OPTIONS.find((o) => o.id === gridStyle) || GRID_STYLE_OPTIONS[0];
   const realMetersPerGrid = pxToMeters(gridSpacingCm * PX_PER_CM, { scaleCm, scaleM });
 
   return (
-    <div className="relative" ref={wrapperRef}>
+    <div className="relative shrink-0" ref={wrapperRef}>
       {/* 分離式純圖標網格按鈕：左側開關格線，右側展開格式與間距設定 */}
       <div
         className={`inline-flex items-stretch rounded-xl border overflow-hidden transition ${
@@ -115,7 +137,10 @@ export function GridPopoverMenu() {
         </button>
         <button
           type="button"
-          onClick={() => setOpen((prev) => !prev)}
+          onClick={() => {
+            if (!open) syncPosition();
+            setOpen((prev) => !prev);
+          }}
           data-tooltip="格線格式、間距與透明度"
           data-tooltip-pos="bottom"
           aria-expanded={open}
@@ -130,8 +155,13 @@ export function GridPopoverMenu() {
         </button>
       </div>
 
-      {open && (
-        <div className="absolute left-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 z-50 text-xs">
+      {open &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={{ left: popoverPos.left, top: popoverPos.top }}
+            className="fixed w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 z-50 text-xs"
+          >
           {/* 標題與格線總開關 */}
           <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-slate-100">
             <span className="font-bold text-slate-800">格線格式與間距</span>
@@ -313,8 +343,9 @@ export function GridPopoverMenu() {
               </div>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

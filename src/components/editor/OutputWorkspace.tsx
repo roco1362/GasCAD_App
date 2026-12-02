@@ -5,12 +5,7 @@ import {
   Eye,
   EyeOff,
   FileText,
-  Hand,
   ImagePlus,
-  Map as MapIcon,
-  Maximize2,
-  Move,
-  PanelRightClose,
   PanelRightOpen,
   PenTool,
   Printer,
@@ -21,10 +16,16 @@ import {
   Table2,
   Trash2,
   X,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { OUTPUT_PAPER_SIZES } from '../../constants/canvas';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
@@ -50,6 +51,14 @@ import type { FrameData } from '../../types/element';
 import type { OutputMapPhotoConfig, OutputPaperSize } from '../../types/project';
 import { readMapImageFile } from '../../utils/mapImageImport';
 
+export interface OutputWorkspaceHandle {
+  fitPaperToPreview: () => void;
+  zoomByStep: (factor: number) => void;
+  openMapFilePicker: () => void;
+  clearMapPhoto: () => void;
+  toggleMapMask: () => void;
+}
+
 interface OutputWorkspaceProps {
   onExportPng: () => void;
   onExportSvg: () => void;
@@ -61,11 +70,8 @@ type ActiveMaskZone = 'none' | 'main' | 'map';
 
 const PAPER_SIZE_LIST: OutputPaperSize[] = ['A4', 'A3_LANDSCAPE'];
 
-export function OutputWorkspace({
-  onExportPng,
-  onExportSvg,
-  onPrintPdf,
-}: OutputWorkspaceProps) {
+export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspaceProps>(
+  function OutputWorkspace({ onExportPng, onExportSvg, onPrintPdf }, ref) {
   const previewContainerRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
   const mapFileInputRef = useRef<HTMLInputElement>(null);
@@ -89,14 +95,24 @@ export function OutputWorkspace({
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const showToast = useUiStore((s) => s.showToast);
 
-  // 表格功能區預設隱藏，點擊需要時再展開
-  const [panelOpen, setPanelOpen] = useState(false);
+  // 表格功能區與檢視控制改由頂部單一功能列統一操作
+  const panelOpen = useUiStore((s) => s.outputPanelOpen);
+  const setPanelOpen = useUiStore((s) => s.setOutputPanelOpen);
+  const dragTarget = useUiStore((s) => s.outputDragTarget);
+  const setOutputViewZoom = useUiStore((s) => s.setOutputViewZoom);
+
   const [panelTab, setPanelTab] = useState<PanelTab>('templates');
   const [showAllCustomBlocks, setShowAllCustomBlocks] = useState(false);
-  const [dragTarget, setDragTarget] = useState<'artwork' | 'view'>('artwork');
   const [activeMaskZone, setActiveMaskZone] = useState<ActiveMaskZone>('none');
   const [isDraggingArtwork, setIsDraggingArtwork] = useState(false);
   const [isPinchingArtwork, setIsPinchingArtwork] = useState(false);
+
+  // 切換至手掌平移檢視時自動取消遮罩啟用虛線
+  useEffect(() => {
+    if (dragTarget === 'view') {
+      setActiveMaskZone('none');
+    }
+  }, [dragTarget]);
 
   // 按 Esc 快速收合表格功能區或結束遮罩區啟用狀態
   useEffect(() => {
@@ -109,11 +125,15 @@ export function OutputWorkspace({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [panelOpen, activeMaskZone]);
+  }, [panelOpen, setPanelOpen, activeMaskZone]);
 
   // 預覽視窗縮放與平移狀態（獨立於貼圖作品與地圖相片偏移）
   const [viewZoom, setViewZoom] = useState(0.62);
   const [viewPan, setViewPan] = useState({ x: 0, y: 0 });
+
+  useEffect(() => {
+    setOutputViewZoom(viewZoom);
+  }, [viewZoom, setOutputViewZoom]);
 
   const dragRef = useRef<{
     mode: 'artwork' | 'map' | 'view' | null;
@@ -249,6 +269,22 @@ export function OutputWorkspace({
     window.addEventListener('resize', fitPaperToPreview);
     return () => window.removeEventListener('resize', fitPaperToPreview);
   }, [fitPaperToPreview]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      fitPaperToPreview,
+      zoomByStep: (factor: number) => {
+        setViewZoom((z) => Number(Math.min(2.4, Math.max(0.18, z * factor)).toFixed(3)));
+      },
+      openMapFilePicker: () => {
+        mapFileInputRef.current?.click();
+      },
+      clearMapPhoto: handleClearMapPhoto,
+      toggleMapMask: handleToggleMapMask,
+    }),
+    [fitPaperToPreview, handleClearMapPhoto, handleToggleMapMask]
+  );
 
   const outputTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const outputPinchRef = useRef<
@@ -712,215 +748,6 @@ export function OutputWorkspace({
     <div id="output-workspace" className="flex-1 flex relative min-h-0 overflow-hidden bg-slate-200/80">
       {/* 左／中區：出圖表格遮罩即時預覽畫布（預設全寬顯示） */}
       <section className="flex-1 relative flex flex-col min-w-0 overflow-hidden">
-        {/* 預覽頂部極簡純圖標列 */}
-        <div className="shrink-0 h-10 px-3 bg-white/90 backdrop-blur-md border-b border-slate-200/80 flex items-center justify-between gap-2 z-10">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              data-tooltip={`目前套用表格：${activeTemplate.name}（${paper.label}）`}
-              data-tooltip-pos="bottom"
-              className="text-xs font-semibold text-slate-700 truncate"
-            >
-              {activeTemplate.name}
-            </span>
-            <span className="hidden sm:inline text-[11px] font-mono text-slate-400">
-              {paper.shortLabel}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1">
-            {/* 拖曳模式純圖標切換：對位作品 vs 平移檢視 */}
-            <div className="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-0.5 gap-0.5">
-              <button
-                type="button"
-                onClick={() => setDragTarget('artwork')}
-                data-tooltip="拖曳移動貼圖作品對位"
-                data-tooltip-pos="bottom"
-                aria-label="拖曳移動貼圖作品對位"
-                aria-pressed={dragTarget === 'artwork'}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
-                  dragTarget === 'artwork'
-                    ? 'bg-white text-blue-600 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Move className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDragTarget('view');
-                  setActiveMaskZone('none');
-                }}
-                data-tooltip="拖曳平移預覽視角"
-                data-tooltip-pos="bottom"
-                aria-label="拖曳平移預覽視角"
-                aria-pressed={dragTarget === 'view'}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
-                  dragTarget === 'view'
-                    ? 'bg-white text-blue-600 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Hand className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* 顯示／隱藏與匯入左上角地圖相片小遮罩（PNG / JPEG） */}
-            <div className="flex items-center gap-0.5">
-              <button
-                type="button"
-                onClick={handleToggleMapMask}
-                data-tooltip={
-                  showMapMask
-                    ? `隱藏地圖小遮罩（${mapSizeCm}×${mapSizeCm}cm）`
-                    : `顯示地圖小遮罩（${mapSizeCm}×${mapSizeCm}cm）`
-                }
-                data-tooltip-pos="bottom"
-                aria-label={showMapMask ? '隱藏地圖小遮罩' : '顯示地圖小遮罩'}
-                aria-pressed={showMapMask}
-                className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
-                  showMapMask
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                    : 'border-transparent text-slate-400 hover:border-slate-200 hover:bg-slate-50 hover:text-slate-600'
-                }`}
-              >
-                <MapIcon className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => mapFileInputRef.current?.click()}
-                data-tooltip={
-                  mapPhoto
-                    ? `更換地圖相片（${mapSizeCm}×${mapSizeCm}cm，PNG / JPEG）`
-                    : `匯入地圖相片（${mapSizeCm}×${mapSizeCm}cm，PNG / JPEG）`
-                }
-                data-tooltip-pos="bottom"
-                aria-label="匯入地圖相片"
-                className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
-                  mapPhoto
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                    : 'border-transparent text-slate-600 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700'
-                }`}
-              >
-                <ImagePlus className="w-4 h-4" />
-              </button>
-              {mapPhoto && (
-                <button
-                  type="button"
-                  onClick={handleClearMapPhoto}
-                  data-tooltip="移除地圖相片"
-                  data-tooltip-pos="bottom"
-                  aria-label="移除地圖相片"
-                  className="w-7 h-8 rounded-xl border border-transparent hover:border-rose-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                autoFitOutputArtwork(customBlocks);
-                showToast('已自動將貼圖作品置中適配表格遮罩視窗');
-              }}
-              data-tooltip="自動置中適配表格視窗"
-              data-tooltip-pos="bottom"
-              aria-label="自動適配"
-              className="w-8 h-8 rounded-xl border border-transparent hover:border-blue-200 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition"
-            >
-              <Sparkles className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                updateOutputConfig({ showOverflowGhost: !outputConfig.showOverflowGhost })
-              }
-              data-tooltip={
-                outputConfig.showOverflowGhost ? '裁切外半透明透視：開啟' : '裁切外半透明透視：關閉'
-              }
-              data-tooltip-pos="bottom"
-              aria-label="切換裁切外半透明透視"
-              aria-pressed={Boolean(outputConfig.showOverflowGhost)}
-              className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
-                outputConfig.showOverflowGhost
-                  ? 'border-blue-200 bg-blue-50 text-blue-600'
-                  : 'border-transparent text-slate-500 hover:border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              {outputConfig.showOverflowGhost ? (
-                <Eye className="w-4 h-4" />
-              ) : (
-                <EyeOff className="w-4 h-4" />
-              )}
-            </button>
-
-            <div className="flex items-center gap-0.5 bg-slate-50 border border-slate-200/80 rounded-xl p-0.5">
-              <button
-                type="button"
-                onClick={() => setViewZoom((z) => Math.max(0.2, Number((z * 0.85).toFixed(3))))}
-                data-tooltip="縮小預覽"
-                data-tooltip-pos="bottom"
-                aria-label="縮小預覽"
-                className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 flex items-center justify-center transition"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={fitPaperToPreview}
-                data-tooltip="紙張適配視窗"
-                data-tooltip-pos="bottom"
-                aria-label="紙張適配視窗"
-                className="px-1.5 h-7 rounded-lg hover:bg-white font-mono text-[11px] font-semibold text-slate-700 min-w-[40px] text-center transition"
-              >
-                {Math.round(viewZoom * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewZoom((z) => Math.min(2.4, Number((z * 1.18).toFixed(3))))}
-                data-tooltip="放大預覽"
-                data-tooltip-pos="bottom"
-                aria-label="放大預覽"
-                className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 flex items-center justify-center transition"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={fitPaperToPreview}
-                data-tooltip="重置紙張檢視"
-                data-tooltip-pos="bottom"
-                aria-label="重置紙張檢視"
-                className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 flex items-center justify-center transition"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setPanelOpen((v) => !v)}
-              data-tooltip={panelOpen ? '隱藏表格功能區 (Esc)' : '展開表格功能區'}
-              data-tooltip-pos="bottom"
-              aria-label={panelOpen ? '隱藏表格功能區' : '展開表格功能區'}
-              aria-expanded={panelOpen}
-              className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
-                panelOpen
-                  ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
-                  : 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-              }`}
-            >
-              {panelOpen ? (
-                <PanelRightClose className="w-4 h-4" />
-              ) : (
-                <PanelRightOpen className="w-4 h-4" />
-              )}
-            </button>
-          </div>
-        </div>
-
         {/* 互動紙張預覽區域 */}
         <div
           ref={previewContainerRef}
@@ -1866,4 +1693,4 @@ export function OutputWorkspace({
       />
     </div>
   );
-}
+});
