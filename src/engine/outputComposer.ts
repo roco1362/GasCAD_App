@@ -765,3 +765,29 @@ export function computeOutputArtworkPinch(
     artworkOffsetY: Number(nextOffsetY.toFixed(1)),
   };
 }
+
+/** 出圖區遮罩啟用時，滑鼠滾輪以指定紙張焦點縮放遮罩內畫布 */
+export function computeOutputArtworkWheelZoom(
+  curScale: number,
+  curOffsetX: number,
+  curOffsetY: number,
+  pivotPaperX: number,
+  pivotPaperY: number,
+  factor: number,
+  minScale = 0.15,
+  maxScale = 4
+): { artworkScale: number; artworkOffsetX: number; artworkOffsetY: number } {
+  return computeOutputArtworkPinch(
+    curScale,
+    curOffsetX,
+    curOffsetY,
+    pivotPaperX,
+    pivotPaperY,
+    100,
+    100 * factor,
+    pivotPaperX,
+    pivotPaperY,
+    minScale,
+    maxScale
+  );
+}

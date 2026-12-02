@@ -27,6 +27,7 @@ import {
   BUILTIN_OUTPUT_TEMPLATES,
   clientToPaperPoint,
   computeOutputArtworkPinch,
+  computeOutputArtworkWheelZoom,
   getAvailableOutputTemplates,
   getOutputPaperSpec,
   getTableMaskClipRect,
@@ -83,20 +84,22 @@ export function OutputWorkspace({
   const [panelTab, setPanelTab] = useState<PanelTab>('templates');
   const [showAllCustomBlocks, setShowAllCustomBlocks] = useState(false);
   const [dragTarget, setDragTarget] = useState<'artwork' | 'view'>('artwork');
+  const [maskActive, setMaskActive] = useState(false);
   const [isDraggingArtwork, setIsDraggingArtwork] = useState(false);
   const [isPinchingArtwork, setIsPinchingArtwork] = useState(false);
 
-  // 按 Esc 快速收合表格功能區
+  // 按 Esc 快速收合表格功能區或結束遮罩區啟用狀態
   useEffect(() => {
-    if (!panelOpen) return;
+    if (!panelOpen && !maskActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setPanelOpen(false);
+        if (panelOpen) setPanelOpen(false);
+        else if (maskActive) setMaskActive(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [panelOpen]);
+  }, [panelOpen, maskActive]);
 
   // 預覽視窗縮放與平移狀態（獨立於貼圖作品偏移）
   const [viewZoom, setViewZoom] = useState(0.62);
@@ -201,17 +204,52 @@ export function OutputWorkspace({
     | null
   >(null);
 
-  // 滑鼠滾輪與 iOS 系統手勢阻擋
+  const maskActiveRef = useRef(maskActive);
+  maskActiveRef.current = maskActive;
+  const paperSizeRef = useRef(paper);
+  paperSizeRef.current = paper;
+  const clipRectRef = useRef(clipRect);
+  clipRectRef.current = clipRect;
+
+  // 滑鼠滾輪與 iOS 系統手勢阻擋（遮罩區啟用時滾輪縮放遮罩內畫布，否則縮放預覽紙張）
   useEffect(() => {
     const container = previewContainerRef.current;
     if (!container) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.1 : 0.9;
-      if (e.shiftKey) {
-        const cur = useEditorStore.getState().outputConfig.artworkScale || 1;
-        const nextScale = Number(Math.min(4, Math.max(0.15, cur * factor)).toFixed(3));
-        useEditorStore.getState().updateOutputConfig({ artworkScale: nextScale });
+      if (maskActiveRef.current || e.shiftKey) {
+        const cfg = useEditorStore.getState().outputConfig;
+        const curScale = cfg.artworkScale || 1;
+        const curOffsetX = cfg.artworkOffsetX || 0;
+        const curOffsetY = cfg.artworkOffsetY || 0;
+        const curClip = clipRectRef.current;
+        const curPaper = paperSizeRef.current;
+        const paperRect = paperRef.current?.getBoundingClientRect();
+        let pivotX = curClip.x + curClip.width / 2;
+        let pivotY = curClip.y + curClip.height / 2;
+        if (paperRect) {
+          const pt = clientToPaperPoint(
+            e.clientX,
+            e.clientY,
+            paperRect,
+            curPaper.width,
+            curPaper.height
+          );
+          if (isPointInClipRect(pt, curClip)) {
+            pivotX = pt.x;
+            pivotY = pt.y;
+          }
+        }
+        const next = computeOutputArtworkWheelZoom(
+          curScale,
+          curOffsetX,
+          curOffsetY,
+          pivotX,
+          pivotY,
+          factor
+        );
+        useEditorStore.getState().updateOutputConfig(next);
       } else {
         setViewZoom((z) => Number(Math.min(2.4, Math.max(0.18, z * factor)).toFixed(3)));
       }
@@ -268,6 +306,7 @@ export function OutputWorkspace({
           dragTarget !== 'view' && midPaper !== null && isPointInClipRect(midPaper, clipRect);
 
         if (pinchInsideMask && midPaper) {
+          setMaskActive(true);
           setIsDraggingArtwork(true);
           setIsPinchingArtwork(true);
           outputPinchRef.current = {
@@ -280,6 +319,7 @@ export function OutputWorkspace({
             startPaperY: midPaper.y,
           };
         } else {
+          setMaskActive(false);
           setIsDraggingArtwork(false);
           setIsPinchingArtwork(false);
           outputPinchRef.current = {
@@ -297,8 +337,20 @@ export function OutputWorkspace({
       if (outputPinchRef.current) return;
     }
 
-    const mode: 'artwork' | 'view' =
-      e.button === 1 || dragTarget === 'view' ? 'view' : 'artwork';
+    // 點擊遮罩區內 → 顯示遮罩虛線並啟用滾輪縮放遮罩畫布；點擊遮罩區外 → 隱藏虛線恢復正常
+    const paperRect = paperRef.current?.getBoundingClientRect();
+    const downPaper = paperRect
+      ? clientToPaperPoint(e.clientX, e.clientY, paperRect, paper.width, paper.height)
+      : null;
+    const clickedInsideMask =
+      e.button !== 1 &&
+      dragTarget !== 'view' &&
+      downPaper !== null &&
+      isPointInClipRect(downPaper, clipRect);
+
+    setMaskActive(clickedInsideMask);
+
+    const mode: 'artwork' | 'view' = clickedInsideMask ? 'artwork' : 'view';
     dragRef.current = {
       mode,
       startClientX: e.clientX,
@@ -454,7 +506,10 @@ export function OutputWorkspace({
               </button>
               <button
                 type="button"
-                onClick={() => setDragTarget('view')}
+                onClick={() => {
+                  setDragTarget('view');
+                  setMaskActive(false);
+                }}
                 data-tooltip="拖曳平移預覽視角"
                 data-tooltip-pos="bottom"
                 aria-label="拖曳平移預覽視角"
@@ -640,8 +695,11 @@ export function OutputWorkspace({
                 </g>
               )}
 
-              {/* 拖曳對位或雙指縮放時顯示遮罩視窗虛線框 */}
-              {isDraggingArtwork && (
+              {/* 表格遮罩圖層（內建欣中表格或繪圖區自訂表格） */}
+              <g dangerouslySetInnerHTML={{ __html: tableMaskSvgMarkup }} />
+
+              {/* 點擊遮罩區啟用／拖曳對位／雙指縮放時，於最上層清晰顯示遮罩視窗虛線框 */}
+              {(maskActive || isDraggingArtwork) && (
                 <rect
                   x={clipRect.x}
                   y={clipRect.y}
@@ -649,20 +707,19 @@ export function OutputWorkspace({
                   height={clipRect.height}
                   fill="none"
                   stroke="#2563eb"
-                  strokeWidth={2}
-                  strokeDasharray="8 5"
+                  strokeWidth={2.5}
+                  strokeDasharray="10 6"
+                  pointerEvents="none"
                 />
               )}
-
-              {/* 表格遮罩圖層（內建欣中表格或繪圖區自訂表格） */}
-              <g dangerouslySetInnerHTML={{ __html: tableMaskSvgMarkup }} />
             </svg>
           </div>
 
-          {/* 遮罩內雙指縮放時浮動顯示目前畫布比例 */}
-          {isPinchingArtwork && (
-            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-slate-900/75 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg z-20">
-              {Math.round((outputConfig.artworkScale || 1) * 100)}%
+          {/* 遮罩區啟用或雙指縮放時浮動顯示目前遮罩內畫布比例 */}
+          {(maskActive || isPinchingArtwork) && (
+            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-blue-600/85 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg z-20 flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+              <span>{Math.round((outputConfig.artworkScale || 1) * 100)}%</span>
             </div>
           )}
 
