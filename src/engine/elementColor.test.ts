@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { getBlockSvgContent, getDefById } from '../data/blocks';
+import {
+  applyColorOverrideToSvg,
+  classifyHexColor,
+  extractVisibleSvgColors,
+  getColorRoleFromColors,
+  normalizeCssColorToHex,
+} from './elementColor';
+
+describe('圖塊內物件色彩解析、變色與語意角色引擎', () => {
+  it('能正確正規化各種 CSS 色彩並區分紅(新設)／藍(既設)／其他顏色', () => {
+    expect(normalizeCssColorToHex('#f00')).toBe('#ff0000');
+    expect(normalizeCssColorToHex('rgb(220, 38, 38)')).toBe('#dc2626');
+    expect(normalizeCssColorToHex('transparent')).toBeNull();
+    expect(normalizeCssColorToHex('none')).toBeNull();
+
+    // 紅色 = 新設
+    expect(classifyHexColor('#dc2626')).toBe('NEW');
+    expect(classifyHexColor('#ff0000')).toBe('NEW');
+    expect(classifyHexColor('#b91c1c')).toBe('NEW');
+
+    // 藍色 = 既設
+    expect(classifyHexColor('#1d4ed8')).toBe('EXISTING');
+    expect(classifyHexColor('#2563eb')).toBe('EXISTING');
+    expect(classifyHexColor('#0000ff')).toBe('EXISTING');
+
+    // 其他顏色（淺藍基準線、綠、橘黃、紫、灰、黑）
+    expect(classifyHexColor('#0ea5e9')).toBe('OTHER');
+    expect(classifyHexColor('#16a34a')).toBe('OTHER');
+    expect(classifyHexColor('#d97706')).toBe('OTHER');
+    expect(classifyHexColor('#7c3aed')).toBe('OTHER');
+    expect(classifyHexColor('#334155')).toBe('OTHER');
+    expect(classifyHexColor('#0f172a')).toBe('OTHER');
+  });
+
+  it('能正確判別內建圖塊原色（全紅／全藍／多色），並於變更顏色後同步變更圖塊內所有物件顏色', () => {
+    const scaleCtx = { scaleCm: 1, scaleM: 1 };
+
+    const ballValve = getDefById('pe_ball_valve')!;
+    const existingPipe = getDefById('pe_existing_pipe')!;
+    const valveBox = getDefById('valve_box_small')!;
+    const regulator = getDefById('regulator_r1')!;
+    const cipSaddle = getDefById('cip_saddle_branch')!;
+
+    // 預設顏色判定
+    expect(
+      getColorRoleFromColors(extractVisibleSvgColors(getBlockSvgContent(ballValve, null, false, scaleCtx)))
+    ).toBe('NEW');
+    expect(
+      getColorRoleFromColors(extractVisibleSvgColors(getBlockSvgContent(existingPipe, null, false, scaleCtx)))
+    ).toBe('EXISTING');
+    // 小閥箱含灰色 PVC 套筒、整壓器含黃色圓、CIP 鞍帶含藍管+紅分歧 -> 皆非全紅
+    expect(
+      getColorRoleFromColors(extractVisibleSvgColors(getBlockSvgContent(valveBox, null, false, scaleCtx)))
+    ).toBe('OTHER');
+    expect(
+      getColorRoleFromColors(extractVisibleSvgColors(getBlockSvgContent(regulator, null, false, scaleCtx)))
+    ).toBe('OTHER');
+    expect(
+      getColorRoleFromColors(extractVisibleSvgColors(getBlockSvgContent(cipSaddle, null, false, scaleCtx)))
+    ).toBe('OTHER');
+
+    // 將全紅球塞閥改為藍色（既設）與綠色（其他）
+    const blueValveSvg = getBlockSvgContent(ballValve, { strokeColor: '#1d4ed8' }, false, scaleCtx);
+    expect(getColorRoleFromColors(extractVisibleSvgColors(blueValveSvg))).toBe('EXISTING');
+    expect(blueValveSvg).toContain('fill="transparent"'); // 保留隱形命中區
+
+    const greenValveSvg = getBlockSvgContent(ballValve, { strokeColor: '#16a34a' }, false, scaleCtx);
+    expect(getColorRoleFromColors(extractVisibleSvgColors(greenValveSvg))).toBe('OTHER');
+
+    // 將多色圖塊（小閥箱、整壓器）改為紅色 -> 圖塊內物件全部轉為全紅，且保留白色底板確保清晰
+    const redValveBoxSvg = getBlockSvgContent(valveBox, { strokeColor: '#dc2626' }, false, scaleCtx);
+    expect(getColorRoleFromColors(extractVisibleSvgColors(redValveBoxSvg))).toBe('NEW');
+    expect(redValveBoxSvg).toContain('fill="#ffffff"');
+
+    const redRegulatorSvg = getBlockSvgContent(regulator, { strokeColor: '#dc2626' }, false, scaleCtx);
+    expect(getColorRoleFromColors(extractVisibleSvgColors(redRegulatorSvg))).toBe('NEW');
+    expect(redRegulatorSvg).toContain('fill="#ffffff"');
+    expect(redRegulatorSvg).not.toContain('#fef08a');
+  });
+
+  it('applyColorOverrideToSvg 保留 none 與 transparent 屬性不受污染', () => {
+    const raw =
+      '<line x1="-10" y1="0" x2="10" y2="0" stroke="transparent" stroke-width="16" />' +
+      '<path d="M 0 0 L 10 10" fill="none" stroke="#1d4ed8" stroke-width="2" />';
+    const recolored = applyColorOverrideToSvg(raw, '#dc2626');
+    expect(recolored).toContain('stroke="transparent"');
+    expect(recolored).toContain('fill="none"');
+    expect(recolored).toContain('stroke="#dc2626"');
+    expect(recolored).not.toContain('#1d4ed8');
+  });
+});

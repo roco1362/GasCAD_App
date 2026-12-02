@@ -103,6 +103,27 @@ export const DRAW_COLOR_SWATCHES = [
   { hex: '#334155', title: '深灰 (輔助/標註)' },
 ];
 
+export const ELEMENT_COLOR_NEW = '#dc2626';
+export const ELEMENT_COLOR_EXISTING = '#1d4ed8';
+
+export interface ElementColorPreset {
+  hex: string;
+  label: string;
+  role: 'NEW' | 'EXISTING' | 'OTHER';
+  title: string;
+}
+
+export const ELEMENT_COLOR_PRESETS: ElementColorPreset[] = [
+  { hex: ELEMENT_COLOR_NEW, label: '新設', role: 'NEW', title: '紅色（新設・計入零件數量）' },
+  { hex: ELEMENT_COLOR_EXISTING, label: '既設', role: 'EXISTING', title: '藍色（既設・不計零件數量）' },
+  { hex: '#0ea5e9', label: '淺藍', role: 'OTHER', title: '淺藍（其他・不計零件數量）' },
+  { hex: '#16a34a', label: '綠色', role: 'OTHER', title: '綠色（其他・不計零件數量）' },
+  { hex: '#d97706', label: '橘黃', role: 'OTHER', title: '橘黃（其他・不計零件數量）' },
+  { hex: '#7c3aed', label: '紫色', role: 'OTHER', title: '紫色（其他・不計零件數量）' },
+  { hex: '#334155', label: '深灰', role: 'OTHER', title: '深灰（其他・不計零件數量）' },
+  { hex: '#0f172a', label: '黑色', role: 'OTHER', title: '黑色（其他・不計零件數量）' },
+];
+
 export const STROKE_WIDTH_OPTIONS = [1.5, 2.2, 3.0, 4.2];
 
 export const GRID_STYLE_OPTIONS: GridOptionMeta[] = [

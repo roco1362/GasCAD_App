@@ -1,7 +1,8 @@
 import { Check, Layers, PenTool, Ruler, Table2 } from 'lucide-react';
 import { useMemo } from 'react';
 import { PX_PER_CM, WORKSPACE_MODE_MAP } from '../../constants/canvas';
-import { getDefById } from '../../data/blocks';
+import { generateBomSummary } from '../../engine/bom';
+import { filterElementsInOutputMask } from '../../engine/outputComposer';
 import { getScaleCompactLabel } from '../../engine/scale';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -17,23 +18,43 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
   const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const elements = useEditorStore((s) => s.elements);
   const stampElements = useEditorStore((s) => s.stampElements);
+  const outputConfig = useEditorStore((s) => s.outputConfig);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
   const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const blockGroups = useLibraryStore((s) => s.blockGroups);
+  const blockMetadata = useLibraryStore((s) => s.blockMetadata);
+  const customCategories = useLibraryStore((s) => s.customCategories);
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
+  const openBomModal = useUiStore((s) => s.openBomModal);
 
   const activeElements = workspaceMode === 'OUTPUT' ? stampElements : elements;
 
-  const pipeTotalM = useMemo(() => {
-    let total = 0;
-    for (const el of activeElements) {
-      const def = getDefById(el.defId, customBlocks);
-      if (def?.isScalablePipe) {
-        total += Number(el.lengthM) || 0;
-      }
-    }
-    return total;
-  }, [activeElements, customBlocks]);
+  // 僅「出圖區」統計落在遮罩區內且具編號之全紅圖塊（繪圖區與貼圖區不統計 BOM）
+  const outputBomSummary = useMemo(() => {
+    if (workspaceMode !== 'OUTPUT') return null;
+    const masked = filterElementsInOutputMask(
+      stampElements,
+      outputConfig,
+      { scaleCm, scaleM },
+      customBlocks
+    );
+    return generateBomSummary(masked, customBlocks, {
+      blockGroups,
+      blockMetadata,
+      customCategories,
+    });
+  }, [
+    workspaceMode,
+    stampElements,
+    outputConfig,
+    scaleCm,
+    scaleM,
+    customBlocks,
+    blockGroups,
+    blockMetadata,
+    customCategories,
+  ]);
 
   const scaleText = getScaleCompactLabel({ scaleCm, scaleM });
   const modeMeta = WORKSPACE_MODE_MAP[workspaceMode];
@@ -78,13 +99,17 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
           #{activeElements.length}
         </span>
 
-        <span
-          data-tooltip="統計總管長 (公尺)"
-          data-tooltip-pos="top"
-          className="font-mono font-semibold text-red-600"
-        >
-          {pipeTotalM.toFixed(2)}m
-        </span>
+        {outputBomSummary && (
+          <button
+            type="button"
+            onClick={openBomModal}
+            data-tooltip="出圖遮罩區內 BOM（僅計全紅且具編號圖塊，點擊檢視明細）"
+            data-tooltip-pos="top"
+            className="font-mono font-semibold text-red-600 hover:text-red-700 transition"
+          >
+            {outputBomSummary.totalNewPipeM.toFixed(2)}m · {outputBomSummary.totalFittingCount}只
+          </button>
+        )}
       </div>
 
       <div className="flex items-center gap-3 shrink-0 font-mono text-[11px]">

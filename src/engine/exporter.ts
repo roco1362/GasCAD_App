@@ -3,6 +3,7 @@ import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type { CustomBlockRecord, LibraryStoragePayload } from '../types/block';
 import type { CanvasElement } from '../types/element';
 import type { CanvasSizeKey, ProjectPayload, ProjectStatus } from '../types/project';
+import type { BomResolveOptions } from './bom';
 import {
   getElementLabelColor,
   getElementLabelPose,
@@ -115,9 +116,10 @@ export function downloadSvgFile(
 export function downloadOutputSvgFile(
   projectName: string,
   payload: ProjectPayload,
-  customBlocks: CustomBlockRecord[]
+  customBlocks: CustomBlockRecord[],
+  bomOptions?: BomResolveOptions
 ): void {
-  const { svg } = buildOutputCompositionSvg(payload, customBlocks);
+  const { svg } = buildOutputCompositionSvg(payload, customBlocks, { bomOptions });
   const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
   triggerDownloadBlob(blob, `${sanitizeFilename(projectName)}.svg`);
 }
@@ -181,9 +183,10 @@ export async function downloadPngFile(
 export async function downloadOutputPngFile(
   projectName: string,
   payload: ProjectPayload,
-  customBlocks: CustomBlockRecord[]
+  customBlocks: CustomBlockRecord[],
+  bomOptions?: BomResolveOptions
 ): Promise<void> {
-  const { svg, width, height } = buildOutputCompositionSvg(payload, customBlocks);
+  const { svg, width, height } = buildOutputCompositionSvg(payload, customBlocks, { bomOptions });
   const pngBlob = await renderSvgStringToPngBlob(svg, width, height, 2.5);
   triggerDownloadBlob(pngBlob, `${sanitizeFilename(projectName)}.png`);
 }
@@ -274,8 +277,9 @@ export function printStandalonePdf(
 export function printOutputStandalonePdf(
   projectName: string,
   payload: ProjectPayload,
-  customBlocks: CustomBlockRecord[]
+  customBlocks: CustomBlockRecord[],
+  bomOptions?: BomResolveOptions
 ): void {
-  const { svg, paper } = buildOutputCompositionSvg(payload, customBlocks);
+  const { svg, paper } = buildOutputCompositionSvg(payload, customBlocks, { bomOptions });
   openPrintIframe(projectName, svg, paper.pageCssRule);
 }

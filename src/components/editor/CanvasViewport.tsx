@@ -378,7 +378,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    st.createAndAddElement(defId, finalPos.x, finalPos.y, cBlocks, {}, true, false);
+    const defaultExtra = useLibraryStore.getState().getBlockEffectiveDefaults(defId);
+    st.createAndAddElement(defId, finalPos.x, finalPos.y, cBlocks, defaultExtra, true, false);
     setActiveSnapNode(null);
     setNearbyNodes([]);
     setGridSnapPoint(null);

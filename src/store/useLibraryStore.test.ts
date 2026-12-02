@@ -353,4 +353,40 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     useLibraryStore.getState().restoreCategoryForProject(savedPayloadA.lastLibraryCategory);
     expect(useLibraryStore.getState().activeCategory).toBe('FAVORITES');
   });
+
+  it('圖塊群只同步名稱，群內各圖塊的編號、規格、顏色與計量方式維持各自獨立', () => {
+    const store = useLibraryStore.getState();
+    store.setActiveCategory('PE');
+
+    const grp = store.mergeIntoGroup('pe_elbow_45', 'pe_elbow_90', 'PE');
+    expect(grp).not.toBeNull();
+
+    // 分別為兩個群內圖塊設定不同編號與不同規格
+    useLibraryStore.getState().updateBlockMetadata('pe_elbow_90', {
+      partCode: 'ELB-90-25',
+      spec: 'Ø25',
+      measureMode: 'UNIT',
+    });
+    useLibraryStore.getState().updateBlockMetadata('pe_elbow_45', {
+      partCode: 'ELB-45-50',
+      spec: 'Ø50',
+      defaultColor: '#1d4ed8',
+      measureMode: 'UNIT',
+    });
+
+    // 修改圖塊群名稱 -> 只同步名稱，不影響各自編號／規格／顏色
+    expect(useLibraryStore.getState().renameBlockGroup(grp!.id, 'PE 統一彎頭')).toBe(true);
+
+    const def90 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_90');
+    const def45 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_45');
+
+    expect(def90.blockName).toBe('PE 統一彎頭');
+    expect(def45.blockName).toBe('PE 統一彎頭');
+    expect(def90.partCode).toBe('ELB-90-25');
+    expect(def45.partCode).toBe('ELB-45-50');
+    expect(def90.diameter).toBe('Ø25');
+    expect(def45.diameter).toBe('Ø50');
+    expect(def90.strokeColor).toBeUndefined();
+    expect(def45.strokeColor).toBe('#1d4ed8');
+  });
 });

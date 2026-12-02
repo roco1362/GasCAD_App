@@ -257,7 +257,8 @@ export function getElementLabelText(
 }
 
 export function getElementLabelColor(el: CanvasElement): string {
-  if (el.defId === 'draw_line') return el.strokeColor || '#dc2626';
+  if (el.strokeColor && el.strokeColor.trim()) return el.strokeColor.trim();
+  if (el.defId === 'draw_line') return '#dc2626';
   if (el.defId === 'building_line') return '#64748b';
   if (el.defId === 'ditch_line') return '#dc2626';
   if (el.defId === 'pe_existing_pipe' || el.defId === 'cip_main_pipe') return '#1d4ed8';

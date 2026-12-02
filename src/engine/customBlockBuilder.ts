@@ -385,6 +385,9 @@ export function extractElementsFromCustomBlock(
       next.id = `el_${nid++}`;
       next.groupId = null;
       next.locked = false;
+      if (parentEl.strokeColor) {
+        next.strokeColor = parentEl.strokeColor;
+      }
 
       if (next.defId === 'draw_line') {
         const lp1 = localToWorld(next, next.x1 ?? -40, next.y1 ?? 0);
@@ -442,5 +445,12 @@ export function extractElementsFromCustomBlock(
     return { elements: extracted, nextId: nid };
   }
 
-  return parseLegacySvgTemplateToElements(parentEl, def.svgTemplate || '', startNextId);
+  const legacy = parseLegacySvgTemplateToElements(parentEl, def.svgTemplate || '', startNextId);
+  if (parentEl.strokeColor && legacy.elements.length > 0) {
+    return {
+      nextId: legacy.nextId,
+      elements: legacy.elements.map((item) => ({ ...item, strokeColor: parentEl.strokeColor })),
+    };
+  }
+  return legacy;
 }
