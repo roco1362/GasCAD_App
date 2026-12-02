@@ -6,6 +6,7 @@ import {
   EyeOff,
   FileText,
   Hand,
+  ImagePlus,
   Maximize2,
   Move,
   PanelRightClose,
@@ -17,6 +18,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Table2,
+  Trash2,
   X,
   ZoomIn,
   ZoomOut,
@@ -26,9 +28,12 @@ import { OUTPUT_PAPER_SIZES } from '../../constants/canvas';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
   clientToPaperPoint,
+  computeMapPhotoDrawSize,
   computeOutputArtworkPinch,
   computeOutputArtworkWheelZoom,
   getAvailableOutputTemplates,
+  getMapInsetMaskClipRect,
+  getMapInsetMaskSizeCm,
   getOutputPaperSpec,
   getTableMaskClipRect,
   isPointInClipRect,
@@ -41,7 +46,8 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { FrameData } from '../../types/element';
-import type { OutputPaperSize } from '../../types/project';
+import type { OutputMapPhotoConfig, OutputPaperSize } from '../../types/project';
+import { readMapImageFile } from '../../utils/mapImageImport';
 
 interface OutputWorkspaceProps {
   onExportPng: () => void;
@@ -50,6 +56,7 @@ interface OutputWorkspaceProps {
 }
 
 type PanelTab = 'templates' | 'fields' | 'align';
+type ActiveMaskZone = 'none' | 'main' | 'map';
 
 const PAPER_SIZE_LIST: OutputPaperSize[] = ['A4', 'A3_LANDSCAPE'];
 
@@ -60,6 +67,7 @@ export function OutputWorkspace({
 }: OutputWorkspaceProps) {
   const previewContainerRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
+  const mapFileInputRef = useRef<HTMLInputElement>(null);
 
   const stampElements = useEditorStore((s) =>
     s.workspaceMode === 'STAMP' ? s.elements : s.stampElements
@@ -85,29 +93,29 @@ export function OutputWorkspace({
   const [panelTab, setPanelTab] = useState<PanelTab>('templates');
   const [showAllCustomBlocks, setShowAllCustomBlocks] = useState(false);
   const [dragTarget, setDragTarget] = useState<'artwork' | 'view'>('artwork');
-  const [maskActive, setMaskActive] = useState(false);
+  const [activeMaskZone, setActiveMaskZone] = useState<ActiveMaskZone>('none');
   const [isDraggingArtwork, setIsDraggingArtwork] = useState(false);
   const [isPinchingArtwork, setIsPinchingArtwork] = useState(false);
 
   // 按 Esc 快速收合表格功能區或結束遮罩區啟用狀態
   useEffect(() => {
-    if (!panelOpen && !maskActive) return;
+    if (!panelOpen && activeMaskZone === 'none') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (panelOpen) setPanelOpen(false);
-        else if (maskActive) setMaskActive(false);
+        else if (activeMaskZone !== 'none') setActiveMaskZone('none');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [panelOpen, maskActive]);
+  }, [panelOpen, activeMaskZone]);
 
-  // 預覽視窗縮放與平移狀態（獨立於貼圖作品偏移）
+  // 預覽視窗縮放與平移狀態（獨立於貼圖作品與地圖相片偏移）
   const [viewZoom, setViewZoom] = useState(0.62);
   const [viewPan, setViewPan] = useState({ x: 0, y: 0 });
 
   const dragRef = useRef<{
-    mode: 'artwork' | 'view' | null;
+    mode: 'artwork' | 'map' | 'view' | null;
     startClientX: number;
     startClientY: number;
     origOffsetX: number;
@@ -133,6 +141,56 @@ export function OutputWorkspace({
     () => getTableMaskClipRect(outputConfig, customBlocks),
     [outputConfig, customBlocks]
   );
+
+  const mapClipRect = useMemo(
+    () => getMapInsetMaskClipRect(outputConfig, customBlocks),
+    [outputConfig, customBlocks]
+  );
+
+  const mapSizeCm = getMapInsetMaskSizeCm(outputConfig.paperSize);
+  const mapPhoto = outputConfig.mapPhoto || null;
+
+  const mapPhotoDraw = useMemo(
+    () => (mapPhoto ? computeMapPhotoDrawSize(mapPhoto, mapClipRect) : null),
+    [mapPhoto, mapClipRect]
+  );
+
+  const updateMapPhoto = useCallback(
+    (patch: Partial<OutputMapPhotoConfig>) => {
+      const cur = useEditorStore.getState().outputConfig.mapPhoto;
+      if (!cur) return;
+      updateOutputConfig({
+        mapPhoto: {
+          ...cur,
+          ...patch,
+        },
+      });
+    },
+    [updateOutputConfig]
+  );
+
+  const handleImportMapFiles = useCallback(
+    async (files: FileList | null) => {
+      if (!files || files.length === 0) return;
+      const file = files[0];
+      try {
+        const imported = await readMapImageFile(file);
+        updateOutputConfig({ mapPhoto: imported });
+        setActiveMaskZone('map');
+        showToast(`已匯入地圖相片：${file.name}（${mapSizeCm}×${mapSizeCm}cm）`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '地圖相片匯入失敗';
+        showToast(msg);
+      }
+    },
+    [updateOutputConfig, showToast, mapSizeCm]
+  );
+
+  const handleClearMapPhoto = useCallback(() => {
+    updateOutputConfig({ mapPhoto: null });
+    setActiveMaskZone((prev) => (prev === 'map' ? 'none' : prev));
+    showToast('已移除地圖相片');
+  }, [updateOutputConfig, showToast]);
 
   const templates = useMemo(
     () => getAvailableOutputTemplates(customBlocks, showAllCustomBlocks),
@@ -194,6 +252,17 @@ export function OutputWorkspace({
         startPaperY: number;
       }
     | {
+        mode: 'map';
+        startDist: number;
+        startScale: number;
+        startOffsetX: number;
+        startOffsetY: number;
+        startRelX: number;
+        startRelY: number;
+        mapCenterX: number;
+        mapCenterY: number;
+      }
+    | {
         mode: 'view';
         startDist: number;
         startZoom: number;
@@ -205,29 +274,73 @@ export function OutputWorkspace({
     | null
   >(null);
 
-  const maskActiveRef = useRef(maskActive);
-  maskActiveRef.current = maskActive;
-  const touchSessionMaskActiveRef = useRef(false);
+  const activeMaskZoneRef = useRef<ActiveMaskZone>(activeMaskZone);
+  activeMaskZoneRef.current = activeMaskZone;
+  const touchSessionZoneRef = useRef<ActiveMaskZone>('none');
   const paperSizeRef = useRef(paper);
   paperSizeRef.current = paper;
   const clipRectRef = useRef(clipRect);
   clipRectRef.current = clipRect;
+  const mapClipRectRef = useRef(mapClipRect);
+  mapClipRectRef.current = mapClipRect;
 
-  // 滑鼠滾輪與 iOS 系統手勢阻擋（遮罩區啟用時滾輪縮放遮罩內畫布，否則縮放預覽紙張）
+  // 滑鼠滾輪與 iOS 系統手勢阻擋（地圖小遮罩／主遮罩啟用時縮放對應畫布，否則縮放預覽紙張）
   useEffect(() => {
     const container = previewContainerRef.current;
     if (!container) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.1 : 0.9;
-      if (maskActiveRef.current || e.shiftKey) {
-        const cfg = useEditorStore.getState().outputConfig;
+      const zone = activeMaskZoneRef.current;
+      const cfg = useEditorStore.getState().outputConfig;
+      const curPaper = paperSizeRef.current;
+      const paperRect = paperRef.current?.getBoundingClientRect();
+
+      if (zone === 'map' && cfg.mapPhoto) {
+        const curMapClip = mapClipRectRef.current;
+        const mcx = curMapClip.x + curMapClip.width / 2;
+        const mcy = curMapClip.y + curMapClip.height / 2;
+        let relPivotX = 0;
+        let relPivotY = 0;
+        if (paperRect) {
+          const pt = clientToPaperPoint(
+            e.clientX,
+            e.clientY,
+            paperRect,
+            curPaper.width,
+            curPaper.height
+          );
+          if (isPointInClipRect(pt, curMapClip)) {
+            relPivotX = pt.x - mcx;
+            relPivotY = pt.y - mcy;
+          }
+        }
+        const next = computeOutputArtworkWheelZoom(
+          cfg.mapPhoto.scale || 1,
+          cfg.mapPhoto.offsetX || 0,
+          cfg.mapPhoto.offsetY || 0,
+          relPivotX,
+          relPivotY,
+          factor,
+          0.3,
+          6
+        );
+        useEditorStore.getState().updateOutputConfig({
+          mapPhoto: {
+            ...cfg.mapPhoto,
+            scale: next.artworkScale,
+            offsetX: next.artworkOffsetX,
+            offsetY: next.artworkOffsetY,
+          },
+        });
+        return;
+      }
+
+      if (zone === 'main' || e.shiftKey) {
         const curScale = cfg.artworkScale || 1;
         const curOffsetX = cfg.artworkOffsetX || 0;
         const curOffsetY = cfg.artworkOffsetY || 0;
         const curClip = clipRectRef.current;
-        const curPaper = paperSizeRef.current;
-        const paperRect = paperRef.current?.getBoundingClientRect();
         let pivotX = curClip.x + curClip.width / 2;
         let pivotY = curClip.y + curClip.height / 2;
         if (paperRect) {
@@ -279,7 +392,7 @@ export function OutputWorkspace({
     if (e.pointerType === 'touch') {
       // 記錄此輪觸控開始前的遮罩啟用狀態（確保雙指落下時比照滑鼠模式，不因第 1 指先落而誤改狀態）
       if (outputTouchesRef.current.size === 0) {
-        touchSessionMaskActiveRef.current = maskActiveRef.current;
+        touchSessionZoneRef.current = activeMaskZoneRef.current;
       }
       outputTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (outputTouchesRef.current.size >= 2) {
@@ -288,6 +401,7 @@ export function OutputWorkspace({
         const midX = (pts[0].x + pts[1].x) / 2;
         const midY = (pts[0].y + pts[1].y) / 2;
         const hadArtworkDrag = dragRef.current.mode === 'artwork';
+        const hadMapDrag = dragRef.current.mode === 'map';
         const hadViewDrag = dragRef.current.mode === 'view';
         const baseOffsetX = hadArtworkDrag
           ? dragRef.current.origOffsetX
@@ -295,6 +409,12 @@ export function OutputWorkspace({
         const baseOffsetY = hadArtworkDrag
           ? dragRef.current.origOffsetY
           : outputConfig.artworkOffsetY || 0;
+        const baseMapOffX = hadMapDrag
+          ? dragRef.current.origOffsetX
+          : mapPhoto?.offsetX || 0;
+        const baseMapOffY = hadMapDrag
+          ? dragRef.current.origOffsetY
+          : mapPhoto?.offsetY || 0;
         const basePanX = hadViewDrag ? dragRef.current.origPanX : viewPan.x;
         const basePanY = hadViewDrag ? dragRef.current.origPanY : viewPan.y;
 
@@ -305,23 +425,48 @@ export function OutputWorkspace({
             artworkOffsetY: baseOffsetY,
           });
         }
+        if (hadMapDrag && mapPhoto) {
+          updateMapPhoto({ offsetX: baseMapOffX, offsetY: baseMapOffY });
+        }
         if (hadViewDrag) {
           setViewPan({ x: basePanX, y: basePanY });
         }
         dragRef.current.mode = null;
 
-        // 比照滑鼠規則：已點選啟用遮罩區時雙指縮放遮罩內畫布；否則維持正常縮放整張預覽紙張
-        const pinchTarget = resolveOutputPinchTarget(
-          touchSessionMaskActiveRef.current,
-          dragTarget
-        );
         const paperRect = paperRef.current?.getBoundingClientRect();
         const midPaper = paperRect
           ? clientToPaperPoint(midX, midY, paperRect, paper.width, paper.height)
           : null;
 
+        // 1. 若已啟用地圖小遮罩：雙指縮放與平移地圖相片
+        if (touchSessionZoneRef.current === 'map' && dragTarget !== 'view' && mapPhoto && midPaper) {
+          const mcx = mapClipRect.x + mapClipRect.width / 2;
+          const mcy = mapClipRect.y + mapClipRect.height / 2;
+          setActiveMaskZone('map');
+          setIsDraggingArtwork(false);
+          setIsPinchingArtwork(true);
+          outputPinchRef.current = {
+            mode: 'map',
+            startDist: dist,
+            startScale: mapPhoto.scale || 1,
+            startOffsetX: baseMapOffX,
+            startOffsetY: baseMapOffY,
+            startRelX: midPaper.x - mcx,
+            startRelY: midPaper.y - mcy,
+            mapCenterX: mcx,
+            mapCenterY: mcy,
+          };
+          return;
+        }
+
+        // 2. 若已啟用主遮罩區：雙指縮放與平移主畫布作品
+        const pinchTarget = resolveOutputPinchTarget(
+          touchSessionZoneRef.current === 'main',
+          dragTarget
+        );
+
         if (pinchTarget === 'artwork' && midPaper) {
-          setMaskActive(true);
+          setActiveMaskZone('main');
           setIsDraggingArtwork(true);
           setIsPinchingArtwork(true);
           outputPinchRef.current = {
@@ -334,7 +479,7 @@ export function OutputWorkspace({
             startPaperY: midPaper.y,
           };
         } else {
-          setMaskActive(false);
+          setActiveMaskZone('none');
           setIsDraggingArtwork(false);
           setIsPinchingArtwork(false);
           outputPinchRef.current = {
@@ -352,22 +497,53 @@ export function OutputWorkspace({
       if (outputPinchRef.current) return;
     }
 
-    // 點擊遮罩區內 → 顯示遮罩虛線並啟用滾輪縮放遮罩畫布；點擊遮罩區外 → 隱藏虛線恢復正常
+    // 優先判定是否點擊「地圖小遮罩」→ 其次「主遮罩區」→ 其餘視為遮罩區外恢復正常
     const paperRect = paperRef.current?.getBoundingClientRect();
     const downPaper = paperRect
       ? clientToPaperPoint(e.clientX, e.clientY, paperRect, paper.width, paper.height)
       : null;
-    const clickedInsideMask =
-      e.button !== 1 &&
-      dragTarget !== 'view' &&
-      downPaper !== null &&
-      isPointInClipRect(downPaper, clipRect);
 
-    setMaskActive(clickedInsideMask);
+    const canEditMask = e.button !== 1 && dragTarget !== 'view' && downPaper !== null;
+    const clickedMapMask = Boolean(
+      canEditMask && mapPhoto && downPaper && isPointInClipRect(downPaper, mapClipRect)
+    );
+    const clickedMainMask = Boolean(
+      canEditMask && !clickedMapMask && downPaper && isPointInClipRect(downPaper, clipRect)
+    );
 
-    const mode: 'artwork' | 'view' = clickedInsideMask ? 'artwork' : 'view';
+    if (clickedMapMask && mapPhoto) {
+      setActiveMaskZone('map');
+      dragRef.current = {
+        mode: 'map',
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origOffsetX: mapPhoto.offsetX || 0,
+        origOffsetY: mapPhoto.offsetY || 0,
+        origPanX: viewPan.x,
+        origPanY: viewPan.y,
+      };
+      setIsDraggingArtwork(false);
+      return;
+    }
+
+    if (clickedMainMask) {
+      setActiveMaskZone('main');
+      dragRef.current = {
+        mode: 'artwork',
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origOffsetX: outputConfig.artworkOffsetX || 0,
+        origOffsetY: outputConfig.artworkOffsetY || 0,
+        origPanX: viewPan.x,
+        origPanY: viewPan.y,
+      };
+      setIsDraggingArtwork(true);
+      return;
+    }
+
+    setActiveMaskZone('none');
     dragRef.current = {
-      mode,
+      mode: 'view',
       startClientX: e.clientX,
       startClientY: e.clientY,
       origOffsetX: outputConfig.artworkOffsetX || 0,
@@ -375,7 +551,6 @@ export function OutputWorkspace({
       origPanX: viewPan.x,
       origPanY: viewPan.y,
     };
-    if (mode === 'artwork') setIsDraggingArtwork(true);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -383,13 +558,39 @@ export function OutputWorkspace({
       outputTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // 雙指捏合／外撥手勢：遮罩內縮放平移貼圖畫布；遮罩外或檢視模式縮放平移預覽紙張
+    // 雙指捏合／外撥手勢：地圖小遮罩／主遮罩縮放對應畫布，其餘縮放預覽紙張
     if (outputPinchRef.current && outputTouchesRef.current.size >= 2) {
       const pts = Array.from(outputTouchesRef.current.values());
       const curDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const midX = (pts[0].x + pts[1].x) / 2;
       const midY = (pts[0].y + pts[1].y) / 2;
       const p = outputPinchRef.current;
+
+      if (p.mode === 'map') {
+        const paperRect = paperRef.current?.getBoundingClientRect();
+        if (paperRect) {
+          const curPaper = clientToPaperPoint(midX, midY, paperRect, paper.width, paper.height);
+          const next = computeOutputArtworkPinch(
+            p.startScale,
+            p.startOffsetX,
+            p.startOffsetY,
+            p.startRelX,
+            p.startRelY,
+            p.startDist,
+            curDist,
+            curPaper.x - p.mapCenterX,
+            curPaper.y - p.mapCenterY,
+            0.3,
+            6
+          );
+          updateMapPhoto({
+            scale: next.artworkScale,
+            offsetX: next.artworkOffsetX,
+            offsetY: next.artworkOffsetY,
+          });
+        }
+        return;
+      }
 
       if (p.mode === 'artwork') {
         const paperRect = paperRef.current?.getBoundingClientRect();
@@ -434,6 +635,15 @@ export function OutputWorkspace({
 
     const worldDx = dx / Math.max(0.1, viewZoom);
     const worldDy = dy / Math.max(0.1, viewZoom);
+
+    if (d.mode === 'map') {
+      updateMapPhoto({
+        offsetX: Number((d.origOffsetX + worldDx).toFixed(1)),
+        offsetY: Number((d.origOffsetY + worldDy).toFixed(1)),
+      });
+      return;
+    }
+
     updateOutputConfig({
       artworkOffsetX: Number((d.origOffsetX + worldDx).toFixed(1)),
       artworkOffsetY: Number((d.origOffsetY + worldDy).toFixed(1)),
@@ -523,7 +733,7 @@ export function OutputWorkspace({
                 type="button"
                 onClick={() => {
                   setDragTarget('view');
-                  setMaskActive(false);
+                  setActiveMaskZone('none');
                 }}
                 data-tooltip="拖曳平移預覽視角"
                 data-tooltip-pos="bottom"
@@ -537,6 +747,40 @@ export function OutputWorkspace({
               >
                 <Hand className="w-3.5 h-3.5" />
               </button>
+            </div>
+
+            {/* 匯入／更換／移除左上角地圖相片小遮罩（PNG / JPEG） */}
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => mapFileInputRef.current?.click()}
+                data-tooltip={
+                  mapPhoto
+                    ? `更換地圖相片（${mapSizeCm}×${mapSizeCm}cm，PNG / JPEG）`
+                    : `匯入地圖相片（${mapSizeCm}×${mapSizeCm}cm，PNG / JPEG）`
+                }
+                data-tooltip-pos="bottom"
+                aria-label="匯入地圖相片"
+                className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
+                  mapPhoto
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    : 'border-transparent text-slate-600 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700'
+                }`}
+              >
+                <ImagePlus className="w-4 h-4" />
+              </button>
+              {mapPhoto && (
+                <button
+                  type="button"
+                  onClick={handleClearMapPhoto}
+                  data-tooltip="移除地圖相片"
+                  data-tooltip-pos="bottom"
+                  aria-label="移除地圖相片"
+                  className="w-7 h-8 rounded-xl border border-transparent hover:border-rose-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <button
@@ -679,6 +923,14 @@ export function OutputWorkspace({
                     height={clipRect.height}
                   />
                 </clipPath>
+                <clipPath id="output-live-map-clip">
+                  <rect
+                    x={mapClipRect.x}
+                    y={mapClipRect.y}
+                    width={mapClipRect.width}
+                    height={mapClipRect.height}
+                  />
+                </clipPath>
               </defs>
 
               {/* 白色紙張基底 */}
@@ -710,11 +962,63 @@ export function OutputWorkspace({
                 </g>
               )}
 
+              {/* 左上角地圖相片小遮罩（A4：10×10cm、A3：15×15cm） */}
+              {mapPhoto && mapPhotoDraw ? (
+                <g id="output-live-map-inset">
+                  <g clipPath="url(#output-live-map-clip)">
+                    <rect
+                      x={mapClipRect.x}
+                      y={mapClipRect.y}
+                      width={mapClipRect.width}
+                      height={mapClipRect.height}
+                      fill="#ffffff"
+                    />
+                    <g
+                      transform={`translate(${(mapPhotoDraw.centerX + (mapPhoto.offsetX || 0)).toFixed(
+                        2
+                      )}, ${(mapPhotoDraw.centerY + (mapPhoto.offsetY || 0)).toFixed(2)}) scale(${Math.max(
+                        0.15,
+                        mapPhoto.scale || 1
+                      ).toFixed(4)})`}
+                    >
+                      <image
+                        href={mapPhoto.dataUrl}
+                        x={-mapPhotoDraw.drawW / 2}
+                        y={-mapPhotoDraw.drawH / 2}
+                        width={mapPhotoDraw.drawW}
+                        height={mapPhotoDraw.drawH}
+                        preserveAspectRatio="none"
+                      />
+                    </g>
+                  </g>
+                  <rect
+                    x={mapClipRect.x}
+                    y={mapClipRect.y}
+                    width={mapClipRect.width}
+                    height={mapClipRect.height}
+                    fill="none"
+                    stroke="#0f172a"
+                    strokeWidth={1.5}
+                  />
+                </g>
+              ) : (
+                <rect
+                  x={mapClipRect.x}
+                  y={mapClipRect.y}
+                  width={mapClipRect.width}
+                  height={mapClipRect.height}
+                  fill="rgba(248, 250, 252, 0.55)"
+                  stroke="#94a3b8"
+                  strokeWidth={1.5}
+                  strokeDasharray="6 4"
+                />
+              )}
+
               {/* 表格遮罩圖層（內建欣中表格或繪圖區自訂表格） */}
               <g dangerouslySetInnerHTML={{ __html: tableMaskSvgMarkup }} />
 
-              {/* 點擊遮罩區啟用／拖曳對位／雙指縮放時，於最上層清晰顯示遮罩視窗虛線框 */}
-              {(maskActive || isDraggingArtwork) && (
+              {/* 點擊主遮罩區啟用／拖曳對位／雙指縮放時，於最上層清晰顯示主遮罩虛線框 */}
+              {(activeMaskZone === 'main' || isDraggingArtwork) && (
                 <rect
                   x={clipRect.x}
                   y={clipRect.y}
@@ -727,14 +1031,65 @@ export function OutputWorkspace({
                   pointerEvents="none"
                 />
               )}
+
+              {/* 點擊左上角地圖小遮罩啟用時，於最上層清晰顯示地圖遮罩虛線框 */}
+              {activeMaskZone === 'map' && mapPhoto && (
+                <rect
+                  x={mapClipRect.x}
+                  y={mapClipRect.y}
+                  width={mapClipRect.width}
+                  height={mapClipRect.height}
+                  fill="none"
+                  stroke="#059669"
+                  strokeWidth={2.5}
+                  strokeDasharray="10 6"
+                  pointerEvents="none"
+                />
+              )}
             </svg>
+
+            {/* 尚未匯入地圖相片時，於小遮罩中央顯示精簡純圖標匯入入口（僅預覽顯示，不列入出圖） */}
+            {!mapPhoto && (
+              <div
+                style={{
+                  left: mapClipRect.x + paper.width / 2,
+                  top: mapClipRect.y + paper.height / 2,
+                  width: mapClipRect.width,
+                  height: mapClipRect.height,
+                }}
+                className="pointer-events-none absolute flex items-center justify-center"
+              >
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => mapFileInputRef.current?.click()}
+                  data-tooltip={`匯入地圖相片（${mapSizeCm}×${mapSizeCm}cm，僅限 PNG / JPEG）`}
+                  data-tooltip-pos="bottom"
+                  aria-label={`匯入 ${mapSizeCm}×${mapSizeCm}cm 地圖相片`}
+                  className="pointer-events-auto px-3.5 py-2 rounded-2xl bg-white/90 hover:bg-emerald-50 border border-slate-300/90 hover:border-emerald-400 text-slate-600 hover:text-emerald-700 shadow-sm flex flex-col items-center gap-1 transition"
+                >
+                  <ImagePlus className="w-6 h-6" />
+                  <span className="font-mono text-xs font-bold tracking-tight">
+                    {mapSizeCm}×{mapSizeCm}cm
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* 遮罩區啟用或雙指縮放時浮動顯示目前遮罩內畫布比例 */}
-          {(maskActive || isPinchingArtwork) && (
+          {/* 遮罩區或地圖小遮罩啟用／雙指縮放時浮動顯示目前比例 */}
+          {(activeMaskZone === 'main' || (isPinchingArtwork && activeMaskZone !== 'map')) && (
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-blue-600/85 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg z-20 flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               <span>{Math.round((outputConfig.artworkScale || 1) * 100)}%</span>
+            </div>
+          )}
+          {activeMaskZone === 'map' && mapPhoto && (
+            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-emerald-600/85 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg z-20 flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+              <span>
+                {mapSizeCm}×{mapSizeCm}cm · {Math.round((mapPhoto.scale || 1) * 100)}%
+              </span>
             </div>
           )}
 
@@ -1303,6 +1658,77 @@ export function OutputWorkspace({
                 </div>
               </div>
 
+              {/* 左上角地圖相片小遮罩（A4：10×10cm、A3：15×15cm） */}
+              <div className="pt-2 border-t border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    地圖相片小遮罩（{mapSizeCm}×{mapSizeCm}cm）
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">PNG / JPEG</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => mapFileInputRef.current?.click()}
+                    className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 transition"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>{mapPhoto ? '更換地圖相片' : '匯入地圖相片'}</span>
+                  </button>
+                  {mapPhoto && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => updateMapPhoto({ offsetX: 0, offsetY: 0, scale: 1 })}
+                        className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
+                      >
+                        重設
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearMapPhoto}
+                        data-tooltip="移除地圖相片"
+                        data-tooltip-pos="top"
+                        aria-label="移除地圖相片"
+                        className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                </div>
+                {mapPhoto && (
+                  <div className="space-y-1.5 pt-1">
+                    {mapPhoto.fileName && (
+                      <div className="text-[10.5px] text-slate-500 truncate">
+                        {mapPhoto.fileName}
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] font-semibold text-slate-600">
+                        地圖相片縮放
+                      </span>
+                      <span className="font-mono text-[11px] font-bold text-emerald-700">
+                        {Math.round((mapPhoto.scale || 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={30}
+                      max={600}
+                      step={1}
+                      value={Math.round((mapPhoto.scale || 1) * 100)}
+                      onChange={(e) =>
+                        updateMapPhoto({
+                          scale: Number((Number(e.target.value) / 100).toFixed(3)),
+                        })
+                      }
+                      className="w-full accent-emerald-600 cursor-pointer"
+                    />
+                  </div>
+                )}
+              </div>
+
               {/* 自訂表格遮罩邊距裁切設定 */}
               {isCustomTemplate && (
                 <div className="pt-2 border-t border-slate-200 space-y-2">
@@ -1386,6 +1812,18 @@ export function OutputWorkspace({
         </div>
       </aside>
       )}
+
+      {/* 隱藏地圖相片匯入器（僅允許 PNG / JPEG 格式） */}
+      <input
+        ref={mapFileInputRef}
+        type="file"
+        accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+        className="hidden"
+        onChange={(e) => {
+          void handleImportMapFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 }

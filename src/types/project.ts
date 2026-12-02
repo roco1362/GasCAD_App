@@ -8,6 +8,23 @@ export type WorkspaceMode = 'DRAW' | 'STAMP' | 'OUTPUT';
 
 export type OutputPaperSize = 'A4' | 'A3_LANDSCAPE';
 
+export interface OutputMapPhotoConfig {
+  /** 已匯入的地圖相片 Data URL（僅限 PNG / JPEG） */
+  dataUrl: string;
+  /** 圖片寬度 (px) */
+  naturalWidth: number;
+  /** 圖片高度 (px) */
+  naturalHeight: number;
+  /** 原始檔名 */
+  fileName?: string;
+  /** 相片在小遮罩內的水平偏移 (px，相對於小遮罩中心) */
+  offsetX: number;
+  /** 相片在小遮罩內的垂直偏移 (px，相對於小遮罩中心) */
+  offsetY: number;
+  /** 相片縮放比例（1 = 鋪滿小遮罩基準尺寸） */
+  scale: number;
+}
+
 export interface OutputTableConfig {
   /** 選用的表格遮罩 ID（內建表格 ID 或自訂圖塊 ID） */
   templateId: string;
@@ -30,6 +47,8 @@ export interface OutputTableConfig {
   maskInsetLeft?: number;
   /** 出圖區編輯時是否半透明顯示遮罩外的貼圖區作品以利對位 */
   showOverflowGhost?: boolean;
+  /** 左上角地圖相片小遮罩資料（A4：10×10cm、A3：15×15cm） */
+  mapPhoto?: OutputMapPhotoConfig | null;
 }
 
 export type ProjectStatus = 'PENDING' | 'DONE';
