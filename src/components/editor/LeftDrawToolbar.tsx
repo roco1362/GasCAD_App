@@ -2,13 +2,11 @@ import type { ComponentType } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
-  Circle,
   Eraser,
   Hand,
   Minus,
   MousePointer2,
   Pencil,
-  Square,
   Type,
 } from 'lucide-react';
 import { DRAW_COLOR_SWATCHES } from '../../constants/canvas';
@@ -35,14 +33,29 @@ function CurveToolIcon({ className }: { className?: string }) {
   );
 }
 
+function PolygonToolIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <polygon points="12,4 20.5,19 3.5,19" />
+    </svg>
+  );
+}
+
 const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ className?: string }> }> = [
   { id: 'SELECT', tooltip: '選取 / 移動 / 雙向框選 (V)', icon: MousePointer2 },
   { id: 'PAN', tooltip: '抓手平移畫布 (H)', icon: Hand },
   { id: 'LINE', tooltip: '三向直線 (L)', icon: Minus },
   { id: 'CURVE', tooltip: '繪製曲線 (A)', icon: CurveToolIcon },
   { id: 'FREEHAND', tooltip: '手繪線條 (P)', icon: Pencil },
-  { id: 'RECT', tooltip: '繪製矩形 (R)', icon: Square },
-  { id: 'CIRCLE', tooltip: '繪製圓形 (C)', icon: Circle },
+  { id: 'POLYGON', tooltip: '多邊形 / 圓形產生器（預設三角形）(G)', icon: PolygonToolIcon },
   { id: 'TEXT', tooltip: '文字標註 (T)', icon: Type },
   { id: 'ERASER', tooltip: '橡皮擦刪除 (E)', icon: Eraser },
 ];

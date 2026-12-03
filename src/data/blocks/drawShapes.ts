@@ -1,3 +1,4 @@
+import { getPolygonElementDimensions, getPolygonLocalVertices } from '../../engine/polygon';
 import { escXml } from '../../engine/scale';
 import type { BlockDef } from '../../types/block';
 
@@ -56,6 +57,50 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
       return `
         <polyline points="${pts}" fill="none" stroke="transparent" stroke-width="14" />
         <polyline points="${pts}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} stroke-linecap="round" stroke-linejoin="round" />
+      `;
+    },
+  },
+  {
+    id: 'draw_polygon',
+    name: '多邊形',
+    category: '_DRAW_',
+    isDrawShape: true,
+    renderSvg(el) {
+      const col = el?.strokeColor || '#dc2626';
+      const sw = el?.strokeWidth || 2.0;
+      const dash = el?.strokeDash ? 'stroke-dasharray="6 4"' : '';
+      const dims = getPolygonElementDimensions({
+        defId: 'draw_polygon',
+        sides: el?.sides,
+        r: el?.r,
+        w: el?.w,
+        h: el?.h,
+      });
+      if (dims.sides === 0) {
+        return `
+          <circle cx="0" cy="0" r="${dims.r.toFixed(1)}" fill="transparent" stroke="transparent" stroke-width="12" />
+          <circle cx="0" cy="0" r="${dims.r.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} />
+        `;
+      }
+      if (dims.sides === 4) {
+        const x = (-dims.w / 2).toFixed(1);
+        const y = (-dims.h / 2).toFixed(1);
+        return `
+          <rect x="${x}" y="${y}" width="${dims.w.toFixed(1)}" height="${dims.h.toFixed(1)}" fill="transparent" stroke="transparent" stroke-width="12" />
+          <rect x="${x}" y="${y}" width="${dims.w.toFixed(1)}" height="${dims.h.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} stroke-linejoin="round" />
+        `;
+      }
+      const verts = getPolygonLocalVertices({
+        defId: 'draw_polygon',
+        sides: dims.sides,
+        r: dims.r,
+        w: dims.w,
+        h: dims.h,
+      });
+      const pts = verts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+      return `
+        <polygon points="${pts}" fill="transparent" stroke="transparent" stroke-width="12" />
+        <polygon points="${pts}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} stroke-linejoin="round" />
       `;
     },
   },

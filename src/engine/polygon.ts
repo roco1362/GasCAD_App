@@ -1,0 +1,140 @@
+import type { CanvasElement, Point } from '../types/element';
+
+export const MIN_POLYGON_SIDES = 3;
+export const MAX_POLYGON_SIDES = 64;
+
+/** 正規化多邊形邊數：0 代表圓形，其餘夾於 3..64（預設 3＝三角形） */
+export function normalizePolygonSides(sides: number | undefined): number {
+  if (sides === 0) return 0;
+  if (sides === undefined || !Number.isFinite(sides)) return 3;
+  const rounded = Math.round(sides);
+  if (rounded <= 0) return 0;
+  return Math.max(MIN_POLYGON_SIDES, Math.min(MAX_POLYGON_SIDES, rounded));
+}
+
+/** 產生正多邊形局部頂點（中心 0,0；首頂點朝正上方 -90°，正立三角形 △） */
+export function getRegularPolygonVertices(sides: number, radius: number): Point[] {
+  if (sides < MIN_POLYGON_SIDES) return [];
+  const r = Math.max(6, radius);
+  const pts: Point[] = [];
+  for (let i = 0; i < sides; i += 1) {
+    const rad = -Math.PI / 2 + (i * 2 * Math.PI) / sides;
+    pts.push({
+      x: Math.cos(rad) * r,
+      y: Math.sin(rad) * r,
+    });
+  }
+  return pts;
+}
+
+/** 取得 draw_polygon / draw_rect / draw_circle 對應的有效邊數（0＝圓形，>=3＝多邊形） */
+export function getPolygonElementSides(el: Pick<CanvasElement, 'defId' | 'sides'>): number {
+  if (el.defId === 'draw_rect') return 4;
+  if (el.defId === 'draw_circle') return 0;
+  return normalizePolygonSides(el.sides);
+}
+
+/** 取得多邊形／矩形／圓形的統一幾何尺寸（含外接半徑 r 與四邊形寬高 w/h） */
+export function getPolygonElementDimensions(
+  el: Pick<CanvasElement, 'defId' | 'sides' | 'r' | 'w' | 'h'>
+): { sides: number; r: number; w: number; h: number } {
+  const sides = getPolygonElementSides(el);
+  if (sides === 4) {
+    const fallbackSide = Math.max(8, (el.r || 28) * Math.SQRT2);
+    const w = Math.max(8, el.w ?? (el.defId === 'draw_rect' ? 60 : fallbackSide));
+    const h = Math.max(8, el.h ?? (el.defId === 'draw_rect' ? 40 : fallbackSide));
+    const r = Math.max(6, Math.hypot(w / 2, h / 2));
+    return { sides: 4, r, w, h };
+  }
+  const r = Math.max(
+    6,
+    el.r ?? (el.w && el.h ? Math.hypot(el.w / 2, el.h / 2) : el.defId === 'draw_circle' ? 24 : 28)
+  );
+  const side4 = Math.max(8, r * Math.SQRT2);
+  return { sides, r, w: side4, h: side4 };
+}
+
+/** 取得多邊形局部頂點（0＝圓形回傳空陣列；4＝正交矩形四角；其餘＝正多邊形頂點） */
+export function getPolygonLocalVertices(
+  el: Pick<CanvasElement, 'defId' | 'sides' | 'r' | 'w' | 'h'>
+): Point[] {
+  const { sides, r, w, h } = getPolygonElementDimensions(el);
+  if (sides === 0) return [];
+  if (sides === 4) {
+    const hw = w / 2;
+    const hh = h / 2;
+    return [
+      { x: -hw, y: -hh },
+      { x: hw, y: -hh },
+      { x: hw, y: hh },
+      { x: -hw, y: hh },
+    ];
+  }
+  return getRegularPolygonVertices(sides, r);
+}
+
+/** 取得多邊形／圓形局部包圍盒（相對於物件原點 0,0） */
+export function getPolygonLocalBox(
+  el: Pick<CanvasElement, 'defId' | 'sides' | 'r' | 'w' | 'h'>
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  const { sides, r } = getPolygonElementDimensions(el);
+  if (sides === 0) {
+    return { minX: -r, minY: -r, maxX: r, maxY: r };
+  }
+  const verts = getPolygonLocalVertices(el);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of verts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/** 依邊數產生中文形狀名稱 */
+export function getPolygonShapeLabel(sides: number): string {
+  const n = normalizePolygonSides(sides);
+  if (n === 0) return '圓形';
+  if (n === 3) return '三角形';
+  if (n === 4) return '四邊形';
+  if (n === 5) return '五邊形';
+  if (n === 6) return '六邊形';
+  if (n === 8) return '八邊形';
+  return `${n} 邊形`;
+}
+
+/** 依邊數與外接半徑計算正多邊形單邊長 (px) */
+export function getPolygonSideLengthPx(sides: number, radiusPx: number): number {
+  if (sides < MIN_POLYGON_SIDES) return 0;
+  return 2 * Math.max(6, radiusPx) * Math.sin(Math.PI / sides);
+}
+
+/** 切換物件邊數（含舊有 draw_rect / draw_circle 無縫轉換為 draw_polygon），保持視覺尺寸連貫 */
+export function computePolygonSidesPatch(
+  el: Pick<CanvasElement, 'defId' | 'sides' | 'r' | 'w' | 'h'>,
+  nextSidesRaw: number
+): Partial<CanvasElement> {
+  const nextSides = normalizePolygonSides(nextSidesRaw);
+  const cur = getPolygonElementDimensions(el);
+  if (nextSides === 4) {
+    const keepRectDims = cur.sides === 4;
+    const w = keepRectDims ? cur.w : Math.max(8, cur.r * Math.SQRT2);
+    const h = keepRectDims ? cur.h : w;
+    return {
+      defId: 'draw_polygon',
+      sides: 4,
+      w,
+      h,
+      r: Math.max(6, Math.hypot(w / 2, h / 2)),
+    };
+  }
+  return {
+    defId: 'draw_polygon',
+    sides: nextSides,
+    r: cur.r,
+  };
+}
