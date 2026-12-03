@@ -1,5 +1,11 @@
-import { Copy, Eye, EyeOff, RotateCcw, RotateCw, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Eye, EyeOff, RotateCcw, RotateCw, Save, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   ELEMENT_COLOR_EXISTING,
   ELEMENT_COLOR_NEW,
@@ -20,6 +26,8 @@ import {
 } from '../../engine/elementColor';
 import {
   chooseFloatingBarPlacement,
+  chooseFloatingDrawerPlacement,
+  clampFloatingDrawerPos,
   type FloatingBarSide,
   type ScreenBox,
 } from '../../engine/floatingDodge';
@@ -92,6 +100,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const mirrorSelected = useEditorStore((s) => s.mirrorSelected);
   const rotateSelected = useEditorStore((s) => s.rotateSelected);
   const toggleFloatDetails = useEditorStore((s) => s.toggleFloatDetails);
+  const setFloatDetailsOpen = useEditorStore((s) => s.setFloatDetailsOpen);
   const updateSelectedProp = useEditorStore((s) => s.updateSelectedProp);
   const updateSelectedProps = useEditorStore((s) => s.updateSelectedProps);
   const resizeSelectedDrawLine = useEditorStore((s) => s.resizeSelectedDrawLine);
@@ -112,6 +121,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [dyCm, setDyCm] = useState(0);
   const [dodgeSide, setDodgeSide] = useState<FloatingBarSide | null>(null);
   const [isHoldingDraw, setIsHoldingDraw] = useState(false);
+  const [drawerSize, setDrawerSize] = useState<{ width: number; height: number }>({
+    width: 320,
+    height: 280,
+  });
+  const [manualDrawerPos, setManualDrawerPos] = useState<Point | null>(null);
+  const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
   const [lineUnit, setLineUnit] = useState<'m' | 'cm' | 'mm'>('m');
   const [lineAnchor, setLineAnchor] = useState<LineResizeAnchor>('start');
   const [lineLengthDraft, setLineLengthDraft] = useState('');
@@ -126,6 +141,17 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [textSizeDraft, setTextSizeDraft] = useState('');
 
   const barRef = useRef<HTMLDivElement | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const drawerHeaderRef = useRef<HTMLDivElement | null>(null);
+  const drawerContentRef = useRef<HTMLDivElement | null>(null);
+  const drawerPreferredSideRef = useRef<FloatingBarSide | null>(null);
+  const drawerDragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startLeft: number;
+    startTop: number;
+  } | null>(null);
   const cursorRef = useRef<Point | null>(null);
   const dodgeSideRef = useRef<FloatingBarSide | null>(null);
   const holdingDrawRef = useRef(false);
@@ -156,7 +182,20 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     pipeLenFocusedRef.current = false;
     textSizeFocusedRef.current = false;
     lineDimPushedRef.current = false;
+    setManualDrawerPos(null);
+    setIsDraggingDrawer(false);
+    drawerDragRef.current = null;
+    drawerPreferredSideRef.current = null;
   }, [selectedKey, workspaceMode]);
+
+  useEffect(() => {
+    if (!floatDetailsOpen) {
+      setManualDrawerPos(null);
+      setIsDraggingDrawer(false);
+      drawerDragRef.current = null;
+      drawerPreferredSideRef.current = null;
+    }
+  }, [floatDetailsOpen]);
 
   const selectedElements = useMemo(() => {
     const set = new Set(selectedIds);
@@ -382,6 +421,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
     const onPointerDown = (e: PointerEvent) => {
       if (barRef.current && barRef.current.contains(e.target as Node)) return;
+      if (drawerRef.current && drawerRef.current.contains(e.target as Node)) return;
       const tool = latestCalcRef.current.activeTool;
       // 僅在按住左鍵畫線（直線／手繪／矩形／圓形）期間啟用浮動列閃避
       const shouldDodge = e.button === 0 && isDrawingTool(tool) && tool !== 'TEXT';
@@ -428,6 +468,70 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     };
   }, []);
 
+  // 實時量測展開屬性面板的自然寬高（不受 maxHeight 捲動區影響），供智慧避讓計算精準位置
+  useEffect(() => {
+    if (!floatDetailsOpen || selectedElements.length === 0) return;
+    const drawerEl = drawerRef.current;
+    if (!drawerEl) return;
+
+    const measure = () => {
+      const w = drawerEl.offsetWidth || (containerSize.width < 640 ? 304 : 360);
+      const headerH = drawerHeaderRef.current?.offsetHeight ?? 34;
+      const contentH = drawerContentRef.current?.offsetHeight ?? 0;
+      const h = contentH > 0 ? headerH + contentH + 22 : drawerEl.offsetHeight || 280;
+      setDrawerSize((prev) =>
+        Math.abs(prev.width - w) > 2 || Math.abs(prev.height - h) > 2 ? { width: w, height: h } : prev,
+      );
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(drawerEl);
+    if (drawerContentRef.current) ro.observe(drawerContentRef.current);
+    return () => ro.disconnect();
+  }, [floatDetailsOpen, selectedElements.length, selectedKey, workspaceMode, containerSize.width]);
+
+  // 屬性面板標題列拖移（相容滑鼠與 iPhone / Android 觸控）
+  useEffect(() => {
+    if (!isDraggingDrawer) return;
+
+    const onMove = (e: PointerEvent) => {
+      const drag = drawerDragRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const nextRaw: Point = {
+        x: drag.startLeft + (e.clientX - drag.startClientX),
+        y: drag.startTop + (e.clientY - drag.startClientY),
+      };
+      const el = drawerRef.current;
+      const liveSize = {
+        width: el?.offsetWidth || drawerSize.width,
+        height: el?.offsetHeight || drawerSize.height,
+      };
+      setManualDrawerPos(clampFloatingDrawerPos(nextRaw, liveSize, containerSize));
+    };
+
+    const onEnd = (e?: PointerEvent) => {
+      const drag = drawerDragRef.current;
+      if (e && drag && e.pointerId !== drag.pointerId) return;
+      drawerDragRef.current = null;
+      setIsDraggingDrawer(false);
+    };
+
+    const onBlur = () => onEnd();
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [isDraggingDrawer, containerSize, drawerSize.width, drawerSize.height]);
+
   const positionStyle = useMemo(() => {
     if (selectedElements.length === 0) return null;
 
@@ -445,14 +549,22 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         allowLiveDodge: false,
         forcePickBest: false,
       });
+      const cx = Math.round(placed.centerX);
+      const tp = Math.round(placed.top);
       return {
-        left: `${Math.round(placed.centerX)}px`,
-        top: `${Math.round(placed.top)}px`,
+        left: `${cx}px`,
+        top: `${tp}px`,
+        centerX: cx,
+        topNum: tp,
       };
     }
 
+    const cw = containerSize.width || 800;
+    const ch = containerSize.height || 600;
     const bounds = getUnionBounds(selectedElements, { scaleCm, scaleM }, customBlocks);
-    if (!bounds) return { left: '50%', top: '10px' };
+    if (!bounds) {
+      return { left: '50%', top: '10px', centerX: cw / 2, topNum: 10 };
+    }
 
     const topCenter = worldToContainerPoint((bounds.minX + bounds.maxX) / 2, bounds.minY, {
       panX,
@@ -461,13 +573,16 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       canvasAngle,
     });
 
-    const cw = containerSize.width || 800;
-    const ch = containerSize.height || 600;
     const halfBarW = Math.min(cw / 2 - 8, (barRef.current?.offsetWidth || 316) / 2 + 8);
     const clampedX = Math.max(halfBarW, Math.min(cw - halfBarW, topCenter.x));
     const clampedY = Math.max(8, Math.min(ch - 56, topCenter.y - 54));
 
-    return { left: `${clampedX.toFixed(0)}px`, top: `${clampedY.toFixed(0)}px` };
+    return {
+      left: `${clampedX.toFixed(0)}px`,
+      top: `${clampedY.toFixed(0)}px`,
+      centerX: clampedX,
+      topNum: clampedY,
+    };
   }, [
     selectedElements,
     scaleCm,
@@ -482,6 +597,61 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     dodgeSide,
     selectionBox,
     floatDetailsOpen,
+  ]);
+
+  const capsuleBox = useMemo<ScreenBox | null>(() => {
+    if (!positionStyle) return null;
+    const barW = barRef.current?.offsetWidth || 316;
+    const barH = barRef.current?.offsetHeight || 44;
+    return {
+      minX: positionStyle.centerX - barW / 2,
+      maxX: positionStyle.centerX + barW / 2,
+      minY: positionStyle.topNum,
+      maxY: positionStyle.topNum + barH,
+    };
+  }, [positionStyle]);
+
+  const drawerRenderLayout = useMemo(() => {
+    if (!floatDetailsOpen || selectedElements.length === 0) return null;
+    const maxAllowedH = Math.max(180, (containerSize.height || 600) - 20);
+    if (manualDrawerPos) {
+      const clamped = clampFloatingDrawerPos(manualDrawerPos, drawerSize, containerSize);
+      return {
+        left: Math.round(clamped.x),
+        top: Math.round(clamped.y),
+        maxHeight: maxAllowedH,
+      };
+    }
+    if (!selectionBox) {
+      const cw = containerSize.width || 800;
+      const dw = Math.min(drawerSize.width, cw - 20);
+      return {
+        left: Math.round((cw - dw) / 2),
+        top: 64,
+        maxHeight: maxAllowedH,
+      };
+    }
+    const placed = chooseFloatingDrawerPlacement({
+      selectionBox,
+      capsuleBox,
+      containerSize,
+      drawerSize,
+      preferredSide: drawerPreferredSideRef.current,
+    });
+    drawerPreferredSideRef.current = placed.side;
+    return {
+      left: placed.left,
+      top: placed.top,
+      maxHeight: placed.maxHeight,
+    };
+  }, [
+    floatDetailsOpen,
+    selectedElements.length,
+    manualDrawerPos,
+    selectionBox,
+    capsuleBox,
+    containerSize,
+    drawerSize,
   ]);
 
   if (selectedElements.length === 0 || !positionStyle) return null;
@@ -906,20 +1076,44 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     return `單邊長 ${formatLineLengthValue(sidePx, lineUnit)} ${lineUnit}`;
   })();
 
+  const drawerTitle =
+    singleEl && singleDef?.isFrame
+      ? '圖框屬性'
+      : workspaceMode === 'DRAW'
+        ? '物件屬性'
+        : '圖塊屬性';
+
+  const handleDrawerDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest('button')) return;
+    if (!drawerRenderLayout) return;
+    e.stopPropagation();
+    e.preventDefault();
+    drawerDragRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startLeft: drawerRenderLayout.left,
+      startTop: drawerRenderLayout.top,
+    };
+    setIsDraggingDrawer(true);
+  };
+
   return (
-    <div
-      id="floating-prop-bar"
-      ref={barRef}
-      className={`no-print absolute z-30 flex flex-col items-center transition-[left,top] duration-150 ease-out ${
-        isHoldingDraw ? 'pointer-events-none' : 'pointer-events-auto'
-      }`}
-      style={{
-        left: positionStyle.left,
-        top: positionStyle.top,
-        transform: 'translateX(-50%)',
-      }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
+    <>
+      <div
+        id="floating-prop-bar"
+        ref={barRef}
+        className={`no-print absolute z-30 flex flex-col items-center transition-[left,top] duration-150 ease-out ${
+          isHoldingDraw ? 'pointer-events-none' : 'pointer-events-auto'
+        }`}
+        style={{
+          left: positionStyle.left,
+          top: positionStyle.top,
+          transform: 'translateX(-50%)',
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
       {/* 主極簡小圖示膠囊列（加大 2/3，兼顧觸控好點與精簡視覺） */}
       <div className="flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-lg px-1.5 py-1 gap-1 max-w-[95vw] overflow-x-auto no-scrollbar [&>*]:shrink-0">
         {/* 多選或自訂圖塊時自動顯示：鎖定群組 / 解除群組（拆解自訂圖塊） */}
@@ -1499,10 +1693,79 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           <SlidersHorizontal className="w-5 h-5" />
         </button>
       </div>
+      </div>
 
-      {/* 按需展開的詳細屬性氣泡抽屜：依工作區區分為「物件屬性區 (DRAW)」與「圖塊屬性區 (STAMP)」 */}
-      {floatDetailsOpen && (
-        <div className="mt-1.5 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-2.5 text-xs w-[304px] sm:w-[360px] max-w-[92vw] space-y-2">
+      {/* 獨立智慧避讓的詳細屬性面板：自動避開選取物件與膠囊列，並支援拖移標題列任意擺放 */}
+      {floatDetailsOpen && drawerRenderLayout && (
+        <div
+          id="floating-prop-drawer"
+          ref={drawerRef}
+          style={{
+            left: `${drawerRenderLayout.left}px`,
+            top: `${drawerRenderLayout.top}px`,
+            maxHeight: `${drawerRenderLayout.maxHeight}px`,
+          }}
+          className={`no-print absolute z-30 flex flex-col overflow-hidden bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl text-xs w-[304px] sm:w-[360px] max-w-[92vw] pointer-events-auto ${
+            isDraggingDrawer
+              ? 'shadow-2xl ring-2 ring-blue-500/25'
+              : 'transition-[left,top] duration-150 ease-out'
+          }`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+        >
+          {/* 可拖移標題列（滑鼠／手指皆可自由拖移，點擊關閉即收合面板） */}
+          <div
+            ref={drawerHeaderRef}
+            onPointerDown={handleDrawerDragStart}
+            title="按住拖移面板位置"
+            className="shrink-0 flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-50/95 border-b border-slate-200/80 select-none touch-none cursor-grab active:cursor-grabbing"
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <svg
+                className="w-3.5 h-3.5 text-slate-400 shrink-0"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <circle cx="4" cy="5.5" r="1.2" />
+                <circle cx="8" cy="5.5" r="1.2" />
+                <circle cx="12" cy="5.5" r="1.2" />
+                <circle cx="4" cy="10.5" r="1.2" />
+                <circle cx="8" cy="10.5" r="1.2" />
+                <circle cx="12" cy="10.5" r="1.2" />
+              </svg>
+              <span className="font-bold text-slate-700 text-[11px] truncate">{drawerTitle}</span>
+              <span className="text-[10px] text-slate-400 hidden sm:inline">可拖移</span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {manualDrawerPos && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    setManualDrawerPos(null);
+                    drawerPreferredSideRef.current = null;
+                  }}
+                  className="px-1.5 py-0.5 rounded-md text-[10px] font-medium text-blue-600 hover:bg-blue-50 transition"
+                >
+                  自動避讓
+                </button>
+              )}
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setFloatDetailsOpen(false)}
+                aria-label="關閉屬性面板"
+                className="w-6 h-6 rounded-md flex items-center justify-center text-slate-500 hover:bg-slate-200/80 hover:text-slate-800 transition"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* 屬性內容捲動區 */}
+          <div className="overflow-y-auto overscroll-contain min-h-0 p-2.5 pt-2">
+            <div ref={drawerContentRef} className="space-y-2">
           {singleEl && singleDef?.isFrame ? (
             /* 欣中 A4 竣工圖框表頭欄位 */
             <div className="space-y-2">
@@ -2558,8 +2821,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               )}
             </div>
           )}
+            </div>
+          </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
