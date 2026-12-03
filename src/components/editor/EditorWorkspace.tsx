@@ -229,10 +229,18 @@ export function EditorWorkspace() {
         return;
       }
       if (e.key === '[') {
+        if (st.workspaceMode === 'DRAW' && st.activeTool === 'ERASER') {
+          st.setEraserSize(st.eraserSize - 8);
+          return;
+        }
         st.adjustCanvasAngle(-15);
         return;
       }
       if (e.key === ']') {
+        if (st.workspaceMode === 'DRAW' && st.activeTool === 'ERASER') {
+          st.setEraserSize(st.eraserSize + 8);
+          return;
+        }
         st.adjustCanvasAngle(15);
         return;
       }

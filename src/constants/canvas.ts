@@ -188,4 +188,18 @@ export function resolveTextFontFamily(idOrFamily?: string): string {
   return hit ? hit.family : idOrFamily;
 }
 
+/** 局部圓圈橡皮擦尺寸設定（螢幕視覺直徑 px） */
+export const ERASER_MIN_SIZE = 16;
+export const ERASER_MAX_SIZE = 120;
+export const ERASER_DEFAULT_SIZE = 36;
 
+export const ERASER_SIZE_PRESETS: Array<{ label: string; size: number }> = [
+  { label: '小', size: 22 },
+  { label: '中', size: 40 },
+  { label: '大', size: 72 },
+];
+
+export function clampEraserSize(size: number): number {
+  if (!Number.isFinite(size)) return ERASER_DEFAULT_SIZE;
+  return Math.max(ERASER_MIN_SIZE, Math.min(ERASER_MAX_SIZE, Math.round(size)));
+}

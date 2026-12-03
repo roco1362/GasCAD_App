@@ -1,5 +1,12 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PX_PER_CM, resolveTextFontFamily, TEXT_DEFAULT_COLOR } from '../../constants/canvas';
+import {
+  ERASER_MAX_SIZE,
+  ERASER_MIN_SIZE,
+  ERASER_SIZE_PRESETS,
+  PX_PER_CM,
+  resolveTextFontFamily,
+  TEXT_DEFAULT_COLOR,
+} from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { extractElementsFromCustomBlock } from '../../engine/customBlockBuilder';
 import {
@@ -72,7 +79,8 @@ type InteractionMode =
   | 'DRAW_POLYGON'
   | 'DRAW_RECT'
   | 'DRAW_CIRCLE'
-  | 'TAP_TEXT';
+  | 'TAP_TEXT'
+  | 'ERASE_STROKE';
 
 interface PointerInteractionRef {
   mode: InteractionMode;
@@ -92,6 +100,8 @@ interface PointerInteractionRef {
   curveCtrl: Point;
   curveStage2Pressed: boolean;
   tapTextElId: string | null;
+  lastEraserWorld: Point | null;
+  erasedInStroke: boolean;
   overLibrary: boolean;
   startedFromEmptySpace: boolean;
 }
@@ -172,6 +182,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const gridSpacingCm = useEditorStore((s) => s.gridSpacingCm);
   const gridOpacity = useEditorStore((s) => s.gridOpacity);
   const activeTool = useEditorStore((s) => s.activeTool);
+  const eraserSize = useEditorStore((s) => s.eraserSize);
+  const setEraserSize = useEditorStore((s) => s.setEraserSize);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const showToast = useUiStore((s) => s.showToast);
@@ -190,6 +202,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
   const [hudText, setHudText] = useState<string | null>(null);
   const [inlineTextEdit, setInlineTextEdit] = useState<InlineTextEditState | null>(null);
+  const [eraserCursor, setEraserCursor] = useState<Point | null>(null);
+  const [isErasingActive, setIsErasingActive] = useState(false);
+  const [isAdjustingEraserSize, setIsAdjustingEraserSize] = useState(false);
 
   const inlineTextInputRef = useRef<HTMLInputElement | null>(null);
   const inlineTextEditRef = useRef<InlineTextEditState | null>(null);
@@ -298,6 +313,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     curveCtrl: { x: 0, y: 0 },
     curveStage2Pressed: false,
     tapTextElId: null,
+    lastEraserWorld: null,
+    erasedInStroke: false,
     overLibrary: false,
     startedFromEmptySpace: false,
   });
@@ -321,7 +338,26 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       inlineTextComposingRef.current = false;
       setInlineTextEdit(null);
     }
-  }, [activeTool]);
+    if (activeTool === 'ERASER' && workspaceMode === 'DRAW') {
+      setHoveredElId(null);
+      setHoveredHandleKey(null);
+      setHoverNode(null);
+      setGridSnapPoint(null);
+      const c = containerRef.current;
+      if (c) {
+        setEraserCursor((prev) => prev ?? { x: c.clientWidth / 2, y: c.clientHeight / 2 });
+      }
+    } else {
+      if (inter.mode === 'ERASE_STROKE') {
+        inter.mode = null;
+        inter.lastEraserWorld = null;
+        inter.erasedInStroke = false;
+      }
+      setEraserCursor(null);
+      setIsErasingActive(false);
+      setIsAdjustingEraserSize(false);
+    }
+  }, [activeTool, workspaceMode]);
 
   // 雙指觸控縮放追蹤狀態（2指外撥放大、2指往內縮小）
   const activeTouchesRef = useRef<Map<number, Point>>(new Map());
@@ -693,10 +729,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.historyPushed = false;
         inter.curveStage2Pressed = false;
         inter.tapTextElId = null;
+        inter.lastEraserWorld = null;
+        inter.erasedInStroke = false;
         inter.overLibrary = false;
         inter.startedFromEmptySpace = false;
         inter.anchorOffset = null;
         inter.resizeElId = null;
+        setIsErasingActive(false);
         setMarquee(null);
         setDraftShape(null);
         setNearbyNodes([]);
@@ -774,15 +813,34 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 橡皮擦工具（點中物件則刪除；點空白處快點 2 下切換回選取模式）
+    // 局部圓圈橡皮擦：按住並移動圓圈時僅裁除圓內線段、圓外完整保留，文字物件與鎖定物件不受影響
     if (st.activeTool === 'ERASER') {
-      const elNode = target?.closest?.('[data-el-id]');
-      if (elNode) {
-        drawExitTapRef.current.lastTime = 0;
-        const id = elNode.getAttribute('data-el-id');
-        if (id) st.deleteElementById(id);
-      } else {
-        registerDrawToolDoubleTap(e.clientX, e.clientY);
+      const rect = svg.getBoundingClientRect();
+      setEraserCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+      setIsErasingActive(true);
+      inter.mode = 'ERASE_STROKE';
+      inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.startWorld = worldPt;
+      inter.lastEraserWorld = worldPt;
+      inter.dragMoved = false;
+      inter.historyPushed = false;
+      inter.erasedInStroke = false;
+
+      // 滑鼠／觸控筆按下即刻擦除；手指觸控留待滑動或單指放開才擦除，避免雙指捏合縮放誤咬線段
+      if (e.pointerType !== 'touch') {
+        const worldRadius = st.eraserSize / 2 / Math.max(0.05, st.zoom);
+        const didErase = st.eraseDrawAtCapsule(worldPt, worldPt, worldRadius, true);
+        if (didErase) {
+          inter.historyPushed = true;
+          inter.erasedInStroke = true;
+          drawExitTapRef.current.lastTime = 0;
+        }
+      }
+
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
       }
       return;
     }
@@ -1055,6 +1113,20 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 1. 游標未按住時：優先顯示端點手把／物件醒目提示與最近節點，其次在開啟網格時顯示磁性吸附的網格點
     if (!inter.mode) {
+      if (st.activeTool === 'ERASER' && st.workspaceMode === 'DRAW') {
+        const svg = svgRef.current;
+        if (svg) {
+          const rect = svg.getBoundingClientRect();
+          setEraserCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+        }
+        if (hoveredHandleKey !== null) setHoveredHandleKey(null);
+        if (hoveredElId !== null) setHoveredElId(null);
+        if (hoverNode) setHoverNode(null);
+        if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+        return;
+      }
+
       const target = e.target as Element | null;
       const curveHandle = target?.closest?.('[data-curve-handle]');
       const lineHandle = target?.closest?.('[data-line-resize-side]');
@@ -1121,6 +1193,30 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     onCursorWorldChange(worldPt);
+
+    // 1a. 局部圓圈橡皮擦拖曳：掃掠膠囊精準裁掉圓內線段，圈外完整保留（文字不受影響）
+    if (inter.mode === 'ERASE_STROKE') {
+      const svg = svgRef.current;
+      if (svg) {
+        const rect = svg.getBoundingClientRect();
+        setEraserCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+      }
+      if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 2) {
+        inter.dragMoved = true;
+      }
+      if (e.pointerType !== 'touch' || inter.dragMoved) {
+        const worldRadius = st.eraserSize / 2 / Math.max(0.05, st.zoom);
+        const fromPt = inter.lastEraserWorld || inter.startWorld;
+        const didErase = st.eraseDrawAtCapsule(fromPt, worldPt, worldRadius, !inter.historyPushed);
+        if (didErase) {
+          inter.historyPushed = true;
+          inter.erasedInStroke = true;
+          drawExitTapRef.current.lastTime = 0;
+        }
+        inter.lastEraserWorld = worldPt;
+      }
+      return;
+    }
 
     // 1b. 文字工具點擊偵測：若拖曳超過 10px 則視為滑動，不彈出文字框
     if (inter.mode === 'TAP_TEXT') {
@@ -1980,14 +2076,39 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
+    // G. 完成局部圓圈橡皮擦筆畫（觸控單點放開直接擦除該圓範圍；未擦到任何線段且快點 2 下則切回選取模式）
+    if (inter.mode === 'ERASE_STROKE') {
+      let erased = inter.erasedInStroke;
+      if (e.pointerType === 'touch' && !inter.dragMoved) {
+        const worldRadius = st.eraserSize / 2 / Math.max(0.05, st.zoom);
+        const didErase = st.eraseDrawAtCapsule(
+          inter.startWorld,
+          inter.startWorld,
+          worldRadius,
+          !inter.historyPushed,
+        );
+        if (didErase) {
+          erased = true;
+          drawExitTapRef.current.lastTime = 0;
+        }
+      }
+      if (!inter.dragMoved && !erased) {
+        registerDrawToolDoubleTap(e.clientX, e.clientY);
+      }
+      setIsErasingActive(false);
+    }
+
     // 清理互動暫存狀態
     inter.mode = null;
     inter.curveStage2Pressed = false;
     inter.tapTextElId = null;
+    inter.lastEraserWorld = null;
+    inter.erasedInStroke = false;
     inter.overLibrary = false;
     inter.startedFromEmptySpace = false;
     inter.anchorOffset = null;
     inter.resizeElId = null;
+    setIsErasingActive(false);
     setMarquee(null);
     setDraftShape(null);
     setNearbyNodes([]);
@@ -2030,11 +2151,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.mode = null;
     inter.curveStage2Pressed = false;
     inter.tapTextElId = null;
+    inter.lastEraserWorld = null;
+    inter.erasedInStroke = false;
     inter.overLibrary = false;
     inter.startedFromEmptySpace = false;
     inter.anchorOffset = null;
     inter.resizeElId = null;
     setIsPanning(false);
+    setIsErasingActive(false);
     setMarquee(null);
     setDraftShape(null);
     setNearbyNodes([]);
@@ -2391,10 +2515,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     style={
                       isHovered
                         ? {
-                            filter:
-                              activeTool === 'ERASER'
-                                ? 'drop-shadow(0 0 3px rgba(220, 38, 38, 0.85))'
-                                : 'drop-shadow(0 0 3px rgba(37, 99, 235, 0.7))',
+                            filter: 'drop-shadow(0 0 3px rgba(37, 99, 235, 0.7))',
                           }
                         : undefined
                     }
@@ -2448,10 +2569,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                         ? { opacity: 0 }
                         : isHovered
                           ? {
-                              filter:
-                                activeTool === 'ERASER'
-                                  ? 'drop-shadow(0 0 3.5px rgba(220, 38, 38, 0.9))'
-                                  : 'drop-shadow(0 0 3.5px rgba(37, 99, 235, 0.8))',
+                              filter: 'drop-shadow(0 0 3.5px rgba(37, 99, 235, 0.8))',
                             }
                           : undefined
                     }
@@ -2713,6 +2831,102 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               : 'border-[1.5px] border-dashed border-green-600 bg-green-600/12'
           }`}
         />
+      )}
+
+      {/* 局部圓圈橡皮擦即時範圍圓圈（獨立 GPU 合成 HTML 圖層，點工具即出現、移動／調大小即時同步） */}
+      {workspaceMode === 'DRAW' &&
+        activeTool === 'ERASER' &&
+        (() => {
+          const c = containerRef.current;
+          const fallbackPt = c ? { x: c.clientWidth / 2, y: c.clientHeight / 2 } : null;
+          const centerPt =
+            isAdjustingEraserSize && (!eraserCursor || eraserCursor.y < 84)
+              ? fallbackPt || eraserCursor
+              : eraserCursor || fallbackPt;
+          if (!centerPt) return null;
+          const r = eraserSize / 2;
+          return (
+            <div
+              id="eraser-circle-overlay"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${(centerPt.x - r).toFixed(1)}px, ${(centerPt.y - r).toFixed(1)}px, 0)`,
+                width: `${eraserSize}px`,
+                height: `${eraserSize}px`,
+              }}
+              className={`no-print pointer-events-none absolute left-0 top-0 z-20 rounded-full will-change-transform flex items-center justify-center ${
+                isErasingActive
+                  ? 'border-2 border-solid border-rose-600 bg-rose-500/15 shadow-[0_0_0_1px_rgba(255,255,255,0.9)]'
+                  : 'border-[1.8px] border-dashed border-rose-500/90 bg-rose-500/[0.07] shadow-[0_0_0_1px_rgba(255,255,255,0.85)]'
+              }`}
+            >
+              <span className="w-1 h-1 rounded-full bg-rose-600/80" />
+            </div>
+          );
+        })()}
+
+      {/* 橡皮擦範圍大小浮動調整列（選取橡皮擦時自動浮出，切換他工具自動隱藏） */}
+      {workspaceMode === 'DRAW' && activeTool === 'ERASER' && (
+        <div
+          id="eraser-size-bar"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="no-print absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-lg shadow-slate-900/10 px-2.5 py-1.5 text-xs max-w-[92vw]"
+        >
+          <span className="flex items-center gap-1.5 shrink-0 font-semibold text-slate-700">
+            <span className="w-5 h-5 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center">
+              <span
+                className="rounded-full border-[1.5px] border-rose-500 bg-rose-500/15"
+                style={{
+                  width: `${Math.max(6, Math.min(16, Math.round((eraserSize / ERASER_MAX_SIZE) * 16)))}px`,
+                  height: `${Math.max(6, Math.min(16, Math.round((eraserSize / ERASER_MAX_SIZE) * 16)))}px`,
+                }}
+              />
+            </span>
+            <span className="hidden sm:inline text-[11px]">橡皮擦</span>
+          </span>
+
+          <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg shrink-0">
+            {ERASER_SIZE_PRESETS.map((preset) => {
+              const isPresetActive = Math.abs(eraserSize - preset.size) <= 2;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setEraserSize(preset.size)}
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition ${
+                    isPresetActive
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <input
+            type="range"
+            min={ERASER_MIN_SIZE}
+            max={ERASER_MAX_SIZE}
+            step={2}
+            value={eraserSize}
+            aria-label="調整橡皮擦圓圈大小"
+            onPointerDown={() => setIsAdjustingEraserSize(true)}
+            onPointerUp={() => setIsAdjustingEraserSize(false)}
+            onPointerCancel={() => setIsAdjustingEraserSize(false)}
+            onBlur={() => setIsAdjustingEraserSize(false)}
+            onChange={(e) => setEraserSize(Number(e.target.value))}
+            className="w-24 sm:w-32 accent-rose-600 h-1.5"
+          />
+
+          <span className="w-9 text-right font-mono font-bold text-[11px] text-slate-700 shrink-0">
+            {eraserSize}px
+          </span>
+        </div>
       )}
 
       {/* 浮動功能列（由父層傳入渲染，避免版面跳動；原地輸入文字期間暫時隱藏避免干擾） */}
