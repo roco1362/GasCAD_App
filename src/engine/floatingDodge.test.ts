@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { chooseFloatingBarPlacement } from './floatingDodge';
+import {
+  chooseFloatingBarPlacement,
+  chooseFloatingDrawerPlacement,
+  clampFloatingDrawerPos,
+} from './floatingDodge';
 
 describe('繪圖浮動功能列智慧閃避游標引擎', () => {
   const containerSize = { width: 1000, height: 700 };
@@ -75,3 +79,90 @@ describe('繪圖浮動功能列智慧閃避游標引擎', () => {
     expect(placed.top).toBeGreaterThanOrEqual(selectionBox.maxY);
   });
 });
+
+describe('物件／圖塊屬性展開面板智慧避讓引擎', () => {
+  it('文字位於畫面上半／中央時，屬性面板優先開在物件正下方且完全不遮擋文字與膠囊列', () => {
+    const selectionBox = { minX: 380, maxX: 540, minY: 180, maxY: 214 };
+    const capsuleBox = { minX: 300, maxX: 620, minY: 126, maxY: 170 };
+    const placed = chooseFloatingDrawerPlacement({
+      selectionBox,
+      capsuleBox,
+      containerSize: { width: 1000, height: 700 },
+      drawerSize: { width: 360, height: 300 },
+    });
+
+    expect(placed.side).toBe('bottom');
+    expect(placed.top).toBeGreaterThanOrEqual(selectionBox.maxY + 14);
+    expect(placed.top + 300).toBeLessThanOrEqual(700 - 10);
+  });
+
+  it('文字靠近畫面底部時，屬性面板自動開在膠囊列與文字正上方，完全不遮擋文字與膠囊列', () => {
+    const selectionBox = { minX: 380, maxX: 540, minY: 540, maxY: 574 };
+    const capsuleBox = { minX: 300, maxX: 620, minY: 486, maxY: 530 };
+    const placed = chooseFloatingDrawerPlacement({
+      selectionBox,
+      capsuleBox,
+      containerSize: { width: 1000, height: 700 },
+      drawerSize: { width: 360, height: 300 },
+    });
+
+    expect(placed.side).toBe('top');
+    expect(placed.top + 300).toBeLessThanOrEqual(capsuleBox.minY);
+    expect(placed.top).toBeGreaterThanOrEqual(10);
+  });
+
+  it('高長型物件上下空間皆不足時，桌機寬螢幕自動避讓至右側（靠右緣時改左側）', () => {
+    const tallCenter = { minX: 350, maxX: 430, minY: 90, maxY: 610 };
+    const placedRight = chooseFloatingDrawerPlacement({
+      selectionBox: tallCenter,
+      capsuleBox: { minX: 250, maxX: 530, minY: 36, maxY: 80 },
+      containerSize: { width: 1200, height: 700 },
+      drawerSize: { width: 360, height: 300 },
+    });
+    expect(placedRight.side).toBe('right');
+    expect(placedRight.left).toBeGreaterThanOrEqual(tallCenter.maxX + 14);
+
+    const tallRight = { minX: 980, maxX: 1120, minY: 90, maxY: 610 };
+    const placedLeft = chooseFloatingDrawerPlacement({
+      selectionBox: tallRight,
+      capsuleBox: { minX: 840, maxX: 1180, minY: 36, maxY: 80 },
+      containerSize: { width: 1200, height: 700 },
+      drawerSize: { width: 360, height: 300 },
+    });
+    expect(placedLeft.side).toBe('left');
+    expect(placedLeft.left + 360).toBeLessThanOrEqual(tallRight.minX);
+  });
+
+  it('手機小螢幕文字在正中央時，自動縮限面板 maxHeight 維持零遮擋，而非往上擠壓蓋住文字', () => {
+    const selectionBox = { minX: 120, maxX: 270, minY: 280, maxY: 312 };
+    const capsuleBox = { minX: 30, maxX: 360, minY: 226, maxY: 270 };
+    const placed = chooseFloatingDrawerPlacement({
+      selectionBox,
+      capsuleBox,
+      containerSize: { width: 390, height: 620 },
+      drawerSize: { width: 304, height: 320 },
+    });
+
+    expect(placed.side).toBe('bottom');
+    expect(placed.top).toBeGreaterThanOrEqual(selectionBox.maxY + 14);
+    expect(placed.top + placed.maxHeight).toBeLessThanOrEqual(620 - 10);
+    expect(placed.maxHeight).toBeGreaterThanOrEqual(170);
+  });
+
+  it('手動拖移座標夾限保護：超出畫布四周時自動收斂回安全邊距內', () => {
+    const clampedTopLeft = clampFloatingDrawerPos(
+      { x: -120, y: -50 },
+      { width: 320, height: 280 },
+      { width: 800, height: 600 },
+    );
+    expect(clampedTopLeft).toEqual({ x: 10, y: 10 });
+
+    const clampedBottomRight = clampFloatingDrawerPos(
+      { x: 999, y: 999 },
+      { width: 320, height: 280 },
+      { width: 800, height: 600 },
+    );
+    expect(clampedBottomRight).toEqual({ x: 470, y: 310 });
+  });
+});
+
