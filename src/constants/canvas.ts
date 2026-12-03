@@ -138,3 +138,54 @@ export const GRID_STYLE_OPTIONS: GridOptionMeta[] = [
 
 export const GRID_SPACING_PRESETS_CM = [0.5, 1, 2, 5];
 
+/** 繪圖區獨立文字預設顏色（純黑／深黑，不隨紅藍管線畫筆變色） */
+export const TEXT_DEFAULT_COLOR = '#0f172a';
+
+export interface TextFontOption {
+  id: 'sans' | 'serif' | 'kai' | 'rounded' | 'mono';
+  label: string;
+  family: string;
+}
+
+/** 工程圖常用 5 種向量字型（跨平台 TrueType/OpenType/WOFF2 向量輪廓字型） */
+export const TEXT_FONT_OPTIONS: TextFontOption[] = [
+  {
+    id: 'sans',
+    label: '黑體（預設）',
+    family: "'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif",
+  },
+  {
+    id: 'serif',
+    label: '明體 / 宋體',
+    family: "'Noto Serif TC', 'Songti TC', 'PMingLiU', 'MingLiU', serif",
+  },
+  {
+    id: 'kai',
+    label: '標楷體',
+    family: "'BiauKai', 'Kaiti TC', 'DFKai-SB', 'KaiTi', serif",
+  },
+  {
+    id: 'rounded',
+    label: '圓體',
+    family: "'Yuanti TC', 'Hiragino Maru Gothic ProN', 'PingFang TC', 'Microsoft JhengHei', sans-serif",
+  },
+  {
+    id: 'mono',
+    label: '等寬工程體',
+    family: "'SF Mono', 'Consolas', 'Menlo', 'Noto Sans TC', monospace",
+  },
+];
+
+export const TEXT_FONT_WEIGHT_OPTIONS: Array<{ weight: number; label: string }> = [
+  { weight: 400, label: '一般' },
+  { weight: 600, label: '半粗' },
+  { weight: 700, label: '粗體' },
+];
+
+export function resolveTextFontFamily(idOrFamily?: string): string {
+  if (!idOrFamily) return TEXT_FONT_OPTIONS[0].family;
+  const hit = TEXT_FONT_OPTIONS.find((opt) => opt.id === idOrFamily);
+  return hit ? hit.family : idOrFamily;
+}
+
+

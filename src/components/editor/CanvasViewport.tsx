@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PX_PER_CM } from '../../constants/canvas';
+import { PX_PER_CM, resolveTextFontFamily, TEXT_DEFAULT_COLOR } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { extractElementsFromCustomBlock } from '../../engine/customBlockBuilder';
 import {
@@ -103,6 +103,8 @@ interface InlineTextEditState {
   value: string;
   color: string;
   fontSize: number;
+  fontFamily?: string;
+  fontWeight?: number;
 }
 
 function NodeMarker({ node, color, strong }: { node: SnapNode; color: string; strong?: boolean }) {
@@ -243,7 +245,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 新建文字：有輸入內容才落地（不自動選取、不展開進階抽屜），維持停留在文字工具待點擊下一句
+    // 新建文字：有輸入內容才落地（預設黑色、不自動選取、不展開進階抽屜），維持停留在文字工具待點擊下一句
     if (trimmed !== '') {
       drawExitTapRef.current.lastTime = 0;
       st.createAndAddElement(
@@ -254,6 +256,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         {
           customText: trimmed,
           strokeColor: edit.color,
+          fontFamily: edit.fontFamily || 'sans',
+          fontWeight: edit.fontWeight || 600,
           showLabel: true,
         },
         true,
@@ -1708,8 +1712,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             elId: existingText.id,
             worldPt: { x: existingText.x, y: existingText.y },
             value: existingText.customText || '',
-            color: existingText.strokeColor || '#0f172a',
+            color: existingText.strokeColor || TEXT_DEFAULT_COLOR,
             fontSize: existingText.fontSize || 14,
+            fontFamily: existingText.fontFamily || 'sans',
+            fontWeight: existingText.fontWeight || 600,
           });
         }
       } else {
@@ -1726,8 +1732,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           elId: null,
           worldPt: inter.startWorld,
           value: '',
-          color: st.drawColor,
+          color: TEXT_DEFAULT_COLOR,
           fontSize: 14,
+          fontFamily: 'sans',
+          fontWeight: 600,
         });
       }
     }
@@ -1772,8 +1780,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               elId: tappedEl.id,
               worldPt: { x: tappedEl.x, y: tappedEl.y },
               value: tappedEl.customText || '',
-              color: tappedEl.strokeColor || '#0f172a',
+              color: tappedEl.strokeColor || TEXT_DEFAULT_COLOR,
               fontSize: tappedEl.fontSize || 14,
+              fontFamily: tappedEl.fontFamily || 'sans',
+              fontWeight: tappedEl.fontWeight || 600,
             });
           } else {
             lastTextTapRef.current = {
@@ -2743,6 +2753,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             aria-label="畫布文字輸入"
             style={{
               color: inlineTextEdit.color,
+              fontFamily: resolveTextFontFamily(inlineTextEdit.fontFamily),
+              fontWeight: inlineTextEdit.fontWeight || 600,
               fontSize: `${Math.max(16, Math.min(28, Math.round(inlineTextEdit.fontSize * zoom)))}px`,
               width: `${Math.max(96, Math.min(260, (inlineTextEdit.value.length + 3) * 15))}px`,
             }}
@@ -2775,7 +2787,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             onBlur={(e) => {
               commitInlineTextEdit(e.currentTarget.value);
             }}
-            className="bg-transparent font-semibold leading-tight focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
+            className="bg-transparent leading-tight focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
           />
           <button
             type="button"
