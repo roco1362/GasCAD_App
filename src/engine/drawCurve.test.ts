@@ -88,7 +88,7 @@ describe('繪製曲線（draw_curve）幾何計算、節點吸附、圖塊封裝
 
   it('getElementNodes 回傳曲線兩端點與曲線上中點 B(0.5)，且邊界完整涵蓋弧頂', () => {
     const curve = makeCurve();
-    const nodes = getElementNodes(curve);
+    const nodes = getElementNodes(curve, { scaleCm: 1, scaleM: 1 });
     expect(nodes).toHaveLength(3);
     expect(nodes[0]).toMatchObject({ x: 0, y: 0, kind: 'endpoint' });
     expect(nodes[1]).toMatchObject({ x: 100, y: 0, kind: 'endpoint' });
