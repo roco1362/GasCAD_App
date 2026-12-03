@@ -71,7 +71,8 @@ type InteractionMode =
   | 'DRAW_FREEHAND'
   | 'DRAW_POLYGON'
   | 'DRAW_RECT'
-  | 'DRAW_CIRCLE';
+  | 'DRAW_CIRCLE'
+  | 'TAP_TEXT';
 
 interface PointerInteractionRef {
   mode: InteractionMode;
@@ -216,7 +217,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
   }, [inlineTextEdit?.elId, inlineTextEdit?.worldPt.x, inlineTextEdit?.worldPt.y]);
 
-  const commitInlineTextEdit = (overrideValue?: string) => {
+  const commitInlineTextEdit = (overrideValue?: string, preserveTouches = false) => {
     const edit = inlineTextEditRef.current;
     if (!edit || inlineTextDoneRef.current) return;
     inlineTextDoneRef.current = true;
@@ -226,8 +227,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const st = useEditorStore.getState();
     const cBlocks = useLibraryStore.getState().customBlocks;
 
-    activeTouchesRef.current.clear();
-    pinchRef.current = null;
+    if (!preserveTouches) {
+      activeTouchesRef.current.clear();
+      pinchRef.current = null;
+    }
     setInlineTextEdit(null);
 
     if (edit.elId) {
@@ -668,6 +671,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         // ignore
       }
       if (activeTouchesRef.current.size >= 2) {
+        if (inlineTextEditRef.current) {
+          commitInlineTextEdit(undefined, true);
+        }
         if (inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') {
           if (inter.historyPushed) {
             st.undo();
@@ -719,17 +725,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     if (e.button !== 0) return;
 
-    // 若原地文字輸入框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框（若空框快點 2 下則恢復為選取模式）
+    // 若原地文字輸入框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框（保留觸控點供雙指縮放立即接管；空框快點 2 下恢復選取）
     if (inlineTextEditRef.current) {
-      try {
-        svg.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-      activeTouchesRef.current.clear();
       const wasEmptyNew =
         !inlineTextEditRef.current.elId && inlineTextEditRef.current.value.trim() === '';
-      commitInlineTextEdit();
+      commitInlineTextEdit(undefined, e.pointerType === 'touch');
       if (wasEmptyNew) {
         registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
@@ -780,37 +780,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 文字標註工具：僅於點擊位置原地出現精簡文字輸入框（不展開進階屬性抽屜）
+    // 文字標註工具：先進入 TAP_TEXT，於單指放開（pointerUp 且未拖曳／未雙指縮放）時才彈出原地輸入框，完整相容雙指捏合縮放
     if (st.activeTool === 'TEXT') {
-      try {
-        svg.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-      activeTouchesRef.current.clear();
       const gSnap = findGridSnapPoint(worldPt, {
         showGrid: st.showGrid,
         gridStyle: st.gridStyle,
         gridSpacingCm: st.gridSpacingCm,
         zoom: st.zoom,
       });
-      const textPt = gSnap || worldPt;
-      st.clearSelection();
-      st.setFloatDetailsOpen(false);
-      inlineTextDoneRef.current = false;
-      const now = Date.now();
-      justOpenedTextAtRef.current = now;
-      drawExitTapRef.current = {
-        lastTime: now,
-        lastPt: { x: e.clientX, y: e.clientY },
-      };
-      setInlineTextEdit({
-        elId: null,
-        worldPt: textPt,
-        value: '',
-        color: st.drawColor,
-        fontSize: 14,
-      });
+      inter.mode = 'TAP_TEXT';
+      inter.startWorld = gSnap || worldPt;
+      inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.dragMoved = false;
+      svg.setPointerCapture(e.pointerId);
       return;
     }
 
@@ -1127,6 +1109,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     onCursorWorldChange(worldPt);
+
+    // 1b. 文字工具點擊偵測：若拖曳超過 10px 則視為滑動，不彈出文字框
+    if (inter.mode === 'TAP_TEXT') {
+      if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 10) {
+        inter.dragMoved = true;
+      }
+      return;
+    }
 
     // 2. 平移畫布
     if (inter.mode === 'PAN') {
@@ -1689,6 +1679,26 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       } else if (inter.panButton === 0 && st.activeTool === 'PAN') {
         registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
+    }
+
+    // 0b. 文字工具單指點擊放開（未拖曳、未雙指縮放）：於此處彈出原地輸入框，確保觸控已清空且雙指縮放完全暢通
+    if (inter.mode === 'TAP_TEXT' && !inter.dragMoved) {
+      st.clearSelection();
+      st.setFloatDetailsOpen(false);
+      inlineTextDoneRef.current = false;
+      const now = Date.now();
+      justOpenedTextAtRef.current = now;
+      drawExitTapRef.current = {
+        lastTime: now,
+        lastPt: { x: e.clientX, y: e.clientY },
+      };
+      setInlineTextEdit({
+        elId: null,
+        worldPt: inter.startWorld,
+        value: '',
+        color: st.drawColor,
+        fontSize: 14,
+      });
     }
 
     // A. 拖曳物件放開在右側圖塊區：復原位置並永久寫入右側圖塊庫
