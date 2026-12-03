@@ -19,6 +19,7 @@ import {
 } from '../../engine/nodes';
 import { escXml, getPipeHalfPx, pxToMeters } from '../../engine/scale';
 import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
+import { getToolCursor } from '../../engine/toolCursors';
 import {
   clientToWorldPoint,
   computePinchViewport,
@@ -67,6 +68,7 @@ interface PointerInteractionRef {
   startClient: Point;
   startWorld: Point;
   startPan: Point;
+  panButton: number;
   dragMoved: boolean;
   historyPushed: boolean;
   origPositions: Map<string, Point>;
@@ -147,8 +149,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const showToast = useUiStore((s) => s.showToast);
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
 
-  // 即時互動疊層狀態（懸停節點、鄰近靜止/移動節點、吸附目標、網格吸附點、框選矩形、繪圖草稿、HUD）
+  // 即時互動疊層狀態（懸停節點、懸停物件／端點醒目提示、鄰近靜止/移動節點、吸附目標、網格吸附點、框選矩形、繪圖草稿、HUD）
   const [hoverNode, setHoverNode] = useState<SnapNode | null>(null);
+  const [hoveredElId, setHoveredElId] = useState<string | null>(null);
+  const [hoveredHandleKey, setHoveredHandleKey] = useState<string | null>(null);
+  const [isPanning, setIsPanning] = useState(false);
   const [nearbyNodes, setNearbyNodes] = useState<SnapNode[]>([]);
   const [movingSnapNodes, setMovingSnapNodes] = useState<SnapNode[]>([]);
   const [activeSnapNode, setActiveSnapNode] = useState<SnapNode | null>(null);
@@ -166,6 +171,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     startClient: { x: 0, y: 0 },
     startWorld: { x: 0, y: 0 },
     startPan: { x: 0, y: 0 },
+    panButton: 0,
     dragMoved: false,
     historyPushed: false,
     origPositions: new Map(),
@@ -195,6 +201,24 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     lastTime: 0,
     lastPt: { x: 0, y: 0 },
     timer: null,
+  });
+
+  // 繪圖區手指／繪圖工具快點 2 下螢幕切換回選取模式偵測狀態
+  const drawExitTapRef = useRef<{
+    lastTime: number;
+    lastPt: Point;
+  }>({
+    lastTime: 0,
+    lastPt: { x: 0, y: 0 },
+  });
+
+  // 繪圖區滾輪中鍵快按 2 下切換回選取模式偵測狀態
+  const middleClickRef = useRef<{
+    lastTime: number;
+    lastPt: Point;
+  }>({
+    lastTime: 0,
+    lastPt: { x: 0, y: 0 },
   });
 
   const scaleCtx = useMemo(() => ({ scaleCm, scaleM }), [scaleCm, scaleM]);
@@ -280,6 +304,51 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const ok = useEditorStore.getState().redo();
       if (ok) showToast('↷ 左鍵快點 3 下：已復原 (Redo)');
     }
+  };
+
+  /** 繪圖區畫線／繪圖狀態下，快點 2 下螢幕即自動恢復為「選取」工具 */
+  const registerDrawToolDoubleTap = (clientX: number, clientY: number) => {
+    const st = useEditorStore.getState();
+    if (st.workspaceMode !== 'DRAW' || st.activeTool === 'SELECT') return;
+    const tap = drawExitTapRef.current;
+    const now = Date.now();
+    const dist = Math.hypot(clientX - tap.lastPt.x, clientY - tap.lastPt.y);
+
+    if (tap.lastTime > 0 && now - tap.lastTime <= 420 && dist <= 28) {
+      tap.lastTime = 0;
+      multiClickRef.current.count = 0;
+      if (multiClickRef.current.timer) {
+        clearTimeout(multiClickRef.current.timer);
+        multiClickRef.current.timer = null;
+      }
+      st.setActiveTool('SELECT');
+      showToast('↖ 快點 2 下：已恢復為選取狀態');
+      return;
+    }
+
+    tap.lastTime = now;
+    tap.lastPt = { x: clientX, y: clientY };
+  };
+
+  /** 繪圖區滑鼠滾輪中鍵快按 2 下即自動恢復為「選取」工具 */
+  const registerMiddleClickToSelect = (clientX: number, clientY: number) => {
+    const st = useEditorStore.getState();
+    if (st.workspaceMode !== 'DRAW') return;
+    const mc = middleClickRef.current;
+    const now = Date.now();
+    const dist = Math.hypot(clientX - mc.lastPt.x, clientY - mc.lastPt.y);
+
+    if (mc.lastTime > 0 && now - mc.lastTime <= 420 && dist <= 20) {
+      mc.lastTime = 0;
+      if (st.activeTool !== 'SELECT') {
+        st.setActiveTool('SELECT');
+        showToast('↖ 滾輪快按 2 下：已恢復為選取狀態');
+      }
+      return;
+    }
+
+    mc.lastTime = now;
+    mc.lastPt = { x: clientX, y: clientY };
   };
 
   const getWorldFromClient = (clientX: number, clientY: number): Point => {
@@ -461,22 +530,28 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 中鍵、Alt+左鍵 或 平移工具
     if (e.button === 1 || (e.button === 0 && (e.altKey || st.activeTool === 'PAN'))) {
+      if (e.button === 1) e.preventDefault();
       inter.mode = 'PAN';
+      inter.panButton = e.button;
       inter.startClient = { x: e.clientX, y: e.clientY };
       inter.startPan = { x: st.panX, y: st.panY };
       inter.dragMoved = false;
+      setIsPanning(true);
       svg.setPointerCapture(e.pointerId);
       return;
     }
 
     if (e.button !== 0) return;
 
-    // 橡皮擦工具
+    // 橡皮擦工具（點中物件則刪除；點空白處快點 2 下切換回選取模式）
     if (st.activeTool === 'ERASER') {
       const elNode = target?.closest?.('[data-el-id]');
       if (elNode) {
+        drawExitTapRef.current.lastTime = 0;
         const id = elNode.getAttribute('data-el-id');
         if (id) st.deleteElementById(id);
+      } else {
+        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
       return;
     }
@@ -712,12 +787,37 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     };
     const worldPt = getWorldFromClient(e.clientX, e.clientY);
 
-    // 1. 游標未按住時：優先顯示懸停物件最近節點，其次在開啟網格時顯示磁性吸附的網格點
+    // 1. 游標未按住時：優先顯示端點手把／物件醒目提示與最近節點，其次在開啟網格時顯示磁性吸附的網格點
     if (!inter.mode) {
       const target = e.target as Element | null;
+      const lineHandle = target?.closest?.('[data-line-resize-side]');
+      const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
+      if (lineHandle) {
+        const side = lineHandle.getAttribute('data-line-resize-side') || '';
+        const nextKey = `line-${side}`;
+        if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
+        if (hoveredElId !== null) setHoveredElId(null);
+        if (hoverNode) setHoverNode(null);
+        if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+        return;
+      }
+      if (pipeHandle) {
+        const side = pipeHandle.getAttribute('data-pipe-resize-side') || '';
+        const nextKey = `pipe-${side}`;
+        if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
+        if (hoveredElId !== null) setHoveredElId(null);
+        if (hoverNode) setHoverNode(null);
+        if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+        return;
+      }
+      if (hoveredHandleKey !== null) setHoveredHandleKey(null);
+
       const elNode = target?.closest?.('[data-el-id]');
       if (elNode) {
         const elId = elNode.getAttribute('data-el-id');
+        if (hoveredElId !== elId) setHoveredElId(elId);
         const el = st.elements.find((item) => item.id === elId);
         if (el) {
           const nearest = findNearestNodeOnElement(el, worldPt, sc, cBlocks);
@@ -728,6 +828,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             return;
           }
         }
+      } else if (hoveredElId !== null) {
+        setHoveredElId(null);
       }
       if (hoverNode) setHoverNode(null);
       const gSnap = findGridSnapPoint(worldPt, gridCfg);
@@ -851,7 +953,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 5. 三向畫線草稿（優先吸附物件節點，其次在開啟網格時吸附網格點）
     if (inter.mode === 'DRAW_LINE') {
-      inter.dragMoved = true;
+      if (!inter.dragMoved) {
+        if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) <= 6) {
+          return;
+        }
+        inter.dragMoved = true;
+      }
       const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
@@ -896,7 +1003,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 6. 手繪 / 矩形 / 圓形草稿
     if (inter.mode === 'DRAW_FREEHAND') {
-      inter.dragMoved = true;
+      if (!inter.dragMoved) {
+        if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) <= 5) {
+          return;
+        }
+        inter.dragMoved = true;
+      }
       setDraftShape((prev) => {
         if (!prev || prev.type !== 'FREEHAND') return prev;
         const last = prev.points[prev.points.length - 1];
@@ -907,7 +1019,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     if (inter.mode === 'DRAW_RECT') {
-      inter.dragMoved = true;
+      if (!inter.dragMoved) {
+        if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) <= 6) {
+          return;
+        }
+        inter.dragMoved = true;
+      }
       const gSnap = findGridSnapPoint(worldPt, gridCfg);
       const endPt = gSnap || worldPt;
       setGridSnapPoint(gSnap ? { x: gSnap.x, y: gSnap.y, strong: true } : null);
@@ -922,7 +1039,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     if (inter.mode === 'DRAW_CIRCLE') {
-      inter.dragMoved = true;
+      if (!inter.dragMoved) {
+        if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) <= 6) {
+          return;
+        }
+        inter.dragMoved = true;
+      }
       const gSnap = findGridSnapPoint(worldPt, gridCfg);
       const endPt = gSnap || worldPt;
       setGridSnapPoint(gSnap ? { x: gSnap.x, y: gSnap.y, strong: true } : null);
@@ -1091,6 +1213,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const cBlocks = useLibraryStore.getState().customBlocks;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
 
+    // 0. 平移結束：滾輪中鍵快按 2 下或抓手工具手指快點 2 下恢復為選取模式
+    if (inter.mode === 'PAN') {
+      setIsPanning(false);
+      if (inter.dragMoved) {
+        middleClickRef.current.lastTime = 0;
+        drawExitTapRef.current.lastTime = 0;
+      } else if (inter.panButton === 1) {
+        registerMiddleClickToSelect(e.clientX, e.clientY);
+      } else if (inter.panButton === 0 && st.activeTool === 'PAN') {
+        registerDrawToolDoubleTap(e.clientX, e.clientY);
+      }
+    }
+
     // A. 拖曳物件放開在右側圖塊區：復原位置並永久寫入右側圖塊庫
     if ((inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') && inter.overLibrary) {
       if (inter.historyPushed) {
@@ -1127,10 +1262,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // C. 完成繪製三向直線（獨立物件）
-    if (inter.mode === 'DRAW_LINE' && draftShape?.type === 'LINE') {
-      const dist = Math.hypot(draftShape.x2 - draftShape.x1, draftShape.y2 - draftShape.y1);
-      if (dist >= 6) {
+    // C. 完成繪製三向直線（獨立物件；未拖曳快點 2 下則恢復為選取模式）
+    if (inter.mode === 'DRAW_LINE') {
+      const dist =
+        draftShape?.type === 'LINE'
+          ? Math.hypot(draftShape.x2 - draftShape.x1, draftShape.y2 - draftShape.y1)
+          : 0;
+      if (inter.dragMoved && draftShape?.type === 'LINE' && dist >= 6) {
+        drawExitTapRef.current.lastTime = 0;
         const cx = (draftShape.x1 + draftShape.x2) / 2;
         const cy = (draftShape.y1 + draftShape.y2) / 2;
         st.createAndAddElement('draw_line', cx, cy, cBlocks, {
@@ -1138,40 +1277,49 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           y1: draftShape.y1 - cy,
           x2: draftShape.x2 - cx,
           y2: draftShape.y2 - cy,
+          lengthM: Math.max(0.01, Number(pxToMeters(dist, sc).toFixed(2))),
           strokeColor: st.drawColor,
           strokeWidth: st.strokeWidth,
           strokeDash: st.strokeDash,
         });
+      } else {
+        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
-    // D. 完成手繪線條
-    if (inter.mode === 'DRAW_FREEHAND' && draftShape?.type === 'FREEHAND' && draftShape.points.length >= 2) {
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const p of draftShape.points) {
-        if (p.x < minX) minX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y > maxY) maxY = p.y;
+    // D. 完成手繪線條（未拖曳快點 2 下則恢復為選取模式）
+    if (inter.mode === 'DRAW_FREEHAND') {
+      if (inter.dragMoved && draftShape?.type === 'FREEHAND' && draftShape.points.length >= 2) {
+        drawExitTapRef.current.lastTime = 0;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const p of draftShape.points) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        st.createAndAddElement('draw_freehand', cx, cy, cBlocks, {
+          points: draftShape.points.map((p) => ({ x: p.x - cx, y: p.y - cy })),
+          strokeColor: st.drawColor,
+          strokeWidth: st.strokeWidth,
+          strokeDash: st.strokeDash,
+        });
+      } else {
+        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
-      const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2;
-      st.createAndAddElement('draw_freehand', cx, cy, cBlocks, {
-        points: draftShape.points.map((p) => ({ x: p.x - cx, y: p.y - cy })),
-        strokeColor: st.drawColor,
-        strokeWidth: st.strokeWidth,
-        strokeDash: st.strokeDash,
-      });
     }
 
-    // E. 完成矩形
-    if (inter.mode === 'DRAW_RECT' && draftShape?.type === 'RECT') {
-      const w = Math.abs(draftShape.x2 - draftShape.x1);
-      const h = Math.abs(draftShape.y2 - draftShape.y1);
-      if (w >= 8 && h >= 8) {
+    // E. 完成矩形（未拖曳快點 2 下則恢復為選取模式）
+    if (inter.mode === 'DRAW_RECT') {
+      const w = draftShape?.type === 'RECT' ? Math.abs(draftShape.x2 - draftShape.x1) : 0;
+      const h = draftShape?.type === 'RECT' ? Math.abs(draftShape.y2 - draftShape.y1) : 0;
+      if (inter.dragMoved && draftShape?.type === 'RECT' && w >= 8 && h >= 8) {
+        drawExitTapRef.current.lastTime = 0;
         st.createAndAddElement(
           'draw_rect',
           (draftShape.x1 + draftShape.x2) / 2,
@@ -1185,19 +1333,27 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             strokeDash: st.strokeDash,
           }
         );
+      } else {
+        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
-    // F. 完成圓形
-    if (inter.mode === 'DRAW_CIRCLE' && draftShape?.type === 'CIRCLE') {
-      const r = Math.hypot(draftShape.x2 - draftShape.x1, draftShape.y2 - draftShape.y1);
-      if (r >= 6) {
+    // F. 完成圓形（未拖曳快點 2 下則恢復為選取模式）
+    if (inter.mode === 'DRAW_CIRCLE') {
+      const r =
+        draftShape?.type === 'CIRCLE'
+          ? Math.hypot(draftShape.x2 - draftShape.x1, draftShape.y2 - draftShape.y1)
+          : 0;
+      if (inter.dragMoved && draftShape?.type === 'CIRCLE' && r >= 6) {
+        drawExitTapRef.current.lastTime = 0;
         st.createAndAddElement('draw_circle', draftShape.x1, draftShape.y1, cBlocks, {
           r,
           strokeColor: st.drawColor,
           strokeWidth: st.strokeWidth,
           strokeDash: st.strokeDash,
         });
+      } else {
+        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
@@ -1251,6 +1407,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.startedFromEmptySpace = false;
     inter.anchorOffset = null;
     inter.resizeElId = null;
+    setIsPanning(false);
     setMarquee(null);
     setDraftShape(null);
     setNearbyNodes([]);
@@ -1387,14 +1544,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const vpTransform = getViewportSvgTransform({ panX, panY, zoom, canvasAngle });
 
-  const cursorClass =
-    activeTool === 'PAN'
-      ? 'cursor-grab active:cursor-grabbing'
-      : activeTool === 'ERASER'
-        ? 'cursor-not-allowed'
-        : activeTool === 'SELECT'
-          ? 'cursor-default'
-          : 'cursor-crosshair';
+  const toolCursor = useMemo(
+    () => getToolCursor(activeTool, isPanning),
+    [activeTool, isPanning]
+  );
 
   const renderLineDimTag = (p1: Point, p2: Point) => {
     const distPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
@@ -1429,10 +1582,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       <svg
         id="main-svg"
         ref={svgRef}
-        className={`w-full h-full block touch-none ${cursorClass}`}
+        style={{ cursor: toolCursor }}
+        className="w-full h-full block touch-none"
         xmlns="http://www.w3.org/2000/svg"
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
+        onMouseDown={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
+        onAuxClick={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -1440,6 +1600,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         onPointerLeave={() => {
           if (!interactionRef.current.mode) {
             setHoverNode(null);
+            setHoveredElId(null);
+            setHoveredHandleKey(null);
             setGridSnapPoint(null);
           }
         }}
@@ -1539,17 +1701,29 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               const def = getDefById(el.defId, customBlocks);
               if (!def) return null;
               const isSelected = selectedIds.includes(el.id);
+              const isHovered = hoveredElId === el.id && !isSelected;
               const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx);
               return (
-                <g key={el.id} data-el-id={el.id} className="canvas-el cursor-pointer">
+                <g key={el.id} data-el-id={el.id} className="canvas-el">
                   <g
                     transform={getElementTransformAttr(el)}
+                    style={
+                      isHovered
+                        ? {
+                            filter:
+                              activeTool === 'ERASER'
+                                ? 'drop-shadow(0 0 3px rgba(220, 38, 38, 0.85))'
+                                : 'drop-shadow(0 0 3px rgba(37, 99, 235, 0.7))',
+                          }
+                        : undefined
+                    }
                     dangerouslySetInnerHTML={{ __html: svgMarkup }}
                   />
                   {isSelected && (
                     <SingleElementOverlay
                       el={el}
                       isSingleSelected={selectedIds.length === 1}
+                      hoveredHandleKey={hoveredHandleKey}
                       scaleCtx={scaleCtx}
                       customBlocks={customBlocks}
                     />
@@ -1577,15 +1751,26 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               const def = getDefById(el.defId, customBlocks);
               if (!def) return null;
               const isSelected = selectedIds.includes(el.id);
+              const isHovered = hoveredElId === el.id && !isSelected;
               const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx);
               const labelText = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
               const labelPose = labelText ? getElementLabelPose(el, def) : null;
               const labelColor = labelText ? getElementLabelColor(el) : '#dc2626';
 
               return (
-                <g key={el.id} data-el-id={el.id} className="canvas-el cursor-pointer">
+                <g key={el.id} data-el-id={el.id} className="canvas-el">
                   <g
                     transform={getElementTransformAttr(el)}
+                    style={
+                      isHovered
+                        ? {
+                            filter:
+                              activeTool === 'ERASER'
+                                ? 'drop-shadow(0 0 3.5px rgba(220, 38, 38, 0.9))'
+                                : 'drop-shadow(0 0 3.5px rgba(37, 99, 235, 0.8))',
+                          }
+                        : undefined
+                    }
                     dangerouslySetInnerHTML={{ __html: svgMarkup }}
                   />
                   {labelText && labelPose && (
@@ -1609,6 +1794,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     <SingleElementOverlay
                       el={el}
                       isSingleSelected={selectedIds.length === 1}
+                      hoveredHandleKey={hoveredHandleKey}
                       scaleCtx={scaleCtx}
                       customBlocks={customBlocks}
                     />
@@ -1622,7 +1808,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           <g id="layer-overlay" className="no-print">
             {/* 多選群組整組拖曳熱區（僅做透明命中偵測；虛線視覺外框由下方 GPU HTML 疊層繪製） */}
             {multiUnionBounds && (
-              <g data-group-drag-zone="true" className="cursor-move">
+              <g data-group-drag-zone="true">
                 <rect
                   x={multiUnionBounds.minX - 8}
                   y={multiUnionBounds.minY - 8}
@@ -1787,6 +1973,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 interface SingleOverlayProps {
   el: CanvasElement;
   isSingleSelected: boolean;
+  hoveredHandleKey: string | null;
   scaleCtx: { scaleCm: number; scaleM: number };
   customBlocks: ReturnType<typeof useLibraryStore.getState>['customBlocks'];
 }
@@ -1808,16 +1995,24 @@ function getPipeLineWidth(defId: string, strokeWidth?: number): number {
   return 2.2;
 }
 
-function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: SingleOverlayProps) {
+function SingleElementOverlay({
+  el,
+  isSingleSelected,
+  hoveredHandleKey,
+  scaleCtx,
+  customBlocks,
+}: SingleOverlayProps) {
   const def = getDefById(el.defId, customBlocks);
   if (!def) return null;
 
-  // 獨立直線：僅顯示高亮與端點伸縮手把（不強制掛文字，遵守線段文字預設不顯示規則）
+  // 獨立直線：僅顯示高亮與端點伸縮手把（懸停端點時醒目發光提示，不變更鼠標圖樣）
   if (el.defId === 'draw_line') {
     const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
     const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
     const lineW = el.strokeWidth || 2.2;
     const ep = getEndpointVisualMetrics(lineW);
+    const h1 = hoveredHandleKey === 'line-1';
+    const h2 = hoveredHandleKey === 'line-2';
     return (
       <g className="no-print">
         <line
@@ -1839,15 +2034,24 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
               r={ep.hitRadius}
               fill="transparent"
               data-line-resize-side="1"
-              className="cursor-grab"
             />
+            {h1 && (
+              <circle
+                cx={p1.x}
+                cy={p1.y}
+                r={ep.radius + 4}
+                fill="#2563eb"
+                fillOpacity={0.26}
+                className="pointer-events-none"
+              />
+            )}
             <circle
               cx={p1.x}
               cy={p1.y}
-              r={ep.radius}
-              fill="#ffffff"
+              r={h1 ? ep.radius + 1.1 : ep.radius}
+              fill={h1 ? '#dbeafe' : '#ffffff'}
               stroke="#2563eb"
-              strokeWidth={ep.strokeWidth}
+              strokeWidth={h1 ? ep.strokeWidth * 1.35 : ep.strokeWidth}
               className="pointer-events-none"
             />
             <circle
@@ -1856,15 +2060,24 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
               r={ep.hitRadius}
               fill="transparent"
               data-line-resize-side="2"
-              className="cursor-grab"
             />
+            {h2 && (
+              <circle
+                cx={p2.x}
+                cy={p2.y}
+                r={ep.radius + 4}
+                fill="#2563eb"
+                fillOpacity={0.26}
+                className="pointer-events-none"
+              />
+            )}
             <circle
               cx={p2.x}
               cy={p2.y}
-              r={ep.radius}
-              fill="#ffffff"
+              r={h2 ? ep.radius + 1.1 : ep.radius}
+              fill={h2 ? '#dbeafe' : '#ffffff'}
               stroke="#2563eb"
-              strokeWidth={ep.strokeWidth}
+              strokeWidth={h2 ? ep.strokeWidth * 1.35 : ep.strokeWidth}
               className="pointer-events-none"
             />
           </>
@@ -1873,13 +2086,15 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
     );
   }
 
-  // 可伸縮管線：顯示兩端伸縮手把（視覺外徑為線粗的 2 倍，保留透明擴大觸控熱區）
+  // 可伸縮管線：顯示兩端伸縮手把（懸停端點時醒目發光提示，不變更鼠標圖樣）
   if (def.isScalablePipe) {
     const half = getPipeHalfPx(el, false, scaleCtx);
     const p1 = localToWorld(el, -half, 0);
     const p2 = localToWorld(el, half, 0);
     const lineW = getPipeLineWidth(el.defId, el.strokeWidth);
     const ep = getEndpointVisualMetrics(lineW);
+    const h1 = hoveredHandleKey === 'pipe-1';
+    const h2 = hoveredHandleKey === 'pipe-2';
     return (
       <g className="no-print">
         <line
@@ -1901,15 +2116,24 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
               r={ep.hitRadius}
               fill="transparent"
               data-pipe-resize-side="1"
-              className="cursor-ew-resize"
             />
+            {h1 && (
+              <circle
+                cx={p1.x}
+                cy={p1.y}
+                r={ep.radius + 4}
+                fill="#2563eb"
+                fillOpacity={0.26}
+                className="pointer-events-none"
+              />
+            )}
             <circle
               cx={p1.x}
               cy={p1.y}
-              r={ep.radius}
-              fill="#ffffff"
+              r={h1 ? ep.radius + 1.1 : ep.radius}
+              fill={h1 ? '#dbeafe' : '#ffffff'}
               stroke="#2563eb"
-              strokeWidth={ep.strokeWidth}
+              strokeWidth={h1 ? ep.strokeWidth * 1.35 : ep.strokeWidth}
               className="pointer-events-none"
             />
             <circle
@@ -1918,15 +2142,24 @@ function SingleElementOverlay({ el, isSingleSelected, scaleCtx, customBlocks }: 
               r={ep.hitRadius}
               fill="transparent"
               data-pipe-resize-side="2"
-              className="cursor-ew-resize"
             />
+            {h2 && (
+              <circle
+                cx={p2.x}
+                cy={p2.y}
+                r={ep.radius + 4}
+                fill="#2563eb"
+                fillOpacity={0.26}
+                className="pointer-events-none"
+              />
+            )}
             <circle
               cx={p2.x}
               cy={p2.y}
-              r={ep.radius}
-              fill="#ffffff"
+              r={h2 ? ep.radius + 1.1 : ep.radius}
+              fill={h2 ? '#dbeafe' : '#ffffff'}
               stroke="#2563eb"
-              strokeWidth={ep.strokeWidth}
+              strokeWidth={h2 ? ep.strokeWidth * 1.35 : ep.strokeWidth}
               className="pointer-events-none"
             />
           </>
