@@ -68,6 +68,15 @@ export interface ProjectFolder {
   updatedAt: string;
 }
 
+/** 畫布上兩個圖塊自製接續點的對接拓撲關聯 */
+export interface BlockConnectionEdge {
+  id: string;
+  fromElId: string;
+  fromCpId: string;
+  toElId: string;
+  toCpId: string;
+}
+
 export interface ProjectPayload {
   format: 'GISO_PROJECT';
   version: string;
@@ -87,6 +96,12 @@ export interface ProjectPayload {
   stampElements?: CanvasElement[];
   /** v2：出圖區表格遮罩設定 */
   outputConfig?: OutputTableConfig;
+  /** v5：圖塊接續拓撲關聯圖（預設對應貼圖區） */
+  connections?: BlockConnectionEdge[];
+  /** v5：繪圖區接續拓撲關聯圖 */
+  drawConnections?: BlockConnectionEdge[];
+  /** v5：貼圖區接續拓撲關聯圖 */
+  stampConnections?: BlockConnectionEdge[];
 }
 
 export interface SavedProject {

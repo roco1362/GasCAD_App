@@ -35,7 +35,8 @@ export function buildStandaloneSvgString(
   canvasSize: CanvasSizeKey,
   scaleCm: number,
   scaleM: number,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, import('../types/block').BlockAttributesConfig> = {}
 ): { svg: string; width: number; height: number } {
   const scaleCtx = { scaleCm, scaleM };
   const paper = CANVAS_SIZES[canvasSize];
@@ -51,7 +52,7 @@ export function buildStandaloneSvgString(
     width = paper.width;
     height = paper.height;
   } else {
-    const union = getUnionBounds(elements, scaleCtx, customBlocks);
+    const union = getUnionBounds(elements, scaleCtx, customBlocks, blockMetadata);
     const pad = 48;
     minX = (union?.minX ?? -360) - pad;
     minY = (union?.minY ?? -520) - pad;
@@ -69,7 +70,7 @@ export function buildStandaloneSvgString(
     .map((el) => {
       const def = getDefById(el.defId, customBlocks);
       if (!def) return '';
-      const inner = getBlockSvgContent(def, el, false, scaleCtx);
+      const inner = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
       const label = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
       const pose = label ? getElementLabelPose(el, def) : null;
       const color = label ? getElementLabelColor(el) : '#dc2626';
@@ -92,6 +93,7 @@ export function buildStandaloneSvgString(
 <svg xmlns="http://www.w3.org/2000/svg" ${mmAttr} viewBox="${minX.toFixed(2)} ${minY.toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)}">
   <style>
     text { font-family: 'Noto Sans TC', 'Microsoft JhengHei', 'Inter', sans-serif; }
+    .pipe-axial-stretch, .pipe-axial-stretch * { vector-effect: non-scaling-stroke; }
   </style>
   <rect x="${minX.toFixed(2)}" y="${minY.toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}" fill="#ffffff" />
   ${body}

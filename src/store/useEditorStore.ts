@@ -12,6 +12,16 @@ import {
   type DrawDefaultPrefs,
 } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
+import {
+  applyElementTransformWithPivot,
+  computePipeResizeWithTopology,
+  findTransformPivotForElement,
+  getInitialPipeLengthM,
+  getNextTriAxisAngle,
+  isBlockResizablePipe,
+  reconcileConnections,
+  type PipeResizeTopologyResult,
+} from '../engine/connectionTopology';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
 import {
   computeResizedDrawCurvePatch,
@@ -30,10 +40,16 @@ import {
 import { pxToMeters } from '../engine/scale';
 import { eraseElementsWithCapsule } from '../engine/vectorEraser';
 import { computeZoomAtPoint } from '../engine/viewport';
-import type { CustomBlockRecord, LibraryCategoryId, ScaleContext } from '../types/block';
+import type {
+  BlockAttributesConfig,
+  CustomBlockRecord,
+  LibraryCategoryId,
+  ScaleContext,
+} from '../types/block';
 import type { CanvasElement, FrameData, Point } from '../types/element';
 import type { DrawTool, GridStyle } from '../types/interaction';
 import type {
+  BlockConnectionEdge,
   CanvasSizeKey,
   OutputTableConfig,
   ProjectPayload,
@@ -114,6 +130,7 @@ const initialDrawDefaults = loadDrawDefaults();
 
 interface HistorySnapshot {
   elements: CanvasElement[];
+  connections: BlockConnectionEdge[];
   selectedIds: string[];
   nextId: number;
   nextGroupId: number;
@@ -133,6 +150,11 @@ interface ViewportCache {
 
 function cloneElements(els: CanvasElement[]): CanvasElement[] {
   return JSON.parse(JSON.stringify(els)) as CanvasElement[];
+}
+
+function cloneConnections(conns: BlockConnectionEdge[] | undefined): BlockConnectionEdge[] {
+  if (!Array.isArray(conns) || conns.length === 0) return [];
+  return conns.map((c) => ({ ...c }));
 }
 
 export interface EditorState {
@@ -172,10 +194,13 @@ export interface EditorState {
   eraserSize: number;
   defaultDimUnit: DimensionUnit;
 
-  // 畫布物件與選取（elements 為目前作用中分區之即時物件）
+  // 畫布物件與選取（elements / connections 為目前作用中分區之即時資料）
   elements: CanvasElement[];
   drawElements: CanvasElement[];
   stampElements: CanvasElement[];
+  connections: BlockConnectionEdge[];
+  drawConnections: BlockConnectionEdge[];
+  stampConnections: BlockConnectionEdge[];
   outputConfig: OutputTableConfig;
   selectedIds: string[];
   nextId: number;
@@ -264,7 +289,8 @@ export interface EditorState {
     customBlocks?: CustomBlockRecord[],
     extra?: Partial<CanvasElement>,
     recordHistory?: boolean,
-    selectAfterAdd?: boolean
+    selectAfterAdd?: boolean,
+    blockMetadata?: Record<string, BlockAttributesConfig>
   ) => CanvasElement;
   replaceElements: (elements: CanvasElement[]) => void;
   updateElementById: (id: string, patch: Partial<CanvasElement>) => void;
@@ -292,8 +318,33 @@ export interface EditorState {
     worldRadius: number,
     pushHistoryBefore?: boolean
   ) => boolean;
-  mirrorSelected: (axis: 'X' | 'Y', customBlocks?: CustomBlockRecord[]) => void;
-  rotateSelected: (deltaDeg: number, customBlocks?: CustomBlockRecord[]) => void;
+  mirrorSelected: (
+    axis: 'X' | 'Y',
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => void;
+  rotateSelected: (
+    deltaDeg: number,
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => void;
+  rotateSelectedTriAxis: (
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => void;
+  reconcileElementConnections: (
+    movedIds?: string[],
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => { addedCount: number; removedCount: number };
+  resizePipeElementWithTopology: (
+    elId: string,
+    newLengthM: number,
+    options?: { forcedFixedEnd?: 0 | 1; newAngleDeg?: number; recordHistory?: boolean },
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => PipeResizeTopologyResult;
+  togglePipeFixedEnd: (elId: string) => void;
   nudgeSelected: (dxPx: number, dyPx: number, recordHistory?: boolean) => void;
   clearAllElements: () => void;
 }
@@ -353,6 +404,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   elements: [],
   drawElements: [],
   stampElements: [],
+  connections: [],
+  drawConnections: [],
+  stampConnections: [],
   outputConfig: createDefaultOutputConfig(),
   selectedIds: [],
   nextId: 1,
@@ -373,6 +427,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { drawElements, stampElements, outputConfig } = resolveProjectLayers(p, customBlocks);
     const clonedDraw = cloneElements(drawElements);
     const clonedStamp = cloneElements(stampElements);
+    const clonedDrawConns = cloneConnections(p.drawConnections);
+    const clonedStampConns = cloneConnections(p.stampConnections ?? p.connections);
 
     const savedMode = p.workspaceMode;
     const initialMode: WorkspaceMode =
@@ -383,6 +439,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           : 'DRAW';
 
     const activeElements = initialMode === 'DRAW' ? clonedDraw : clonedStamp;
+    const activeConns = initialMode === 'DRAW' ? clonedDrawConns : clonedStampConns;
     const maxCount = clonedDraw.length + clonedStamp.length;
 
     set({
@@ -397,6 +454,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: activeElements,
       drawElements: clonedDraw,
       stampElements: clonedStamp,
+      connections: activeConns,
+      drawConnections: clonedDrawConns,
+      stampConnections: clonedStampConns,
       outputConfig,
       activeTool: 'SELECT',
       nextId: Math.max(p.nextId || 1, maxCount + 1),
@@ -419,6 +479,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       s.workspaceMode === 'DRAW' ? cloneElements(s.elements) : cloneElements(s.drawElements);
     const finalStamp =
       s.workspaceMode === 'STAMP' ? cloneElements(s.elements) : cloneElements(s.stampElements);
+    const finalDrawConns =
+      s.workspaceMode === 'DRAW' ? cloneConnections(s.connections) : cloneConnections(s.drawConnections);
+    const finalStampConns =
+      s.workspaceMode === 'STAMP' ? cloneConnections(s.connections) : cloneConnections(s.stampConnections);
     const resolvedCategory = lastLibraryCategory ?? s.lastLibraryCategory;
     return {
       format: 'GISO_PROJECT',
@@ -433,6 +497,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ...(resolvedCategory ? { lastLibraryCategory: resolvedCategory } : {}),
       drawElements: finalDraw,
       stampElements: finalStamp,
+      connections: finalStampConns,
+      drawConnections: finalDrawConns,
+      stampConnections: finalStampConns,
       outputConfig: JSON.parse(JSON.stringify(s.outputConfig)) as OutputTableConfig,
     };
   },
@@ -450,6 +517,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     let nextDrawElements = s.drawElements;
     let nextStampElements = s.stampElements;
+    let nextDrawConnections = s.drawConnections;
+    let nextStampConnections = s.stampConnections;
     let nextDrawHistory = s.drawHistory;
     let nextStampHistory = s.stampHistory;
     let nextDrawViewport = s.drawViewport;
@@ -458,6 +527,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // 1. 保存目前分區狀態
     if (s.workspaceMode === 'DRAW') {
       nextDrawElements = s.elements;
+      nextDrawConnections = s.connections;
       nextDrawHistory = { past: s.past, future: s.future };
       nextDrawViewport = {
         panX: s.panX,
@@ -467,6 +537,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     } else if (s.workspaceMode === 'STAMP') {
       nextStampElements = s.elements;
+      nextStampConnections = s.connections;
       nextStampHistory = { past: s.past, future: s.future };
       nextStampViewport = {
         panX: s.panX,
@@ -476,7 +547,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     }
 
-    // 2. 切換至目標分區並還原其物件、歷史與視角
+    // 2. 切換至目標分區並還原其物件、拓撲、歷史與視角
     if (nextMode === 'DRAW') {
       const vp = nextDrawViewport;
       set({
@@ -484,6 +555,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         elements: nextDrawElements,
         drawElements: nextDrawElements,
         stampElements: nextStampElements,
+        connections: nextDrawConnections,
+        drawConnections: nextDrawConnections,
+        stampConnections: nextStampConnections,
         drawHistory: nextDrawHistory,
         stampHistory: nextStampHistory,
         drawViewport: nextDrawViewport,
@@ -507,6 +581,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         elements: nextStampElements,
         drawElements: nextDrawElements,
         stampElements: nextStampElements,
+        connections: nextStampConnections,
+        drawConnections: nextDrawConnections,
+        stampConnections: nextStampConnections,
         drawHistory: nextDrawHistory,
         stampHistory: nextStampHistory,
         drawViewport: nextDrawViewport,
@@ -530,6 +607,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: nextStampElements,
       drawElements: nextDrawElements,
       stampElements: nextStampElements,
+      connections: nextStampConnections,
+      drawConnections: nextDrawConnections,
+      stampConnections: nextStampConnections,
       drawHistory: nextDrawHistory,
       stampHistory: nextStampHistory,
       drawViewport: nextDrawViewport,
@@ -1043,6 +1123,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const s = get();
     const snap: HistorySnapshot = {
       elements: cloneElements(s.elements),
+      connections: cloneConnections(s.connections),
       selectedIds: [...s.selectedIds],
       nextId: s.nextId,
       nextGroupId: s.nextGroupId,
@@ -1058,12 +1139,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const prev = s.past[s.past.length - 1];
     const currentSnap: HistorySnapshot = {
       elements: cloneElements(s.elements),
+      connections: cloneConnections(s.connections),
       selectedIds: [...s.selectedIds],
       nextId: s.nextId,
       nextGroupId: s.nextGroupId,
     };
     set({
       elements: prev.elements,
+      connections: cloneConnections(prev.connections),
       selectedIds: prev.selectedIds,
       nextId: prev.nextId,
       nextGroupId: prev.nextGroupId,
@@ -1080,12 +1163,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const next = s.future[0];
     const currentSnap: HistorySnapshot = {
       elements: cloneElements(s.elements),
+      connections: cloneConnections(s.connections),
       selectedIds: [...s.selectedIds],
       nextId: s.nextId,
       nextGroupId: s.nextGroupId,
     };
     set({
       elements: next.elements,
+      connections: cloneConnections(next.connections),
       selectedIds: next.selectedIds,
       nextId: next.nextId,
       nextGroupId: next.nextGroupId,
@@ -1163,9 +1248,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ...extracted,
       ...s.elements.slice(targetIdx + 1),
     ];
+    const nextConnections = s.connections.filter(
+      (c) => c.fromElId !== elementId && c.toElId !== elementId
+    );
     set({
       nextId,
       elements: nextElements,
+      connections: nextConnections,
       selectedIds: extracted.map((el) => el.id),
       floatDetailsOpen: false,
     });
@@ -1179,11 +1268,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     customBlocks = [],
     extra = {},
     recordHistory = true,
-    selectAfterAdd = true
+    selectAfterAdd = true,
+    blockMetadata = {}
   ) => {
     const s = get();
     if (recordHistory) s.pushHistory();
     const def = getDefById(defId, customBlocks);
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const isResizable = isBlockResizablePipe(def, blockMetadata);
+    const defaultLenM = isResizable
+      ? getInitialPipeLengthM(def, scaleCtx, blockMetadata)
+      : def?.defaultLengthM || 1.0;
+
     const id = `el_${s.nextId}`;
     const el: CanvasElement = {
       id,
@@ -1197,7 +1293,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       groupId: extra.groupId || null,
       material: extra.material !== undefined ? extra.material : def?.material || '',
       diameter: extra.diameter !== undefined ? extra.diameter : def?.diameter || '',
-      lengthM: extra.lengthM !== undefined ? extra.lengthM : def?.defaultLengthM || 1.0,
+      lengthM: extra.lengthM !== undefined ? extra.lengthM : defaultLenM,
       omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : Boolean(def?.defaultOmit),
       customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
       // 圖塊區貼上圖塊後文字屬性預設隱藏（僅獨立文字工具 draw_text 預設顯示）
@@ -1231,7 +1327,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       measureMode:
         extra.measureMode !== undefined
           ? extra.measureMode
-          : def?.measureMode || (def?.isScalablePipe ? 'METER' : 'UNIT'),
+          : isResizable
+            ? 'METER'
+            : def?.measureMode || 'UNIT',
+      pipeFixedEnd: extra.pipeFixedEnd ?? 0,
       frameData:
         extra.frameData ||
         (def?.isFrame
@@ -1250,48 +1349,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // 確保初始 labelAngle 與線段方向完全平行
     el.labelAngle = getElementLabelPose(el, def).angleDeg;
 
-    // 自訂圖塊點出／拖入畫布時：將圖塊內的所有組成物件直接還原為一個實體群組（共用同一 groupId），
-    // 保留完整端點／中點吸附、單鍵解除／鎖定群組、6 大圖塊屬性、BOM 統計與個別編輯彈性
-    if (def?.isCustom) {
-      const { elements: extracted, nextId } = extractElementsFromCustomBlock(
-        el,
-        def,
-        s.nextId,
-        customBlocks
-      );
-      if (extracted.length >= 1) {
-        const assignGroup = extracted.length >= 2;
-        const newGroupId = assignGroup ? `grp_${s.nextGroupId}` : null;
-        const resolvedBlockName = el.blockName || def.name;
-        const grouped = extracted.map((item) => ({
-          ...item,
-          groupId: newGroupId,
-          locked: false,
-          showLabel:
-            extra.showLabel !== undefined
-              ? extra.showLabel
-              : item.defId === 'draw_text'
-                ? item.showLabel
-                : false,
-          sourceBlockId: def.id,
-          sourceBlockName: resolvedBlockName,
-          blockName: resolvedBlockName,
-          partCode: el.partCode ?? item.partCode ?? '',
-          material: el.material || item.material || '',
-          diameter: el.diameter || item.diameter || '',
-          blockCategory: el.blockCategory || item.blockCategory || '',
-          measureMode: el.measureMode || item.measureMode || 'UNIT',
-        }));
-        set({
-          nextId,
-          nextGroupId: assignGroup ? s.nextGroupId + 1 : s.nextGroupId,
-          elements: [...s.elements, ...grouped],
-          selectedIds: selectAfterAdd ? grouped.map((item) => item.id) : [],
-          floatDetailsOpen: false,
-        });
-        return grouped[0];
-      }
-    }
+    // 所有圖塊（含自訂圖塊）置入畫布皆保持為單一整體圖塊實例，
+    // 僅以自製 connectionPoints 對接、不產生干擾端點，且可支援管段伸縮與拓撲連動；
+    // 若需編輯內部幾何，仍可於浮動列手動點選「拆解／解除群組」。
 
     set({
       nextId: s.nextId + 1,
@@ -1491,6 +1551,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     s.pushHistory();
     set({
       elements: s.elements.filter((el) => !deletableIds.has(el.id)),
+      connections: s.connections.filter(
+        (c) => !deletableIds.has(c.fromElId) && !deletableIds.has(c.toElId)
+      ),
       selectedIds: s.selectedIds.filter((id) => !deletableIds.has(id)),
       floatDetailsOpen: false,
     });
@@ -1503,6 +1566,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     s.pushHistory();
     set({
       elements: s.elements.filter((el) => el.id !== id),
+      connections: s.connections.filter((c) => c.fromElId !== id && c.toElId !== id),
       selectedIds: s.selectedIds.filter((sid) => sid !== id),
     });
   },
@@ -1529,6 +1593,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         : s.selectedIds;
     set({
       elements: res.elements,
+      connections:
+        removedSet.size > 0
+          ? s.connections.filter((c) => !removedSet.has(c.fromElId) && !removedSet.has(c.toElId))
+          : s.connections,
       nextId,
       selectedIds: nextSelectedIds,
       ...(nextSelectedIds.length === 0 ? { floatDetailsOpen: false } : {}),
@@ -1536,7 +1604,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     return true;
   },
 
-  mirrorSelected: (axis, customBlocks = []) => {
+  mirrorSelected: (axis, customBlocks = [], blockMetadata = {}) => {
     const s = get();
     const selSet = new Set(s.selectedIds);
     const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked);
@@ -1544,33 +1612,72 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     s.pushHistory();
 
     const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
-    const union = getUnionBounds(movable, scaleCtx, customBlocks);
-    const cx = union ? (union.minX + union.maxX) / 2 : movable[0].x;
-    const cy = union ? (union.minY + union.maxY) / 2 : movable[0].y;
     const movableIds = new Set(movable.map((m) => m.id));
 
-    set({
-      elements: s.elements.map((el) => {
+    let nextElements: CanvasElement[];
+    if (movable.length === 1) {
+      const target = movable[0];
+      const pivot = findTransformPivotForElement(
+        target,
+        s.connections,
+        customBlocks,
+        blockMetadata,
+        scaleCtx
+      );
+      const nextPose =
+        axis === 'X'
+          ? {
+              angle: target.angle ? -target.angle : 0,
+              flipX: !target.flipX,
+              flipY: target.flipY,
+            }
+          : {
+              angle: target.angle ? -target.angle : 0,
+              flipX: target.flipX,
+              flipY: !target.flipY,
+            };
+      const transformed = applyElementTransformWithPivot(
+        target,
+        nextPose,
+        pivot,
+        customBlocks,
+        blockMetadata,
+        scaleCtx
+      );
+      nextElements = s.elements.map((el) => (el.id === target.id ? transformed : el));
+    } else {
+      const union = getUnionBounds(movable, scaleCtx, customBlocks, blockMetadata);
+      const cx = union ? (union.minX + union.maxX) / 2 : movable[0].x;
+      const cy = union ? (union.minY + union.maxY) / 2 : movable[0].y;
+      nextElements = s.elements.map((el) => {
         if (!movableIds.has(el.id)) return el;
         const next = { ...el };
-        if (movable.length > 1) {
-          if (axis === 'X') next.x = cx - (el.x - cx);
-          else next.y = cy - (el.y - cy);
-        }
         if (axis === 'X') {
+          next.x = cx - (el.x - cx);
           next.flipX = !el.flipX;
           if (el.angle) next.angle = -el.angle;
         } else {
+          next.y = cy - (el.y - cy);
           next.flipY = !el.flipY;
           if (el.angle) next.angle = -el.angle;
         }
         next.labelAngle = getElementLabelPose(next, getDefById(next.defId, customBlocks)).angleDeg;
         return next;
-      }),
-    });
+      });
+    }
+
+    const reconciled = reconcileConnections(
+      nextElements,
+      s.connections,
+      customBlocks,
+      blockMetadata,
+      scaleCtx,
+      movableIds
+    );
+    set({ elements: nextElements, connections: reconciled.connections });
   },
 
-  rotateSelected: (deltaDeg, customBlocks = []) => {
+  rotateSelected: (deltaDeg, customBlocks = [], blockMetadata = {}) => {
     const s = get();
     const selSet = new Set(s.selectedIds);
     const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked);
@@ -1578,25 +1685,46 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     s.pushHistory();
 
     const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
-    const union = getUnionBounds(movable, scaleCtx, customBlocks);
-    const cx = union ? (union.minX + union.maxX) / 2 : movable[0].x;
-    const cy = union ? (union.minY + union.maxY) / 2 : movable[0].y;
     const movableIds = new Set(movable.map((m) => m.id));
 
-    const rad = (deltaDeg * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
+    let nextElements: CanvasElement[];
+    if (movable.length === 1) {
+      const target = movable[0];
+      const pivot = findTransformPivotForElement(
+        target,
+        s.connections,
+        customBlocks,
+        blockMetadata,
+        scaleCtx
+      );
+      const transformed = applyElementTransformWithPivot(
+        target,
+        {
+          angle: (target.angle || 0) + deltaDeg,
+          flipX: target.flipX,
+          flipY: target.flipY,
+        },
+        pivot,
+        customBlocks,
+        blockMetadata,
+        scaleCtx
+      );
+      nextElements = s.elements.map((el) => (el.id === target.id ? transformed : el));
+    } else {
+      const union = getUnionBounds(movable, scaleCtx, customBlocks, blockMetadata);
+      const cx = union ? (union.minX + union.maxX) / 2 : movable[0].x;
+      const cy = union ? (union.minY + union.maxY) / 2 : movable[0].y;
+      const rad = (deltaDeg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
 
-    set({
-      elements: s.elements.map((el) => {
+      nextElements = s.elements.map((el) => {
         if (!movableIds.has(el.id)) return el;
         const next = { ...el };
-        if (movable.length > 1) {
-          const rx = el.x - cx;
-          const ry = el.y - cy;
-          next.x = cx + rx * cos - ry * sin;
-          next.y = cy + rx * sin + ry * cos;
-        }
+        const rx = el.x - cx;
+        const ry = el.y - cy;
+        next.x = cx + rx * cos - ry * sin;
+        next.y = cy + rx * sin + ry * cos;
         let nextAngle = ((el.angle || 0) + deltaDeg) % 360;
         if (nextAngle > 180) nextAngle -= 360;
         if (nextAngle <= -180) nextAngle += 360;
@@ -1604,7 +1732,125 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         next.angle = Number(nextAngle.toFixed(2));
         next.labelAngle = getElementLabelPose(next, getDefById(next.defId, customBlocks)).angleDeg;
         return next;
-      }),
+      });
+    }
+
+    const reconciled = reconcileConnections(
+      nextElements,
+      s.connections,
+      customBlocks,
+      blockMetadata,
+      scaleCtx,
+      movableIds
+    );
+    set({ elements: nextElements, connections: reconciled.connections });
+  },
+
+  rotateSelectedTriAxis: (customBlocks = [], blockMetadata = {}) => {
+    const s = get();
+    const selSet = new Set(s.selectedIds);
+    const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked);
+    if (movable.length === 0) return;
+
+    if (movable.length === 1) {
+      s.pushHistory();
+      const target = movable[0];
+      const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+      const pivot = findTransformPivotForElement(
+        target,
+        s.connections,
+        customBlocks,
+        blockMetadata,
+        scaleCtx
+      );
+      const nextAngle = getNextTriAxisAngle(target.angle || 0);
+      const transformed = applyElementTransformWithPivot(
+        target,
+        {
+          angle: nextAngle,
+          flipX: target.flipX,
+          flipY: target.flipY,
+        },
+        pivot,
+        customBlocks,
+        blockMetadata,
+        scaleCtx
+      );
+      const nextElements = s.elements.map((el) => (el.id === target.id ? transformed : el));
+      const reconciled = reconcileConnections(
+        nextElements,
+        s.connections,
+        customBlocks,
+        blockMetadata,
+        scaleCtx,
+        new Set([target.id])
+      );
+      set({ elements: nextElements, connections: reconciled.connections });
+      return;
+    }
+
+    // 多選時依領頭物件的下一三向角計算角度差，整體繞聯集中心旋轉
+    const leadAngle = movable[0].angle || 0;
+    const nextAngle = getNextTriAxisAngle(leadAngle);
+    const deltaDeg = nextAngle - leadAngle;
+    s.rotateSelected(deltaDeg, customBlocks, blockMetadata);
+  },
+
+  reconcileElementConnections: (movedIds, customBlocks = [], blockMetadata = {}) => {
+    const s = get();
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const res = reconcileConnections(
+      s.elements,
+      s.connections,
+      customBlocks,
+      blockMetadata,
+      scaleCtx,
+      movedIds ? new Set(movedIds) : undefined
+    );
+    if (res.addedCount > 0 || res.removedCount > 0 || res.connections.length !== s.connections.length) {
+      set({ connections: res.connections });
+    }
+    return { addedCount: res.addedCount, removedCount: res.removedCount };
+  },
+
+  resizePipeElementWithTopology: (
+    elId,
+    newLengthM,
+    options = {},
+    customBlocks = [],
+    blockMetadata = {}
+  ) => {
+    const s = get();
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const result = computePipeResizeWithTopology(
+      elId,
+      newLengthM,
+      {
+        forcedFixedEnd: options.forcedFixedEnd,
+        newAngleDeg: options.newAngleDeg,
+      },
+      s.elements,
+      s.connections,
+      customBlocks,
+      blockMetadata,
+      scaleCtx
+    );
+    if (!result.ok) {
+      return result;
+    }
+    if (options.recordHistory !== false) {
+      s.pushHistory();
+    }
+    set({ elements: result.elements });
+    return result;
+  },
+
+  togglePipeFixedEnd: (elId) => {
+    const s = get();
+    set({
+      elements: s.elements.map((el) =>
+        el.id === elId ? { ...el, pipeFixedEnd: el.pipeFixedEnd === 1 ? 0 : 1 } : el
+      ),
     });
   },
 
@@ -1625,6 +1871,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const s = get();
     if (s.elements.length === 0) return;
     s.pushHistory();
-    set({ elements: [], selectedIds: [], floatDetailsOpen: false });
+    set({ elements: [], connections: [], selectedIds: [], floatDetailsOpen: false });
   },
 }));

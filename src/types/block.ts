@@ -26,7 +26,14 @@ export interface ScaleContext {
 
 export type BlockMeasureMode = 'METER' | 'UNIT';
 
-/** 圖塊 6 大預設屬性（名稱 / 編號 / 規格 / 顏色 / 分類 / M數或個體） */
+/** 圖塊本地座標系下的自製接續點（吸附點） */
+export interface ConnectionPoint {
+  id: string;
+  x: number;
+  y: number;
+}
+
+/** 圖塊預設屬性（名稱 / 編號 / 規格 / 顏色 / 分類 / M數或個體 / 自製接續點 / 可伸縮管段） */
 export interface BlockAttributesConfig {
   name?: string;
   partCode?: string;
@@ -35,6 +42,10 @@ export interface BlockAttributesConfig {
   defaultColor?: string;
   category?: Exclude<LibraryCategoryId, 'FAVORITES'>;
   measureMode?: BlockMeasureMode;
+  /** 自製接續點清單（相對於圖塊本地座標系） */
+  connectionPoints?: ConnectionPoint[];
+  /** 是否為可變更長度的管子圖塊（預設 false；僅勾選為 true 且具備 2 個接續點時允許變更長度） */
+  isResizablePipe?: boolean;
 }
 
 export interface BlockDef {
@@ -43,6 +54,8 @@ export interface BlockDef {
   category: BlockCategory;
   isDrawShape?: boolean;
   isScalablePipe?: boolean;
+  /** 是否為可變更長度的管子圖塊（預設 false） */
+  isResizablePipe?: boolean;
   isFrame?: boolean;
   isCustom?: boolean;
   partCode?: string;
@@ -54,7 +67,10 @@ export interface BlockDef {
   defaultAngle?: number;
   defaultOmit?: boolean;
   defaultText?: string;
+  /** @deprecated 舊版內建端點定義，畫布吸附改採自製 connectionPoints */
   ports?: Point[];
+  /** 自製接續點清單（相對於圖塊本地座標系） */
+  connectionPoints?: ConnectionPoint[];
   /** 自訂永久圖塊所保存的純 SVG 字串（相對於中心 0,0） */
   svgTemplate?: string;
   /** 自訂永久圖塊包圍盒參考寬高 */
@@ -75,7 +91,12 @@ export interface CustomBlockRecord {
   defaultColor?: string;
   measureMode?: BlockMeasureMode;
   svgTemplate: string;
+  /** @deprecated 舊版自動端點，僅作舊資料相容讀取 */
   ports?: Point[];
+  /** 自製接續點清單（相對於圖塊本地座標系） */
+  connectionPoints?: ConnectionPoint[];
+  /** 是否為可變更長度的管子圖塊（預設 false） */
+  isResizablePipe?: boolean;
   customBounds?: { width: number; height: number };
   sourceElements?: CanvasElement[];
   createdAt: string;

@@ -1,10 +1,15 @@
-import { ChevronLeft, Star } from 'lucide-react';
+import { ChevronLeft, Crosshair, Star } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { getBlockSvgContent } from '../../data/blocks';
 import type { BlockDef } from '../../types/block';
 
 export const LIB_REORDER_MIME = 'application/x-giso-lib-reorder';
 export const LIB_GROUP_MEMBER_MIME = 'application/x-giso-lib-group-member';
+
+let activeLibraryDragDefId: string | null = null;
+export function getActiveLibraryDragDefId(): string | null {
+  return activeLibraryDragDefId;
+}
 
 const LEFT_LONG_PRESS_MS = 340;
 
@@ -28,6 +33,7 @@ interface LibraryBlockCardProps {
   isDragging: boolean;
   onAddToCenter: (defId: string) => void;
   onToggleFavorite: (defId: string) => void;
+  onOpenConnectionEditor?: (defId: string) => void;
   onOpenContextMenu: (entryId: string, defId: string, clientX: number, clientY: number) => void;
   onDragStartBlock: (entryId: string, defId: string, sourceGroupId?: string) => void;
   onDragEndBlock: () => void;
@@ -38,9 +44,10 @@ interface LibraryBlockCardProps {
  * 1:1 正方形純圖塊卡片（同時支援單圖塊、圖塊群封面與展開列成員）：
  * - 不顯示說明文字（僅 tooltip 顯示名稱），以 SVG getBBox() 自動精準幾何置中
  * - 單擊：放上所見畫布中央
+ * - 右上角小圖示：開啟「設定接續點」專屬編輯視窗
  * - 長按圖塊群（0.34 秒）：向左橫向浮出一列顯示群內全部圖塊
  * - 拖曳：拖至畫布放置、拖至卡片上下縫隙排序、拖至另一張卡片中央合併成圖塊群
- * - 右鍵：開啟管理選單（加入／移出／解散圖塊群、設為封面、刪除）
+ * - 右鍵：開啟管理選單（設定接續點、編輯屬性、加入／移出／解散圖塊群、設為封面、刪除）
  */
 export function LibraryBlockCard({
   def,
@@ -55,6 +62,7 @@ export function LibraryBlockCard({
   isDragging,
   onAddToCenter,
   onToggleFavorite,
+  onOpenConnectionEditor,
   onOpenContextMenu,
   onDragStartBlock,
   onDragEndBlock,
@@ -128,6 +136,7 @@ export function LibraryBlockCard({
       onDragStart={(e) => {
         clearLeftHold();
         clearRightHold();
+        activeLibraryDragDefId = def.id;
         e.dataTransfer.setData('text/plain', def.id);
         e.dataTransfer.setData(LIB_REORDER_MIME, resolvedEntryId);
         if (sourceGroupId) {
@@ -139,7 +148,10 @@ export function LibraryBlockCard({
         e.dataTransfer.effectAllowed = 'copyMove';
         onDragStartBlock(resolvedEntryId, def.id, sourceGroupId);
       }}
-      onDragEnd={() => onDragEndBlock()}
+      onDragEnd={() => {
+        activeLibraryDragDefId = null;
+        onDragEndBlock();
+      }}
       onClick={(e) => {
         if (leftHoldTriggeredRef.current) {
           e.stopPropagation();
@@ -254,7 +266,23 @@ export function LibraryBlockCard({
         </span>
       )}
 
-      {/* 極簡星號收藏鈕（懸停顯示，已收藏常駐細星；圖塊群主卡仍可切換封面星號） */}
+      {/* 左下角極簡狀態微標記：已設接續點數量／管段標記 */}
+      {!isMergeTarget && (def.connectionPoints?.length || 0) > 0 && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute bottom-0.5 left-0.5 px-1 rounded text-[8px] font-bold leading-tight ${
+            def.isResizablePipe && def.connectionPoints?.length === 2
+              ? 'bg-blue-600/90 text-white'
+              : 'bg-emerald-600/85 text-white'
+          }`}
+        >
+          {def.isResizablePipe && def.connectionPoints?.length === 2
+            ? '管'
+            : def.connectionPoints!.length}
+        </span>
+      )}
+
+      {/* 左上角星號收藏鈕（懸停顯示，已收藏常駐細星） */}
       {!isMergeTarget && (
         <button
           type="button"
@@ -262,16 +290,43 @@ export function LibraryBlockCard({
             e.stopPropagation();
             onToggleFavorite(def.id);
           }}
+          onPointerDown={(e) => e.stopPropagation()}
           data-tooltip={isFavorite ? '移出常用' : '加入常用'}
           data-tooltip-pos="left"
           aria-label={isFavorite ? '移出常用' : '加入常用'}
-          className={`absolute top-0.5 right-0.5 w-4 h-4 rounded-full flex items-center justify-center transition ${
+          className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full flex items-center justify-center transition ${
             isFavorite
               ? 'text-amber-500 opacity-95'
               : 'text-slate-300 opacity-0 group-hover:opacity-100 hover:text-amber-400'
           }`}
         >
           <Star className="w-2.5 h-2.5" fill={isFavorite ? 'currentColor' : 'none'} />
+        </button>
+      )}
+
+      {/* 右上角「設定接續點」入口小圖示 */}
+      {!isMergeTarget && !def.isFrame && onOpenConnectionEditor && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenConnectionEditor(def.id);
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          data-tooltip={
+            (def.connectionPoints?.length || 0) > 0
+              ? `設定接續點（已設 ${def.connectionPoints!.length} 點${def.isResizablePipe ? '・管段' : ''}）`
+              : '設定接續點'
+          }
+          data-tooltip-pos="left"
+          aria-label="設定接續點"
+          className={`absolute top-0.5 right-0.5 w-4 h-4 rounded-full flex items-center justify-center transition ${
+            (def.connectionPoints?.length || 0) > 0
+              ? 'text-emerald-600 bg-emerald-50/90 opacity-90 hover:bg-emerald-100'
+              : 'text-slate-400 bg-white/80 opacity-0 group-hover:opacity-100 hover:text-emerald-600 hover:bg-emerald-50'
+          }`}
+        >
+          <Crosshair className="w-2.5 h-2.5" />
         </button>
       )}
     </div>

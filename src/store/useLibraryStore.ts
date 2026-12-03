@@ -98,6 +98,16 @@ export function resolveEffectiveBlockDef(
     }
   }
 
+  const resolvedConnectionPoints = Array.isArray(meta?.connectionPoints)
+    ? meta.connectionPoints
+    : Array.isArray(base.connectionPoints)
+      ? base.connectionPoints
+      : [];
+  const resolvedIsResizablePipe =
+    meta?.isResizablePipe !== undefined
+      ? Boolean(meta.isResizablePipe)
+      : Boolean(base.isResizablePipe);
+
   return {
     ...base,
     name: resolvedName,
@@ -106,7 +116,11 @@ export function resolveEffectiveBlockDef(
     diameter: meta?.spec !== undefined ? meta.spec : base.diameter,
     material: meta?.material !== undefined ? meta.material : base.material,
     defaultColor: meta?.defaultColor !== undefined ? meta.defaultColor : base.defaultColor,
-    measureMode: meta?.measureMode || base.measureMode || (base.isScalablePipe ? 'METER' : 'UNIT'),
+    measureMode:
+      meta?.measureMode ||
+      (resolvedIsResizablePipe ? 'METER' : base.measureMode || (base.isScalablePipe ? 'METER' : 'UNIT')),
+    connectionPoints: resolvedConnectionPoints,
+    isResizablePipe: resolvedIsResizablePipe,
   };
 }
 
@@ -925,7 +939,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       }
     }
 
-    // 若為自訂圖塊，同步更新 customBlocks 紀錄（名稱 / 分類 / 預設屬性）
+    // 若為自訂圖塊，同步更新 customBlocks 紀錄（名稱 / 分類 / 預設屬性 / 接續點 / 管段屬性）
     const nextCustomBlocks = state.customBlocks.map((cb) => {
       if (ownerGroup && renamedTo && ownerGroup.memberIds.includes(cb.id) && cb.id !== defId) {
         return { ...cb, name: renamedTo };
@@ -939,7 +953,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         spec: patch.spec !== undefined ? patch.spec : cb.spec,
         material: patch.material !== undefined ? patch.material : cb.material,
         defaultColor: patch.defaultColor !== undefined ? patch.defaultColor || undefined : cb.defaultColor,
-        measureMode: patch.measureMode || cb.measureMode,
+        measureMode: patch.measureMode || (patch.isResizablePipe ? 'METER' : cb.measureMode),
+        connectionPoints:
+          patch.connectionPoints !== undefined ? patch.connectionPoints : cb.connectionPoints,
+        isResizablePipe:
+          patch.isResizablePipe !== undefined ? Boolean(patch.isResizablePipe) : cb.isResizablePipe,
       };
     });
 

@@ -20,6 +20,12 @@ body,
   width: 100%;
 }
 
+/* 可伸縮管段圖塊沿管軸單軸伸縮時保持原始線寬不變粗 */
+.pipe-axial-stretch,
+.pipe-axial-stretch * {
+  vector-effect: non-scaling-stroke;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   width: 5px;
   height: 5px;

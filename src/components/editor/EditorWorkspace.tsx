@@ -245,6 +245,13 @@ export function EditorWorkspace() {
         return;
       }
 
+      if (!ctrl && e.key.toLowerCase() === 'r' && st.selectedIds.length > 0) {
+        const libSt = useLibraryStore.getState();
+        e.preventDefault();
+        st.rotateSelectedTriAxis(libSt.customBlocks, libSt.blockMetadata);
+        return;
+      }
+
       if (st.workspaceMode === 'DRAW') {
         const keyMap: Record<string, Parameters<typeof st.setActiveTool>[0]> = {
           v: 'SELECT',
@@ -320,7 +327,8 @@ export function EditorWorkspace() {
       libSt.customBlocks,
       libSt.getBlockEffectiveDefaults(defId),
       true,
-      false
+      false,
+      libSt.blockMetadata
     );
   };
 

@@ -1,5 +1,6 @@
 import { applyColorOverrideToSvg } from '../../engine/elementColor';
-import type { BlockDef, CustomBlockRecord, ScaleContext } from '../../types/block';
+import { metersToPx } from '../../engine/scale';
+import type { BlockAttributesConfig, BlockDef, CustomBlockRecord, ScaleContext } from '../../types/block';
 import type { CanvasElement } from '../../types/element';
 import { CIP_BLOCK_DEFS } from './cipBlocks';
 import { DRAW_SHAPE_DEFS } from './drawShapes';
@@ -25,13 +26,15 @@ export function customRecordToBlockDef(rec: CustomBlockRecord): BlockDef {
     name: rec.name,
     category: rec.category,
     isCustom: true,
+    isResizablePipe: Boolean(rec.isResizablePipe),
     partCode: rec.partCode,
     material: rec.material,
     diameter: rec.spec,
     defaultColor: rec.defaultColor,
     measureMode: rec.measureMode,
     defaultAngle: 0,
-    ports: rec.ports || [],
+    ports: [],
+    connectionPoints: Array.isArray(rec.connectionPoints) ? rec.connectionPoints : [],
     svgTemplate: rec.svgTemplate,
     customBounds: rec.customBounds,
     sourceElements: rec.sourceElements,
@@ -49,21 +52,72 @@ export function getDefById(defId: string, customBlocks: CustomBlockRecord[] = []
   return custom ? customRecordToBlockDef(custom) : undefined;
 }
 
+const BASE_BLOCK_SCALE_CTX: ScaleContext = { scaleCm: 1, scaleM: 1 };
+
+function computePipeAxialSvgTransform(
+  def: BlockDef,
+  el: Partial<CanvasElement>,
+  scaleCtx: ScaleContext,
+  blockMetadata?: Record<string, BlockAttributesConfig>
+): string {
+  if (def.isDrawShape || def.isFrame) return '';
+  const meta = blockMetadata?.[def.id];
+  const isResizable = meta?.isResizablePipe ?? def.isResizablePipe ?? false;
+  if (!isResizable) return '';
+  const cps = meta?.connectionPoints ?? def.connectionPoints ?? [];
+  if (!Array.isArray(cps) || cps.length !== 2) return '';
+  const dx = cps[1].x - cps[0].x;
+  const dy = cps[1].y - cps[0].y;
+  const baseLen = Math.hypot(dx, dy);
+  if (baseLen <= 1e-3) return '';
+  const lenM = Math.max(0.05, Number(el.lengthM) || 1);
+  const targetLen = Math.max(6, metersToPx(lenM, scaleCtx));
+  const scaleFactor = targetLen / baseLen;
+  if (Math.abs(scaleFactor - 1) < 1e-5) return '';
+  const mx = (cps[0].x + cps[1].x) / 2;
+  const my = (cps[0].y + cps[1].y) / 2;
+  const axisDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  return `translate(${mx.toFixed(3)}, ${my.toFixed(3)}) rotate(${axisDeg.toFixed(3)}) scale(${scaleFactor.toFixed(6)}, 1) rotate(${(-axisDeg).toFixed(3)}) translate(${(-mx).toFixed(3)}, ${(-my).toFixed(3)})`;
+}
+
 export function getBlockSvgContent(
   def: BlockDef | undefined,
   el: Partial<CanvasElement> | null,
   isThumb: boolean,
-  scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 }
+  scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 },
+  blockMetadata?: Record<string, BlockAttributesConfig>
 ): string {
   if (!def) return '';
-  const raw = def.isCustom
-    ? def.svgTemplate || ''
-    : def.renderSvg
-      ? def.renderSvg(el, isThumb, scaleCtx)
-      : '';
-  const colorOverride = el?.strokeColor || (isThumb ? def.defaultColor : undefined);
-  if (!def.isFrame && !def.isDrawShape && colorOverride) {
-    return applyColorOverrideToSvg(raw, colorOverride);
+  let raw = '';
+  if (def.isCustom) {
+    raw = def.svgTemplate || '';
+  } else if (def.renderSvg) {
+    if (def.isScalablePipe && !def.isDrawShape) {
+      // 內建管段統一使用固定基準幾何尺寸（伸縮由 isResizablePipe 單軸變換控制，確保自製接續點座標永不漂移）
+      const baseEl: Partial<CanvasElement> | null = isThumb
+        ? null
+        : {
+            ...(el || {}),
+            lengthM: def.defaultLengthM || 1.0,
+            omitDraw: Boolean(def.defaultOmit),
+          };
+      raw = def.renderSvg(baseEl, isThumb, BASE_BLOCK_SCALE_CTX);
+    } else {
+      raw = def.renderSvg(el, isThumb, scaleCtx);
+    }
   }
-  return raw;
+  const colorOverride = el?.strokeColor || (isThumb ? def.defaultColor : undefined);
+  let finalSvg =
+    !def.isFrame && !def.isDrawShape && colorOverride
+      ? applyColorOverrideToSvg(raw, colorOverride)
+      : raw;
+
+  if (!isThumb && el) {
+    const axialTransform = computePipeAxialSvgTransform(def, el, scaleCtx, blockMetadata);
+    if (axialTransform) {
+      finalSvg = `<g transform="${axialTransform}" class="pipe-axial-stretch">${finalSvg}</g>`;
+    }
+  }
+
+  return finalSvg;
 }
