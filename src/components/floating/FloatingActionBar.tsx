@@ -2138,13 +2138,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   <input
                     type="number"
                     min={8}
-                    max={48}
+                    max={72}
                     step={1}
                     value={singleEl.fontSize || 14}
                     onChange={(e) =>
                       updateSelectedProp(
                         'fontSize',
-                        Math.max(8, Math.min(48, parseInt(e.target.value, 10) || 14))
+                        Math.max(8, Math.min(72, parseInt(e.target.value, 10) || 14))
                       )
                     }
                     className="w-14 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"

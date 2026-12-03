@@ -149,9 +149,11 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
       const fs = el?.fontSize || 14;
       const show = el?.showLabel !== false;
       if (!show) return '<circle cx="0" cy="0" r="3" fill="#64748b" />';
+      const hitW = Math.max(64, txt.length * fs * 0.8 + 16);
+      const hitH = Math.max(24, fs * 1.6);
       return `
-        <rect x="-42" y="-14" width="84" height="26" fill="transparent" />
-        <text x="0" y="5" text-anchor="middle" font-size="${fs}" fill="${col}" font-weight="600">${escXml(txt)}</text>
+        <rect x="${(-hitW / 2).toFixed(1)}" y="${(-hitH / 2).toFixed(1)}" width="${hitW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="transparent" />
+        <text x="0" y="${(fs * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fs}" fill="${col}" font-weight="600">${escXml(txt)}</text>
       `;
     },
   },

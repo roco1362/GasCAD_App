@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PX_PER_CM } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { extractElementsFromCustomBlock } from '../../engine/customBlockBuilder';
@@ -94,6 +94,15 @@ interface PointerInteractionRef {
   startedFromEmptySpace: boolean;
 }
 
+interface InlineTextEditState {
+  /** null 表示新建文字；有值表示原地編輯既有 draw_text */
+  elId: string | null;
+  worldPt: Point;
+  value: string;
+  color: string;
+  fontSize: number;
+}
+
 function NodeMarker({ node, color, strong }: { node: SnapNode; color: string; strong?: boolean }) {
   // 與端點手把保持一致的精緻比例（外徑約為 2.2px 標準線粗的 2 倍）
   const r = strong ? 2.4 : 1.85;
@@ -176,10 +185,88 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
   const [hudText, setHudText] = useState<string | null>(null);
+  const [inlineTextEdit, setInlineTextEdit] = useState<InlineTextEditState | null>(null);
+
+  const inlineTextInputRef = useRef<HTMLInputElement | null>(null);
+  const inlineTextEditRef = useRef<InlineTextEditState | null>(null);
+  const inlineTextComposingRef = useRef(false);
+  const inlineTextDoneRef = useRef(false);
+  const justOpenedTextAtRef = useRef(0);
+  const lastTextTapRef = useRef<{ elId: string; time: number; pt: Point }>({
+    elId: '',
+    time: 0,
+    pt: { x: 0, y: 0 },
+  });
+  inlineTextEditRef.current = inlineTextEdit;
 
   useEffect(() => {
     if (!showGrid) setGridSnapPoint(null);
   }, [showGrid]);
+
+  useLayoutEffect(() => {
+    if (!inlineTextEdit) return;
+    inlineTextDoneRef.current = false;
+    inlineTextComposingRef.current = false;
+    const input = inlineTextInputRef.current;
+    if (input) {
+      input.focus({ preventScroll: true });
+      if (inlineTextEdit.elId) {
+        input.select();
+      }
+    }
+  }, [inlineTextEdit?.elId, inlineTextEdit?.worldPt.x, inlineTextEdit?.worldPt.y]);
+
+  const commitInlineTextEdit = (overrideValue?: string) => {
+    const edit = inlineTextEditRef.current;
+    if (!edit || inlineTextDoneRef.current) return;
+    inlineTextDoneRef.current = true;
+    inlineTextComposingRef.current = false;
+
+    const trimmed = (overrideValue ?? edit.value).trim();
+    const st = useEditorStore.getState();
+    const cBlocks = useLibraryStore.getState().customBlocks;
+
+    setInlineTextEdit(null);
+
+    if (edit.elId) {
+      const target = st.elements.find((item) => item.id === edit.elId);
+      if (target && !target.locked && trimmed !== '' && trimmed !== (target.customText || '')) {
+        st.pushHistory();
+        st.updateElementById(target.id, { customText: trimmed, showLabel: true });
+      }
+      return;
+    }
+
+    // 新建文字：有輸入內容才落地（不展開進階屬性抽屜），完成後自動切回選取狀態
+    if (trimmed !== '') {
+      st.createAndAddElement(
+        'draw_text',
+        edit.worldPt.x,
+        edit.worldPt.y,
+        cBlocks,
+        {
+          customText: trimmed,
+          strokeColor: edit.color,
+          showLabel: true,
+        },
+        true,
+        true
+      );
+      st.setFloatDetailsOpen(false);
+    }
+    st.setActiveTool('SELECT');
+  };
+
+  const cancelInlineTextEdit = () => {
+    const edit = inlineTextEditRef.current;
+    if (!edit || inlineTextDoneRef.current) return;
+    inlineTextDoneRef.current = true;
+    inlineTextComposingRef.current = false;
+    setInlineTextEdit(null);
+    if (!edit.elId) {
+      useEditorStore.getState().setActiveTool('SELECT');
+    }
+  };
 
   const interactionRef = useRef<PointerInteractionRef>({
     mode: null,
@@ -215,6 +302,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setActiveSnapNode(null);
       setGridSnapPoint(null);
       setHudText(null);
+    }
+    if (activeTool !== 'TEXT' && inlineTextEditRef.current && !inlineTextEditRef.current.elId) {
+      inlineTextDoneRef.current = true;
+      inlineTextComposingRef.current = false;
+      setInlineTextEdit(null);
     }
   }, [activeTool]);
 
@@ -585,6 +677,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     if (e.button !== 0) return;
 
+    // 若原地文字輸入框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框
+    if (inlineTextEditRef.current) {
+      commitInlineTextEdit();
+      return;
+    }
+
     // 曲線繪製第 2 階段（已定起終點，點擊或拖曳決定彎度並於放開時完成）
     if (inter.mode === 'DRAW_CURVE_CTRL') {
       const gridCfg = {
@@ -629,7 +727,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 文字標註工具
+    // 文字標註工具：僅於點擊位置原地出現精簡文字輸入框（不展開進階屬性抽屜）
     if (st.activeTool === 'TEXT') {
       const gSnap = findGridSnapPoint(worldPt, {
         showGrid: st.showGrid,
@@ -638,12 +736,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         zoom: st.zoom,
       });
       const textPt = gSnap || worldPt;
-      st.createAndAddElement('draw_text', textPt.x, textPt.y, cBlocks, {
-        customText: '新標註文字',
-        strokeColor: st.drawColor,
+      st.clearSelection();
+      st.setFloatDetailsOpen(false);
+      inlineTextDoneRef.current = false;
+      justOpenedTextAtRef.current = Date.now();
+      setInlineTextEdit({
+        elId: null,
+        worldPt: textPt,
+        value: '',
+        color: st.drawColor,
+        fontSize: 14,
       });
-      st.setFloatDetailsOpen(true);
-      st.setActiveTool('SELECT');
       return;
     }
 
@@ -1493,7 +1596,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    if (!inter.mode) return;
+    if (!inter.mode) {
+      // iOS Safari 需在同步 pointerup 手勢內 focus() 才能立即彈出鍵盤
+      if (inlineTextEditRef.current && Date.now() - justOpenedTextAtRef.current < 350) {
+        inlineTextInputRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
 
     try {
       svg?.releasePointerCapture(e.pointerId);
@@ -1536,6 +1645,43 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       // 從空白處點一下未拖曳放開 → 取消選取
       if (inter.startedFromEmptySpace && !inter.dragMoved) {
         st.clearSelection();
+        lastTextTapRef.current.time = 0;
+      } else if (
+        inter.mode === 'DRAG_EL' &&
+        !inter.startedFromEmptySpace &&
+        !inter.dragMoved &&
+        st.selectedIds.length === 1
+      ) {
+        // 快點 2 下既有文字物件 → 原地開啟輸入框直接修改文字
+        const tappedEl = st.elements.find((item) => item.id === st.selectedIds[0]);
+        if (tappedEl && tappedEl.defId === 'draw_text' && !tappedEl.locked) {
+          const now = Date.now();
+          const prevTap = lastTextTapRef.current;
+          const dist = Math.hypot(e.clientX - prevTap.pt.x, e.clientY - prevTap.pt.y);
+          if (prevTap.elId === tappedEl.id && now - prevTap.time <= 420 && dist <= 22) {
+            lastTextTapRef.current.time = 0;
+            st.setFloatDetailsOpen(false);
+            inlineTextDoneRef.current = false;
+            justOpenedTextAtRef.current = now;
+            setInlineTextEdit({
+              elId: tappedEl.id,
+              worldPt: { x: tappedEl.x, y: tappedEl.y },
+              value: tappedEl.customText || '',
+              color: tappedEl.strokeColor || '#0f172a',
+              fontSize: tappedEl.fontSize || 14,
+            });
+          } else {
+            lastTextTapRef.current = {
+              elId: tappedEl.id,
+              time: now,
+              pt: { x: e.clientX, y: e.clientY },
+            };
+          }
+        } else {
+          lastTextTapRef.current.time = 0;
+        }
+      } else {
+        lastTextTapRef.current.time = 0;
       }
     }
 
@@ -1839,6 +1985,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       locked: boolean;
     }> = [];
     for (const el of selectedElements) {
+      if (inlineTextEdit?.elId && el.id === inlineTextEdit.elId) continue;
       const def = getDefById(el.defId, customBlocks);
       if (!def || el.defId === 'draw_line' || el.defId === 'draw_curve' || def.isScalablePipe) continue;
       const pad = def.isFrame ? 6 : 10;
@@ -1905,7 +2052,24 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       });
     }
     return list;
-  }, [selectedElements, customBlocks, panX, panY, zoom, canvasAngle]);
+  }, [selectedElements, customBlocks, panX, panY, zoom, canvasAngle, inlineTextEdit?.elId]);
+
+  const inlineTextOverlay = useMemo(() => {
+    if (!inlineTextEdit) return null;
+    const pt = worldToContainerPoint(inlineTextEdit.worldPt.x, inlineTextEdit.worldPt.y, {
+      panX,
+      panY,
+      zoom,
+      canvasAngle,
+    });
+    const rect = containerRef.current?.getBoundingClientRect();
+    const cw = rect?.width || 800;
+    const ch = rect?.height || 600;
+    return {
+      left: Math.max(80, Math.min(cw - 80, pt.x)),
+      top: Math.max(28, Math.min(ch - 28, pt.y)),
+    };
+  }, [inlineTextEdit?.worldPt.x, inlineTextEdit?.worldPt.y, panX, panY, zoom, canvasAngle]);
 
   const multiUnionOverlay = useMemo(() => {
     if (!multiUnionBounds) return null;
@@ -2139,6 +2303,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               if (!def) return null;
               const isSelected = selectedIds.includes(el.id);
               const isHovered = hoveredElId === el.id && !isSelected;
+              const isInlineEditing = inlineTextEdit?.elId === el.id;
               const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx);
               const labelText = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
               const labelPose = labelText ? getElementLabelPose(el, def) : null;
@@ -2149,14 +2314,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                   <g
                     transform={getElementTransformAttr(el)}
                     style={
-                      isHovered
-                        ? {
-                            filter:
-                              activeTool === 'ERASER'
-                                ? 'drop-shadow(0 0 3.5px rgba(220, 38, 38, 0.9))'
-                                : 'drop-shadow(0 0 3.5px rgba(37, 99, 235, 0.8))',
-                          }
-                        : undefined
+                      isInlineEditing
+                        ? { opacity: 0 }
+                        : isHovered
+                          ? {
+                              filter:
+                                activeTool === 'ERASER'
+                                  ? 'drop-shadow(0 0 3.5px rgba(220, 38, 38, 0.9))'
+                                  : 'drop-shadow(0 0 3.5px rgba(37, 99, 235, 0.8))',
+                            }
+                          : undefined
                     }
                     dangerouslySetInnerHTML={{ __html: svgMarkup }}
                   />
@@ -2418,8 +2585,79 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         />
       )}
 
-      {/* 浮動功能列（由父層傳入渲染，避免版面跳動） */}
-      {children}
+      {/* 浮動功能列（由父層傳入渲染，避免版面跳動；原地輸入文字期間暫時隱藏避免干擾） */}
+      {!inlineTextEdit && children}
+
+      {/* 畫布原地文字輸入框（點畫布新增或快點 2 下既有文字即出現；完整支援中文輸入法與 iPhone 鍵盤） */}
+      {inlineTextOverlay && inlineTextEdit && (
+        <div
+          className="no-print absolute z-40 flex items-center gap-1 rounded-lg border-[1.5px] border-blue-500 bg-white/95 backdrop-blur-xs shadow-lg shadow-blue-900/10 px-1.5 py-0.5"
+          style={{
+            left: `${inlineTextOverlay.left.toFixed(1)}px`,
+            top: `${inlineTextOverlay.top.toFixed(1)}px`,
+            transform: 'translate(-50%, -50%)',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <input
+            ref={inlineTextInputRef}
+            type="text"
+            value={inlineTextEdit.value}
+            placeholder="輸入文字…"
+            aria-label="畫布文字輸入"
+            style={{
+              color: inlineTextEdit.color,
+              fontSize: `${Math.max(16, Math.min(28, Math.round(inlineTextEdit.fontSize * zoom)))}px`,
+              width: `${Math.max(96, Math.min(260, (inlineTextEdit.value.length + 3) * 15))}px`,
+            }}
+            onCompositionStart={() => {
+              inlineTextComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              inlineTextComposingRef.current = false;
+            }}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setInlineTextEdit((prev) => (prev ? { ...prev, value: nextVal } : null));
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (inlineTextComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+                return;
+              }
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitInlineTextEdit(e.currentTarget.value);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelInlineTextEdit();
+              }
+            }}
+            onBlur={(e) => {
+              commitInlineTextEdit(e.currentTarget.value);
+            }}
+            className="bg-transparent font-semibold leading-tight focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
+          />
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              commitInlineTextEdit();
+            }}
+            aria-label="完成文字輸入"
+            title="完成 (Enter)"
+            className="w-6 h-6 rounded-md bg-blue-600 text-white hover:bg-blue-700 flex items-center justify-center text-xs font-bold shrink-0 transition"
+          >
+            ✓
+          </button>
+        </div>
+      )}
 
       {/* 左下角即時互動 HUD（繪圖欄展開時自動右移避讓） */}
       {hudText && (
