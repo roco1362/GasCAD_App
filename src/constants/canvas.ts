@@ -203,3 +203,177 @@ export function clampEraserSize(size: number): number {
   if (!Number.isFinite(size)) return ERASER_DEFAULT_SIZE;
   return Math.max(ERASER_MIN_SIZE, Math.min(ERASER_MAX_SIZE, Math.round(size)));
 }
+
+export type DimensionUnit = 'm' | 'cm' | 'mm';
+
+export const DIMENSION_UNIT_OPTIONS: DimensionUnit[] = ['m', 'cm', 'mm'];
+
+export const DEFAULT_STROKE_DASH_ARRAY = '6 4';
+
+export interface DashPatternPreset {
+  id: string;
+  label: string;
+  pattern: string;
+  dashLen: number;
+  dashGap: number;
+}
+
+export const DASH_PATTERN_PRESETS: DashPatternPreset[] = [
+  { id: 'std', label: '標準', pattern: '6 4', dashLen: 6, dashGap: 4 },
+  { id: 'fine', label: '細密', pattern: '3 3', dashLen: 3, dashGap: 3 },
+  { id: 'long', label: '長虛線', pattern: '12 6', dashLen: 12, dashGap: 6 },
+  { id: 'center', label: '中心線', pattern: '10 4 2 4', dashLen: 10, dashGap: 4 },
+];
+
+export const DEFAULT_POLYGON_OPTIONS: Array<{ sides: number; label: string }> = [
+  { sides: 3, label: '三角形' },
+  { sides: 4, label: '四邊形' },
+  { sides: 6, label: '六邊形' },
+  { sides: 0, label: '圓形' },
+];
+
+export interface DrawDefaultPrefs {
+  drawColor: string;
+  strokeWidth: number;
+  strokeDash: boolean;
+  strokeDashArray: string;
+  defaultPolygonSides: number;
+  defaultTextColor: string;
+  defaultTextSize: number;
+  defaultTextFont: string;
+  defaultTextWeight: number;
+  triAxisLock: boolean;
+  snapEnabled: boolean;
+  eraserSize: number;
+  defaultDimUnit: DimensionUnit;
+}
+
+export const FACTORY_DRAW_DEFAULTS: DrawDefaultPrefs = {
+  drawColor: ELEMENT_COLOR_NEW,
+  strokeWidth: 2.2,
+  strokeDash: false,
+  strokeDashArray: DEFAULT_STROKE_DASH_ARRAY,
+  defaultPolygonSides: 3,
+  defaultTextColor: TEXT_DEFAULT_COLOR,
+  defaultTextSize: 14,
+  defaultTextFont: 'sans',
+  defaultTextWeight: 600,
+  triAxisLock: true,
+  snapEnabled: true,
+  eraserSize: ERASER_DEFAULT_SIZE,
+  defaultDimUnit: 'm',
+};
+
+export function clampDrawStrokeWidth(width: number): number {
+  if (!Number.isFinite(width)) return FACTORY_DRAW_DEFAULTS.strokeWidth;
+  return Math.round(Math.max(0.5, Math.min(12, width)) * 10) / 10;
+}
+
+export function clampDrawTextSize(size: number): number {
+  if (!Number.isFinite(size)) return FACTORY_DRAW_DEFAULTS.defaultTextSize;
+  return Math.max(8, Math.min(72, Math.round(size)));
+}
+
+/** 清理並驗證 SVG stroke-dasharray 字串（僅允許正數陣列，異常回退預設 '6 4'） */
+export function sanitizeStrokeDashArray(raw?: string): string {
+  if (!raw || typeof raw !== 'string') return DEFAULT_STROKE_DASH_ARRAY;
+  const nums = raw
+    .trim()
+    .split(/[\s,]+/)
+    .map((part) => Number(part))
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .slice(0, 8)
+    .map((n) => Number(Math.max(1, Math.min(48, n)).toFixed(1)));
+  if (nums.length < 2) return DEFAULT_STROKE_DASH_ARRAY;
+  return nums.join(' ');
+}
+
+/** 解析元件最終應套用的 SVG stroke-dasharray（非虛線回傳 null，舊檔缺欄位自動回退 '6 4'） */
+export function resolveStrokeDashArray(
+  strokeDash?: boolean,
+  strokeDashArray?: string,
+): string | null {
+  if (!strokeDash) return null;
+  return sanitizeStrokeDashArray(strokeDashArray);
+}
+
+/** 解析虛線樣式的「實段長」與「空白間距」數值（四段中心線會標記 isComplex: true） */
+export function parseDashLengthGap(pattern?: string): {
+  dashLen: number;
+  dashGap: number;
+  isComplex: boolean;
+} {
+  const clean = sanitizeStrokeDashArray(pattern);
+  const parts = clean.split(' ').map(Number);
+  return {
+    dashLen: parts[0] || 6,
+    dashGap: parts[1] || 4,
+    isComplex: parts.length > 2,
+  };
+}
+
+export function formatDashLengthGap(dashLen: number, dashGap: number): string {
+  const l = Math.max(1, Math.min(36, Math.round(dashLen * 10) / 10 || 6));
+  const g = Math.max(1, Math.min(36, Math.round(dashGap * 10) / 10 || 4));
+  return `${l} ${g}`;
+}
+
+function isSafeColorString(hex: unknown): hex is string {
+  return typeof hex === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(hex.trim());
+}
+
+/** 正規化繪圖預設偏好（供 localStorage 載入與表單寫入使用） */
+export function normalizeDrawDefaults(raw?: Partial<DrawDefaultPrefs> | null): DrawDefaultPrefs {
+  const src = raw || {};
+  const rawSides = src.defaultPolygonSides;
+  const normalizedSides =
+    rawSides === 0
+      ? 0
+      : typeof rawSides === 'number' && Number.isFinite(rawSides)
+        ? Math.max(3, Math.min(64, Math.round(rawSides)))
+        : FACTORY_DRAW_DEFAULTS.defaultPolygonSides;
+
+  const validFont = TEXT_FONT_OPTIONS.some((f) => f.id === src.defaultTextFont)
+    ? (src.defaultTextFont as string)
+    : FACTORY_DRAW_DEFAULTS.defaultTextFont;
+
+  const validWeight = TEXT_FONT_WEIGHT_OPTIONS.some((w) => w.weight === src.defaultTextWeight)
+    ? (src.defaultTextWeight as number)
+    : FACTORY_DRAW_DEFAULTS.defaultTextWeight;
+
+  const validUnit: DimensionUnit =
+    src.defaultDimUnit === 'm' || src.defaultDimUnit === 'cm' || src.defaultDimUnit === 'mm'
+      ? src.defaultDimUnit
+      : FACTORY_DRAW_DEFAULTS.defaultDimUnit;
+
+  return {
+    drawColor: isSafeColorString(src.drawColor) ? src.drawColor.trim() : FACTORY_DRAW_DEFAULTS.drawColor,
+    strokeWidth:
+      typeof src.strokeWidth === 'number'
+        ? clampDrawStrokeWidth(src.strokeWidth)
+        : FACTORY_DRAW_DEFAULTS.strokeWidth,
+    strokeDash:
+      typeof src.strokeDash === 'boolean' ? src.strokeDash : FACTORY_DRAW_DEFAULTS.strokeDash,
+    strokeDashArray: sanitizeStrokeDashArray(src.strokeDashArray),
+    defaultPolygonSides: normalizedSides,
+    defaultTextColor: isSafeColorString(src.defaultTextColor)
+      ? src.defaultTextColor.trim()
+      : FACTORY_DRAW_DEFAULTS.defaultTextColor,
+    defaultTextSize:
+      typeof src.defaultTextSize === 'number'
+        ? clampDrawTextSize(src.defaultTextSize)
+        : FACTORY_DRAW_DEFAULTS.defaultTextSize,
+    defaultTextFont: validFont,
+    defaultTextWeight: validWeight,
+    triAxisLock:
+      typeof src.triAxisLock === 'boolean' ? src.triAxisLock : FACTORY_DRAW_DEFAULTS.triAxisLock,
+    snapEnabled:
+      typeof src.snapEnabled === 'boolean' ? src.snapEnabled : FACTORY_DRAW_DEFAULTS.snapEnabled,
+    eraserSize:
+      typeof src.eraserSize === 'number'
+        ? clampEraserSize(src.eraserSize)
+        : FACTORY_DRAW_DEFAULTS.eraserSize,
+    defaultDimUnit: validUnit,
+  };
+}
+

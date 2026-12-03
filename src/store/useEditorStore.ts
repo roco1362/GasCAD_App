@@ -1,9 +1,15 @@
 import { create } from 'zustand';
 import {
   CANVAS_SIZES,
+  clampDrawStrokeWidth,
+  clampDrawTextSize,
   clampEraserSize,
-  ERASER_DEFAULT_SIZE,
+  FACTORY_DRAW_DEFAULTS,
+  normalizeDrawDefaults,
+  sanitizeStrokeDashArray,
   STROKE_WIDTH_OPTIONS,
+  type DimensionUnit,
+  type DrawDefaultPrefs,
 } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
@@ -38,7 +44,8 @@ import type {
 
 const MAX_HISTORY = 80;
 const GRID_PREFS_KEY = 'giso_grid_prefs_v1';
-const ERASER_SIZE_KEY = 'giso_eraser_size_v1';
+const DRAW_DEFAULTS_KEY = 'giso_draw_defaults_v1';
+const LEGACY_ERASER_SIZE_KEY = 'giso_eraser_size_v1';
 
 interface GridPrefs {
   showGrid: boolean;
@@ -78,26 +85,32 @@ function saveGridPrefs(prefs: GridPrefs): void {
   }
 }
 
-function loadEraserSize(): number {
+function loadDrawDefaults(): DrawDefaultPrefs {
   try {
-    const raw = localStorage.getItem(ERASER_SIZE_KEY);
-    if (!raw) return ERASER_DEFAULT_SIZE;
-    return clampEraserSize(Number(raw));
+    const raw = localStorage.getItem(DRAW_DEFAULTS_KEY);
+    if (raw) {
+      return normalizeDrawDefaults(JSON.parse(raw) as Partial<DrawDefaultPrefs>);
+    }
+    const legacyEraser = localStorage.getItem(LEGACY_ERASER_SIZE_KEY);
+    if (legacyEraser) {
+      return normalizeDrawDefaults({ eraserSize: Number(legacyEraser) });
+    }
+    return { ...FACTORY_DRAW_DEFAULTS };
   } catch {
-    return ERASER_DEFAULT_SIZE;
+    return { ...FACTORY_DRAW_DEFAULTS };
   }
 }
 
-function saveEraserSize(size: number): void {
+function saveDrawDefaults(prefs: DrawDefaultPrefs): void {
   try {
-    localStorage.setItem(ERASER_SIZE_KEY, String(size));
+    localStorage.setItem(DRAW_DEFAULTS_KEY, JSON.stringify(prefs));
   } catch {
     // ignore
   }
 }
 
 const initialGridPrefs = loadGridPrefs();
-const initialEraserSize = loadEraserSize();
+const initialDrawDefaults = loadDrawDefaults();
 
 interface HistorySnapshot {
   elements: CanvasElement[];
@@ -145,12 +158,19 @@ export interface EditorState {
   snapEnabled: boolean;
   triAxisLock: boolean;
 
-  // 左側繪圖工具與樣式
+  // 左側繪圖工具與樣式（支援本機持久化繪圖預設設定）
   activeTool: DrawTool;
   drawColor: string;
   strokeWidth: number;
   strokeDash: boolean;
+  strokeDashArray: string;
+  defaultPolygonSides: number;
+  defaultTextColor: string;
+  defaultTextSize: number;
+  defaultTextFont: string;
+  defaultTextWeight: number;
   eraserSize: number;
+  defaultDimUnit: DimensionUnit;
 
   // 畫布物件與選取（elements 為目前作用中分區之即時物件）
   elements: CanvasElement[];
@@ -205,12 +225,22 @@ export interface EditorState {
   toggleSnap: () => void;
   toggleTriAxisLock: () => void;
 
-  // 繪圖工具控制
+  // 繪圖工具與預設設定控制
   setActiveTool: (tool: DrawTool) => void;
   setDrawColor: (hex: string) => void;
+  setStrokeWidth: (width: number) => void;
   cycleStrokeWidth: () => void;
+  setStrokeDash: (dash: boolean) => void;
   toggleStrokeDash: () => void;
+  setStrokeDashArray: (pattern: string) => void;
+  setDefaultPolygonSides: (sides: number) => void;
+  setDefaultTextColor: (hex: string) => void;
+  setDefaultTextSize: (size: number) => void;
+  setDefaultTextFont: (font: string) => void;
+  setDefaultTextWeight: (weight: number) => void;
   setEraserSize: (size: number) => void;
+  setDefaultDimUnit: (unit: DimensionUnit) => void;
+  resetDrawDefaults: () => void;
 
   // 歷史控制
   pushHistory: () => void;
@@ -304,14 +334,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   gridStyle: initialGridPrefs.gridStyle,
   gridSpacingCm: initialGridPrefs.gridSpacingCm,
   gridOpacity: initialGridPrefs.gridOpacity,
-  snapEnabled: true,
-  triAxisLock: true,
+  snapEnabled: initialDrawDefaults.snapEnabled,
+  triAxisLock: initialDrawDefaults.triAxisLock,
 
   activeTool: 'SELECT',
-  drawColor: '#dc2626',
-  strokeWidth: 2.2,
-  strokeDash: false,
-  eraserSize: initialEraserSize,
+  drawColor: initialDrawDefaults.drawColor,
+  strokeWidth: initialDrawDefaults.strokeWidth,
+  strokeDash: initialDrawDefaults.strokeDash,
+  strokeDashArray: initialDrawDefaults.strokeDashArray,
+  defaultPolygonSides: initialDrawDefaults.defaultPolygonSides,
+  defaultTextColor: initialDrawDefaults.defaultTextColor,
+  defaultTextSize: initialDrawDefaults.defaultTextSize,
+  defaultTextFont: initialDrawDefaults.defaultTextFont,
+  defaultTextWeight: initialDrawDefaults.defaultTextWeight,
+  eraserSize: initialDrawDefaults.eraserSize,
+  defaultDimUnit: initialDrawDefaults.defaultDimUnit,
 
   elements: [],
   drawElements: [],
@@ -688,8 +725,46 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       return { gridOpacity, showGrid: true };
     }),
-  toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
-  toggleTriAxisLock: () => set((s) => ({ triAxisLock: !s.triAxisLock })),
+  toggleSnap: () =>
+    set((s) => {
+      const snapEnabled = !s.snapEnabled;
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      return { snapEnabled };
+    }),
+  toggleTriAxisLock: () =>
+    set((s) => {
+      const triAxisLock = !s.triAxisLock;
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      return { triAxisLock };
+    }),
 
   setActiveTool: (tool) =>
     set((s) => {
@@ -699,18 +774,269 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         ...(nextTool === 'ERASER' ? { selectedIds: [], floatDetailsOpen: false } : {}),
       };
     }),
-  setDrawColor: (hex) => set({ drawColor: hex }),
+  setDrawColor: (hex) =>
+    set((s) => {
+      const merged = normalizeDrawDefaults({
+        drawColor: hex,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      saveDrawDefaults(merged);
+      return { drawColor: merged.drawColor };
+    }),
+  setStrokeWidth: (width) =>
+    set((s) => {
+      const strokeWidth = clampDrawStrokeWidth(width);
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      return { strokeWidth };
+    }),
   cycleStrokeWidth: () =>
     set((s) => {
-      const idx = STROKE_WIDTH_OPTIONS.indexOf(s.strokeWidth);
+      const idx = STROKE_WIDTH_OPTIONS.findIndex((w) => Math.abs(w - s.strokeWidth) < 0.05);
       const next = STROKE_WIDTH_OPTIONS[(idx + 1) % STROKE_WIDTH_OPTIONS.length];
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: next,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
       return { strokeWidth: next };
     }),
-  toggleStrokeDash: () => set((s) => ({ strokeDash: !s.strokeDash })),
-  setEraserSize: (size) => {
-    const next = clampEraserSize(size);
-    saveEraserSize(next);
-    set({ eraserSize: next });
+  setStrokeDash: (dash) =>
+    set((s) => {
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: dash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      return { strokeDash: dash };
+    }),
+  toggleStrokeDash: () =>
+    set((s) => {
+      const strokeDash = !s.strokeDash;
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      return { strokeDash };
+    }),
+  setStrokeDashArray: (pattern) =>
+    set((s) => {
+      const strokeDashArray = sanitizeStrokeDashArray(pattern);
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      return { strokeDashArray };
+    }),
+  setDefaultPolygonSides: (sides) =>
+    set((s) => {
+      const defaultPolygonSides = sides === 0 ? 0 : Math.max(3, Math.min(64, Math.round(sides)));
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      return { defaultPolygonSides };
+    }),
+  setDefaultTextColor: (hex) =>
+    set((s) => {
+      const merged = normalizeDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: hex,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      saveDrawDefaults(merged);
+      return { defaultTextColor: merged.defaultTextColor };
+    }),
+  setDefaultTextSize: (size) =>
+    set((s) => {
+      const defaultTextSize = clampDrawTextSize(size);
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      return { defaultTextSize };
+    }),
+  setDefaultTextFont: (font) =>
+    set((s) => {
+      const merged = normalizeDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: font,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      saveDrawDefaults(merged);
+      return { defaultTextFont: merged.defaultTextFont };
+    }),
+  setDefaultTextWeight: (weight) =>
+    set((s) => {
+      const merged = normalizeDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: weight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      saveDrawDefaults(merged);
+      return { defaultTextWeight: merged.defaultTextWeight };
+    }),
+  setEraserSize: (size) =>
+    set((s) => {
+      const eraserSize = clampEraserSize(size);
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize,
+        defaultDimUnit: s.defaultDimUnit,
+      });
+      return { eraserSize };
+    }),
+  setDefaultDimUnit: (unit) =>
+    set((s) => {
+      saveDrawDefaults({
+        drawColor: s.drawColor,
+        strokeWidth: s.strokeWidth,
+        strokeDash: s.strokeDash,
+        strokeDashArray: s.strokeDashArray,
+        defaultPolygonSides: s.defaultPolygonSides,
+        defaultTextColor: s.defaultTextColor,
+        defaultTextSize: s.defaultTextSize,
+        defaultTextFont: s.defaultTextFont,
+        defaultTextWeight: s.defaultTextWeight,
+        triAxisLock: s.triAxisLock,
+        snapEnabled: s.snapEnabled,
+        eraserSize: s.eraserSize,
+        defaultDimUnit: unit,
+      });
+      return { defaultDimUnit: unit };
+    }),
+  resetDrawDefaults: () => {
+    const fresh = { ...FACTORY_DRAW_DEFAULTS };
+    saveDrawDefaults(fresh);
+    set(fresh);
   },
 
   pushHistory: () => {

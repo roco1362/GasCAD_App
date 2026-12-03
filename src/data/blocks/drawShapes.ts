@@ -1,7 +1,16 @@
-import { resolveTextFontFamily, TEXT_DEFAULT_COLOR } from '../../constants/canvas';
+import {
+  resolveStrokeDashArray,
+  resolveTextFontFamily,
+  TEXT_DEFAULT_COLOR,
+} from '../../constants/canvas';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from '../../engine/polygon';
 import { escXml } from '../../engine/scale';
 import type { BlockDef } from '../../types/block';
+
+function dashAttr(strokeDash?: boolean, strokeDashArray?: string): string {
+  const arr = resolveStrokeDashArray(strokeDash, strokeDashArray);
+  return arr ? `stroke-dasharray="${arr}"` : '';
+}
 
 export const DRAW_SHAPE_DEFS: BlockDef[] = [
   {
@@ -16,7 +25,7 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
       const y2 = el?.y2 ?? 0;
       const col = el?.strokeColor || '#dc2626';
       const sw = el?.strokeWidth || 2.2;
-      const dash = el?.strokeDash ? 'stroke-dasharray="6 4"' : '';
+      const dash = dashAttr(el?.strokeDash, el?.strokeDashArray);
       return `
         <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="16" />
         <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="${sw}" ${dash} stroke-linecap="round" />
@@ -37,7 +46,7 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
       const cy = el?.cy ?? -28;
       const col = el?.strokeColor || '#dc2626';
       const sw = el?.strokeWidth || 2.2;
-      const dash = el?.strokeDash ? 'stroke-dasharray="6 4"' : '';
+      const dash = dashAttr(el?.strokeDash, el?.strokeDashArray);
       const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
       return `
         <path d="${d}" fill="none" stroke="transparent" stroke-width="16" />
@@ -54,7 +63,7 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
       const pts = (el?.points || []).map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
       const col = el?.strokeColor || '#dc2626';
       const sw = el?.strokeWidth || 2.2;
-      const dash = el?.strokeDash ? 'stroke-dasharray="6 4"' : '';
+      const dash = dashAttr(el?.strokeDash, el?.strokeDashArray);
       return `
         <polyline points="${pts}" fill="none" stroke="transparent" stroke-width="14" />
         <polyline points="${pts}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} stroke-linecap="round" stroke-linejoin="round" />
@@ -69,7 +78,7 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
     renderSvg(el) {
       const col = el?.strokeColor || '#dc2626';
       const sw = el?.strokeWidth || 2.0;
-      const dash = el?.strokeDash ? 'stroke-dasharray="6 4"' : '';
+      const dash = dashAttr(el?.strokeDash, el?.strokeDashArray);
       const dims = getPolygonElementDimensions({
         defId: 'draw_polygon',
         sides: el?.sides,
@@ -115,7 +124,7 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
       const h = Math.max(8, el?.h || 40);
       const col = el?.strokeColor || '#334155';
       const sw = el?.strokeWidth || 2.0;
-      const dash = el?.strokeDash ? 'stroke-dasharray="6 4"' : '';
+      const dash = dashAttr(el?.strokeDash, el?.strokeDashArray);
       return `
         <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" fill="transparent" stroke="transparent" stroke-width="12" />
         <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} />
@@ -131,7 +140,7 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
       const r = Math.max(6, el?.r || 24);
       const col = el?.strokeColor || '#334155';
       const sw = el?.strokeWidth || 2.0;
-      const dash = el?.strokeDash ? 'stroke-dasharray="6 4"' : '';
+      const dash = dashAttr(el?.strokeDash, el?.strokeDashArray);
       return `
         <circle cx="0" cy="0" r="${r}" fill="transparent" stroke="transparent" stroke-width="12" />
         <circle cx="0" cy="0" r="${r}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} />

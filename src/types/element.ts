@@ -54,6 +54,7 @@ export interface CanvasElement {
   strokeColor?: string;
   strokeWidth?: number;
   strokeDash?: boolean;
+  strokeDashArray?: string;
   fontSize?: number;
   fontFamily?: string;
   fontWeight?: number;
