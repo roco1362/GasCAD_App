@@ -3,6 +3,7 @@ import { CANVAS_SIZES, STROKE_WIDTH_OPTIONS } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
 import {
+  computeResizedDrawCurvePatch,
   computeResizedDrawLinePatch,
   getElementLabelPose,
   getUnionBounds,
@@ -213,6 +214,10 @@ export interface EditorState {
   updateSelectedProps: (patch: Partial<CanvasElement>, recordHistory?: boolean) => void;
   resizeSelectedDrawLine: (
     opts: { lengthPx?: number; angleDeg?: number; anchor?: LineResizeAnchor },
+    recordHistory?: boolean
+  ) => void;
+  resizeSelectedDrawCurve: (
+    opts: { chordPx?: number; bendPx?: number; anchor?: LineResizeAnchor },
     recordHistory?: boolean
   ) => void;
   setSelectedColor: (color: string | undefined, recordHistory?: boolean) => void;
@@ -832,6 +837,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       y1: extra.y1,
       x2: extra.x2,
       y2: extra.y2,
+      cx: extra.cx,
+      cy: extra.cy,
       w: extra.w,
       h: extra.h,
       r: extra.r,
@@ -977,6 +984,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: s.elements.map((el) =>
         el.id === id ? { ...el, ...patch, lengthM: syncedLengthM } : el
       ),
+    });
+  },
+
+  resizeSelectedDrawCurve: (opts, recordHistory = true) => {
+    const s = get();
+    if (s.selectedIds.length !== 1) return;
+    const id = s.selectedIds[0];
+    const target = s.elements.find((el) => el.id === id);
+    if (!target || target.locked || target.defId !== 'draw_curve') return;
+    if (recordHistory) s.pushHistory();
+    const patch = computeResizedDrawCurvePatch(target, opts, {
+      scaleCm: s.scaleCm,
+      scaleM: s.scaleM,
+    });
+    set({
+      elements: s.elements.map((el) => (el.id === id ? { ...el, ...patch } : el)),
     });
   },
 

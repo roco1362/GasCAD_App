@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -15,10 +16,30 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { DrawTool } from '../../types/interaction';
 
-const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: typeof MousePointer2 }> = [
+function CurveToolIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 18 Q 12 3 20 18" />
+      <circle cx="4" cy="18" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="20" cy="18" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="10.5" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ className?: string }> }> = [
   { id: 'SELECT', tooltip: '選取 / 移動 / 雙向框選 (V)', icon: MousePointer2 },
   { id: 'PAN', tooltip: '抓手平移畫布 (H)', icon: Hand },
   { id: 'LINE', tooltip: '三向直線 (L)', icon: Minus },
+  { id: 'CURVE', tooltip: '繪製曲線 (A)', icon: CurveToolIcon },
   { id: 'FREEHAND', tooltip: '手繪線條 (P)', icon: Pencil },
   { id: 'RECT', tooltip: '繪製矩形 (R)', icon: Square },
   { id: 'CIRCLE', tooltip: '繪製圓形 (C)', icon: Circle },

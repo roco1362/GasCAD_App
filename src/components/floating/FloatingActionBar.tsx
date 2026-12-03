@@ -21,6 +21,7 @@ import {
   type ScreenBox,
 } from '../../engine/floatingDodge';
 import {
+  getDrawCurveMetrics,
   getDrawLineMetrics,
   getUnionBounds,
   type LineResizeAnchor,
@@ -39,6 +40,7 @@ const OTHER_COLOR_SWATCHES = ELEMENT_COLOR_PRESETS.filter((p) => p.role === 'OTH
 function isDrawingTool(tool: DrawTool): boolean {
   return (
     tool === 'LINE' ||
+    tool === 'CURVE' ||
     tool === 'FREEHAND' ||
     tool === 'RECT' ||
     tool === 'CIRCLE' ||
@@ -81,6 +83,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const updateSelectedProp = useEditorStore((s) => s.updateSelectedProp);
   const updateSelectedProps = useEditorStore((s) => s.updateSelectedProps);
   const resizeSelectedDrawLine = useEditorStore((s) => s.resizeSelectedDrawLine);
+  const resizeSelectedDrawCurve = useEditorStore((s) => s.resizeSelectedDrawCurve);
   const setSelectedColor = useEditorStore((s) => s.setSelectedColor);
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
   const toggleSelectedLabelVisibility = useEditorStore((s) => s.toggleSelectedLabelVisibility);
@@ -101,6 +104,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [lineAnchor, setLineAnchor] = useState<LineResizeAnchor>('start');
   const [lineLengthDraft, setLineLengthDraft] = useState('');
   const [lineAngleDraft, setLineAngleDraft] = useState('');
+  const [curveChordDraft, setCurveChordDraft] = useState('');
+  const [curveBendDraft, setCurveBendDraft] = useState('');
   const [rectWDraft, setRectWDraft] = useState('');
   const [rectHDraft, setRectHDraft] = useState('');
   const [circleRDraft, setCircleRDraft] = useState('');
@@ -114,6 +119,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const colorPickerPushedRef = useRef(false);
   const lineLengthFocusedRef = useRef(false);
   const lineAngleFocusedRef = useRef(false);
+  const curveChordFocusedRef = useRef(false);
+  const curveBendFocusedRef = useRef(false);
   const rectWFocusedRef = useRef(false);
   const rectHFocusedRef = useRef(false);
   const circleRFocusedRef = useRef(false);
@@ -126,6 +133,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   useEffect(() => {
     lineLengthFocusedRef.current = false;
     lineAngleFocusedRef.current = false;
+    curveChordFocusedRef.current = false;
+    curveBendFocusedRef.current = false;
     rectWFocusedRef.current = false;
     rectHFocusedRef.current = false;
     circleRFocusedRef.current = false;
@@ -141,6 +150,11 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const singleDrawLineEl =
     selectedElements.length === 1 && selectedElements[0].defId === 'draw_line'
+      ? selectedElements[0]
+      : null;
+
+  const singleCurveEl =
+    selectedElements.length === 1 && selectedElements[0].defId === 'draw_curve'
       ? selectedElements[0]
       : null;
 
@@ -166,6 +180,11 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     [singleDrawLineEl]
   );
 
+  const drawCurveMetrics = useMemo(
+    () => (singleCurveEl ? getDrawCurveMetrics(singleCurveEl) : null),
+    [singleCurveEl]
+  );
+
   const formatLineLengthValue = (px: number, unit: 'm' | 'cm' | 'mm'): string => {
     if (unit === 'cm') return (px / PX_PER_CM).toFixed(2);
     if (unit === 'mm') return ((px / PX_PER_CM) * 10).toFixed(1);
@@ -185,6 +204,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       }
       if (!lineAngleFocusedRef.current) {
         setLineAngleDraft(String(Number(drawLineMetrics.angleDeg.toFixed(1))));
+      }
+    }
+    if (drawCurveMetrics) {
+      if (!curveChordFocusedRef.current) {
+        setCurveChordDraft(formatLineLengthValue(drawCurveMetrics.chordPx, lineUnit));
+      }
+      if (!curveBendFocusedRef.current) {
+        setCurveBendDraft(formatLineLengthValue(drawCurveMetrics.bendPx, lineUnit));
       }
     }
     if (singleRectEl) {
@@ -208,6 +235,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     singleDrawLineEl?.id,
     drawLineMetrics?.lengthPx,
     drawLineMetrics?.angleDeg,
+    singleCurveEl?.id,
+    drawCurveMetrics?.chordPx,
+    drawCurveMetrics?.bendPx,
     singleRectEl?.id,
     singleRectEl?.w,
     singleRectEl?.h,
@@ -487,7 +517,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const singleLenCm = ((leadEl.lengthM || 1) * pxPerM) / PX_PER_CM;
 
   const hasStrokeDrawShape = selectedElements.some((el) =>
-    ['draw_line', 'draw_freehand', 'draw_rect', 'draw_circle'].includes(el.defId)
+    ['draw_line', 'draw_curve', 'draw_freehand', 'draw_rect', 'draw_circle'].includes(el.defId)
   );
   const isSingleDrawText = singleEl?.defId === 'draw_text';
 
@@ -683,12 +713,18 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const selectLineUnit = (nextUnit: 'm' | 'cm' | 'mm') => {
     lineLengthFocusedRef.current = false;
+    curveChordFocusedRef.current = false;
+    curveBendFocusedRef.current = false;
     rectWFocusedRef.current = false;
     rectHFocusedRef.current = false;
     circleRFocusedRef.current = false;
     setLineUnit(nextUnit);
     if (drawLineMetrics) {
       setLineLengthDraft(formatLineLengthValue(drawLineMetrics.lengthPx, nextUnit));
+    }
+    if (drawCurveMetrics) {
+      setCurveChordDraft(formatLineLengthValue(drawCurveMetrics.chordPx, nextUnit));
+      setCurveBendDraft(formatLineLengthValue(drawCurveMetrics.bendPx, nextUnit));
     }
     if (singleRectEl) {
       setRectWDraft(formatLineLengthValue(Math.max(8, singleRectEl.w || 60), nextUnit));
@@ -719,6 +755,30 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     lineAngleFocusedRef.current = false;
     resizeSelectedDrawLine({ angleDeg: deg, anchor: lineAnchor }, true);
     setLineAngleDraft(String(deg));
+  };
+
+  const handleCurveChordChange = (raw: string) => {
+    setCurveChordDraft(raw);
+    const val = parseFloat(raw);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    resizeSelectedDrawCurve(
+      { chordPx: lineLengthValueToPx(val, lineUnit), anchor: lineAnchor },
+      record
+    );
+  };
+
+  const handleCurveBendChange = (raw: string) => {
+    setCurveBendDraft(raw);
+    const val = parseFloat(raw);
+    if (!Number.isFinite(val)) return;
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    resizeSelectedDrawCurve(
+      { bendPx: lineLengthValueToPx(val, lineUnit), anchor: lineAnchor },
+      record
+    );
   };
 
   const handleRectDimChange = (axis: 'w' | 'h', raw: string) => {
@@ -764,6 +824,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const canQuickEditPipeLength =
     !drawLineMetrics &&
+    !drawCurveMetrics &&
     !singleRectEl &&
     !singleCircleEl &&
     !singleTextEl &&
@@ -778,6 +839,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     if (lineUnit === 'm') return `= ${cmVal} cm · ${mmVal} mm`;
     if (lineUnit === 'cm') return `= ${mVal} m · ${mmVal} mm`;
     return `= ${cmVal} cm · ${mVal} m`;
+  })();
+
+  const curveArcReadoutText = (() => {
+    if (!drawCurveMetrics) return '';
+    const mVal = pxToMeters(drawCurveMetrics.arcLengthPx, { scaleCm, scaleM }).toFixed(2);
+    const cmVal = (drawCurveMetrics.arcLengthPx / PX_PER_CM).toFixed(2);
+    return `弧長 ${mVal} m (${cmVal} cm)`;
   })();
 
   return (
@@ -1036,6 +1104,80 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               onChange={(e) => handleLineLengthDraftChange(e.target.value)}
               aria-label="直線長度尺寸"
               className="w-[46px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <button
+              type="button"
+              disabled={allLocked}
+              onClick={cycleLineUnit}
+              data-tooltip="點擊切換單位（m / cm / mm）"
+              data-tooltip-pos="top"
+              aria-label={`目前單位 ${lineUnit}，點擊切換單位`}
+              className="px-1 py-0.5 rounded text-[10px] font-mono font-bold text-blue-600 hover:bg-blue-100/80 disabled:opacity-40 transition"
+            >
+              {lineUnit}
+            </button>
+          </div>
+        )}
+
+        {drawCurveMetrics && (
+          <div
+            data-tooltip={`快速修改曲線弦長與彎度（${curveArcReadoutText}）`}
+            data-tooltip-pos="top"
+            className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
+              allLocked
+                ? 'border-slate-200 bg-slate-100/70 opacity-45'
+                : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20'
+            }`}
+          >
+            <input
+              type="number"
+              inputMode="decimal"
+              step={lineUnit === 'mm' ? 1 : 0.1}
+              min={lineUnit === 'mm' ? 1 : 0.05}
+              disabled={allLocked}
+              value={curveChordDraft}
+              onFocus={(e) => {
+                curveChordFocusedRef.current = true;
+                lineDimPushedRef.current = false;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                curveChordFocusedRef.current = false;
+                lineDimPushedRef.current = false;
+                setCurveChordDraft(formatLineLengthValue(drawCurveMetrics.chordPx, lineUnit));
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+              }}
+              onChange={(e) => handleCurveChordChange(e.target.value)}
+              aria-label="曲線弦長"
+              className="w-[40px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <span className="text-[10px] text-amber-600 font-semibold" title="彎度高">⌒</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              step={lineUnit === 'mm' ? 1 : 0.1}
+              disabled={allLocked}
+              value={curveBendDraft}
+              onFocus={(e) => {
+                curveBendFocusedRef.current = true;
+                lineDimPushedRef.current = false;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                curveBendFocusedRef.current = false;
+                lineDimPushedRef.current = false;
+                setCurveBendDraft(formatLineLengthValue(drawCurveMetrics.bendPx, lineUnit));
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+              }}
+              onChange={(e) => handleCurveBendChange(e.target.value)}
+              aria-label="曲線彎度"
+              className="w-[40px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
             />
             <button
               type="button"
@@ -1520,6 +1662,147 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                           className="px-1 py-0.5 rounded border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-300 text-[10px] font-mono text-slate-700 disabled:opacity-35 transition"
                         >
                           {q.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 曲線尺寸（弦長 / 彎度 / 伸縮基準 / 即時弧長） */}
+              {drawCurveMetrics && (
+                <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-slate-500">曲線尺寸</span>
+                    <span className="text-[10px] font-mono text-slate-500 truncate">
+                      {curveArcReadoutText}
+                    </span>
+                  </div>
+
+                  {/* 弦長與單位 */}
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] text-slate-500 shrink-0">弦長</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step={lineUnit === 'mm' ? 1 : 0.1}
+                      min={lineUnit === 'mm' ? 1 : 0.05}
+                      disabled={allLocked}
+                      value={curveChordDraft}
+                      onFocus={(e) => {
+                        curveChordFocusedRef.current = true;
+                        lineDimPushedRef.current = false;
+                        e.currentTarget.select();
+                      }}
+                      onBlur={() => {
+                        curveChordFocusedRef.current = false;
+                        lineDimPushedRef.current = false;
+                        setCurveChordDraft(formatLineLengthValue(drawCurveMetrics.chordPx, lineUnit));
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                      }}
+                      onChange={(e) => handleCurveChordChange(e.target.value)}
+                      aria-label="輸入曲線弦長"
+                      className="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:border-blue-500"
+                    />
+                    <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 ml-auto shrink-0">
+                      {(['m', 'cm', 'mm'] as const).map((u) => (
+                        <button
+                          key={u}
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => selectLineUnit(u)}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold transition ${
+                            lineUnit === u
+                              ? 'bg-blue-600 text-white'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {u}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 彎度高調整與快捷按鈕 */}
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] text-slate-500 shrink-0">彎度</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step={lineUnit === 'mm' ? 1 : 0.1}
+                      disabled={allLocked}
+                      value={curveBendDraft}
+                      onFocus={(e) => {
+                        curveBendFocusedRef.current = true;
+                        lineDimPushedRef.current = false;
+                        e.currentTarget.select();
+                      }}
+                      onBlur={() => {
+                        curveBendFocusedRef.current = false;
+                        lineDimPushedRef.current = false;
+                        setCurveBendDraft(formatLineLengthValue(drawCurveMetrics.bendPx, lineUnit));
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                      }}
+                      onChange={(e) => handleCurveBendChange(e.target.value)}
+                      aria-label="輸入曲線彎度"
+                      className="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:border-blue-500"
+                    />
+                    <span className="text-[10px] text-slate-400 font-mono">{lineUnit}</span>
+                    <div className="flex items-center gap-1 ml-auto">
+                      <button
+                        type="button"
+                        disabled={allLocked}
+                        onClick={() => {
+                          curveBendFocusedRef.current = false;
+                          resizeSelectedDrawCurve({ bendPx: -drawCurveMetrics.bendPx, anchor: lineAnchor }, true);
+                        }}
+                        className="px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-amber-50 hover:border-amber-300 text-[10px] font-semibold text-slate-700 disabled:opacity-35 transition"
+                      >
+                        反向彎曲
+                      </button>
+                      <button
+                        type="button"
+                        disabled={allLocked}
+                        onClick={() => {
+                          curveBendFocusedRef.current = false;
+                          resizeSelectedDrawCurve({ bendPx: 0, anchor: lineAnchor }, true);
+                        }}
+                        className="px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-300 text-[10px] font-semibold text-slate-700 disabled:opacity-35 transition"
+                      >
+                        拉直
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 伸縮基準點 */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-slate-500 shrink-0">基準</span>
+                    <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 gap-0.5 flex-1">
+                      {(
+                        [
+                          { id: 'start', label: '固定起點' },
+                          { id: 'center', label: '置中伸縮' },
+                          { id: 'end', label: '固定終點' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => setLineAnchor(opt.id)}
+                          className={`flex-1 py-0.5 rounded text-[10px] font-semibold transition ${
+                            lineAnchor === opt.id
+                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                              : 'text-slate-600 hover:bg-slate-100 border border-transparent'
+                          }`}
+                        >
+                          {opt.label}
                         </button>
                       ))}
                     </div>

@@ -242,6 +242,7 @@ export function EditorWorkspace() {
           v: 'SELECT',
           h: 'PAN',
           l: 'LINE',
+          a: 'CURVE',
           p: 'FREEHAND',
           r: 'RECT',
           c: 'CIRCLE',

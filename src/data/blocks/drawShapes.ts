@@ -22,6 +22,28 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
     },
   },
   {
+    id: 'draw_curve',
+    name: '曲線',
+    category: '_DRAW_',
+    isDrawShape: true,
+    renderSvg(el) {
+      const x1 = el?.x1 ?? -40;
+      const y1 = el?.y1 ?? 0;
+      const x2 = el?.x2 ?? 40;
+      const y2 = el?.y2 ?? 0;
+      const cx = el?.cx ?? 0;
+      const cy = el?.cy ?? -28;
+      const col = el?.strokeColor || '#dc2626';
+      const sw = el?.strokeWidth || 2.2;
+      const dash = el?.strokeDash ? 'stroke-dasharray="6 4"' : '';
+      const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      return `
+        <path d="${d}" fill="none" stroke="transparent" stroke-width="16" />
+        <path d="${d}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} stroke-linecap="round" />
+      `;
+    },
+  },
+  {
     id: 'draw_freehand',
     name: '手繪線條',
     category: '_DRAW_',

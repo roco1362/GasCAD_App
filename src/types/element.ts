@@ -44,6 +44,8 @@ export interface CanvasElement {
   y1?: number;
   x2?: number;
   y2?: number;
+  cx?: number;
+  cy?: number;
   w?: number;
   h?: number;
   r?: number;
