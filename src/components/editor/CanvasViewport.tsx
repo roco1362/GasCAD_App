@@ -226,6 +226,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const st = useEditorStore.getState();
     const cBlocks = useLibraryStore.getState().customBlocks;
 
+    activeTouchesRef.current.clear();
+    pinchRef.current = null;
     setInlineTextEdit(null);
 
     if (edit.elId) {
@@ -262,6 +264,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     if (!edit || inlineTextDoneRef.current) return;
     inlineTextDoneRef.current = true;
     inlineTextComposingRef.current = false;
+    activeTouchesRef.current.clear();
+    pinchRef.current = null;
     setInlineTextEdit(null);
     if (!edit.elId) {
       useEditorStore.getState().setActiveTool('SELECT');
@@ -317,6 +321,40 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     startZoom: number;
     anchorWorld: Point;
   } | null>(null);
+
+  // 全域兜底清理殘留觸控點：防止 iOS 彈出鍵盤／切換焦點吞掉 pointerup 導致單指誤觸雙指縮放
+  useEffect(() => {
+    const onGlobalPointerEnd = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') return;
+      if (!activeTouchesRef.current.has(e.pointerId)) return;
+      activeTouchesRef.current.delete(e.pointerId);
+      if (activeTouchesRef.current.size === 0) {
+        pinchRef.current = null;
+        const inter = interactionRef.current;
+        if (inter.mode === 'PINCH' || inter.mode === 'PINCH_SETTLE') {
+          inter.mode = null;
+          setHudText(null);
+        }
+      }
+    };
+    const onWindowBlur = () => {
+      activeTouchesRef.current.clear();
+      pinchRef.current = null;
+      const inter = interactionRef.current;
+      if (inter.mode === 'PINCH' || inter.mode === 'PINCH_SETTLE') {
+        inter.mode = null;
+        setHudText(null);
+      }
+    };
+    window.addEventListener('pointerup', onGlobalPointerEnd, { passive: true });
+    window.addEventListener('pointercancel', onGlobalPointerEnd, { passive: true });
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalPointerEnd);
+      window.removeEventListener('pointercancel', onGlobalPointerEnd);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, []);
 
   // 左鍵快點 2 下 Undo / 3 下 Redo 偵測狀態
   const multiClickRef = useRef<{
@@ -619,6 +657,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 追蹤多指觸控：第 2 指落下時立即進入「雙指捏合縮放（外撥放大／往內縮小）」並安全取消先前單指動作
     if (e.pointerType === 'touch') {
+      // 全新單指主觸控落下時，若目前不在雙指捏合中，先清空任何被系統鍵盤／焦點切換吞掉 pointerup 的殘留孤兒觸控點
+      if (e.isPrimary && inter.mode !== 'PINCH' && inter.mode !== 'PINCH_SETTLE') {
+        activeTouchesRef.current.clear();
+      }
       activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try {
         svg.setPointerCapture(e.pointerId);
@@ -679,6 +721,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 若原地文字輸入框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框（若空框快點 2 下則恢復為選取模式）
     if (inlineTextEditRef.current) {
+      try {
+        svg.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      activeTouchesRef.current.clear();
       const wasEmptyNew =
         !inlineTextEditRef.current.elId && inlineTextEditRef.current.value.trim() === '';
       commitInlineTextEdit();
@@ -734,6 +782,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 文字標註工具：僅於點擊位置原地出現精簡文字輸入框（不展開進階屬性抽屜）
     if (st.activeTool === 'TEXT') {
+      try {
+        svg.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      activeTouchesRef.current.clear();
       const gSnap = findGridSnapPoint(worldPt, {
         showGrid: st.showGrid,
         gridStyle: st.gridStyle,
@@ -2158,6 +2212,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={(e) => {
+          if (e.pointerType === 'touch') {
+            activeTouchesRef.current.delete(e.pointerId);
+            if (activeTouchesRef.current.size === 0) {
+              pinchRef.current = null;
+              const inter = interactionRef.current;
+              if (inter.mode === 'PINCH' || inter.mode === 'PINCH_SETTLE') {
+                inter.mode = null;
+                setHudText(null);
+              }
+            }
+          }
+        }}
         onPointerLeave={() => {
           if (!interactionRef.current.mode) {
             setHoverNode(null);
