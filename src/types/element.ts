@@ -55,6 +55,8 @@ export interface CanvasElement {
   strokeWidth?: number;
   strokeDash?: boolean;
   fontSize?: number;
+  fontFamily?: string;
+  fontWeight?: number;
 
   // 欣中竣工圖框表頭資料
   frameData?: FrameData;

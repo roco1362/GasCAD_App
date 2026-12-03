@@ -1,3 +1,4 @@
+import { resolveTextFontFamily, TEXT_DEFAULT_COLOR } from '../../constants/canvas';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from '../../engine/polygon';
 import { escXml } from '../../engine/scale';
 import type { BlockDef } from '../../types/block';
@@ -145,15 +146,17 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
     defaultText: '文字標註',
     renderSvg(el) {
       const txt = el?.customText || '文字標註';
-      const col = el?.strokeColor || '#0f172a';
+      const col = el?.strokeColor || TEXT_DEFAULT_COLOR;
       const fs = el?.fontSize || 14;
+      const fw = el?.fontWeight || 600;
+      const ff = resolveTextFontFamily(el?.fontFamily);
       const show = el?.showLabel !== false;
       if (!show) return '<circle cx="0" cy="0" r="3" fill="#64748b" />';
       const hitW = Math.max(64, txt.length * fs * 0.8 + 16);
       const hitH = Math.max(24, fs * 1.6);
       return `
         <rect x="${(-hitW / 2).toFixed(1)}" y="${(-hitH / 2).toFixed(1)}" width="${hitW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="transparent" />
-        <text x="0" y="${(fs * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fs}" fill="${col}" font-weight="600">${escXml(txt)}</text>
+        <text x="0" y="${(fs * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fs}" font-family="${escXml(ff)}" font-weight="${fw}" fill="${col}">${escXml(txt)}</text>
       `;
     },
   },

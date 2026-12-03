@@ -848,6 +848,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       strokeWidth: extra.strokeWidth,
       strokeDash: extra.strokeDash,
       fontSize: extra.fontSize,
+      fontFamily: extra.fontFamily,
+      fontWeight: extra.fontWeight,
       blockName: extra.blockName !== undefined ? extra.blockName : def?.name,
       partCode: extra.partCode !== undefined ? extra.partCode : def?.partCode || '',
       blockCategory:

@@ -5,7 +5,10 @@ import {
   ELEMENT_COLOR_NEW,
   ELEMENT_COLOR_PRESETS,
   PX_PER_CM,
+  resolveTextFontFamily,
   STROKE_WIDTH_OPTIONS,
+  TEXT_FONT_OPTIONS,
+  TEXT_FONT_WEIGHT_OPTIONS,
 } from '../../constants/canvas';
 import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
@@ -2131,25 +2134,71 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 </div>
               )}
 
-              {/* 獨立文字物件：內容與字體大小 */}
+              {/* 獨立文字物件：字型、粗細與字級 */}
               {isSingleDrawText && singleEl && (
-                <div className="flex items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
-                  <span className="text-[10px] font-semibold text-slate-500 shrink-0">字級</span>
-                  <input
-                    type="number"
-                    min={8}
-                    max={72}
-                    step={1}
-                    value={singleEl.fontSize || 14}
-                    onChange={(e) =>
-                      updateSelectedProp(
-                        'fontSize',
-                        Math.max(8, Math.min(72, parseInt(e.target.value, 10) || 14))
-                      )
-                    }
-                    className="w-14 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
-                  />
-                  <span className="text-[10px] text-slate-400">px</span>
+                <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80 space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-semibold text-slate-500 shrink-0">字型</span>
+                    <select
+                      disabled={allLocked}
+                      value={singleEl.fontFamily || 'sans'}
+                      onChange={(e) =>
+                        updateSelectedProps({ fontFamily: e.target.value }, true)
+                      }
+                      style={{ fontFamily: resolveTextFontFamily(singleEl.fontFamily) }}
+                      aria-label="文字字型"
+                      className="flex-1 min-w-0 px-1.5 py-1 rounded-md border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:border-blue-500 disabled:opacity-45"
+                    >
+                      {TEXT_FONT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id} style={{ fontFamily: opt.family }}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-semibold text-slate-500 shrink-0">字級</span>
+                    <input
+                      type="number"
+                      min={8}
+                      max={72}
+                      step={1}
+                      disabled={allLocked}
+                      value={singleEl.fontSize || 14}
+                      onChange={(e) =>
+                        updateSelectedProp(
+                          'fontSize',
+                          Math.max(8, Math.min(72, parseInt(e.target.value, 10) || 14))
+                        )
+                      }
+                      aria-label="文字字級"
+                      className="w-14 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
+                    />
+                    <span className="text-[10px] text-slate-400">px</span>
+
+                    <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 ml-auto shrink-0 gap-0.5">
+                      {TEXT_FONT_WEIGHT_OPTIONS.map((opt) => {
+                        const active = (singleEl.fontWeight || 600) === opt.weight;
+                        return (
+                          <button
+                            key={opt.weight}
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => updateSelectedProps({ fontWeight: opt.weight }, true)}
+                            style={{ fontWeight: opt.weight }}
+                            className={`px-1.5 py-0.5 rounded text-[10px] transition disabled:opacity-35 ${
+                              active
+                                ? 'bg-blue-600 text-white'
+                                : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
 
