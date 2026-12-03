@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import { CANVAS_SIZES, STROKE_WIDTH_OPTIONS } from '../constants/canvas';
+import {
+  CANVAS_SIZES,
+  clampEraserSize,
+  ERASER_DEFAULT_SIZE,
+  STROKE_WIDTH_OPTIONS,
+} from '../constants/canvas';
 import { getDefById } from '../data/blocks';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
 import {
@@ -17,9 +22,10 @@ import {
   resolveProjectLayers,
 } from '../engine/outputComposer';
 import { pxToMeters } from '../engine/scale';
+import { eraseElementsWithCapsule } from '../engine/vectorEraser';
 import { computeZoomAtPoint } from '../engine/viewport';
 import type { CustomBlockRecord, LibraryCategoryId, ScaleContext } from '../types/block';
-import type { CanvasElement, FrameData } from '../types/element';
+import type { CanvasElement, FrameData, Point } from '../types/element';
 import type { DrawTool, GridStyle } from '../types/interaction';
 import type {
   CanvasSizeKey,
@@ -32,6 +38,7 @@ import type {
 
 const MAX_HISTORY = 80;
 const GRID_PREFS_KEY = 'giso_grid_prefs_v1';
+const ERASER_SIZE_KEY = 'giso_eraser_size_v1';
 
 interface GridPrefs {
   showGrid: boolean;
@@ -71,7 +78,26 @@ function saveGridPrefs(prefs: GridPrefs): void {
   }
 }
 
+function loadEraserSize(): number {
+  try {
+    const raw = localStorage.getItem(ERASER_SIZE_KEY);
+    if (!raw) return ERASER_DEFAULT_SIZE;
+    return clampEraserSize(Number(raw));
+  } catch {
+    return ERASER_DEFAULT_SIZE;
+  }
+}
+
+function saveEraserSize(size: number): void {
+  try {
+    localStorage.setItem(ERASER_SIZE_KEY, String(size));
+  } catch {
+    // ignore
+  }
+}
+
 const initialGridPrefs = loadGridPrefs();
+const initialEraserSize = loadEraserSize();
 
 interface HistorySnapshot {
   elements: CanvasElement[];
@@ -124,6 +150,7 @@ export interface EditorState {
   drawColor: string;
   strokeWidth: number;
   strokeDash: boolean;
+  eraserSize: number;
 
   // 畫布物件與選取（elements 為目前作用中分區之即時物件）
   elements: CanvasElement[];
@@ -183,6 +210,7 @@ export interface EditorState {
   setDrawColor: (hex: string) => void;
   cycleStrokeWidth: () => void;
   toggleStrokeDash: () => void;
+  setEraserSize: (size: number) => void;
 
   // 歷史控制
   pushHistory: () => void;
@@ -228,6 +256,12 @@ export interface EditorState {
   duplicateSelected: () => void;
   deleteSelected: () => void;
   deleteElementById: (id: string) => void;
+  eraseDrawAtCapsule: (
+    capA: Point,
+    capB: Point,
+    worldRadius: number,
+    pushHistoryBefore?: boolean
+  ) => boolean;
   mirrorSelected: (axis: 'X' | 'Y', customBlocks?: CustomBlockRecord[]) => void;
   rotateSelected: (deltaDeg: number, customBlocks?: CustomBlockRecord[]) => void;
   nudgeSelected: (dxPx: number, dyPx: number, recordHistory?: boolean) => void;
@@ -277,6 +311,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   drawColor: '#dc2626',
   strokeWidth: 2.2,
   strokeDash: false,
+  eraserSize: initialEraserSize,
 
   elements: [],
   drawElements: [],
@@ -657,9 +692,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   toggleTriAxisLock: () => set((s) => ({ triAxisLock: !s.triAxisLock })),
 
   setActiveTool: (tool) =>
-    set((s) => ({
-      activeTool: s.workspaceMode === 'STAMP' ? 'SELECT' : tool,
-    })),
+    set((s) => {
+      const nextTool = s.workspaceMode === 'STAMP' ? 'SELECT' : tool;
+      return {
+        activeTool: nextTool,
+        ...(nextTool === 'ERASER' ? { selectedIds: [], floatDetailsOpen: false } : {}),
+      };
+    }),
   setDrawColor: (hex) => set({ drawColor: hex }),
   cycleStrokeWidth: () =>
     set((s) => {
@@ -668,6 +707,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return { strokeWidth: next };
     }),
   toggleStrokeDash: () => set((s) => ({ strokeDash: !s.strokeDash })),
+  setEraserSize: (size) => {
+    const next = clampEraserSize(size);
+    saveEraserSize(next);
+    set({ eraserSize: next });
+  },
 
   pushHistory: () => {
     const s = get();
@@ -1135,6 +1179,35 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: s.elements.filter((el) => el.id !== id),
       selectedIds: s.selectedIds.filter((sid) => sid !== id),
     });
+  },
+
+  eraseDrawAtCapsule: (capA, capB, worldRadius, pushHistoryBefore = true) => {
+    const s = get();
+    if (s.workspaceMode !== 'DRAW' || s.elements.length === 0) return false;
+    let nextId = s.nextId;
+    const allocId = () => `el_${nextId++}`;
+    const res = eraseElementsWithCapsule(
+      s.elements,
+      capA,
+      capB,
+      worldRadius,
+      { scaleCm: s.scaleCm, scaleM: s.scaleM },
+      allocId,
+    );
+    if (!res.changed) return false;
+    if (pushHistoryBefore) s.pushHistory();
+    const removedSet = new Set(res.removedIds);
+    const nextSelectedIds =
+      removedSet.size > 0
+        ? s.selectedIds.filter((sid) => !removedSet.has(sid))
+        : s.selectedIds;
+    set({
+      elements: res.elements,
+      nextId,
+      selectedIds: nextSelectedIds,
+      ...(nextSelectedIds.length === 0 ? { floatDetailsOpen: false } : {}),
+    });
+    return true;
   },
 
   mirrorSelected: (axis, customBlocks = []) => {

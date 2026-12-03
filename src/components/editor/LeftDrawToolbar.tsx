@@ -57,7 +57,7 @@ const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ classN
   { id: 'FREEHAND', tooltip: '手繪線條 (P)', icon: Pencil },
   { id: 'POLYGON', tooltip: '多邊形 / 圓形產生器（預設三角形）(G)', icon: PolygonToolIcon },
   { id: 'TEXT', tooltip: '文字標註 (T)', icon: Type },
-  { id: 'ERASER', tooltip: '橡皮擦刪除 (E)', icon: Eraser },
+  { id: 'ERASER', tooltip: '局部圓圈橡皮擦 (E)', icon: Eraser },
 ];
 
 export function LeftDrawToolbar() {
