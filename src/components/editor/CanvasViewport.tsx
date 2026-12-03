@@ -237,8 +237,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 新建文字：有輸入內容才落地（不展開進階屬性抽屜），完成後自動切回選取狀態
+    // 新建文字：有輸入內容才落地（不自動選取、不展開進階抽屜），維持停留在文字工具待點擊下一句
     if (trimmed !== '') {
+      drawExitTapRef.current.lastTime = 0;
       st.createAndAddElement(
         'draw_text',
         edit.worldPt.x,
@@ -250,11 +251,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           showLabel: true,
         },
         true,
-        true
+        false
       );
       st.setFloatDetailsOpen(false);
     }
-    st.setActiveTool('SELECT');
   };
 
   const cancelInlineTextEdit = () => {
@@ -677,9 +677,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     if (e.button !== 0) return;
 
-    // 若原地文字輸入框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框
+    // 若原地文字輸入框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框（若空框快點 2 下則恢復為選取模式）
     if (inlineTextEditRef.current) {
+      const wasEmptyNew =
+        !inlineTextEditRef.current.elId && inlineTextEditRef.current.value.trim() === '';
       commitInlineTextEdit();
+      if (wasEmptyNew) {
+        registerDrawToolDoubleTap(e.clientX, e.clientY);
+      }
       return;
     }
 
@@ -739,7 +744,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       st.clearSelection();
       st.setFloatDetailsOpen(false);
       inlineTextDoneRef.current = false;
-      justOpenedTextAtRef.current = Date.now();
+      const now = Date.now();
+      justOpenedTextAtRef.current = now;
+      drawExitTapRef.current = {
+        lastTime: now,
+        lastPt: { x: e.clientX, y: e.clientY },
+      };
       setInlineTextEdit({
         elId: null,
         worldPt: textPt,
@@ -2597,7 +2607,21 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             top: `${inlineTextOverlay.top.toFixed(1)}px`,
             transform: 'translate(-50%, -50%)',
           }}
-          onPointerDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            if (!inlineTextEdit.elId && inlineTextEdit.value.trim() === '') {
+              const tap = drawExitTapRef.current;
+              const now = Date.now();
+              const dist = Math.hypot(e.clientX - tap.lastPt.x, e.clientY - tap.lastPt.y);
+              if (tap.lastTime > 0 && now - tap.lastTime <= 420 && dist <= 28) {
+                e.preventDefault();
+                tap.lastTime = 0;
+                cancelInlineTextEdit();
+                showToast('↖ 快點 2 下：已恢復為選取狀態');
+                return;
+              }
+            }
+          }}
           onPointerUp={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
@@ -2620,6 +2644,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             }}
             onChange={(e) => {
               const nextVal = e.target.value;
+              if (nextVal.trim() !== '') {
+                drawExitTapRef.current.lastTime = 0;
+              }
               setInlineTextEdit((prev) => (prev ? { ...prev, value: nextVal } : null));
             }}
             onKeyDown={(e) => {
