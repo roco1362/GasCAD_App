@@ -91,6 +91,7 @@ interface PointerInteractionRef {
   curveP2: Point;
   curveCtrl: Point;
   curveStage2Pressed: boolean;
+  tapTextElId: string | null;
   overLibrary: boolean;
   startedFromEmptySpace: boolean;
 }
@@ -292,6 +293,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     curveP2: { x: 0, y: 0 },
     curveCtrl: { x: 0, y: 0 },
     curveStage2Pressed: false,
+    tapTextElId: null,
     overLibrary: false,
     startedFromEmptySpace: false,
   });
@@ -686,6 +688,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.dragMoved = false;
         inter.historyPushed = false;
         inter.curveStage2Pressed = false;
+        inter.tapTextElId = null;
         inter.overLibrary = false;
         inter.startedFromEmptySpace = false;
         inter.anchorOffset = null;
@@ -781,7 +784,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     // 文字標註工具：先進入 TAP_TEXT，於單指放開（pointerUp 且未拖曳／未雙指縮放）時才彈出原地輸入框，完整相容雙指捏合縮放
+    // 若點中既有 draw_text 則記錄 ID 改為原地修改；點空白處或非文字物件則新建文字
     if (st.activeTool === 'TEXT') {
+      const elNode = target?.closest?.('[data-el-id]');
+      const hitId = elNode?.getAttribute('data-el-id') ?? null;
+      const hitEl = hitId ? st.elements.find((item) => item.id === hitId) : undefined;
       const gSnap = findGridSnapPoint(worldPt, {
         showGrid: st.showGrid,
         gridStyle: st.gridStyle,
@@ -789,6 +796,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         zoom: st.zoom,
       });
       inter.mode = 'TAP_TEXT';
+      inter.tapTextElId = hitEl && hitEl.defId === 'draw_text' ? hitEl.id : null;
       inter.startWorld = gSnap || worldPt;
       inter.startClient = { x: e.clientX, y: e.clientY };
       inter.dragMoved = false;
@@ -1681,24 +1689,47 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // 0b. 文字工具單指點擊放開（未拖曳、未雙指縮放）：於此處彈出原地輸入框，確保觸控已清空且雙指縮放完全暢通
+    // 0b. 文字工具單指點擊放開（未拖曳、未雙指縮放）：點中既有文字則原地修改，點空白處或他物則新建文字
     if (inter.mode === 'TAP_TEXT' && !inter.dragMoved) {
-      st.clearSelection();
-      st.setFloatDetailsOpen(false);
-      inlineTextDoneRef.current = false;
-      const now = Date.now();
-      justOpenedTextAtRef.current = now;
-      drawExitTapRef.current = {
-        lastTime: now,
-        lastPt: { x: e.clientX, y: e.clientY },
-      };
-      setInlineTextEdit({
-        elId: null,
-        worldPt: inter.startWorld,
-        value: '',
-        color: st.drawColor,
-        fontSize: 14,
-      });
+      const existingText = inter.tapTextElId
+        ? st.elements.find((item) => item.id === inter.tapTextElId && item.defId === 'draw_text')
+        : undefined;
+      if (existingText) {
+        if (existingText.locked) {
+          showToast('此文字已鎖定，請先解鎖再修改');
+        } else {
+          st.clearSelection();
+          st.setFloatDetailsOpen(false);
+          inlineTextDoneRef.current = false;
+          const now = Date.now();
+          justOpenedTextAtRef.current = now;
+          drawExitTapRef.current.lastTime = 0;
+          setInlineTextEdit({
+            elId: existingText.id,
+            worldPt: { x: existingText.x, y: existingText.y },
+            value: existingText.customText || '',
+            color: existingText.strokeColor || '#0f172a',
+            fontSize: existingText.fontSize || 14,
+          });
+        }
+      } else {
+        st.clearSelection();
+        st.setFloatDetailsOpen(false);
+        inlineTextDoneRef.current = false;
+        const now = Date.now();
+        justOpenedTextAtRef.current = now;
+        drawExitTapRef.current = {
+          lastTime: now,
+          lastPt: { x: e.clientX, y: e.clientY },
+        };
+        setInlineTextEdit({
+          elId: null,
+          worldPt: inter.startWorld,
+          value: '',
+          color: st.drawColor,
+          fontSize: 14,
+        });
+      }
     }
 
     // A. 拖曳物件放開在右側圖塊區：復原位置並永久寫入右側圖塊庫
@@ -1942,6 +1973,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     // 清理互動暫存狀態
     inter.mode = null;
     inter.curveStage2Pressed = false;
+    inter.tapTextElId = null;
     inter.overLibrary = false;
     inter.startedFromEmptySpace = false;
     inter.anchorOffset = null;
@@ -1987,6 +2019,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
     inter.mode = null;
     inter.curveStage2Pressed = false;
+    inter.tapTextElId = null;
     inter.overLibrary = false;
     inter.startedFromEmptySpace = false;
     inter.anchorOffset = null;
