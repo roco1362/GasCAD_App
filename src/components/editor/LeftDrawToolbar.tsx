@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -7,12 +7,14 @@ import {
   Minus,
   MousePointer2,
   Pencil,
+  Settings,
   Type,
 } from 'lucide-react';
 import { DRAW_COLOR_SWATCHES } from '../../constants/canvas';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { DrawTool } from '../../types/interaction';
+import { DrawDefaultsPanel } from './DrawDefaultsPanel';
 
 function CurveToolIcon({ className }: { className?: string }) {
   return (
@@ -76,6 +78,11 @@ export function LeftDrawToolbar() {
 
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
   const toggleDrawToolbar = useUiStore((s) => s.toggleDrawToolbar);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!drawToolbarOpen) setSettingsOpen(false);
+  }, [drawToolbarOpen]);
 
   const activeToolMeta = TOOLS.find((t) => t.id === activeTool) || TOOLS[0];
   const ActiveToolIcon = activeToolMeta.icon;
@@ -245,7 +252,28 @@ export function LeftDrawToolbar() {
           />
         ))}
       </div>
+
+      <div className="w-6 h-px bg-slate-200 my-1 shrink-0" />
+
+      {/* 繪圖區預設設定鈕（線條粗細、虛線間距、顏色、字體大小、預設形狀與輔助偏好） */}
+      <button
+        type="button"
+        onClick={() => setSettingsOpen((prev) => !prev)}
+        data-tooltip="繪圖區預設設定（虛線間距、粗細、字級、顏色）"
+        data-tooltip-pos="right"
+        aria-label="繪圖區預設設定"
+        aria-pressed={settingsOpen}
+        className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+          settingsOpen
+            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+            : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-blue-600'
+        }`}
+      >
+        <Settings className="w-4 h-4" />
+      </button>
     </aside>
+
+    <DrawDefaultsPanel open={settingsOpen && drawToolbarOpen} onClose={() => setSettingsOpen(false)} />
     </>
   );
 }

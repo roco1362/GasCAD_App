@@ -223,6 +223,7 @@ function parseLegacySvgTemplateToElements(
         strokeColor: stroke || '#dc2626',
         strokeWidth: Number(node.getAttribute('stroke-width') ?? '2.2') || 2.2,
         strokeDash: Boolean(node.getAttribute('stroke-dasharray')),
+        strokeDashArray: node.getAttribute('stroke-dasharray') || undefined,
       });
       return;
     }
@@ -274,6 +275,7 @@ function parseLegacySvgTemplateToElements(
         strokeColor: stroke || '#dc2626',
         strokeWidth: Number(node.getAttribute('stroke-width') ?? '2.2') || 2.2,
         strokeDash: Boolean(node.getAttribute('stroke-dasharray')),
+        strokeDashArray: node.getAttribute('stroke-dasharray') || undefined,
       });
       return;
     }
@@ -312,6 +314,7 @@ function parseLegacySvgTemplateToElements(
         strokeColor: stroke || '#dc2626',
         strokeWidth: Number(node.getAttribute('stroke-width') ?? '2.2') || 2.2,
         strokeDash: Boolean(node.getAttribute('stroke-dasharray')),
+        strokeDashArray: node.getAttribute('stroke-dasharray') || undefined,
       });
       return;
     }
@@ -345,6 +348,7 @@ function parseLegacySvgTemplateToElements(
         strokeColor: stroke || '#dc2626',
         strokeWidth: Number(node.getAttribute('stroke-width') ?? '2.2') || 2.2,
         strokeDash: Boolean(node.getAttribute('stroke-dasharray')),
+        strokeDashArray: node.getAttribute('stroke-dasharray') || undefined,
       });
       return;
     }

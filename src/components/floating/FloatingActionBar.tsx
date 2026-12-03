@@ -7,11 +7,15 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  DASH_PATTERN_PRESETS,
   ELEMENT_COLOR_EXISTING,
   ELEMENT_COLOR_NEW,
   ELEMENT_COLOR_PRESETS,
+  formatDashLengthGap,
+  parseDashLengthGap,
   PX_PER_CM,
   resolveTextFontFamily,
+  sanitizeStrokeDashArray,
   STROKE_WIDTH_OPTIONS,
   TEXT_FONT_OPTIONS,
   TEXT_FONT_WEIGHT_OPTIONS,
@@ -116,6 +120,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
   const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
   const showToast = useUiStore((s) => s.showToast);
+  const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
+  const defaultStrokeDashArray = useEditorStore((s) => s.strokeDashArray);
 
   const [dxCm, setDxCm] = useState(0);
   const [dyCm, setDyCm] = useState(0);
@@ -127,7 +133,11 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   });
   const [manualDrawerPos, setManualDrawerPos] = useState<Point | null>(null);
   const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
-  const [lineUnit, setLineUnit] = useState<'m' | 'cm' | 'mm'>('m');
+  const [lineUnit, setLineUnit] = useState<'m' | 'cm' | 'mm'>(defaultDimUnit);
+
+  useEffect(() => {
+    setLineUnit(defaultDimUnit);
+  }, [defaultDimUnit]);
   const [lineAnchor, setLineAnchor] = useState<LineResizeAnchor>('start');
   const [lineLengthDraft, setLineLengthDraft] = useState('');
   const [lineAngleDraft, setLineAngleDraft] = useState('');
@@ -2385,7 +2395,21 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   <button
                     type="button"
                     disabled={allLocked}
-                    onClick={() => updateSelectedProps({ strokeDash: !leadEl.strokeDash }, true)}
+                    onClick={() => {
+                      const nextDash = !leadEl.strokeDash;
+                      updateSelectedProps(
+                        {
+                          strokeDash: nextDash,
+                          ...(nextDash
+                            ? {
+                                strokeDashArray:
+                                  leadEl.strokeDashArray || defaultStrokeDashArray,
+                              }
+                            : {}),
+                        },
+                        true
+                      );
+                    }}
                     className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition ${
                       leadEl.strokeDash
                         ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
@@ -2394,6 +2418,82 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   >
                     {leadEl.strokeDash ? '虛線' : '實線'}
                   </button>
+                  {leadEl.strokeDash && (() => {
+                    const activePattern = sanitizeStrokeDashArray(leadEl.strokeDashArray);
+                    const { dashLen, dashGap } = parseDashLengthGap(activePattern);
+                    return (
+                      <div className="w-full pt-1.5 mt-1 border-t border-slate-200/70 space-y-1.5">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <span className="text-[10px] font-semibold text-slate-500">虛線樣式</span>
+                          {DASH_PATTERN_PRESETS.map((preset) => {
+                            const isMatch = activePattern === preset.pattern;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                disabled={allLocked}
+                                onClick={() =>
+                                  updateSelectedProps({ strokeDashArray: preset.pattern }, true)
+                                }
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold border transition ${
+                                  isMatch
+                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center gap-2 text-[10px] text-slate-600">
+                          <label className="flex items-center gap-1">
+                            <span>實段</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={36}
+                              step={1}
+                              disabled={allLocked}
+                              value={dashLen}
+                              onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v) || v < 1) return;
+                                updateSelectedProps(
+                                  { strokeDashArray: formatDashLengthGap(v, dashGap) },
+                                  false
+                                );
+                              }}
+                              className="w-11 px-1 py-0.5 rounded border border-slate-300 bg-white font-mono text-center text-[11px]"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1">
+                            <span>間距</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={36}
+                              step={1}
+                              disabled={allLocked}
+                              value={dashGap}
+                              onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v) || v < 1) return;
+                                updateSelectedProps(
+                                  { strokeDashArray: formatDashLengthGap(dashLen, v) },
+                                  false
+                                );
+                              }}
+                              className="w-11 px-1 py-0.5 rounded border border-slate-300 bg-white font-mono text-center text-[11px]"
+                            />
+                          </label>
+                          <span className="ml-auto font-mono text-[10px] text-slate-400">
+                            {activePattern}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

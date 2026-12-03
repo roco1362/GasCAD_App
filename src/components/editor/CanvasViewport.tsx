@@ -29,7 +29,11 @@ import {
   findNearbyAndSnapNode,
   findNearestNodeOnElement,
 } from '../../engine/nodes';
-import { getPolygonLocalBox, getRegularPolygonVertices } from '../../engine/polygon';
+import {
+  getPolygonLocalBox,
+  getPolygonLocalVertices,
+  getPolygonShapeLabel,
+} from '../../engine/polygon';
 import { escXml, getPipeHalfPx, pxToMeters } from '../../engine/scale';
 import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
 import { getToolCursor } from '../../engine/toolCursors';
@@ -271,6 +275,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         {
           customText: trimmed,
           strokeColor: edit.color,
+          fontSize: edit.fontSize,
           fontFamily: edit.fontFamily || 'sans',
           fontWeight: edit.fontWeight || 600,
           showLabel: true,
@@ -906,7 +911,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         setDraftShape({ type: 'FREEHAND', points: [start] });
       } else if (st.activeTool === 'POLYGON') {
         inter.mode = 'DRAW_POLYGON';
-        setDraftShape({ type: 'POLYGON', cx: start.x, cy: start.y, r: 0, sides: 3 });
+        setDraftShape({
+          type: 'POLYGON',
+          cx: start.x,
+          cy: start.y,
+          r: 0,
+          sides: st.defaultPolygonSides,
+        });
       } else if (st.activeTool === 'RECT') {
         inter.mode = 'DRAW_RECT';
         setDraftShape({ type: 'RECT', x1: start.x, y1: start.y, x2: start.x, y2: start.y });
@@ -1504,14 +1515,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setActiveSnapNode(snapRes.snap);
       setGridSnapPoint(gSnap ? { x: gSnap.x, y: gSnap.y, strong: true } : null);
       const r = Math.hypot(endPt.x - inter.startWorld.x, endPt.y - inter.startWorld.y);
+      const polySides = st.defaultPolygonSides;
       setDraftShape({
         type: 'POLYGON',
         cx: inter.startWorld.x,
         cy: inter.startWorld.y,
         r,
-        sides: 3,
+        sides: polySides,
       });
-      setHudText(`三角形 · 半徑 ${pxToMeters(r, sc).toFixed(2)} m`);
+      setHudText(`${getPolygonShapeLabel(polySides)} · 半徑 ${pxToMeters(r, sc).toFixed(2)} m`);
       return;
     }
 
@@ -1828,10 +1840,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           elId: null,
           worldPt: inter.startWorld,
           value: '',
-          color: TEXT_DEFAULT_COLOR,
-          fontSize: 14,
-          fontFamily: 'sans',
-          fontWeight: 600,
+          color: st.defaultTextColor || TEXT_DEFAULT_COLOR,
+          fontSize: st.defaultTextSize || 14,
+          fontFamily: st.defaultTextFont || 'sans',
+          fontWeight: st.defaultTextWeight || 600,
         });
       }
     }
@@ -1930,6 +1942,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeColor: st.drawColor,
           strokeWidth: st.strokeWidth,
           strokeDash: st.strokeDash,
+          strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
       } else {
         registerDrawToolDoubleTap(e.clientX, e.clientY);
@@ -1985,6 +1998,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         strokeColor: st.drawColor,
         strokeWidth: st.strokeWidth,
         strokeDash: st.strokeDash,
+        strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
       });
       inter.curveStage2Pressed = false;
     }
@@ -2010,23 +2024,26 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeColor: st.drawColor,
           strokeWidth: st.strokeWidth,
           strokeDash: st.strokeDash,
+          strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
       } else {
         registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
-    // D2. 完成多邊形（預設正三角形，後續於屬性列可自由切換為任意邊數或圓形；未拖曳快點 2 下則恢復為選取模式）
+    // D2. 完成多邊形（依預設邊數產生三角形／四邊形／六邊形／圓形；未拖曳快點 2 下則恢復為選取模式）
     if (inter.mode === 'DRAW_POLYGON') {
       const r = draftShape?.type === 'POLYGON' ? draftShape.r : 0;
       if (inter.dragMoved && draftShape?.type === 'POLYGON' && r >= 6) {
         drawExitTapRef.current.lastTime = 0;
+        const resolvedSides = draftShape.sides === 0 ? 0 : draftShape.sides || 3;
         st.createAndAddElement('draw_polygon', draftShape.cx, draftShape.cy, cBlocks, {
-          sides: draftShape.sides || 3,
+          sides: resolvedSides,
           r,
           strokeColor: st.drawColor,
           strokeWidth: st.strokeWidth,
           strokeDash: st.strokeDash,
+          strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
       } else {
         registerDrawToolDoubleTap(e.clientX, e.clientY);
@@ -2050,6 +2067,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             strokeColor: st.drawColor,
             strokeWidth: st.strokeWidth,
             strokeDash: st.strokeDash,
+            strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
           }
         );
       } else {
@@ -2070,6 +2088,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeColor: st.drawColor,
           strokeWidth: st.strokeWidth,
           strokeDash: st.strokeDash,
+          strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
       } else {
         registerDrawToolDoubleTap(e.clientX, e.clientY);
@@ -2701,7 +2720,29 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               />
             )}
             {draftShape?.type === 'POLYGON' && draftShape.r >= 2 && (() => {
-              const verts = getRegularPolygonVertices(draftShape.sides || 3, draftShape.r);
+              const sides = draftShape.sides === 0 ? 0 : draftShape.sides || 3;
+              if (sides === 0) {
+                return (
+                  <g className="pointer-events-none">
+                    <circle
+                      cx={draftShape.cx}
+                      cy={draftShape.cy}
+                      r={draftShape.r}
+                      fill="#2563eb"
+                      fillOpacity={0.08}
+                      stroke="#2563eb"
+                      strokeWidth={2}
+                      strokeDasharray="5 3"
+                    />
+                    <circle cx={draftShape.cx} cy={draftShape.cy} r={2.6} fill="#2563eb" />
+                  </g>
+                );
+              }
+              const verts = getPolygonLocalVertices({
+                defId: 'draw_polygon',
+                sides,
+                r: draftShape.r,
+              });
               const pts = verts
                 .map((v) => `${(draftShape.cx + v.x).toFixed(1)},${(draftShape.cy + v.y).toFixed(1)}`)
                 .join(' ');
