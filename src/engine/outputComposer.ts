@@ -487,7 +487,8 @@ export function filterElementsInOutputMask(
 export function renderElementsToSvgString(
   elements: CanvasElement[],
   scaleCtx: ScaleContext,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, import('../types/block').BlockAttributesConfig> = {}
 ): string {
   const sorted = [...elements].sort((a, b) => {
     const da = getDefById(a.defId, customBlocks);
@@ -499,7 +500,7 @@ export function renderElementsToSvgString(
     .map((el) => {
       const def = getDefById(el.defId, customBlocks);
       if (!def) return '';
-      const inner = getBlockSvgContent(def, el, false, scaleCtx);
+      const inner = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
       const label = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
       const pose = label ? getElementLabelPose(el, def) : null;
       const color = label ? getElementLabelColor(el) : '#dc2626';
@@ -800,7 +801,12 @@ export function buildOutputCompositionSvg(
   const artScale = Math.max(0.05, outputConfig.artworkScale || 1);
   const artAngle = outputConfig.artworkAngle || 0;
 
-  const elementsSvg = renderElementsToSvgString(stampElements, scaleCtx, customBlocks);
+  const elementsSvg = renderElementsToSvgString(
+    stampElements,
+    scaleCtx,
+    customBlocks,
+    options.bomOptions?.blockMetadata
+  );
   const tableMaskSvg = renderOutputTableMaskSvg(
     outputConfig,
     stampElements,
@@ -857,6 +863,7 @@ export function buildOutputCompositionSvg(
           <rect x="${mapClip.x.toFixed(2)}" y="${mapClip.y.toFixed(2)}" width="${mapClip.width.toFixed(2)}" height="${mapClip.height.toFixed(2)}" />
         </clipPath>
       </defs>
+      <style>.pipe-axial-stretch, .pipe-axial-stretch * { vector-effect: non-scaling-stroke; }</style>
       <rect x="${vbX.toFixed(1)}" y="${vbY.toFixed(1)}" width="${vbW.toFixed(1)}" height="${vbH.toFixed(1)}" fill="#f1f5f9" />
       <rect x="${px0.toFixed(2)}" y="${py0.toFixed(2)}" width="${paper.width.toFixed(2)}" height="${paper.height.toFixed(2)}" fill="#ffffff" stroke="#cbd5e1" stroke-width="4" />
       ${artworkGroup}
@@ -879,6 +886,7 @@ export function buildOutputCompositionSvg(
   </defs>
   <style>
     text { font-family: 'Noto Sans TC', 'Microsoft JhengHei', 'Inter', sans-serif; }
+    .pipe-axial-stretch, .pipe-axial-stretch * { vector-effect: non-scaling-stroke; }
   </style>
   <rect x="${px0.toFixed(2)}" y="${py0.toFixed(2)}" width="${paper.width.toFixed(2)}" height="${paper.height.toFixed(2)}" fill="#ffffff" />
   ${artworkGroup}

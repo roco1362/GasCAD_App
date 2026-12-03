@@ -71,13 +71,18 @@ export interface CanvasElement {
   // 若此物件由自訂圖塊展開置入，記錄來源圖塊 ID 與名稱（供全紅圖塊零件統計）
   sourceBlockId?: string;
   sourceBlockName?: string;
+
+  /** 管段圖塊（isResizablePipe）兩端皆已接或皆自由時，鎖定不動的端點索引（0 = 起點 A，1 = 終點 B） */
+  pipeFixedEnd?: 0 | 1;
 }
 
 export interface SnapNode {
   x: number;
   y: number;
-  kind: 'endpoint' | 'midpoint';
+  kind: 'endpoint' | 'midpoint' | 'connection';
   elId: string;
+  /** 若為圖塊自製接續點，記錄其 connectionPoint ID */
+  cpId?: string;
 }
 
 export interface WorldBounds {

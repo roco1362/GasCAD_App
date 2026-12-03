@@ -1,9 +1,9 @@
 import { getDefById } from '../data/blocks';
-import type { BlockDef, CustomBlockRecord, ScaleContext } from '../types/block';
+import type { BlockAttributesConfig, BlockDef, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { ProjectPayload } from '../types/project';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
-import { getPipeHalfPx, pxToMeters } from './scale';
+import { getPipeHalfPx, metersToPx, pxToMeters } from './scale';
 
 export function localToWorld(el: CanvasElement, lx: number, ly: number): Point {
   const sx = el.flipX ? -1 : 1;
@@ -28,7 +28,8 @@ export function getElementTransformAttr(el: CanvasElement): string {
 export function getElementWorldBounds(
   el: CanvasElement,
   scaleCtx: ScaleContext,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): WorldBounds {
   const def = getDefById(el.defId, customBlocks);
   if (!def) {
@@ -40,6 +41,12 @@ export function getElementWorldBounds(
   }
 
   let localCorners: Point[] = [];
+  const meta = blockMetadata[def.id];
+  const resolvedCps = meta?.connectionPoints ?? def.connectionPoints ?? [];
+  const isResizable =
+    !def.isDrawShape &&
+    Boolean(meta?.isResizablePipe ?? def.isResizablePipe) &&
+    resolvedCps.length === 2;
 
   if (el.defId === 'draw_line') {
     const x1 = el.x1 ?? -40;
@@ -92,8 +99,31 @@ export function getElementWorldBounds(
       { x: approxW / 2, y: approxH / 2 },
       { x: -approxW / 2, y: approxH / 2 },
     ];
+  } else if (isResizable) {
+    const [cpA, cpB] = resolvedCps;
+    const baseLen = Math.hypot(cpB.x - cpA.x, cpB.y - cpA.y);
+    if (baseLen > 1e-3) {
+      const ux = (cpB.x - cpA.x) / baseLen;
+      const uy = (cpB.y - cpA.y) / baseLen;
+      const nx = -uy;
+      const ny = ux;
+      const midX = (cpA.x + cpB.x) / 2;
+      const midY = (cpA.y + cpB.y) / 2;
+      const halfTarget = Math.max(6, metersToPx(Math.max(0.05, Number(el.lengthM) || 1), scaleCtx)) / 2;
+      const halfThick = def.customBounds ? Math.max(10, Math.min(def.customBounds.width, def.customBounds.height) / 2) : 10;
+      const ax = midX - ux * halfTarget;
+      const ay = midY - uy * halfTarget;
+      const bx = midX + ux * halfTarget;
+      const by = midY + uy * halfTarget;
+      localCorners = [
+        { x: ax + nx * halfThick, y: ay + ny * halfThick },
+        { x: ax - nx * halfThick, y: ay - ny * halfThick },
+        { x: bx + nx * halfThick, y: by + ny * halfThick },
+        { x: bx - nx * halfThick, y: by - ny * halfThick },
+      ];
+    }
   } else if (def.isScalablePipe) {
-    const half = getPipeHalfPx(el, false, scaleCtx);
+    const half = getPipeHalfPx({ lengthM: def.defaultLengthM || 1, omitDraw: Boolean(def.defaultOmit) }, false, { scaleCm: 1, scaleM: 1 });
     localCorners = [
       { x: -half, y: -10 },
       { x: half, y: -10 },
@@ -149,7 +179,8 @@ export function getElementWorldBounds(
 export function getUnionBounds(
   elements: CanvasElement[],
   scaleCtx: ScaleContext,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): WorldBounds | null {
   if (elements.length === 0) return null;
   let minX = Infinity;
@@ -158,7 +189,7 @@ export function getUnionBounds(
   let maxY = -Infinity;
 
   for (const el of elements) {
-    const b = getElementWorldBounds(el, scaleCtx, customBlocks);
+    const b = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
     if (b.minX < minX) minX = b.minX;
     if (b.minY < minY) minY = b.minY;
     if (b.maxX > maxX) maxX = b.maxX;
@@ -295,7 +326,7 @@ export function getElementLabelText(
   if (el.customText && el.customText.trim() !== '') {
     return el.customText.trim();
   }
-  if (def.isScalablePipe) {
+  if (def.isResizablePipe || def.isScalablePipe) {
     const parts = [el.material, el.diameter, `${Number(el.lengthM || 1).toFixed(2).replace(/\.00$/, '')}M`].filter(Boolean);
     return parts.join(' ');
   }

@@ -1,15 +1,20 @@
 import { getDefById } from '../data/blocks';
-import type { CustomBlockRecord, ScaleContext } from '../types/block';
+import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
+import { getElementConnectionWorldPoints } from './connectionTopology';
 import { localToWorld } from './geometry';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
-import { getPipeHalfPx } from './scale';
 
-/** 取得單一物件的所有節點（端點 endpoint + 中點 midpoint） */
+/**
+ * 取得單一物件的所有吸附節點：
+ * - 基礎繪圖物件（draw_line / draw_curve / draw_rect / draw_circle / draw_polygon / draw_freehand）：保留幾何端點與中點供繪圖區製圖
+ * - 所有圖塊（內建與自訂圖塊）：徹底移除自動幾何端點／中點，僅回傳使用者自製的 connectionPoints
+ */
 export function getElementNodes(
   el: CanvasElement,
   scaleCtx: ScaleContext,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): SnapNode[] {
   const def = getDefById(el.defId, customBlocks);
   if (!def || def.isFrame) return [];
@@ -100,22 +105,17 @@ export function getElementNodes(
     ];
   }
 
-  if (def.isScalablePipe) {
-    const half = getPipeHalfPx(el, false, scaleCtx);
-    return [
-      { ...localToWorld(el, -half, 0), kind: 'endpoint', elId: el.id },
-      { ...localToWorld(el, half, 0), kind: 'endpoint', elId: el.id },
-      { ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id },
-    ];
-  }
+  if (def.isDrawShape) return [];
 
-  const nodes: SnapNode[] = (def.ports || []).map((p) => ({
-    ...localToWorld(el, p.x, p.y),
-    kind: 'endpoint',
+  // 所有圖塊（內建與自訂）：僅回傳使用者自製的接續點（connectionPoints），絕不自動產生幾何端點或中心點
+  const worldCps = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+  return worldCps.map((cp) => ({
+    x: cp.x,
+    y: cp.y,
+    kind: 'connection',
     elId: el.id,
+    cpId: cp.id,
   }));
-  nodes.push({ ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id });
-  return nodes;
 }
 
 export interface NearestNodeResult extends SnapNode {
@@ -126,9 +126,10 @@ export function findNearestNodeOnElement(
   el: CanvasElement,
   worldPt: Point,
   scaleCtx: ScaleContext,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): NearestNodeResult | null {
-  const nodes = getElementNodes(el, scaleCtx, customBlocks);
+  const nodes = getElementNodes(el, scaleCtx, customBlocks, blockMetadata);
   if (nodes.length === 0) return null;
   let best: SnapNode | null = null;
   let bestDist = Infinity;
@@ -154,7 +155,8 @@ export function findNearbyAndSnapNode(
   snapEnabled: boolean,
   scaleCtx: ScaleContext,
   customBlocks: CustomBlockRecord[] = [],
-  excludeIds: Set<string> = new Set()
+  excludeIds: Set<string> = new Set(),
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): NearbySnapResult {
   const safeZoom = Math.max(0.2, zoom);
   const snapRadius = 18 / safeZoom;
@@ -166,7 +168,7 @@ export function findNearbyAndSnapNode(
 
   for (const other of elements) {
     if (excludeIds.has(other.id)) continue;
-    const nodes = getElementNodes(other, scaleCtx, customBlocks);
+    const nodes = getElementNodes(other, scaleCtx, customBlocks, blockMetadata);
     for (const n of nodes) {
       const d = Math.hypot(n.x - worldPt.x, n.y - worldPt.y);
       if (d <= showRadius) nearby.push(n);
@@ -181,14 +183,14 @@ export function findNearbyAndSnapNode(
 }
 
 export interface ObjectEndpointSnapResult {
-  /** 拖曳物件上最接近的節點（端點或中點，吸附前世界座標） */
+  /** 拖曳物件上最接近的節點（接續點、端點或中點，吸附前世界座標） */
   sourceNode: SnapNode | null;
-  /** 靜止物件上被結合的目標節點（端點或中點） */
+  /** 靜止物件上被結合的目標節點（接續點、端點或中點） */
   targetNode: SnapNode | null;
   /** 套用至移動物件的平移修正量，使最近兩節點精準重合結合 */
   dx: number;
   dy: number;
-  /** 周圍亮起提示的鄰近靜止節點（端點圓圈 / 中點三角） */
+  /** 周圍亮起提示的鄰近靜止節點 */
   nearby: SnapNode[];
   /** 拖曳物件自身靠近別的物件而亮起提示的節點（已加上吸附偏移後座標） */
   nearbyMoving: SnapNode[];
@@ -197,10 +199,10 @@ export interface ObjectEndpointSnapResult {
 }
 
 /**
- * 單物件或框選群組移動時的「最近兩節點（端點／中點）」磁性吸附結合演算法：
- * - 掃描框內每一個移動物件的所有端點與中點，與靜止物件的所有端點與中點配對
- * - 嚴格只取距離最短且在吸附半徑內的唯一一組（最近兩點）進行重合結合
- * - 同步回傳雙方靠近的端點／中點供畫布即時亮起提示
+ * 單物件或框選群組移動時的「最近兩節點（接續點／端點／中點）」磁性吸附結合演算法：
+ * - 掃描框內每一個移動物件的所有可用節點，與靜止物件的節點配對
+ * - 嚴格只取距離最短且在吸附半徑內的唯一一組（最近兩點）進行座標重合結合
+ * - 同步回傳雙方靠近的節點供畫布即時亮起提示
  */
 export function findClosestEndpointSnapPair(
   movingElements: CanvasElement[],
@@ -208,17 +210,18 @@ export function findClosestEndpointSnapPair(
   zoom: number,
   snapEnabled: boolean,
   scaleCtx: ScaleContext,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): ObjectEndpointSnapResult {
   const safeZoom = Math.max(0.2, zoom);
-  const snapRadius = 18 / safeZoom;
-  const showRadius = 96 / safeZoom;
+  const snapRadius = 20 / safeZoom;
+  const showRadius = 110 / safeZoom;
   const midpointTiePenalty = 1.5 / safeZoom;
 
   const movingIds = new Set(movingElements.map((el) => el.id));
   const movingNodes: SnapNode[] = [];
   for (const mel of movingElements) {
-    const nodes = getElementNodes(mel, scaleCtx, customBlocks);
+    const nodes = getElementNodes(mel, scaleCtx, customBlocks, blockMetadata);
     movingNodes.push(...nodes);
   }
 
@@ -237,11 +240,11 @@ export function findClosestEndpointSnapPair(
   const targetNodes: SnapNode[] = [];
   for (const other of allElements) {
     if (movingIds.has(other.id)) continue;
-    const nodes = getElementNodes(other, scaleCtx, customBlocks);
+    const nodes = getElementNodes(other, scaleCtx, customBlocks, blockMetadata);
     targetNodes.push(...nodes);
   }
 
-  // 收集雙方彼此接近（<= showRadius）的靜止節點與移動節點，讓端點與中點都能清楚顯示
+  // 收集雙方彼此接近（<= showRadius）的靜止節點與移動節點
   const nearby: SnapNode[] = [];
   const rawNearbyMoving: SnapNode[] = [];
 

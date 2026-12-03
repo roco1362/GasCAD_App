@@ -1,4 +1,15 @@
-import { Copy, Eye, EyeOff, RotateCcw, RotateCw, Save, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Copy,
+  Eye,
+  EyeOff,
+  RotateCcw,
+  RotateCw,
+  Save,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -22,6 +33,11 @@ import {
 } from '../../constants/canvas';
 import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
+import {
+  getEffectiveConnectionPoints,
+  isBlockResizablePipe,
+  resolvePipeFixedEndIndex,
+} from '../../engine/connectionTopology';
 import {
   extractVisibleSvgColors,
   getColorRoleFromColors,
@@ -78,13 +94,14 @@ interface FloatingActionBarProps {
 
 /**
  * 浮動功能列（依工作區自動切換「物件屬性區［繪圖區］」與「圖塊屬性區［貼圖區］」）：
- * - 主膠囊列：群組、複製、鎖定、刪除、左右鏡像、上下反轉、旋轉 45°、快速變色、詳細屬性
+ * - 主膠囊列：群組、複製、鎖定、刪除、左右鏡像、上下反轉、三向角度旋轉 (R)、快速變色、管段變更長度、詳細屬性
  * - 繪圖區 (DRAW)：物件屬性區（顏色、線寬、實線/虛線、文字/字級、管長）
  * - 貼圖區 (STAMP)：圖塊屬性區（名稱、編號、規格、顏色［改圖塊內物件顏色］、分類、M數/個體）
  */
 export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const elements = useEditorStore((s) => s.elements);
+  const connections = useEditorStore((s) => s.connections);
   const selectedIds = useEditorStore((s) => s.selectedIds);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
@@ -102,7 +119,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const toggleLockSelected = useEditorStore((s) => s.toggleLockSelected);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const mirrorSelected = useEditorStore((s) => s.mirrorSelected);
-  const rotateSelected = useEditorStore((s) => s.rotateSelected);
+  const rotateSelectedTriAxis = useEditorStore((s) => s.rotateSelectedTriAxis);
+  const resizePipeElementWithTopology = useEditorStore((s) => s.resizePipeElementWithTopology);
+  const togglePipeFixedEnd = useEditorStore((s) => s.togglePipeFixedEnd);
   const toggleFloatDetails = useEditorStore((s) => s.toggleFloatDetails);
   const setFloatDetailsOpen = useEditorStore((s) => s.setFloatDetailsOpen);
   const updateSelectedProp = useEditorStore((s) => s.updateSelectedProp);
@@ -115,6 +134,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const nudgeSelected = useEditorStore((s) => s.nudgeSelected);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const blockMetadata = useLibraryStore((s) => s.blockMetadata);
   const blockGroups = useLibraryStore((s) => s.blockGroups);
   const customCategories = useLibraryStore((s) => s.customCategories);
   const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
@@ -363,7 +383,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const selectionBox = useMemo<ScreenBox | null>(() => {
     if (selectedElements.length === 0) return null;
-    const bounds = getUnionBounds(selectedElements, { scaleCm, scaleM }, customBlocks);
+    const bounds = getUnionBounds(selectedElements, { scaleCm, scaleM }, customBlocks, blockMetadata);
     if (!bounds) return null;
 
     const vp = { panX, panY, zoom, canvasAngle };
@@ -571,7 +591,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
     const cw = containerSize.width || 800;
     const ch = containerSize.height || 600;
-    const bounds = getUnionBounds(selectedElements, { scaleCm, scaleM }, customBlocks);
+    const bounds = getUnionBounds(selectedElements, { scaleCm, scaleM }, customBlocks, blockMetadata);
     if (!bounds) {
       return { left: '50%', top: '10px', centerX: cw / 2, topNum: 10 };
     }
@@ -1029,14 +1049,38 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     updateSelectedProps({ r: px }, record);
   };
 
+  const singleResizablePipeInfo = (() => {
+    if (!singleEl || !singleDef) return null;
+    if (!isBlockResizablePipe(singleDef, blockMetadata)) return null;
+    const cps = getEffectiveConnectionPoints(singleDef, blockMetadata);
+    if (cps.length !== 2) return null;
+    const anchorInfo = resolvePipeFixedEndIndex(singleEl, connections, cps[0].id, cps[1].id);
+    return {
+      el: singleEl,
+      def: singleDef,
+      ...anchorInfo,
+    };
+  })();
+
   const handlePipeLenChange = (raw: string) => {
     setPipeLenDraft(raw);
+    if (!singleResizablePipeInfo) return;
     const val = parseFloat(raw);
     if (!Number.isFinite(val) || val <= 0) return;
     const clamped = Math.min(500, Math.max(0.05, Number(val.toFixed(2))));
     const record = !lineDimPushedRef.current;
     lineDimPushedRef.current = true;
-    updateSelectedProps({ lengthM: clamped }, record);
+    const res = resizePipeElementWithTopology(
+      singleResizablePipeInfo.el.id,
+      clamped,
+      { recordHistory: record },
+      customBlocks,
+      blockMetadata
+    );
+    if (!res.ok && res.reason === 'CLOSED_LOOP') {
+      showToast('偵測到封閉迴路，無法自動推移下游管線，請先拆開迴路其中一個接點');
+      setPipeLenDraft(Number(singleResizablePipeInfo.el.lengthM || 1).toFixed(2));
+    }
   };
 
   const handleTextSizeChange = (raw: string) => {
@@ -1054,8 +1098,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     !drawCurveMetrics &&
     !singlePolygonEl &&
     !singleTextEl &&
-    !singleDef?.isFrame &&
-    (Boolean(singleDef?.isScalablePipe) || effectiveMeasureMode === 'METER');
+    Boolean(singleResizablePipeInfo);
 
   const lineReadoutText = (() => {
     if (!drawLineMetrics) return '';
@@ -1241,14 +1284,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
         <div className="w-px h-5 bg-slate-200 mx-0.5" />
 
-        {/* 左右鏡像反轉 */}
+        {/* 左右翻轉（水平鏡像；已接合時以接合點為軸心） */}
         <button
           type="button"
           disabled={allLocked}
-          onClick={() => mirrorSelected('X', customBlocks)}
-          data-tooltip="左右鏡像"
+          onClick={() => mirrorSelected('X', customBlocks, blockMetadata)}
+          data-tooltip="左右翻轉（已接合時固定接合點）"
           data-tooltip-pos="top"
-          aria-label="左右鏡像"
+          aria-label="左右翻轉"
           className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
         >
           <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
@@ -1258,14 +1301,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           </svg>
         </button>
 
-        {/* 上下反轉 */}
+        {/* 上下翻轉（垂直鏡像；已接合時以接合點為軸心） */}
         <button
           type="button"
           disabled={allLocked}
-          onClick={() => mirrorSelected('Y', customBlocks)}
-          data-tooltip="上下反轉"
+          onClick={() => mirrorSelected('Y', customBlocks, blockMetadata)}
+          data-tooltip="上下翻轉（已接合時固定接合點）"
           data-tooltip-pos="top"
-          aria-label="上下反轉"
+          aria-label="上下翻轉"
           className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
         >
           <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
@@ -1275,14 +1318,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           </svg>
         </button>
 
-        {/* 旋轉 45°（按一次旋轉一次） */}
+        {/* 三向角度旋轉（0° → -45° → -90° 循環，快捷鍵 R；已接合時自動以接合點為軸心） */}
         <button
           type="button"
           disabled={allLocked}
-          onClick={() => rotateSelected(45, customBlocks)}
-          data-tooltip="旋轉 45°"
+          onClick={() => rotateSelectedTriAxis(customBlocks, blockMetadata)}
+          data-tooltip="三向旋轉 0° / -45° / -90° (R)"
           data-tooltip-pos="top"
-          aria-label="旋轉 45 度"
+          aria-label="三向角度旋轉"
           className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition shrink-0"
         >
           <RotateCw className="w-5 h-5" />
@@ -1647,43 +1690,63 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           </div>
         )}
 
-        {canQuickEditPipeLength && (
-          <div
-            data-tooltip="快速修改管線長度 (M)"
-            data-tooltip-pos="top"
-            className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
-              allLocked
-                ? 'border-slate-200 bg-slate-100/70 opacity-45'
-                : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20'
-            }`}
-          >
-            <input
-              type="number"
-              inputMode="decimal"
-              step={0.1}
-              min={0.05}
-              max={500}
-              disabled={allLocked}
-              value={pipeLenDraft}
-              onFocus={(e) => {
-                pipeLenFocusedRef.current = true;
-                lineDimPushedRef.current = false;
-                e.currentTarget.select();
-              }}
-              onBlur={() => {
-                pipeLenFocusedRef.current = false;
-                lineDimPushedRef.current = false;
-                setPipeLenDraft(Number(leadEl.lengthM || 1).toFixed(2));
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
-              }}
-              onChange={(e) => handlePipeLenChange(e.target.value)}
-              aria-label="管線長度尺寸"
-              className="w-[46px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-            />
-            <span className="px-1 text-[10px] font-mono font-bold text-blue-600">M</span>
+        {canQuickEditPipeLength && singleResizablePipeInfo && (
+          <div className="flex items-center gap-1 shrink-0">
+            <div
+              data-tooltip={`變更管長 (M) — 固定 ${singleResizablePipeInfo.fixedEndIndex === 0 ? 'A 端' : 'B 端'}、連動推移下游`}
+              data-tooltip-pos="top"
+              className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
+                allLocked
+                  ? 'border-slate-200 bg-slate-100/70 opacity-45'
+                  : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20'
+              }`}
+            >
+              <input
+                type="number"
+                inputMode="decimal"
+                step={0.1}
+                min={0.05}
+                max={500}
+                disabled={allLocked}
+                value={pipeLenDraft}
+                onFocus={(e) => {
+                  pipeLenFocusedRef.current = true;
+                  lineDimPushedRef.current = false;
+                  e.currentTarget.select();
+                }}
+                onBlur={() => {
+                  pipeLenFocusedRef.current = false;
+                  lineDimPushedRef.current = false;
+                  setPipeLenDraft(Number(leadEl.lengthM || 1).toFixed(2));
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                }}
+                onChange={(e) => handlePipeLenChange(e.target.value)}
+                aria-label="變更管長（公尺）"
+                className="w-[46px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              />
+              <span className="px-1 text-[10px] font-mono font-bold text-blue-600">M</span>
+            </div>
+            {singleResizablePipeInfo.canToggleAnchor && (
+              <button
+                type="button"
+                disabled={allLocked}
+                onClick={() => {
+                  togglePipeFixedEnd(singleResizablePipeInfo.el.id);
+                  const nextLabel = singleResizablePipeInfo.fixedEndIndex === 0 ? 'B 端' : 'A 端';
+                  showToast(`已切換固定端為 ${nextLabel}（另一端將連動推移下游）`);
+                }}
+                data-tooltip={`目前固定 ${singleResizablePipeInfo.fixedEndIndex === 0 ? 'A 端' : 'B 端'}（點擊切換固定端 A ⇄ B）`}
+                data-tooltip-pos="top"
+                aria-label="切換管段固定端"
+                className="h-[34px] px-1.5 rounded-lg border border-slate-200 bg-slate-50/90 hover:bg-blue-50 hover:border-blue-300 text-[10px] font-mono font-bold text-slate-700 hover:text-blue-700 flex items-center gap-0.5 disabled:opacity-35 transition shrink-0"
+              >
+                <span>{singleResizablePipeInfo.fixedEndIndex === 0 ? '定A' : '定B'}</span>
+                <ArrowLeftRight className="w-3 h-3" />
+              </button>
+            )}
           </div>
         )}
 
@@ -2565,36 +2628,44 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 </div>
               )}
 
-              {/* 直管長度與省略繪製（若在繪圖區編輯管件） */}
-              {singleEl && singleDef?.isScalablePipe && (
+              {/* 管段圖塊長度設定（僅勾選 isResizablePipe 的管子圖塊顯示，並連動推移下游管線） */}
+              {singleResizablePipeInfo && (
                 <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
-                  <span className="text-[11px] text-slate-500">長度(M)</span>
+                  <span className="text-[11px] text-slate-500">管長(M)</span>
                   <input
                     type="number"
                     step={0.05}
                     min={0.05}
                     max={500}
-                    value={singleEl.lengthM}
-                    onChange={(e) =>
-                      updateSelectedProp(
-                        'lengthM',
-                        Math.max(0.05, parseFloat(e.target.value) || 0.05)
-                      )
-                    }
-                    className="w-14 px-1 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
+                    value={singleResizablePipeInfo.el.lengthM}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (!Number.isFinite(val) || val <= 0) return;
+                      const res = resizePipeElementWithTopology(
+                        singleResizablePipeInfo.el.id,
+                        Math.max(0.05, Number(val.toFixed(2))),
+                        { recordHistory: true },
+                        customBlocks,
+                        blockMetadata
+                      );
+                      if (!res.ok && res.reason === 'CLOSED_LOOP') {
+                        showToast('偵測到封閉迴路，無法自動推移下游管線，請先拆開迴路其中一個接點');
+                      }
+                    }}
+                    className="w-16 px-1 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
                   />
                   <span className="text-[10px] font-mono text-blue-700 font-semibold">
-                    {singleEl.omitDraw ? '省略' : `${singleLenCm.toFixed(1)}cm`}
+                    {`${singleLenCm.toFixed(1)}cm`}
                   </span>
-                  <label className="flex items-center gap-1 text-[11px] text-slate-600 ml-auto cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(singleEl.omitDraw)}
-                      onChange={(e) => updateSelectedProp('omitDraw', e.target.checked)}
-                      className="accent-blue-600"
-                    />
-                    省略繪製
-                  </label>
+                  {singleResizablePipeInfo.canToggleAnchor && (
+                    <button
+                      type="button"
+                      onClick={() => togglePipeFixedEnd(singleResizablePipeInfo.el.id)}
+                      className="ml-auto px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[10px] font-mono text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      固定 {singleResizablePipeInfo.fixedEndIndex === 0 ? 'A' : 'B'} ⇄
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -2806,42 +2877,45 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 </div>
               )}
 
-              {/* 單位為 M 時顯示管長設定 */}
-              {effectiveMeasureMode === 'METER' && (
+              {/* 管段圖塊變更長度（僅勾選 isResizablePipe 的管子顯示，連動推移下游管線） */}
+              {singleResizablePipeInfo && (
                 <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
-                  <span className="text-[11px] text-slate-500">長度(M)</span>
+                  <span className="text-[11px] text-slate-500">管長(M)</span>
                   <input
                     type="number"
                     step={0.05}
                     min={0.05}
                     max={500}
                     disabled={allLocked}
-                    value={leadEl.lengthM}
-                    onChange={(e) =>
-                      updateSelectedProps({
-                        lengthM: Math.max(0.05, parseFloat(e.target.value) || 0.05),
-                      })
-                    }
-                    className="w-14 px-1 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
+                    value={singleResizablePipeInfo.el.lengthM}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (!Number.isFinite(val) || val <= 0) return;
+                      const res = resizePipeElementWithTopology(
+                        singleResizablePipeInfo.el.id,
+                        Math.max(0.05, Number(val.toFixed(2))),
+                        { recordHistory: true },
+                        customBlocks,
+                        blockMetadata
+                      );
+                      if (!res.ok && res.reason === 'CLOSED_LOOP') {
+                        showToast('偵測到封閉迴路，無法自動推移下游管線，請先拆開迴路其中一個接點');
+                      }
+                    }}
+                    className="w-16 px-1 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
                   />
-                  {singleDef?.isScalablePipe && (
-                    <>
-                      <span className="text-[10px] font-mono text-blue-700 font-semibold">
-                        {leadEl.omitDraw ? '省略' : `${singleLenCm.toFixed(1)}cm`}
-                      </span>
-                      <label className="flex items-center gap-1 text-[11px] text-slate-600 ml-auto cursor-pointer">
-                        <input
-                          type="checkbox"
-                          disabled={allLocked}
-                          checked={Boolean(leadEl.omitDraw)}
-                          onChange={(e) =>
-                            updateSelectedProps({ omitDraw: e.target.checked })
-                          }
-                          className="accent-blue-600"
-                        />
-                        省略繪製
-                      </label>
-                    </>
+                  <span className="text-[10px] font-mono text-blue-700 font-semibold">
+                    {`${singleLenCm.toFixed(1)}cm`}
+                  </span>
+                  {singleResizablePipeInfo.canToggleAnchor && (
+                    <button
+                      type="button"
+                      disabled={allLocked}
+                      onClick={() => togglePipeFixedEnd(singleResizablePipeInfo.el.id)}
+                      className="ml-auto px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[10px] font-mono text-slate-700 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-40"
+                    >
+                      固定 {singleResizablePipeInfo.fixedEndIndex === 0 ? 'A' : 'B'} ⇄
+                    </button>
                   )}
                 </div>
               )}

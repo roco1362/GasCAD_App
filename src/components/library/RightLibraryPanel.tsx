@@ -2,6 +2,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cloud,
+  Crosshair,
   Download,
   Layers,
   LogOut,
@@ -24,6 +25,7 @@ import {
   BlockAttributesModal,
   type BlockAttributesModalTarget,
 } from './BlockAttributesModal';
+import { BlockConnectionEditorModal } from './BlockConnectionEditorModal';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import {
   LIB_GROUP_MEMBER_MIME,
@@ -143,6 +145,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const [contextMenu, setContextMenu] = useState<LibraryContextMenuState | null>(null);
     const [categoryModalOpen, setCategoryModalOpen] = useState(false);
     const [attrModalTarget, setAttrModalTarget] = useState<BlockAttributesModalTarget | null>(null);
+    const [connectionEditorDefId, setConnectionEditorDefId] = useState<string | null>(null);
 
     const visibleEntries = useMemo(
       () => getVisibleEntries(),
@@ -671,6 +674,10 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                       onAddBlockToCenter(defId);
                     }}
                     onToggleFavorite={(id) => toggleFavorite(id)}
+                    onOpenConnectionEditor={(id) => {
+                      setExpandedGroup(null);
+                      setConnectionEditorDefId(id);
+                    }}
                     onDragStartBlock={(entryId, defId) => {
                       setExpandedGroup(null);
                       setDraggingState({ entryId, defId });
@@ -824,6 +831,10 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     setRowDropIndex(null);
                   }}
                   onToggleFavorite={(id) => toggleFavorite(id)}
+                  onOpenConnectionEditor={(id) => {
+                    setExpandedGroup(null);
+                    setConnectionEditorDefId(id);
+                  }}
                   onDragStartBlock={(entryId, defId, srcGroupId) => {
                     setDraggingState({ entryId, defId, sourceGroupId: srcGroupId });
                   }}
@@ -892,6 +903,17 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 <button
                   type="button"
                   onClick={() => {
+                    setConnectionEditorDefId(contextMenu.coverDefId);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5 font-medium"
+                >
+                  <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                  <span>設定封面圖塊接續點</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setAttrModalTarget({ kind: 'block', defId: contextMenu.coverDefId });
                     setContextMenu(null);
                   }}
@@ -946,6 +968,17 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   <div className="px-2.5 py-1 text-[10px] text-slate-400 truncate border-b border-slate-100">
                     {contextMenu.name}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConnectionEditorDefId(contextMenu.defId);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5 font-medium"
+                  >
+                    <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                    <span>設定接續點</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1026,6 +1059,17 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 <button
                   type="button"
                   onClick={() => {
+                    setConnectionEditorDefId(contextMenu.defId);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5 font-medium"
+                >
+                  <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                  <span>設定接續點</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setAttrModalTarget({ kind: 'block', defId: contextMenu.defId });
                     setContextMenu(null);
                   }}
@@ -1086,6 +1130,12 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
         <BlockAttributesModal
           target={attrModalTarget}
           onClose={() => setAttrModalTarget(null)}
+          onSaved={(msg) => showToast(msg)}
+        />
+
+        <BlockConnectionEditorModal
+          defId={connectionEditorDefId}
+          onClose={() => setConnectionEditorDefId(null)}
           onSaved={(msg) => showToast(msg)}
         />
       </>

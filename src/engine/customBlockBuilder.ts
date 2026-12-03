@@ -9,7 +9,6 @@ import {
   getUnionBounds,
   localToWorld,
 } from './geometry';
-import { getElementNodes } from './nodes';
 import { escXml } from './scale';
 import { createUniqueId } from '../utils/id';
 
@@ -69,20 +68,7 @@ export function buildCustomBlockFromElements(
     sourceElements.push(cloned);
   }
 
-  // 收集原始物件的端點作為新圖塊的吸附接點（去重並相對於新中心）
-  const rawPorts: Point[] = [];
-  for (const el of elements) {
-    const nodes = getElementNodes(el, scaleCtx, existingCustomBlocks);
-    for (const n of nodes) {
-      if (n.kind !== 'endpoint') continue;
-      const px = Number((n.x - cx).toFixed(1));
-      const py = Number((n.y - cy).toFixed(1));
-      if (!rawPorts.some((p) => Math.hypot(p.x - px, p.y - py) < 6)) {
-        rawPorts.push({ x: px, y: py });
-      }
-    }
-  }
-
+  // 新建自訂圖塊一律不自動產生幾何端點吸附，改由使用者於「設定接續點」編輯視窗手動設定
   const firstDef = getDefById(elements[0].defId, existingCustomBlocks);
   const baseName =
     elements.length === 1
@@ -97,7 +83,9 @@ export function buildCustomBlockFromElements(
     name: baseName,
     category: resolvedCat,
     svgTemplate: `<g>${svgParts}</g>`,
-    ports: rawPorts.slice(0, 10),
+    ports: [],
+    connectionPoints: [],
+    isResizablePipe: false,
     customBounds: { width, height },
     sourceElements,
     createdAt: new Date().toISOString(),

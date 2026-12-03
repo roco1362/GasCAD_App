@@ -77,13 +77,16 @@ describe('自訂圖塊建立與解除群組拆解', () => {
     expect(Math.abs((first.y2 ?? 0) - (first.y1 ?? 0))).toBeCloseTo(100, 1);
   });
 
-  it('將多物件存成自訂圖塊並點出至畫布時，圖塊內物件自動成為同一個群組且不自動選取', () => {
+  it('將多物件存成自訂圖塊並點出至畫布時，保持為單一整體圖塊實例，並可手動解除群組還原獨立線段', () => {
     const l1 = makeLine('el_1', 0, 0, 100, 0);
     const l2 = makeLine('el_2', 100, 0, 100, 80);
     const rec = buildCustomBlockFromElements([l1, l2], 'PE', scaleCtx, [])!;
+    expect(rec.connectionPoints).toEqual([]);
+    expect(rec.isResizablePipe).toBe(false);
 
     useEditorStore.setState({
       elements: [],
+      connections: [],
       selectedIds: [],
       nextId: 1,
       nextGroupId: 1,
@@ -91,18 +94,20 @@ describe('自訂圖塊建立與解除群組拆解', () => {
       future: [],
     });
 
-    useEditorStore.getState().createAndAddElement(rec.id, 150, 200, [rec], {}, true, false);
+    const added = useEditorStore
+      .getState()
+      .createAndAddElement(rec.id, 150, 200, [rec], {}, true, false);
     const st = useEditorStore.getState();
 
-    // 置入後不自動選取（無藍框無浮動列），但 2 條線共用同一個 groupId 成為群組
+    // 置入後不自動選取、不自動拆散，保持為單一整體圖塊實例（無干擾幾何端點）
     expect(st.selectedIds).toEqual([]);
-    expect(st.elements).toHaveLength(2);
-    expect(st.elements[0].groupId).toBe('grp_1');
-    expect(st.elements[1].groupId).toBe('grp_1');
+    expect(st.elements).toHaveLength(1);
+    expect(st.elements[0].defId).toBe(rec.id);
 
-    // 點選群組內任一條線，自動全選整組並啟用群組狀態（可於浮動列一鍵解除群組）
-    st.setSelectedIds([st.elements[0].id], true);
+    // 需要編輯內部線段時，可手動呼叫 ungroupCustomBlock 拆解還原為 2 條獨立線段
+    const count = st.ungroupCustomBlock(added.id, [rec]);
+    expect(count).toBe(2);
+    expect(useEditorStore.getState().elements).toHaveLength(2);
     expect(useEditorStore.getState().selectedIds).toHaveLength(2);
-    expect(useEditorStore.getState().areSelectedInSingleGroup()).toBe(true);
   });
 });

@@ -8,7 +8,12 @@ import {
   TEXT_DEFAULT_COLOR,
 } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
-import { extractElementsFromCustomBlock } from '../../engine/customBlockBuilder';
+import {
+  getElementConnectionWorldPoints,
+  getInitialPipeLengthM,
+  isBlockResizablePipe,
+  resolvePipeFixedEndIndex,
+} from '../../engine/connectionTopology';
 import {
   computeCurvePatchFromWorldPoints,
   computeQuadBezierLength,
@@ -34,7 +39,7 @@ import {
   getPolygonLocalVertices,
   getPolygonShapeLabel,
 } from '../../engine/polygon';
-import { escXml, getPipeHalfPx, pxToMeters } from '../../engine/scale';
+import { escXml, pxToMeters } from '../../engine/scale';
 import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
 import { getToolCursor } from '../../engine/toolCursors';
 import {
@@ -46,8 +51,11 @@ import {
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
+import type { BlockAttributesConfig } from '../../types/block';
 import type { CanvasElement, Point, SnapNode } from '../../types/element';
 import type { DraftShape } from '../../types/interaction';
+import type { BlockConnectionEdge } from '../../types/project';
+import { getActiveLibraryDragDefId } from '../library/LibraryBlockCard';
 
 export interface CanvasViewportHandle {
   resetViewToFit: () => void;
@@ -108,6 +116,7 @@ interface PointerInteractionRef {
   erasedInStroke: boolean;
   overLibrary: boolean;
   startedFromEmptySpace: boolean;
+  loopWarned?: boolean;
 }
 
 interface InlineTextEditState {
@@ -122,6 +131,25 @@ interface InlineTextEditState {
 }
 
 function NodeMarker({ node, color, strong }: { node: SnapNode; color: string; strong?: boolean }) {
+  // 自製接續點：拖曳對接命中時顯示醒目綠色高亮圓圈提示
+  if (node.kind === 'connection') {
+    if (strong) {
+      return (
+        <g className="pointer-events-none">
+          <circle cx={node.x} cy={node.y} r={9.5} fill="#10b981" fillOpacity={0.22} />
+          <circle cx={node.x} cy={node.y} r={6.2} fill="none" stroke="#10b981" strokeWidth={1.8} />
+          <circle cx={node.x} cy={node.y} r={2.8} fill="#10b981" stroke="#ffffff" strokeWidth={1.1} />
+        </g>
+      );
+    }
+    return (
+      <g className="pointer-events-none">
+        <circle cx={node.x} cy={node.y} r={4.2} fill={color} fillOpacity={0.18} />
+        <circle cx={node.x} cy={node.y} r={2.4} fill="#ffffff" stroke={color} strokeWidth={1.2} />
+      </g>
+    );
+  }
+
   // 與端點手把保持一致的精緻比例（外徑約為 2.2px 標準線粗的 2 倍）
   const r = strong ? 2.4 : 1.85;
   const sw = strong ? 0.95 : 0.75;
@@ -173,6 +201,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const svgRef = useRef<SVGSVGElement>(null);
 
   const elements = useEditorStore((s) => s.elements);
+  const connections = useEditorStore((s) => s.connections);
   const selectedIds = useEditorStore((s) => s.selectedIds);
   const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const scaleCm = useEditorStore((s) => s.scaleCm);
@@ -190,6 +219,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const setEraserSize = useEditorStore((s) => s.setEraserSize);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const blockMetadata = useLibraryStore((s) => s.blockMetadata);
   const showToast = useUiStore((s) => s.showToast);
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
 
@@ -579,29 +609,20 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     });
   };
 
-  const handleDrop = (e: React.DragEvent<SVGSVGElement>) => {
-    e.preventDefault();
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      onImportFiles(Array.from(e.dataTransfer.files));
-      return;
-    }
-    const defId = e.dataTransfer.getData('text/plain');
-    const cBlocks = useLibraryStore.getState().customBlocks;
-    const def = defId ? getDefById(defId, cBlocks) : undefined;
-    if (!defId || !def) return;
-
-    const st = useEditorStore.getState();
-    const pt = getWorldFromClient(e.clientX, e.clientY);
-    const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
-    const gridCfg = {
-      showGrid: st.showGrid,
-      gridStyle: st.gridStyle,
-      gridSpacingCm: st.gridSpacingCm,
-      zoom: st.zoom,
-    };
-
-    // 以新置入圖塊自身的端點（ports）與既設物件端點進行「最近兩點」吸附結合
-    const previewEl: CanvasElement = {
+  const buildLibraryDropPreviewEl = (
+    defId: string,
+    pt: Point,
+    sc: { scaleCm: number; scaleM: number },
+    cBlocks: ReturnType<typeof useLibraryStore.getState>['customBlocks'],
+    bMeta: Record<string, BlockAttributesConfig>
+  ): CanvasElement | null => {
+    const def = getDefById(defId, cBlocks);
+    if (!def) return null;
+    const isResizable = isBlockResizablePipe(def, bMeta);
+    const defaultLenM = isResizable
+      ? getInitialPipeLengthM(def, sc, bMeta)
+      : def.defaultLengthM || 1;
+    return {
       id: '__drop_preview__',
       defId,
       x: pt.x,
@@ -613,38 +634,102 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       groupId: null,
       material: def.material || '',
       diameter: def.diameter || '',
-      lengthM: def.defaultLengthM || 1,
+      lengthM: defaultLenM,
       omitDraw: Boolean(def.defaultOmit),
       customText: '',
       showLabel: false,
       labelAngle: 0,
     };
-    const previewMoving = def.isCustom
-      ? (() => {
-          const { elements: extracted } = extractElementsFromCustomBlock(
-            previewEl,
-            def,
-            900000,
-            cBlocks
-          );
-          return extracted.length > 0 ? extracted : [previewEl];
-        })()
-      : [previewEl];
+  };
+
+  const handleDragOver = (e: React.DragEvent<SVGSVGElement>) => {
+    e.preventDefault();
+    const defId = getActiveLibraryDragDefId();
+    if (!defId) return;
+
+    const st = useEditorStore.getState();
+    const libState = useLibraryStore.getState();
+    const cBlocks = libState.customBlocks;
+    const bMeta = libState.blockMetadata;
+    const pt = getWorldFromClient(e.clientX, e.clientY);
+    const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+
+    const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta);
+    if (!previewEl) return;
 
     const pairRes = findClosestEndpointSnapPair(
-      previewMoving,
+      [previewEl],
       st.elements,
       st.zoom,
       st.snapEnabled,
       sc,
-      cBlocks
+      cBlocks,
+      bMeta
+    );
+    setNearbyNodes(pairRes.nearby);
+    setMovingSnapNodes(pairRes.nearbyMoving);
+    setActiveSnapNode(pairRes.targetNode);
+    if (pairRes.targetNode && pairRes.sourceNode) {
+      setHudText('🧲 放開以接續點完全重合對接');
+    } else {
+      setHudText(null);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent<SVGSVGElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setNearbyNodes([]);
+    setMovingSnapNodes([]);
+    setActiveSnapNode(null);
+    setHudText(null);
+  };
+
+  const handleDrop = (e: React.DragEvent<SVGSVGElement>) => {
+    e.preventDefault();
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onImportFiles(Array.from(e.dataTransfer.files));
+      return;
+    }
+    const defId = e.dataTransfer.getData('text/plain') || getActiveLibraryDragDefId() || '';
+    const libState = useLibraryStore.getState();
+    const cBlocks = libState.customBlocks;
+    const bMeta = libState.blockMetadata;
+    const def = defId ? getDefById(defId, cBlocks) : undefined;
+    if (!defId || !def) {
+      setActiveSnapNode(null);
+      setNearbyNodes([]);
+      setMovingSnapNodes([]);
+      setHudText(null);
+      return;
+    }
+
+    const st = useEditorStore.getState();
+    const pt = getWorldFromClient(e.clientX, e.clientY);
+    const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+    const gridCfg = {
+      showGrid: st.showGrid,
+      gridStyle: st.gridStyle,
+      gridSpacingCm: st.gridSpacingCm,
+      zoom: st.zoom,
+    };
+
+    // 以新置入圖塊自身的自製接續點（connectionPoints）與畫布既有圖塊接續點進行點對點重合對接（不自動改角度／翻轉）
+    const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta)!;
+
+    const pairRes = findClosestEndpointSnapPair(
+      [previewEl],
+      st.elements,
+      st.zoom,
+      st.snapEnabled,
+      sc,
+      cBlocks,
+      bMeta
     );
 
     let finalPos: Point = pt;
-    if (pairRes.targetNode) {
+    if (pairRes.targetNode && pairRes.sourceNode) {
       finalPos = { x: pt.x + pairRes.dx, y: pt.y + pairRes.dy };
     } else if (gridCfg.showGrid) {
-      // 次優先：將新圖塊最接近網格的端點（或中心）對齊網格交點
       let bestGridDx = 0;
       let bestGridDy = 0;
       let bestGridDist = Infinity;
@@ -664,11 +749,26 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    const defaultExtra = useLibraryStore.getState().getBlockEffectiveDefaults(defId);
-    st.createAndAddElement(defId, finalPos.x, finalPos.y, cBlocks, defaultExtra, true, false);
+    const defaultExtra = libState.getBlockEffectiveDefaults(defId);
+    const added = st.createAndAddElement(
+      defId,
+      finalPos.x,
+      finalPos.y,
+      cBlocks,
+      defaultExtra,
+      true,
+      false,
+      bMeta
+    );
+    const connRes = st.reconcileElementConnections([added.id], cBlocks, bMeta);
+    if (connRes.addedCount > 0) {
+      showToast(`✓ 「${def.name}」已對接並建立 ${connRes.addedCount} 處接續關聯`);
+    }
     setActiveSnapNode(null);
     setNearbyNodes([]);
+    setMovingSnapNodes([]);
     setGridSnapPoint(null);
+    setHudText(null);
   };
 
   const beginPinchFromTouches = () => {
@@ -932,7 +1032,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // A. 可伸縮管線端點手把
+    // A. 可伸縮管線端點手把（僅 isResizablePipe === true 的管子圖塊才會顯示此手把）
     const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
     if (pipeHandle && st.selectedIds.length === 1) {
       inter.mode = 'RESIZE_PIPE';
@@ -940,6 +1040,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       inter.resizeSide = pipeHandle.getAttribute('data-pipe-resize-side') === '1' ? 1 : 2;
       inter.dragMoved = false;
       inter.historyPushed = false;
+      inter.loopWarned = false;
       svg.setPointerCapture(e.pointerId);
       return;
     }
@@ -1112,7 +1213,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    const cBlocks = useLibraryStore.getState().customBlocks;
+    const libState = useLibraryStore.getState();
+    const cBlocks = libState.customBlocks;
+    const bMeta = libState.blockMetadata;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
     const gridCfg = {
       showGrid: st.showGrid,
@@ -1122,7 +1225,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     };
     const worldPt = getWorldFromClient(e.clientX, e.clientY);
 
-    // 1. 游標未按住時：優先顯示端點手把／物件醒目提示與最近節點，其次在開啟網格時顯示磁性吸附的網格點
+    // 1. 游標未按住時：平時圖塊保持純淨不顯示接續點；僅基礎繪圖線段／端點手把顯示懸停提示
     if (!inter.mode) {
       if (st.activeTool === 'ERASER' && st.workspaceMode === 'DRAW') {
         const svg = svgRef.current;
@@ -1179,8 +1282,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const elId = elNode.getAttribute('data-el-id');
         if (hoveredElId !== elId) setHoveredElId(elId);
         const el = st.elements.find((item) => item.id === elId);
-        if (el) {
-          const nearest = findNearestNodeOnElement(el, worldPt, sc, cBlocks);
+        const elDef = el ? getDefById(el.defId, cBlocks) : undefined;
+        // 平時畫布上圖塊保持純淨不顯示接續點，僅手繪基礎幾何物件顯示懸停節點
+        if (el && elDef?.isDrawShape) {
+          const nearest = findNearestNodeOnElement(el, worldPt, sc, cBlocks, bMeta);
           if (nearest) {
             setHoverNode({ x: nearest.x, y: nearest.y, kind: nearest.kind, elId: nearest.elId });
             setGridSnapPoint(null);
@@ -1257,7 +1362,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 4. 拖曳單一物件或群組（含節點即時亮起磁性吸附 & 拖入右側圖塊區讓位插入）
+    // 4. 拖曳單一物件或群組（含自製接續點即時亮起對接 & 拖入右側圖塊區讓位插入）
     if (inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') {
       if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 3) {
         inter.dragMoved = true;
@@ -1283,7 +1388,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       let dx = worldPt.x - inter.startWorld.x;
       let dy = worldPt.y - inter.startWorld.y;
 
-      // 單物件或框選群組移動時：掃描框內任一物件的所有端點與中點，與靜止物件最近兩點吸附結合
+      // 單物件或框選群組移動時：掃描自製接續點（或手繪端點/中點）進行最近兩點完全重合吸附
       const tentativeMoving: CanvasElement[] = [];
       for (const el of st.elements) {
         const orig = inter.origPositions.get(el.id);
@@ -1297,7 +1402,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         st.zoom,
         st.snapEnabled,
         sc,
-        cBlocks
+        cBlocks,
+        bMeta
       );
       setNearbyNodes(pairRes.nearby);
       setMovingSnapNodes(pairRes.nearbyMoving);
@@ -1307,9 +1413,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         dx += pairRes.dx;
         dy += pairRes.dy;
         setGridSnapPoint(null);
-        const srcLabel = pairRes.sourceNode.kind === 'midpoint' ? '中點' : '端點';
-        const dstLabel = pairRes.targetNode.kind === 'midpoint' ? '中點' : '端點';
-        setHudText(`🧲 ${srcLabel} ↔ ${dstLabel} 吸附結合`);
+        if (pairRes.targetNode.kind === 'connection' || pairRes.sourceNode.kind === 'connection') {
+          setHudText('🧲 接續點完全重合對接');
+        } else {
+          const srcLabel = pairRes.sourceNode.kind === 'midpoint' ? '中點' : '端點';
+          const dstLabel = pairRes.targetNode.kind === 'midpoint' ? '中點' : '端點';
+          setHudText(`🧲 ${srcLabel} ↔ ${dstLabel} 吸附結合`);
+        }
       } else if (gridCfg.showGrid) {
         // 次優先（開啟網格時）：取移動物件上最接近網格交點的端點對齊網格
         let bestG: { x: number; y: number; dist: number; srcX: number; srcY: number } | null = null;
@@ -1686,20 +1796,23 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 8. 拉伸可伸縮管件長度（維持管件軸向或三向／網格點吸附）
+    // 8. 拉伸可伸縮管段圖塊（僅 isResizablePipe === true 啟用：鎖定另一端、沿管軸 0.5cm 步進伸縮並連動推移整串下游圖塊）
     if (inter.mode === 'RESIZE_PIPE' && inter.resizeElId) {
       const el = st.elements.find((item) => item.id === inter.resizeElId);
       if (!el) return;
-      if (!inter.historyPushed) {
-        st.pushHistory();
-        inter.historyPushed = true;
-      }
-      inter.dragMoved = true;
+      const def = getDefById(el.defId, cBlocks);
+      if (!isBlockResizablePipe(def, bMeta)) return;
 
-      const half = getPipeHalfPx(el, false, sc);
-      const p1 = localToWorld(el, -half, 0);
-      const p2 = localToWorld(el, half, 0);
-      const fixed = inter.resizeSide === 1 ? p2 : p1;
+      const worldCps = getElementConnectionWorldPoints(el, def, sc, bMeta);
+      if (worldCps.length !== 2) return;
+
+      const forcedFixedEnd: 0 | 1 = inter.resizeSide === 1 ? 1 : 0;
+      const fixedPt = worldCps[forcedFixedEnd];
+      const movingPtOld = worldCps[forcedFixedEnd === 0 ? 1 : 0];
+      const curLenPx = Math.hypot(movingPtOld.x - fixedPt.x, movingPtOld.y - fixedPt.y);
+      if (curLenPx < 1e-3) return;
+      const ux = (movingPtOld.x - fixedPt.x) / curLenPx;
+      const uy = (movingPtOld.y - fixedPt.y) / curLenPx;
 
       const snapRes = findNearbyAndSnapNode(
         worldPt,
@@ -1708,36 +1821,48 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         st.snapEnabled,
         sc,
         cBlocks,
-        new Set([el.id])
+        new Set([el.id]),
+        bMeta
       );
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
 
-      let moved: Point;
-      if (snapRes.snap) {
-        moved = { x: snapRes.snap.x, y: snapRes.snap.y };
-        setGridSnapPoint(null);
-      } else {
-        const resolved = resolveConstrainedGridPoint(fixed, worldPt, st.triAxisLock, gridCfg);
-        moved = { x: resolved.x, y: resolved.y };
-        setGridSnapPoint(
-          resolved.gridSnap ? { x: resolved.gridSnap.x, y: resolved.gridSnap.y, strong: true } : null
-        );
+      const targetPt = snapRes.snap ? { x: snapRes.snap.x, y: snapRes.snap.y } : worldPt;
+      const rawProj = (targetPt.x - fixedPt.x) * ux + (targetPt.y - fixedPt.y) * uy;
+      const stepPx = 0.5 * PX_PER_CM;
+      const clampedPx = snapRes.snap
+        ? Math.max(stepPx, rawProj)
+        : Math.max(stepPx, Math.round(rawProj / stepPx) * stepPx);
+      const newLenM = Math.max(0.05, Number(pxToMeters(clampedPx, sc).toFixed(2)));
+
+      if (!inter.historyPushed) {
+        st.pushHistory();
+        inter.historyPushed = true;
+      }
+      inter.dragMoved = true;
+
+      const res = st.resizePipeElementWithTopology(
+        el.id,
+        newLenM,
+        { forcedFixedEnd, recordHistory: false },
+        cBlocks,
+        bMeta
+      );
+
+      if (!res.ok && res.reason === 'CLOSED_LOOP') {
+        if (!inter.loopWarned) {
+          inter.loopWarned = true;
+          showToast('偵測到封閉迴路，無法自動推移下游管線，請先拆開迴路其中一個接點');
+        }
+        setHudText('⚠ 封閉迴路衝突');
+        return;
       }
 
-      const distPx = Math.max(12, Math.hypot(moved.x - fixed.x, moved.y - fixed.y));
-      const newLenM = Math.max(0.05, Number(pxToMeters(distPx, sc).toFixed(2)));
-      const newAngle = (Math.atan2(moved.y - fixed.y, moved.x - fixed.x) * 180) / Math.PI;
-      const finalAngle = inter.resizeSide === 1 ? newAngle + 180 : newAngle;
-
-      st.updateElementById(el.id, {
-        x: (fixed.x + moved.x) / 2,
-        y: (fixed.y + moved.y) / 2,
-        angle: Math.round(finalAngle),
-        lengthM: newLenM,
-        omitDraw: false,
-      });
-      setHudText(`管長 ${newLenM.toFixed(2)} m`);
+      setHudText(
+        res.movedDownstreamIds.length > 0
+          ? `管長 ${newLenM.toFixed(2)} m（連動推移 ${res.movedDownstreamIds.length} 件）`
+          : `管長 ${newLenM.toFixed(2)} m`
+      );
     }
   };
 
@@ -1785,7 +1910,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     const st = useEditorStore.getState();
-    const cBlocks = useLibraryStore.getState().customBlocks;
+    const libState = useLibraryStore.getState();
+    const cBlocks = libState.customBlocks;
+    const bMeta = libState.blockMetadata;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
 
     // 0. 平移結束：滾輪中鍵快按 2 下或抓手工具手指快點 2 下恢復為選取模式
@@ -1905,7 +2032,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         }
       } else {
         lastTextTapRef.current.time = 0;
+        if (inter.dragMoved && inter.origPositions.size > 0) {
+          st.reconcileElementConnections(Array.from(inter.origPositions.keys()), cBlocks, bMeta);
+        }
       }
+    } else if (inter.mode === 'RESIZE_PIPE' && inter.resizeElId && inter.dragMoved) {
+      st.reconcileElementConnections([inter.resizeElId], cBlocks, bMeta);
     }
 
     // B. AutoCAD 雙向框選結束
@@ -2247,7 +2379,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     for (const el of selectedElements) {
       if (inlineTextEdit?.elId && el.id === inlineTextEdit.elId) continue;
       const def = getDefById(el.defId, customBlocks);
-      if (!def || el.defId === 'draw_line' || el.defId === 'draw_curve' || def.isScalablePipe) continue;
+      if (!def || el.defId === 'draw_line' || el.defId === 'draw_curve' || isBlockResizablePipe(def, blockMetadata)) continue;
       const pad = def.isFrame ? 6 : 10;
       if (el.defId === 'draw_polygon') {
         const box = getPolygonLocalBox(el);
@@ -2312,7 +2444,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       });
     }
     return list;
-  }, [selectedElements, customBlocks, panX, panY, zoom, canvasAngle, inlineTextEdit?.elId]);
+  }, [selectedElements, customBlocks, blockMetadata, panX, panY, zoom, canvasAngle, inlineTextEdit?.elId]);
 
   const inlineTextOverlay = useMemo(() => {
     if (!inlineTextEdit) return null;
@@ -2396,7 +2528,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         style={{ cursor: toolCursor }}
         className="w-full h-full block touch-none"
         xmlns="http://www.w3.org/2000/svg"
-        onDragOver={(e) => e.preventDefault()}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         onMouseDown={(e) => {
           if (e.button === 1) e.preventDefault();
@@ -2547,6 +2680,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       hoveredHandleKey={hoveredHandleKey}
                       scaleCtx={scaleCtx}
                       customBlocks={customBlocks}
+                      blockMetadata={blockMetadata}
+                      connections={connections}
                     />
                   )}
                 </g>
@@ -2574,7 +2709,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               const isSelected = selectedIds.includes(el.id);
               const isHovered = hoveredElId === el.id && !isSelected;
               const isInlineEditing = inlineTextEdit?.elId === el.id;
-              const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx);
+              const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
               const labelText = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
               const labelPose = labelText ? getElementLabelPose(el, def) : null;
               const labelColor = labelText ? getElementLabelColor(el) : '#dc2626';
@@ -2618,6 +2753,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       hoveredHandleKey={hoveredHandleKey}
                       scaleCtx={scaleCtx}
                       customBlocks={customBlocks}
+                      blockMetadata={blockMetadata}
+                      connections={connections}
                     />
                   )}
                 </g>
@@ -2821,8 +2958,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               />
             )}
 
-            {/* 強力磁性吸附命中節點 */}
-            {activeSnapNode && <NodeMarker node={activeSnapNode} color="#2563eb" strong />}
+            {/* 強力磁性吸附命中節點（自製接續點使用醒目綠色高亮圓圈） */}
+            {activeSnapNode && (
+              <NodeMarker
+                node={activeSnapNode}
+                color={activeSnapNode.kind === 'connection' ? '#10b981' : '#2563eb'}
+                strong
+              />
+            )}
           </g>
         </g>
       </svg>
@@ -3083,6 +3226,8 @@ interface SingleOverlayProps {
   hoveredHandleKey: string | null;
   scaleCtx: { scaleCm: number; scaleM: number };
   customBlocks: ReturnType<typeof useLibraryStore.getState>['customBlocks'];
+  blockMetadata: Record<string, BlockAttributesConfig>;
+  connections: BlockConnectionEdge[];
 }
 
 function getEndpointVisualMetrics(lineWidth: number) {
@@ -3108,6 +3253,8 @@ function SingleElementOverlay({
   hoveredHandleKey,
   scaleCtx,
   customBlocks,
+  blockMetadata,
+  connections,
 }: SingleOverlayProps) {
   const def = getDefById(el.defId, customBlocks);
   if (!def) return null;
@@ -3316,15 +3463,21 @@ function SingleElementOverlay({
     );
   }
 
-  // 可伸縮管線：顯示兩端伸縮手把（懸停端點時醒目發光提示，不變更鼠標圖樣）
-  if (def.isScalablePipe) {
-    const half = getPipeHalfPx(el, false, scaleCtx);
-    const p1 = localToWorld(el, -half, 0);
-    const p2 = localToWorld(el, half, 0);
+  // 可伸縮管段圖塊（僅 isResizablePipe === true 且具備 2 個接續點）：顯示兩端伸縮手把、固定端實心錨點與半透明淺灰公尺數標籤
+  if (isBlockResizablePipe(def, blockMetadata)) {
+    const worldCps = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+    if (worldCps.length !== 2) return null;
+    const p1 = worldCps[0];
+    const p2 = worldCps[1];
+    const anchorInfo = resolvePipeFixedEndIndex(el, connections, p1.id, p2.id);
     const lineW = getPipeLineWidth(el.defId, el.strokeWidth);
     const ep = getEndpointVisualMetrics(lineW);
     const h1 = hoveredHandleKey === 'pipe-1';
     const h2 = hoveredHandleKey === 'pipe-2';
+    const midX = (p1.x + p2.x) / 2;
+    const midY = (p1.y + p2.y) / 2;
+    const isFixed1 = anchorInfo.fixedEndIndex === 0;
+    const isFixed2 = anchorInfo.fixedEndIndex === 1;
     return (
       <g className="no-print">
         <line
@@ -3338,6 +3491,17 @@ function SingleElementOverlay({
           strokeLinecap="round"
           className="pointer-events-none"
         />
+        {isSingleSelected && (
+          <g
+            transform={`translate(${midX.toFixed(1)}, ${midY.toFixed(1)})`}
+            className="pointer-events-none"
+          >
+            <rect x={-26} y={-22} width={52} height={16} rx={5} fill="#64748b" fillOpacity={0.22} />
+            <text x={0} y={-11} textAnchor="middle" fontSize={10.5} fontWeight={600} fill="#334155">
+              {`${Number(el.lengthM || 1).toFixed(2)} m`}
+            </text>
+          </g>
+        )}
         {isSingleSelected && !el.locked && (
           <>
             <circle
@@ -3360,10 +3524,10 @@ function SingleElementOverlay({
             <circle
               cx={p1.x}
               cy={p1.y}
-              r={h1 ? ep.radius + 1.1 : ep.radius}
-              fill={h1 ? '#dbeafe' : '#ffffff'}
-              stroke="#2563eb"
-              strokeWidth={h1 ? ep.strokeWidth * 1.35 : ep.strokeWidth}
+              r={h1 ? ep.radius + 1.4 : isFixed1 ? ep.radius + 0.8 : ep.radius + 0.4}
+              fill={isFixed1 ? '#2563eb' : h1 ? '#dbeafe' : '#ffffff'}
+              stroke={isFixed1 ? '#ffffff' : '#2563eb'}
+              strokeWidth={h1 ? ep.strokeWidth * 1.35 : Math.max(1.1, ep.strokeWidth)}
               className="pointer-events-none"
             />
             <circle
@@ -3386,10 +3550,10 @@ function SingleElementOverlay({
             <circle
               cx={p2.x}
               cy={p2.y}
-              r={h2 ? ep.radius + 1.1 : ep.radius}
-              fill={h2 ? '#dbeafe' : '#ffffff'}
-              stroke="#2563eb"
-              strokeWidth={h2 ? ep.strokeWidth * 1.35 : ep.strokeWidth}
+              r={h2 ? ep.radius + 1.4 : isFixed2 ? ep.radius + 0.8 : ep.radius + 0.4}
+              fill={isFixed2 ? '#2563eb' : h2 ? '#dbeafe' : '#ffffff'}
+              stroke={isFixed2 ? '#ffffff' : '#2563eb'}
+              strokeWidth={h2 ? ep.strokeWidth * 1.35 : Math.max(1.1, ep.strokeWidth)}
               className="pointer-events-none"
             />
           </>
