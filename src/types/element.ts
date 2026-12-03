@@ -49,6 +49,7 @@ export interface CanvasElement {
   w?: number;
   h?: number;
   r?: number;
+  sides?: number;
   points?: Point[];
   strokeColor?: string;
   strokeWidth?: number;

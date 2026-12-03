@@ -3,6 +3,7 @@ import type { CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { MarqueeMode } from '../types/interaction';
 import { evalQuadBezier, getElementWorldBounds, localToWorld } from './geometry';
+import { getPolygonLocalVertices } from './polygon';
 import { getPipeHalfPx } from './scale';
 
 export interface MarqueeRect {
@@ -73,7 +74,7 @@ export function selectElementsByMarquee(
         eb.minX >= box.minX && eb.maxX <= box.maxX && eb.minY >= box.minY && eb.maxY <= box.maxY;
       if (contained) hits.push(el.id);
     } else {
-      // AutoCAD 綠框交錯框選（右往左）：邊界相交即選取（斜線、曲線與直管做精準線段相交判定）
+      // AutoCAD 綠框交錯框選（右往左）：邊界相交即選取（斜線、曲線、多邊形與直管做精準線段相交判定）
       const boxesOverlap =
         eb.minX <= box.maxX && eb.maxX >= box.minX && eb.minY <= box.maxY && eb.maxY >= box.minY;
       if (!boxesOverlap) continue;
@@ -98,6 +99,23 @@ export function selectElementsByMarquee(
           prev = cur;
         }
         if (touched) hits.push(el.id);
+      } else if (el.defId === 'draw_polygon') {
+        const verts = getPolygonLocalVertices(el);
+        if (verts.length >= 3) {
+          const worldVerts = verts.map((v) => localToWorld(el, v.x, v.y));
+          let touched = false;
+          for (let i = 0; i < worldVerts.length; i += 1) {
+            const a = worldVerts[i];
+            const b = worldVerts[(i + 1) % worldVerts.length];
+            if (segmentIntersectsBox(a, b, box)) {
+              touched = true;
+              break;
+            }
+          }
+          if (touched) hits.push(el.id);
+        } else {
+          hits.push(el.id);
+        }
       } else if (def?.isScalablePipe) {
         const half = getPipeHalfPx(el, false, scaleCtx);
         const p1 = localToWorld(el, -half, 0);

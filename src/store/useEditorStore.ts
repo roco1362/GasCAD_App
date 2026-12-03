@@ -842,6 +842,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       w: extra.w,
       h: extra.h,
       r: extra.r,
+      sides: extra.sides,
       points: extra.points,
       strokeColor: extra.strokeColor,
       strokeWidth: extra.strokeWidth,

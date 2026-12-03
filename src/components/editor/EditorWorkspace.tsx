@@ -244,8 +244,9 @@ export function EditorWorkspace() {
           l: 'LINE',
           a: 'CURVE',
           p: 'FREEHAND',
-          r: 'RECT',
-          c: 'CIRCLE',
+          g: 'POLYGON',
+          r: 'POLYGON',
+          c: 'POLYGON',
           t: 'TEXT',
           e: 'ERASER',
         };

@@ -2,6 +2,7 @@ import { getDefById } from '../data/blocks';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
 import { localToWorld } from './geometry';
+import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 import { getPipeHalfPx } from './scale';
 
 /** 取得單一物件的所有節點（端點 endpoint + 中點 midpoint） */
@@ -36,6 +37,28 @@ export function getElementNodes(
       { x: p2.x, y: p2.y, kind: 'endpoint', elId: el.id },
       { x: mid.x, y: mid.y, kind: 'midpoint', elId: el.id },
     ];
+  }
+
+  if (el.defId === 'draw_polygon') {
+    const dims = getPolygonElementDimensions(el);
+    if (dims.sides === 0 || dims.sides > 16) {
+      const r = dims.r;
+      return [
+        { ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id },
+        { ...localToWorld(el, r, 0), kind: 'endpoint', elId: el.id },
+        { ...localToWorld(el, -r, 0), kind: 'endpoint', elId: el.id },
+        { ...localToWorld(el, 0, r), kind: 'endpoint', elId: el.id },
+        { ...localToWorld(el, 0, -r), kind: 'endpoint', elId: el.id },
+      ];
+    }
+    const verts = getPolygonLocalVertices(el);
+    const out: SnapNode[] = verts.map((v) => ({
+      ...localToWorld(el, v.x, v.y),
+      kind: 'endpoint',
+      elId: el.id,
+    }));
+    out.push({ ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id });
+    return out;
   }
 
   if (el.defId === 'draw_rect') {

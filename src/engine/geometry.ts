@@ -2,6 +2,7 @@ import { getDefById } from '../data/blocks';
 import type { BlockDef, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { ProjectPayload } from '../types/project';
+import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 import { getPipeHalfPx, pxToMeters } from './scale';
 
 export function localToWorld(el: CanvasElement, lx: number, ly: number): Point {
@@ -64,6 +65,12 @@ export function getElementWorldBounds(
     }
   } else if (el.defId === 'draw_freehand' && el.points && el.points.length > 0) {
     localCorners = el.points;
+  } else if (el.defId === 'draw_polygon') {
+    const dims = getPolygonElementDimensions(el);
+    if (dims.sides === 0) {
+      return { minX: el.x - dims.r, minY: el.y - dims.r, maxX: el.x + dims.r, maxY: el.y + dims.r };
+    }
+    localCorners = getPolygonLocalVertices(el);
   } else if (el.defId === 'draw_rect') {
     const hw = (el.w || 60) / 2;
     const hh = (el.h || 40) / 2;
