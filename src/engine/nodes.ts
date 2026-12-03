@@ -23,6 +23,21 @@ export function getElementNodes(
     ];
   }
 
+  if (el.defId === 'draw_curve') {
+    const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+    const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+    const ctrl = localToWorld(el, el.cx ?? 0, el.cy ?? -28);
+    const mid = {
+      x: 0.25 * p1.x + 0.5 * ctrl.x + 0.25 * p2.x,
+      y: 0.25 * p1.y + 0.5 * ctrl.y + 0.25 * p2.y,
+    };
+    return [
+      { x: p1.x, y: p1.y, kind: 'endpoint', elId: el.id },
+      { x: p2.x, y: p2.y, kind: 'endpoint', elId: el.id },
+      { x: mid.x, y: mid.y, kind: 'midpoint', elId: el.id },
+    ];
+  }
+
   if (el.defId === 'draw_rect') {
     const hw = (el.w || 60) / 2;
     const hh = (el.h || 40) / 2;

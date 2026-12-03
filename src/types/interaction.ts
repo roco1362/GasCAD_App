@@ -4,6 +4,7 @@ export type DrawTool =
   | 'SELECT'
   | 'PAN'
   | 'LINE'
+  | 'CURVE'
   | 'FREEHAND'
   | 'RECT'
   | 'CIRCLE'
@@ -14,6 +15,16 @@ export type MarqueeMode = 'WINDOW' | 'CROSSING';
 
 export type DraftShape =
   | { type: 'LINE'; x1: number; y1: number; x2: number; y2: number }
+  | {
+      type: 'CURVE';
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      cx: number;
+      cy: number;
+      stage: 'END' | 'CTRL';
+    }
   | { type: 'FREEHAND'; points: Point[] }
   | { type: 'RECT'; x1: number; y1: number; x2: number; y2: number }
   | { type: 'CIRCLE'; x1: number; y1: number; x2: number; y2: number };

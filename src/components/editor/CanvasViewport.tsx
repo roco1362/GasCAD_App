@@ -3,6 +3,11 @@ import { PX_PER_CM } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { extractElementsFromCustomBlock } from '../../engine/customBlockBuilder';
 import {
+  computeCurvePatchFromWorldPoints,
+  computeQuadBezierLength,
+  ctrlPointFromCurveMid,
+  evalQuadBezier,
+  getDrawCurveMetrics,
   getElementLabelColor,
   getElementLabelPose,
   getElementLabelText,
@@ -58,7 +63,10 @@ type InteractionMode =
   | 'DRAG_GROUP'
   | 'RESIZE_PIPE'
   | 'RESIZE_LINE'
+  | 'RESIZE_CURVE'
   | 'DRAW_LINE'
+  | 'DRAW_CURVE_END'
+  | 'DRAW_CURVE_CTRL'
   | 'DRAW_FREEHAND'
   | 'DRAW_RECT'
   | 'DRAW_CIRCLE';
@@ -75,6 +83,11 @@ interface PointerInteractionRef {
   anchorOffset: Point | null;
   resizeElId: string | null;
   resizeSide: 1 | 2;
+  resizeCurveHandle: '1' | '2' | 'ctrl';
+  curveP1: Point;
+  curveP2: Point;
+  curveCtrl: Point;
+  curveStage2Pressed: boolean;
   overLibrary: boolean;
   startedFromEmptySpace: boolean;
 }
@@ -178,9 +191,30 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     anchorOffset: null,
     resizeElId: null,
     resizeSide: 2,
+    resizeCurveHandle: 'ctrl',
+    curveP1: { x: 0, y: 0 },
+    curveP2: { x: 0, y: 0 },
+    curveCtrl: { x: 0, y: 0 },
+    curveStage2Pressed: false,
     overLibrary: false,
     startedFromEmptySpace: false,
   });
+
+  useEffect(() => {
+    const inter = interactionRef.current;
+    if (
+      activeTool !== 'CURVE' &&
+      (inter.mode === 'DRAW_CURVE_END' || inter.mode === 'DRAW_CURVE_CTRL')
+    ) {
+      inter.mode = null;
+      inter.curveStage2Pressed = false;
+      setDraftShape(null);
+      setNearbyNodes([]);
+      setActiveSnapNode(null);
+      setGridSnapPoint(null);
+      setHudText(null);
+    }
+  }, [activeTool]);
 
   // 雙指觸控縮放追蹤狀態（2指外撥放大、2指往內縮小）
   const activeTouchesRef = useRef<Map<number, Point>>(new Map());
@@ -509,6 +543,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.mode = 'PINCH';
         inter.dragMoved = false;
         inter.historyPushed = false;
+        inter.curveStage2Pressed = false;
         inter.overLibrary = false;
         inter.startedFromEmptySpace = false;
         inter.anchorOffset = null;
@@ -531,6 +566,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     // 中鍵、Alt+左鍵 或 平移工具
     if (e.button === 1 || (e.button === 0 && (e.altKey || st.activeTool === 'PAN'))) {
       if (e.button === 1) e.preventDefault();
+      if (inter.mode === 'DRAW_CURVE_CTRL' || inter.mode === 'DRAW_CURVE_END') {
+        inter.curveStage2Pressed = false;
+        setDraftShape(null);
+        setHudText(null);
+      }
       inter.mode = 'PAN';
       inter.panButton = e.button;
       inter.startClient = { x: e.clientX, y: e.clientY };
@@ -542,6 +582,37 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     if (e.button !== 0) return;
+
+    // 曲線繪製第 2 階段（已定起終點，點擊或拖曳決定彎度並於放開時完成）
+    if (inter.mode === 'DRAW_CURVE_CTRL') {
+      const gridCfg = {
+        showGrid: st.showGrid,
+        gridStyle: st.gridStyle,
+        gridSpacingCm: st.gridSpacingCm,
+        zoom: st.zoom,
+      };
+      const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
+      const gridSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
+      const targetMid = snapRes.snap || gridSnap || worldPt;
+      const ctrl = ctrlPointFromCurveMid(inter.curveP1, inter.curveP2, targetMid);
+      inter.curveCtrl = ctrl;
+      inter.curveStage2Pressed = true;
+      setDraftShape({
+        type: 'CURVE',
+        x1: inter.curveP1.x,
+        y1: inter.curveP1.y,
+        x2: inter.curveP2.x,
+        y2: inter.curveP2.y,
+        cx: ctrl.x,
+        cy: ctrl.y,
+        stage: 'CTRL',
+      });
+      setNearbyNodes(snapRes.nearby);
+      setActiveSnapNode(snapRes.snap);
+      setGridSnapPoint(gridSnap ? { x: gridSnap.x, y: gridSnap.y, strong: true } : null);
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
 
     // 橡皮擦工具（點中物件則刪除；點空白處快點 2 下切換回選取模式）
     if (st.activeTool === 'ERASER') {
@@ -574,8 +645,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 基礎繪圖工具：三向直線 / 手繪 / 矩形 / 圓形
-    if (['LINE', 'FREEHAND', 'RECT', 'CIRCLE'].includes(st.activeTool)) {
+    // 基礎繪圖工具：三向直線 / 曲線 / 手繪 / 矩形 / 圓形
+    if (['LINE', 'CURVE', 'FREEHAND', 'RECT', 'CIRCLE'].includes(st.activeTool)) {
       const gridCfg = {
         showGrid: st.showGrid,
         gridStyle: st.gridStyle,
@@ -593,6 +664,22 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (st.activeTool === 'LINE') {
         inter.mode = 'DRAW_LINE';
         setDraftShape({ type: 'LINE', x1: start.x, y1: start.y, x2: start.x, y2: start.y });
+      } else if (st.activeTool === 'CURVE') {
+        inter.mode = 'DRAW_CURVE_END';
+        inter.curveP1 = start;
+        inter.curveP2 = start;
+        inter.curveCtrl = start;
+        inter.curveStage2Pressed = false;
+        setDraftShape({
+          type: 'CURVE',
+          x1: start.x,
+          y1: start.y,
+          x2: start.x,
+          y2: start.y,
+          cx: start.x,
+          cy: start.y,
+          stage: 'END',
+        });
       } else if (st.activeTool === 'FREEHAND') {
         inter.mode = 'DRAW_FREEHAND';
         setDraftShape({ type: 'FREEHAND', points: [start] });
@@ -628,6 +715,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       inter.mode = 'RESIZE_LINE';
       inter.resizeElId = st.selectedIds[0];
       inter.resizeSide = lineHandle.getAttribute('data-line-resize-side') === '1' ? 1 : 2;
+      inter.dragMoved = false;
+      inter.historyPushed = false;
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // B2. 曲線端點與彎曲中點手把
+    const curveHandle = target?.closest?.('[data-curve-handle]');
+    if (curveHandle && st.selectedIds.length === 1) {
+      const rawHandle = curveHandle.getAttribute('data-curve-handle');
+      inter.mode = 'RESIZE_CURVE';
+      inter.resizeElId = st.selectedIds[0];
+      inter.resizeCurveHandle = rawHandle === '1' ? '1' : rawHandle === '2' ? '2' : 'ctrl';
       inter.dragMoved = false;
       inter.historyPushed = false;
       svg.setPointerCapture(e.pointerId);
@@ -790,8 +890,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     // 1. 游標未按住時：優先顯示端點手把／物件醒目提示與最近節點，其次在開啟網格時顯示磁性吸附的網格點
     if (!inter.mode) {
       const target = e.target as Element | null;
+      const curveHandle = target?.closest?.('[data-curve-handle]');
       const lineHandle = target?.closest?.('[data-line-resize-side]');
       const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
+      if (curveHandle) {
+        const side = curveHandle.getAttribute('data-curve-handle') || '';
+        const nextKey = `curve-${side}`;
+        if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
+        if (hoveredElId !== null) setHoveredElId(null);
+        if (hoverNode) setHoverNode(null);
+        if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+        return;
+      }
       if (lineHandle) {
         const side = lineHandle.getAttribute('data-line-resize-side') || '';
         const nextKey = `line-${side}`;
@@ -1001,6 +1112,97 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
+    // 5b. 繪製曲線第 1 階段：拖曳決定曲線終點（吸附物件節點或三向／網格點）
+    if (inter.mode === 'DRAW_CURVE_END') {
+      if (!inter.dragMoved) {
+        if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) <= 6) {
+          return;
+        }
+        inter.dragMoved = true;
+      }
+      const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
+      setNearbyNodes(snapRes.nearby);
+      setActiveSnapNode(snapRes.snap);
+
+      let targetEnd: Point;
+      let snapInfo = '';
+      if (snapRes.snap) {
+        targetEnd = { x: snapRes.snap.x, y: snapRes.snap.y };
+        setGridSnapPoint(null);
+        snapInfo = snapRes.snap.kind === 'midpoint' ? ' · 吸附中點' : ' · 吸附端點';
+      } else {
+        const resolved = resolveConstrainedGridPoint(
+          inter.curveP1,
+          worldPt,
+          st.triAxisLock,
+          gridCfg
+        );
+        targetEnd = { x: resolved.x, y: resolved.y };
+        if (resolved.gridSnap) {
+          setGridSnapPoint({ x: resolved.gridSnap.x, y: resolved.gridSnap.y, strong: true });
+          snapInfo = ` · ${Math.round(resolved.angleDeg)}° · 吸附網格點`;
+        } else {
+          setGridSnapPoint(null);
+          snapInfo = ` · ${Math.round(resolved.angleDeg)}°`;
+        }
+      }
+
+      const chordMid = {
+        x: (inter.curveP1.x + targetEnd.x) / 2,
+        y: (inter.curveP1.y + targetEnd.y) / 2,
+      };
+      inter.curveP2 = targetEnd;
+      inter.curveCtrl = chordMid;
+      const chordM = pxToMeters(
+        Math.hypot(targetEnd.x - inter.curveP1.x, targetEnd.y - inter.curveP1.y),
+        sc
+      );
+      setDraftShape({
+        type: 'CURVE',
+        x1: inter.curveP1.x,
+        y1: inter.curveP1.y,
+        x2: targetEnd.x,
+        y2: targetEnd.y,
+        cx: chordMid.x,
+        cy: chordMid.y,
+        stage: 'END',
+      });
+      setHudText(`曲線弦長 ${chordM.toFixed(2)} m${snapInfo}`);
+      return;
+    }
+
+    // 5c. 繪製曲線第 2 階段：移動游標或拖曳手指即時拉出曲線彎度（曲線精準經過指標位置）
+    if (inter.mode === 'DRAW_CURVE_CTRL') {
+      const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
+      const gridSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
+      const targetMid = snapRes.snap || gridSnap || worldPt;
+      setNearbyNodes(snapRes.nearby);
+      setActiveSnapNode(snapRes.snap);
+      setGridSnapPoint(gridSnap ? { x: gridSnap.x, y: gridSnap.y, strong: true } : null);
+
+      const ctrl = ctrlPointFromCurveMid(inter.curveP1, inter.curveP2, targetMid);
+      inter.curveCtrl = ctrl;
+      const arcM = pxToMeters(
+        computeQuadBezierLength(inter.curveP1, ctrl, inter.curveP2, 24),
+        sc
+      );
+      const chordMidX = (inter.curveP1.x + inter.curveP2.x) / 2;
+      const chordMidY = (inter.curveP1.y + inter.curveP2.y) / 2;
+      const bendM = pxToMeters(Math.hypot(targetMid.x - chordMidX, targetMid.y - chordMidY), sc);
+      setDraftShape({
+        type: 'CURVE',
+        x1: inter.curveP1.x,
+        y1: inter.curveP1.y,
+        x2: inter.curveP2.x,
+        y2: inter.curveP2.y,
+        cx: ctrl.x,
+        cy: ctrl.y,
+        stage: 'CTRL',
+      });
+      setHudText(`弧長 ${arcM.toFixed(2)} m · 彎度 ${bendM.toFixed(2)} m（點擊完成）`);
+      return;
+    }
+
     // 6. 手繪 / 矩形 / 圓形草稿
     if (inter.mode === 'DRAW_FREEHAND') {
       if (!inter.dragMoved) {
@@ -1114,6 +1316,66 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         y2: nextP2.y - cy,
       });
       setHudText(`線長 ${lenM.toFixed(2)} m`);
+      return;
+    }
+
+    // 7b. 編輯曲線端點（1 / 2）或曲線中點彎度控制點（ctrl）
+    if (inter.mode === 'RESIZE_CURVE' && inter.resizeElId) {
+      const el = st.elements.find((item) => item.id === inter.resizeElId);
+      if (!el) return;
+      if (!inter.historyPushed) {
+        st.pushHistory();
+        inter.historyPushed = true;
+      }
+      inter.dragMoved = true;
+
+      const metrics = getDrawCurveMetrics(el);
+      const snapRes = findNearbyAndSnapNode(
+        worldPt,
+        st.elements,
+        st.zoom,
+        st.snapEnabled,
+        sc,
+        cBlocks,
+        new Set([el.id])
+      );
+      setNearbyNodes(snapRes.nearby);
+      setActiveSnapNode(snapRes.snap);
+
+      let moved: Point;
+      if (snapRes.snap) {
+        moved = { x: snapRes.snap.x, y: snapRes.snap.y };
+        setGridSnapPoint(null);
+      } else {
+        const gSnap = findGridSnapPoint(worldPt, gridCfg);
+        moved = gSnap ? { x: gSnap.x, y: gSnap.y } : worldPt;
+        setGridSnapPoint(gSnap ? { x: gSnap.x, y: gSnap.y, strong: true } : null);
+      }
+
+      if (inter.resizeCurveHandle === 'ctrl') {
+        const nextCtrl = ctrlPointFromCurveMid(metrics.p1, metrics.p2, moved);
+        const patch = computeCurvePatchFromWorldPoints(metrics.p1, metrics.p2, nextCtrl, sc);
+        st.updateElementById(el.id, patch);
+        const arcM = pxToMeters(
+          computeQuadBezierLength(metrics.p1, nextCtrl, metrics.p2, 24),
+          sc
+        );
+        const chordMidX = (metrics.p1.x + metrics.p2.x) / 2;
+        const chordMidY = (metrics.p1.y + metrics.p2.y) / 2;
+        const bendM = pxToMeters(Math.hypot(moved.x - chordMidX, moved.y - chordMidY), sc);
+        setHudText(`弧長 ${arcM.toFixed(2)} m · 彎度 ${bendM.toFixed(2)} m`);
+      } else {
+        const nextP1 = inter.resizeCurveHandle === '1' ? moved : metrics.p1;
+        const nextP2 = inter.resizeCurveHandle === '2' ? moved : metrics.p2;
+        const patch = computeCurvePatchFromWorldPoints(nextP1, nextP2, metrics.ctrl, sc);
+        st.updateElementById(el.id, patch);
+        const chordM = pxToMeters(Math.hypot(nextP2.x - nextP1.x, nextP2.y - nextP1.y), sc);
+        const arcM = pxToMeters(
+          computeQuadBezierLength(nextP1, metrics.ctrl, nextP2, 24),
+          sc
+        );
+        setHudText(`弦長 ${chordM.toFixed(2)} m · 弧長 ${arcM.toFixed(2)} m`);
+      }
       return;
     }
 
@@ -1287,6 +1549,59 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
+    // C2. 繪製曲線第 1 階段完成：若已拖出有效長度，進入第 2 階段（設定彎度）；純點一下未拖曳則偵測快點 2 下恢復選取
+    if (inter.mode === 'DRAW_CURVE_END') {
+      const dist = Math.hypot(
+        inter.curveP2.x - inter.curveP1.x,
+        inter.curveP2.y - inter.curveP1.y
+      );
+      if (inter.dragMoved && dist >= 6) {
+        drawExitTapRef.current.lastTime = 0;
+        const chordMid = {
+          x: (inter.curveP1.x + inter.curveP2.x) / 2,
+          y: (inter.curveP1.y + inter.curveP2.y) / 2,
+        };
+        inter.curveCtrl = chordMid;
+        inter.mode = 'DRAW_CURVE_CTRL';
+        inter.curveStage2Pressed = false;
+        setDraftShape({
+          type: 'CURVE',
+          x1: inter.curveP1.x,
+          y1: inter.curveP1.y,
+          x2: inter.curveP2.x,
+          y2: inter.curveP2.y,
+          cx: chordMid.x,
+          cy: chordMid.y,
+          stage: 'CTRL',
+        });
+        setNearbyNodes([]);
+        setActiveSnapNode(null);
+        setGridSnapPoint(null);
+        setHudText('移動或拖曳調整曲線彎度，點擊放開完成');
+        return;
+      }
+      registerDrawToolDoubleTap(e.clientX, e.clientY);
+    }
+
+    // C3. 繪製曲線第 2 階段完成：落地新增 draw_curve 物件
+    if (inter.mode === 'DRAW_CURVE_CTRL') {
+      if (!inter.curveStage2Pressed) return;
+      drawExitTapRef.current.lastTime = 0;
+      const patch = computeCurvePatchFromWorldPoints(
+        inter.curveP1,
+        inter.curveP2,
+        inter.curveCtrl,
+        sc
+      );
+      st.createAndAddElement('draw_curve', patch.x ?? 0, patch.y ?? 0, cBlocks, {
+        ...patch,
+        strokeColor: st.drawColor,
+        strokeWidth: st.strokeWidth,
+        strokeDash: st.strokeDash,
+      });
+      inter.curveStage2Pressed = false;
+    }
+
     // D. 完成手繪線條（未拖曳快點 2 下則恢復為選取模式）
     if (inter.mode === 'DRAW_FREEHAND') {
       if (inter.dragMoved && draftShape?.type === 'FREEHAND' && draftShape.points.length >= 2) {
@@ -1359,6 +1674,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 清理互動暫存狀態
     inter.mode = null;
+    inter.curveStage2Pressed = false;
     inter.overLibrary = false;
     inter.startedFromEmptySpace = false;
     inter.anchorOffset = null;
@@ -1403,6 +1719,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       onLibraryDragEnd();
     }
     inter.mode = null;
+    inter.curveStage2Pressed = false;
     inter.overLibrary = false;
     inter.startedFromEmptySpace = false;
     inter.anchorOffset = null;
@@ -1476,7 +1793,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }> = [];
     for (const el of selectedElements) {
       const def = getDefById(el.defId, customBlocks);
-      if (!def || el.defId === 'draw_line' || def.isScalablePipe) continue;
+      if (!def || el.defId === 'draw_line' || el.defId === 'draw_curve' || def.isScalablePipe) continue;
       const pad = def.isFrame ? 6 : 10;
       const hw = def.isFrame
         ? 360
@@ -1839,6 +2156,54 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 )}
               </g>
             )}
+            {draftShape?.type === 'CURVE' && (() => {
+              const p1 = { x: draftShape.x1, y: draftShape.y1 };
+              const p2 = { x: draftShape.x2, y: draftShape.y2 };
+              const ctrl = { x: draftShape.cx, y: draftShape.cy };
+              const mid = evalQuadBezier(p1, ctrl, p2, 0.5);
+              const arcPx = computeQuadBezierLength(p1, ctrl, p2, 24);
+              const arcM = pxToMeters(arcPx, scaleCtx);
+              return (
+                <g className="pointer-events-none">
+                  {draftShape.stage === 'CTRL' && (
+                    <line
+                      x1={p1.x}
+                      y1={p1.y}
+                      x2={p2.x}
+                      y2={p2.y}
+                      stroke="#94a3b8"
+                      strokeWidth={1}
+                      strokeDasharray="4 3"
+                      strokeOpacity={0.7}
+                    />
+                  )}
+                  <path
+                    d={`M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q ${ctrl.x.toFixed(1)} ${ctrl.y.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`}
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth={2.4}
+                    strokeDasharray={draftShape.stage === 'END' ? '6 4' : undefined}
+                    strokeLinecap="round"
+                  />
+                  <circle cx={p1.x} cy={p1.y} r={3} fill="#ffffff" stroke="#2563eb" strokeWidth={1.5} />
+                  <circle cx={p2.x} cy={p2.y} r={3} fill="#ffffff" stroke="#2563eb" strokeWidth={1.5} />
+                  {draftShape.stage === 'CTRL' && (
+                    <>
+                      <circle cx={mid.x} cy={mid.y} r={6.5} fill="#f59e0b" fillOpacity={0.22} />
+                      <circle cx={mid.x} cy={mid.y} r={3.5} fill="#ffffff" stroke="#d97706" strokeWidth={1.6} />
+                    </>
+                  )}
+                  {arcPx >= 8 && (
+                    <g transform={`translate(${mid.x.toFixed(1)}, ${mid.y.toFixed(1)})`}>
+                      <rect x={-30} y={-24} width={60} height={18} rx={6} fill="#64748b" fillOpacity={0.24} />
+                      <text x={0} y={-11.5} textAnchor="middle" fontSize={11} fontWeight={600} fill="#334155">
+                        {`${arcM.toFixed(2)} m`}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })()}
             {draftShape?.type === 'FREEHAND' && (
               <polyline
                 points={draftShape.points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
@@ -2078,6 +2443,129 @@ function SingleElementOverlay({
               fill={h2 ? '#dbeafe' : '#ffffff'}
               stroke="#2563eb"
               strokeWidth={h2 ? ep.strokeWidth * 1.35 : ep.strokeWidth}
+              className="pointer-events-none"
+            />
+          </>
+        )}
+      </g>
+    );
+  }
+
+  // 獨立曲線：顯示柔和路徑高亮、虛線輔助弦線與 3 個拖曳手把（起點、終點、橘黃曲線中點彎度控制點；懸停醒目發光，不變更鼠標圖樣）
+  if (el.defId === 'draw_curve') {
+    const { p1, p2, ctrl, mid } = getDrawCurveMetrics(el);
+    const lineW = el.strokeWidth || 2.2;
+    const ep = getEndpointVisualMetrics(lineW);
+    const midR = Math.max(ep.radius + 0.6, 2.8);
+    const h1 = hoveredHandleKey === 'curve-1';
+    const h2 = hoveredHandleKey === 'curve-2';
+    const hc = hoveredHandleKey === 'curve-ctrl';
+    const dPath = `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q ${ctrl.x.toFixed(1)} ${ctrl.y.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    return (
+      <g className="no-print">
+        <path
+          d={dPath}
+          fill="none"
+          stroke={el.locked ? '#0f172a' : '#2563eb'}
+          strokeWidth={Math.max(3.8, lineW * 2.1)}
+          strokeOpacity={0.22}
+          strokeLinecap="round"
+          className="pointer-events-none"
+        />
+        {isSingleSelected && !el.locked && (
+          <>
+            <line
+              x1={p1.x}
+              y1={p1.y}
+              x2={p2.x}
+              y2={p2.y}
+              stroke="#94a3b8"
+              strokeWidth={0.9}
+              strokeDasharray="4 3"
+              strokeOpacity={0.55}
+              className="pointer-events-none"
+            />
+            {/* 起點手把 */}
+            <circle
+              cx={p1.x}
+              cy={p1.y}
+              r={ep.hitRadius}
+              fill="transparent"
+              data-curve-handle="1"
+            />
+            {h1 && (
+              <circle
+                cx={p1.x}
+                cy={p1.y}
+                r={ep.radius + 4}
+                fill="#2563eb"
+                fillOpacity={0.26}
+                className="pointer-events-none"
+              />
+            )}
+            <circle
+              cx={p1.x}
+              cy={p1.y}
+              r={h1 ? ep.radius + 1.1 : ep.radius}
+              fill={h1 ? '#dbeafe' : '#ffffff'}
+              stroke="#2563eb"
+              strokeWidth={h1 ? ep.strokeWidth * 1.35 : ep.strokeWidth}
+              className="pointer-events-none"
+            />
+
+            {/* 終點手把 */}
+            <circle
+              cx={p2.x}
+              cy={p2.y}
+              r={ep.hitRadius}
+              fill="transparent"
+              data-curve-handle="2"
+            />
+            {h2 && (
+              <circle
+                cx={p2.x}
+                cy={p2.y}
+                r={ep.radius + 4}
+                fill="#2563eb"
+                fillOpacity={0.26}
+                className="pointer-events-none"
+              />
+            )}
+            <circle
+              cx={p2.x}
+              cy={p2.y}
+              r={h2 ? ep.radius + 1.1 : ep.radius}
+              fill={h2 ? '#dbeafe' : '#ffffff'}
+              stroke="#2563eb"
+              strokeWidth={h2 ? ep.strokeWidth * 1.35 : ep.strokeWidth}
+              className="pointer-events-none"
+            />
+
+            {/* 曲線中點彎度控制手把（直接位於曲線上 B(0.5)，拖曳即可即時調彎） */}
+            <circle
+              cx={mid.x}
+              cy={mid.y}
+              r={Math.max(ep.hitRadius + 2, 11)}
+              fill="transparent"
+              data-curve-handle="ctrl"
+            />
+            {hc && (
+              <circle
+                cx={mid.x}
+                cy={mid.y}
+                r={midR + 4.5}
+                fill="#f59e0b"
+                fillOpacity={0.28}
+                className="pointer-events-none"
+              />
+            )}
+            <circle
+              cx={mid.x}
+              cy={mid.y}
+              r={hc ? midR + 1.2 : midR}
+              fill={hc ? '#fef3c7' : '#ffffff'}
+              stroke="#d97706"
+              strokeWidth={hc ? ep.strokeWidth * 1.45 : Math.max(1.1, ep.strokeWidth * 1.15)}
               className="pointer-events-none"
             />
           </>

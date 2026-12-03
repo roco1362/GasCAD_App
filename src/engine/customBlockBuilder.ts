@@ -405,6 +405,40 @@ export function extractElementsFromCustomBlock(
         next.y1 = wp1.y - cy;
         next.x2 = wp2.x - cx;
         next.y2 = wp2.y - cy;
+      } else if (next.defId === 'draw_curve') {
+        const lp1 = localToWorld(next, next.x1 ?? -40, next.y1 ?? 0);
+        const lp2 = localToWorld(next, next.x2 ?? 40, next.y2 ?? 0);
+        const lpc = localToWorld(next, next.cx ?? 0, next.cy ?? -28);
+        const wp1 = localToWorld(parentEl, lp1.x, lp1.y);
+        const wp2 = localToWorld(parentEl, lp2.x, lp2.y);
+        const wpc = localToWorld(parentEl, lpc.x, lpc.y);
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (let i = 0; i <= 16; i += 1) {
+          const t = i / 16;
+          const mt = 1 - t;
+          const sx = mt * mt * wp1.x + 2 * mt * t * wpc.x + t * t * wp2.x;
+          const sy = mt * mt * wp1.y + 2 * mt * t * wpc.y + t * t * wp2.y;
+          if (sx < minX) minX = sx;
+          if (sx > maxX) maxX = sx;
+          if (sy < minY) minY = sy;
+          if (sy > maxY) maxY = sy;
+        }
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        next.x = cx;
+        next.y = cy;
+        next.angle = 0;
+        next.flipX = false;
+        next.flipY = false;
+        next.x1 = wp1.x - cx;
+        next.y1 = wp1.y - cy;
+        next.x2 = wp2.x - cx;
+        next.y2 = wp2.y - cy;
+        next.cx = wpc.x - cx;
+        next.cy = wpc.y - cy;
       } else if (next.defId === 'draw_freehand' && Array.isArray(next.points) && next.points.length >= 2) {
         const wPts = next.points.map((pt) => {
           const lp = localToWorld(next, pt.x, pt.y);

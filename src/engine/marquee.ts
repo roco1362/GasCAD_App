@@ -2,7 +2,7 @@ import { getDefById } from '../data/blocks';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { MarqueeMode } from '../types/interaction';
-import { getElementWorldBounds, localToWorld } from './geometry';
+import { evalQuadBezier, getElementWorldBounds, localToWorld } from './geometry';
 import { getPipeHalfPx } from './scale';
 
 export interface MarqueeRect {
@@ -73,7 +73,7 @@ export function selectElementsByMarquee(
         eb.minX >= box.minX && eb.maxX <= box.maxX && eb.minY >= box.minY && eb.maxY <= box.maxY;
       if (contained) hits.push(el.id);
     } else {
-      // AutoCAD 綠框交錯框選（右往左）：邊界相交即選取（斜線與直管做精準線段相交判定）
+      // AutoCAD 綠框交錯框選（右往左）：邊界相交即選取（斜線、曲線與直管做精準線段相交判定）
       const boxesOverlap =
         eb.minX <= box.maxX && eb.maxX >= box.minX && eb.minY <= box.maxY && eb.maxY >= box.minY;
       if (!boxesOverlap) continue;
@@ -82,6 +82,22 @@ export function selectElementsByMarquee(
         const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
         const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
         if (segmentIntersectsBox(p1, p2, box)) hits.push(el.id);
+      } else if (el.defId === 'draw_curve') {
+        const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+        const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+        const ctrl = localToWorld(el, el.cx ?? 0, el.cy ?? -28);
+        const steps = 16;
+        let prev = p1;
+        let touched = false;
+        for (let i = 1; i <= steps; i += 1) {
+          const cur = evalQuadBezier(p1, ctrl, p2, i / steps);
+          if (segmentIntersectsBox(prev, cur, box)) {
+            touched = true;
+            break;
+          }
+          prev = cur;
+        }
+        if (touched) hits.push(el.id);
       } else if (def?.isScalablePipe) {
         const half = getPipeHalfPx(el, false, scaleCtx);
         const p1 = localToWorld(el, -half, 0);

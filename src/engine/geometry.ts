@@ -49,6 +49,19 @@ export function getElementWorldBounds(
       { x: x1, y: y1 },
       { x: x2, y: y2 },
     ];
+  } else if (el.defId === 'draw_curve') {
+    const p1 = { x: el.x1 ?? -40, y: el.y1 ?? 0 };
+    const p2 = { x: el.x2 ?? 40, y: el.y2 ?? 0 };
+    const ctrl = { x: el.cx ?? 0, y: el.cy ?? -28 };
+    const samples = 16;
+    for (let i = 0; i <= samples; i += 1) {
+      const t = i / samples;
+      const mt = 1 - t;
+      localCorners.push({
+        x: mt * mt * p1.x + 2 * mt * t * ctrl.x + t * t * p2.x,
+        y: mt * mt * p1.y + 2 * mt * t * ctrl.y + t * t * p2.y,
+      });
+    }
   } else if (el.defId === 'draw_freehand' && el.points && el.points.length > 0) {
     localCorners = el.points;
   } else if (el.defId === 'draw_rect') {
@@ -150,7 +163,12 @@ export function getUnionBounds(
 
 /** 判斷是否為線段類物件（預設文字標示不顯示，開啟後自動平行於線） */
 export function isLineLikeElement(defId: string, def: BlockDef | undefined): boolean {
-  if (defId === 'draw_line' || defId === 'building_line' || defId === 'ditch_line') {
+  if (
+    defId === 'draw_line' ||
+    defId === 'draw_curve' ||
+    defId === 'building_line' ||
+    defId === 'ditch_line'
+  ) {
     return true;
   }
   return Boolean(def?.isScalablePipe);
@@ -198,6 +216,21 @@ export function getElementLabelPose(el: CanvasElement, def: BlockDef | undefined
     };
   }
 
+  if (el.defId === 'draw_curve') {
+    const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+    const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+    const ctrl = localToWorld(el, el.cx ?? 0, el.cy ?? -28);
+    const midX = 0.25 * p1.x + 0.5 * ctrl.x + 0.25 * p2.x;
+    const midY = 0.25 * p1.y + 0.5 * ctrl.y + 0.25 * p2.y;
+    const rawDeg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
+    return {
+      x: midX,
+      y: midY,
+      angleDeg: normalizeReadableLineAngle(rawDeg),
+      offsetY: -10,
+    };
+  }
+
   // 以局部 X 軸（管線／物件主軸）在世界座標下的實際向量決定方向，完整相容旋轉與 X/Y 鏡像反轉
   const p1 = localToWorld(el, -10, 0);
   const p2 = localToWorld(el, 10, 0);
@@ -230,6 +263,15 @@ export function getElementLabelText(
     return `${lenM.toFixed(2).replace(/\.00$/, '')}M`;
   }
 
+  if (el.defId === 'draw_curve') {
+    if (el.customText && el.customText.trim() !== '') {
+      return el.customText.trim();
+    }
+    const m = getDrawCurveMetrics(el);
+    const lenM = pxToMeters(m.arcLengthPx, scaleCtx);
+    return `${lenM.toFixed(2).replace(/\.00$/, '')}M`;
+  }
+
   if (def.isDrawShape) return '';
 
   if (el.defId === 'building_line') {
@@ -258,7 +300,7 @@ export function getElementLabelText(
 
 export function getElementLabelColor(el: CanvasElement): string {
   if (el.strokeColor && el.strokeColor.trim()) return el.strokeColor.trim();
-  if (el.defId === 'draw_line') return '#dc2626';
+  if (el.defId === 'draw_line' || el.defId === 'draw_curve') return '#dc2626';
   if (el.defId === 'building_line') return '#64748b';
   if (el.defId === 'ditch_line') return '#dc2626';
   if (el.defId === 'pe_existing_pipe' || el.defId === 'cip_main_pipe') return '#1d4ed8';
@@ -387,4 +429,175 @@ export function computeResizedDrawLinePatch(
     y2: nextP2.y - cy,
     labelAngle: normalizeReadableLineAngle(rawDeg),
   };
+}
+
+export interface DrawCurveMetrics {
+  p1: Point;
+  p2: Point;
+  ctrl: Point;
+  /** 曲線中點 B(0.5)，即彎曲控制手把直接所在位置 */
+  mid: Point;
+  /** 兩端點直線距離（弦長 px） */
+  chordPx: number;
+  /** 二次貝茲曲線實際弧長（px） */
+  arcLengthPx: number;
+  /** 曲線中點相對於弦中點的法線偏移（彎度高 px，帶正負方向） */
+  bendPx: number;
+}
+
+export function evalQuadBezier(p1: Point, ctrl: Point, p2: Point, t: number): Point {
+  const mt = 1 - t;
+  return {
+    x: mt * mt * p1.x + 2 * mt * t * ctrl.x + t * t * p2.x,
+    y: mt * mt * p1.y + 2 * mt * t * ctrl.y + t * t * p2.y,
+  };
+}
+
+/** 給定起點 p1、終點 p2 與曲線要經過的中點 mid (t=0.5)，反推二次貝茲控制點 C = 2*M - 0.5*(P1+P2) */
+export function ctrlPointFromCurveMid(p1: Point, p2: Point, mid: Point): Point {
+  return {
+    x: 2 * mid.x - 0.5 * (p1.x + p2.x),
+    y: 2 * mid.y - 0.5 * (p1.y + p2.y),
+  };
+}
+
+export function computeQuadBezierLength(p1: Point, ctrl: Point, p2: Point, steps = 24): number {
+  let total = 0;
+  let prev = p1;
+  for (let i = 1; i <= steps; i += 1) {
+    const cur = evalQuadBezier(p1, ctrl, p2, i / steps);
+    total += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    prev = cur;
+  }
+  return total;
+}
+
+/** 取得曲線（draw_curve）在世界座標下的端點、控制點、曲線中點、弦長、弧長與彎度 */
+export function getDrawCurveMetrics(el: CanvasElement): DrawCurveMetrics {
+  const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+  const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+  const ctrl = localToWorld(el, el.cx ?? 0, el.cy ?? -28);
+  const mid = evalQuadBezier(p1, ctrl, p2, 0.5);
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const chordPx = Math.hypot(dx, dy);
+  const arcLengthPx = computeQuadBezierLength(p1, ctrl, p2, 24);
+  const chordMidX = (p1.x + p2.x) / 2;
+  const chordMidY = (p1.y + p2.y) / 2;
+  let bendPx = 0;
+  if (chordPx > 1e-6) {
+    // 單位法向量（指向弦的左側／上方：dy, -dx）
+    const nx = dy / chordPx;
+    const ny = -dx / chordPx;
+    bendPx = (mid.x - chordMidX) * nx + (mid.y - chordMidY) * ny;
+  } else {
+    bendPx = Math.hypot(mid.x - chordMidX, mid.y - chordMidY);
+  }
+  return { p1, p2, ctrl, mid, chordPx, arcLengthPx, bendPx };
+}
+
+/** 依世界座標三點（p1, p2, ctrl）產生正規化 draw_curve 欄位（自動置中包圍盒與同步弧長） */
+export function computeCurvePatchFromWorldPoints(
+  p1: Point,
+  p2: Point,
+  ctrl: Point,
+  scaleCtx?: ScaleContext
+): Partial<CanvasElement> {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i <= 16; i += 1) {
+    const pt = evalQuadBezier(p1, ctrl, p2, i / 16);
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const rawDeg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
+  const arcPx = computeQuadBezierLength(p1, ctrl, p2, 24);
+
+  const patch: Partial<CanvasElement> = {
+    x: cx,
+    y: cy,
+    angle: 0,
+    flipX: false,
+    flipY: false,
+    x1: p1.x - cx,
+    y1: p1.y - cy,
+    x2: p2.x - cx,
+    y2: p2.y - cy,
+    cx: ctrl.x - cx,
+    cy: ctrl.y - cy,
+    labelAngle: normalizeReadableLineAngle(rawDeg),
+  };
+
+  if (scaleCtx) {
+    patch.lengthM = Math.max(0.01, Number(pxToMeters(arcPx, scaleCtx).toFixed(2)));
+  }
+
+  return patch;
+}
+
+/** 依指定弦長（chordPx）或彎度高（bendPx）與基準點調整曲線尺寸 */
+export function computeResizedDrawCurvePatch(
+  el: CanvasElement,
+  opts: {
+    chordPx?: number;
+    bendPx?: number;
+    anchor?: LineResizeAnchor;
+  },
+  scaleCtx?: ScaleContext
+): Partial<CanvasElement> {
+  const { p1, p2, mid, chordPx, bendPx } = getDrawCurveMetrics(el);
+  const targetChord =
+    opts.chordPx !== undefined && Number.isFinite(opts.chordPx)
+      ? Math.min(MAX_DRAW_LINE_PX, Math.max(4, opts.chordPx))
+      : Math.max(4, chordPx || 80);
+
+  const ux = chordPx > 1e-6 ? (p2.x - p1.x) / chordPx : 1;
+  const uy = chordPx > 1e-6 ? (p2.y - p1.y) / chordPx : 0;
+  // 法向量（與 getDrawCurveMetrics 相同定義）
+  const nx = uy;
+  const ny = -ux;
+
+  const anchor: LineResizeAnchor = opts.anchor ?? 'start';
+  let nextP1: Point;
+  let nextP2: Point;
+  if (anchor === 'start') {
+    nextP1 = p1;
+    nextP2 = { x: p1.x + ux * targetChord, y: p1.y + uy * targetChord };
+  } else if (anchor === 'end') {
+    nextP2 = p2;
+    nextP1 = { x: p2.x - ux * targetChord, y: p2.y - uy * targetChord };
+  } else {
+    const mx = (p1.x + p2.x) / 2;
+    const my = (p1.y + p2.y) / 2;
+    nextP1 = { x: mx - (ux * targetChord) / 2, y: my - (uy * targetChord) / 2 };
+    nextP2 = { x: mx + (ux * targetChord) / 2, y: my + (uy * targetChord) / 2 };
+  }
+
+  // 保留原本曲線中點在弦方向上的相對比例，並套用目標彎度（或原彎度）
+  const oldChordMidX = (p1.x + p2.x) / 2;
+  const oldChordMidY = (p1.y + p2.y) / 2;
+  const tangentRatio =
+    chordPx > 1e-6
+      ? ((mid.x - oldChordMidX) * ux + (mid.y - oldChordMidY) * uy) / chordPx
+      : 0;
+  const targetBend =
+    opts.bendPx !== undefined && Number.isFinite(opts.bendPx)
+      ? Math.max(-MAX_DRAW_LINE_PX / 2, Math.min(MAX_DRAW_LINE_PX / 2, opts.bendPx))
+      : bendPx;
+
+  const newChordMidX = (nextP1.x + nextP2.x) / 2;
+  const newChordMidY = (nextP1.y + nextP2.y) / 2;
+  const nextMid: Point = {
+    x: newChordMidX + ux * (tangentRatio * targetChord) + nx * targetBend,
+    y: newChordMidY + uy * (tangentRatio * targetChord) + ny * targetBend,
+  };
+  const nextCtrl = ctrlPointFromCurveMid(nextP1, nextP2, nextMid);
+
+  return computeCurvePatchFromWorldPoints(nextP1, nextP2, nextCtrl, scaleCtx);
 }

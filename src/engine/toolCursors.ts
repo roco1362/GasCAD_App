@@ -74,6 +74,20 @@ const ERASER_CURSOR = svgCursor(
   'not-allowed'
 );
 
+const CURVE_CURSOR = svgCursor(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+    <path d="M9 2v5M9 11v5M2 9h5M11 9h5" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+    <path d="M9 2v5M9 11v5M2 9h5M11 9h5" stroke="#0f172a" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M12.5 21 Q 15 11.5 22 14" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M12.5 21 Q 15 11.5 22 14" fill="none" stroke="#2563eb" stroke-width="1.9" stroke-linecap="round"/>
+    <circle cx="12.5" cy="21" r="1.4" fill="#2563eb"/>
+    <circle cx="22" cy="14" r="1.4" fill="#2563eb"/>
+  </svg>`,
+  9,
+  9,
+  'crosshair'
+);
+
 /** 依目前工具狀態回傳固定專屬鼠標圖樣（不因懸停物件或端點而切換） */
 export function getToolCursor(tool: DrawTool, isPanning = false): string {
   if (isPanning) return 'grabbing';
@@ -84,6 +98,8 @@ export function getToolCursor(tool: DrawTool, isPanning = false): string {
       return 'grab';
     case 'LINE':
       return LINE_CURSOR;
+    case 'CURVE':
+      return CURVE_CURSOR;
     case 'FREEHAND':
       return FREEHAND_CURSOR;
     case 'RECT':
