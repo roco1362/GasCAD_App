@@ -88,30 +88,37 @@ describe('繪圖區預設設定與虛線間距輔助函式', () => {
   });
 
   it('DRAW_SHAPE_DEFS SVG 輸出：依 strokeDashArray 輸出對應 stroke-dasharray，舊檔與實線相容', () => {
+    const scaleCtx = { scaleCm: 1, scaleM: 1 };
     const lineDef = DRAW_SHAPE_DEFS.find((d) => d.id === 'draw_line')!;
     const polyDef = DRAW_SHAPE_DEFS.find((d) => d.id === 'draw_polygon')!;
 
-    const solidSvg = lineDef.renderSvg(makeShape({ defId: 'draw_line', strokeDash: false }));
+    const solidSvg = lineDef.renderSvg?.(makeShape({ defId: 'draw_line', strokeDash: false }), false, scaleCtx) || '';
     expect(solidSvg.includes('stroke-dasharray')).toBe(false);
 
-    const legacyDashSvg = lineDef.renderSvg(makeShape({ defId: 'draw_line', strokeDash: true }));
+    const legacyDashSvg = lineDef.renderSvg?.(makeShape({ defId: 'draw_line', strokeDash: true }), false, scaleCtx) || '';
     expect(legacyDashSvg.includes('stroke-dasharray="6 4"')).toBe(true);
 
-    const customDashSvg = lineDef.renderSvg(
-      makeShape({ defId: 'draw_line', strokeDash: true, strokeDashArray: '12 6' }),
-    );
+    const customDashSvg =
+      lineDef.renderSvg?.(
+        makeShape({ defId: 'draw_line', strokeDash: true, strokeDashArray: '12 6' }),
+        false,
+        scaleCtx,
+      ) || '';
     expect(customDashSvg.includes('stroke-dasharray="12 6"')).toBe(true);
 
-    const centerPolySvg = polyDef.renderSvg(
-      makeShape({
-        defId: 'draw_polygon',
-        sides: 4,
-        w: 80,
-        h: 60,
-        strokeDash: true,
-        strokeDashArray: '10 4 2 4',
-      }),
-    );
+    const centerPolySvg =
+      polyDef.renderSvg?.(
+        makeShape({
+          defId: 'draw_polygon',
+          sides: 4,
+          w: 80,
+          h: 60,
+          strokeDash: true,
+          strokeDashArray: '10 4 2 4',
+        }),
+        false,
+        scaleCtx,
+      ) || '';
     expect(centerPolySvg.includes('stroke-dasharray="10 4 2 4"')).toBe(true);
   });
 });
