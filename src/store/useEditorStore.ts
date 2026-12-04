@@ -4,6 +4,8 @@ import {
   clampDrawStrokeWidth,
   clampDrawTextSize,
   clampEraserSize,
+  ELEMENT_COLOR_EXISTING,
+  ELEMENT_COLOR_NEW,
   FACTORY_DRAW_DEFAULTS,
   normalizeDrawDefaults,
   sanitizeStrokeDashArray,
@@ -23,6 +25,7 @@ import {
   type PipeResizeTopologyResult,
 } from '../engine/connectionTopology';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
+import { classifyHexColor } from '../engine/elementColor';
 import {
   computeResizedDrawCurvePatch,
   computeResizedDrawLinePatch,
@@ -305,6 +308,7 @@ export interface EditorState {
     recordHistory?: boolean
   ) => void;
   setSelectedColor: (color: string | undefined, recordHistory?: boolean) => void;
+  setSelectedInstallStatus: (status: 'NEW' | 'EXISTING', recordHistory?: boolean) => void;
   updateSelectedFrameField: (field: keyof FrameData, value: string) => void;
   toggleSelectedLabelVisibility: () => void;
   alignSelectedLabelToBlock: () => void;
@@ -1318,6 +1322,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       fontWeight: extra.fontWeight,
       blockName: extra.blockName !== undefined ? extra.blockName : def?.name,
       partCode: extra.partCode !== undefined ? extra.partCode : def?.partCode || '',
+      partCodePrefix: extra.partCodePrefix,
+      partCodeSuffix: extra.partCodeSuffix,
       blockCategory:
         extra.blockCategory !== undefined
           ? extra.blockCategory
@@ -1330,6 +1336,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           : isResizable
             ? 'METER'
             : def?.measureMode || 'UNIT',
+      hasMaterialAttrs: extra.hasMaterialAttrs,
+      installStatus: extra.installStatus,
       pipeFixedEnd: extra.pipeFixedEnd ?? 0,
       frameData:
         extra.frameData ||
@@ -1446,11 +1454,40 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
     if (!hasEditable) return;
     if (recordHistory) s.pushHistory();
+    const role = color ? classifyHexColor(color) : null;
     set({
       elements: s.elements.map((el) => {
         if (!selSet.has(el.id) || el.locked) return el;
         if (getDefById(el.defId)?.isFrame) return el;
-        return { ...el, strokeColor: color };
+        // 紅藍切換時同步更新 installStatus，並完整保留已填寫的全部 6 項物料屬性
+        const nextStatus =
+          role === 'NEW' ? 'NEW' : role === 'EXISTING' ? 'EXISTING' : el.installStatus;
+        return { ...el, strokeColor: color, installStatus: nextStatus };
+      }),
+    });
+  },
+
+  setSelectedInstallStatus: (status, recordHistory = true) => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    const selSet = new Set(s.selectedIds);
+    const hasEditable = s.elements.some((el) => {
+      if (!selSet.has(el.id) || el.locked) return false;
+      return !getDefById(el.defId)?.isFrame;
+    });
+    if (!hasEditable) return;
+    if (recordHistory) s.pushHistory();
+    const nextColor = status === 'EXISTING' ? ELEMENT_COLOR_EXISTING : ELEMENT_COLOR_NEW;
+    set({
+      elements: s.elements.map((el) => {
+        if (!selSet.has(el.id) || el.locked) return el;
+        if (getDefById(el.defId)?.isFrame) return el;
+        // 紅（新設）↔ 藍（既設）切換：僅切換顏色與狀態，絕不清空任何 6 項物料屬性
+        return {
+          ...el,
+          strokeColor: nextColor,
+          installStatus: status,
+        };
       }),
     });
   },

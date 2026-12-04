@@ -29,6 +29,7 @@ import {
   normalizeReadableLineAngle,
 } from '../../engine/geometry';
 import { buildMarqueeRect, selectElementsByMarquee, type MarqueeRect } from '../../engine/marquee';
+import { resolveElementMaterialState } from '../../engine/materialCatalog';
 import {
   findClosestEndpointSnapPair,
   findNearbyAndSnapNode,
@@ -220,6 +221,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
+  const blockGroups = useLibraryStore((s) => s.blockGroups);
+  const customCategories = useLibraryStore((s) => s.customCategories);
   const showToast = useUiStore((s) => s.showToast);
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
 
@@ -2764,6 +2767,43 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
           {/* 互動輔助疊層（列印時自動隱藏） */}
           <g id="layer-overlay" className="no-print">
+            {/* 貼圖區：有屬性圖塊尚未補齊 6 項屬性（如規格／物料編號後 5 碼）時顯示低調半透明橘黃小圓點（填完自動消失，列印不顯示） */}
+            {workspaceMode === 'STAMP' &&
+              contentElements.map((el) => {
+                const def = getDefById(el.defId, customBlocks);
+                if (!def || def.isDrawShape || def.isFrame) return null;
+                const matState = resolveElementMaterialState(el, def, {
+                  customBlocks,
+                  blockMetadata,
+                  blockGroups,
+                  customCategories,
+                });
+                if (!matState.showIncompleteHint) return null;
+                const bounds = getUnionBounds([el], scaleCtx, customBlocks, blockMetadata);
+                if (!bounds) return null;
+                const dotRadius = Math.max(2.6, Math.min(5.2, 3.8 / Math.max(zoom, 0.35)));
+                const dotStroke = Math.max(0.8, Math.min(1.8, 1.2 / Math.max(zoom, 0.35)));
+                return (
+                  <g
+                    key={`incomplete-${el.id}`}
+                    className="pointer-events-none"
+                    data-incomplete-hint={el.id}
+                  >
+                    <circle
+                      cx={bounds.maxX + 2}
+                      cy={bounds.minY - 2}
+                      r={dotRadius}
+                      fill="#f59e0b"
+                      fillOpacity={0.85}
+                      stroke="#ffffff"
+                      strokeWidth={dotStroke}
+                    >
+                      <title>{`屬性未完成（缺：${matState.missingFields.join('、')}）`}</title>
+                    </circle>
+                  </g>
+                );
+              })}
+
             {/* 多選群組整組拖曳熱區（僅做透明命中偵測；虛線視覺外框由下方 GPU HTML 疊層繪製） */}
             {multiUnionBounds && (
               <g data-group-drag-zone="true">

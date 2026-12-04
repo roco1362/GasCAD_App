@@ -1,5 +1,7 @@
 import {
+  AlertCircle,
   ArrowLeftRight,
+  CheckCircle2,
   Copy,
   Eye,
   EyeOff,
@@ -7,6 +9,7 @@ import {
   RotateCw,
   Save,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -57,6 +60,16 @@ import {
   getUnionBounds,
   type LineResizeAnchor,
 } from '../../engine/geometry';
+import {
+  combinePartCode,
+  COMMON_SPEC_PRESETS,
+  getCatalogEntriesForPrefix,
+  lookupSpecBySuffix,
+  lookupSuffixBySpec,
+  normalizePartCodeSegment,
+  normalizeSpecKey,
+  resolveElementMaterialState,
+} from '../../engine/materialCatalog';
 import {
   computePolygonSidesPatch,
   getPolygonElementDimensions,
@@ -129,6 +142,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const resizeSelectedDrawLine = useEditorStore((s) => s.resizeSelectedDrawLine);
   const resizeSelectedDrawCurve = useEditorStore((s) => s.resizeSelectedDrawCurve);
   const setSelectedColor = useEditorStore((s) => s.setSelectedColor);
+  const setSelectedInstallStatus = useEditorStore((s) => s.setSelectedInstallStatus);
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
   const toggleSelectedLabelVisibility = useEditorStore((s) => s.toggleSelectedLabelVisibility);
   const nudgeSelected = useEditorStore((s) => s.nudgeSelected);
@@ -138,7 +152,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const blockGroups = useLibraryStore((s) => s.blockGroups);
   const customCategories = useLibraryStore((s) => s.customCategories);
   const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
+  const specSuffixCatalog = useLibraryStore((s) => s.specSuffixCatalog);
   const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
+  const recordSpecSuffixMapping = useLibraryStore((s) => s.recordSpecSuffixMapping);
   const showToast = useUiStore((s) => s.showToast);
   const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
   const defaultStrokeDashArray = useEditorStore((s) => s.strokeDashArray);
@@ -717,22 +733,125 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   // 代表物件（單選或單一自訂圖塊群組的屬性基準）
   const leadEl = singleEl || firstEl;
-  const effectiveBlockName =
-    leadEl.blockName ??
-    leadEl.sourceBlockName ??
-    ownerLibraryGroup?.name ??
-    backingDef?.name ??
-    '';
-  const effectivePartCode = leadEl.partCode ?? backingDef?.partCode ?? '';
-  const effectiveCategory =
-    leadEl.blockCategory ??
-    (backingDef?.category && backingDef.category !== '_DRAW_' ? backingDef.category : '');
-  const effectiveMaterial = leadEl.material ?? backingDef?.material ?? '';
-  const effectiveSpec = leadEl.diameter ?? backingDef?.diameter ?? '';
-  const effectiveMeasureMode: BlockMeasureMode =
-    leadEl.measureMode ||
-    backingDef?.measureMode ||
-    (singleDef?.isScalablePipe ? 'METER' : 'UNIT');
+  const materialState = resolveElementMaterialState(leadEl, backingDef, {
+    customBlocks,
+    blockMetadata,
+    blockGroups,
+    customCategories,
+  });
+
+  const effectiveBlockName = materialState.hasMaterialAttrs
+    ? materialState.name
+    : leadEl.blockName ??
+      leadEl.sourceBlockName ??
+      ownerLibraryGroup?.name ??
+      backingDef?.name ??
+      '';
+  const effectivePartCodePrefix = materialState.partCodePrefix;
+  const effectivePartCodeSuffix = materialState.partCodeSuffix;
+  const effectiveFullPartCode = materialState.fullPartCode;
+  const effectiveCategory = materialState.hasMaterialAttrs
+    ? materialState.category
+    : leadEl.blockCategory ??
+      (backingDef?.category && backingDef.category !== '_DRAW_' ? backingDef.category : '');
+  const effectiveSpec = materialState.spec;
+  const effectiveMeasureMode: BlockMeasureMode = materialState.hasMaterialAttrs
+    ? materialState.measureMode
+    : leadEl.measureMode ||
+      backingDef?.measureMode ||
+      (singleDef?.isScalablePipe ? 'METER' : 'UNIT');
+
+  const rememberedSpecEntries = getCatalogEntriesForPrefix(
+    specSuffixCatalog,
+    effectivePartCodePrefix
+  );
+  const specQuickPicks = (() => {
+    const seen = new Set<string>();
+    const list: Array<{ spec: string; suffix?: string; remembered: boolean }> = [];
+    for (const entry of rememberedSpecEntries) {
+      const k = normalizeSpecKey(entry.spec);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      list.push({ spec: entry.spec, suffix: entry.suffix, remembered: true });
+    }
+    for (const preset of COMMON_SPEC_PRESETS) {
+      const k = normalizeSpecKey(preset);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push({ spec: preset, remembered: false });
+    }
+    return list;
+  })();
+
+  const handleStage1PrefixChange = (rawPrefix: string) => {
+    const cleanPrefix = normalizePartCodeSegment(rawPrefix);
+    updateSelectedProps({
+      partCodePrefix: cleanPrefix,
+      partCodeSuffix: effectivePartCodeSuffix,
+      partCode: combinePartCode(cleanPrefix, effectivePartCodeSuffix),
+    });
+  };
+
+  const handleStage2SpecChange = (nextRawSpec: string, fromQuickPick = false) => {
+    const matchedSuffix = lookupSuffixBySpec(
+      specSuffixCatalog,
+      effectivePartCodePrefix,
+      nextRawSpec
+    );
+    const curSuffixMatchesCatalog =
+      Boolean(effectivePartCodeSuffix) &&
+      lookupSpecBySuffix(specSuffixCatalog, effectivePartCodePrefix, effectivePartCodeSuffix) !==
+        null;
+    const shouldAutoFillSuffix =
+      Boolean(matchedSuffix) &&
+      (fromQuickPick || !effectivePartCodeSuffix || curSuffixMatchesCatalog);
+    const nextSuffix = shouldAutoFillSuffix && matchedSuffix ? matchedSuffix : effectivePartCodeSuffix;
+
+    updateSelectedProps(
+      {
+        diameter: nextRawSpec,
+        partCodePrefix: effectivePartCodePrefix,
+        partCodeSuffix: nextSuffix,
+        partCode: combinePartCode(effectivePartCodePrefix, nextSuffix),
+      },
+      fromQuickPick
+    );
+    if (fromQuickPick && effectivePartCodePrefix && nextRawSpec.trim() && nextSuffix) {
+      recordSpecSuffixMapping(effectivePartCodePrefix, nextRawSpec.trim(), nextSuffix);
+    }
+  };
+
+  const handleStage2SuffixChange = (rawSuffix: string) => {
+    const cleanSuffix = normalizePartCodeSegment(rawSuffix);
+    const matchedSpec = lookupSpecBySuffix(
+      specSuffixCatalog,
+      effectivePartCodePrefix,
+      cleanSuffix
+    );
+    const curSpecMatchesCatalog =
+      Boolean(effectiveSpec) &&
+      lookupSuffixBySpec(specSuffixCatalog, effectivePartCodePrefix, effectiveSpec) !== null;
+    const shouldAutoFillSpec =
+      Boolean(matchedSpec) && (!effectiveSpec || curSpecMatchesCatalog);
+    const nextSpec = shouldAutoFillSpec && matchedSpec ? matchedSpec : effectiveSpec;
+
+    updateSelectedProps({
+      partCodePrefix: effectivePartCodePrefix,
+      partCodeSuffix: cleanSuffix,
+      partCode: combinePartCode(effectivePartCodePrefix, cleanSuffix),
+      ...(nextSpec !== effectiveSpec ? { diameter: nextSpec } : {}),
+    });
+  };
+
+  const commitSpecSuffixMemory = () => {
+    if (effectivePartCodePrefix && effectiveSpec.trim() && effectivePartCodeSuffix) {
+      recordSpecSuffixMapping(
+        effectivePartCodePrefix,
+        effectiveSpec.trim(),
+        effectivePartCodeSuffix
+      );
+    }
+  };
 
   const pxPerM = getPxPerMeter({ scaleCm, scaleM });
   const singleLenCm = ((leadEl.lengthM || 1) * pxPerM) / PX_PER_CM;
@@ -859,44 +978,43 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       effectiveCategory && effectiveCategory !== 'FAVORITES'
         ? (effectiveCategory as Exclude<LibraryCategoryId, 'FAVORITES'>)
         : undefined;
+    const shouldUpdateSidebarCat =
+      validCat && (!ownerLibraryGroup || validCat === ownerLibraryGroup.category);
     updateBlockMetadata(backingDefId, {
       name: effectiveBlockName.trim() || backingDef?.name,
-      partCode: effectivePartCode.trim(),
-      material: effectiveMaterial.trim(),
-      spec: effectiveSpec.trim(),
+      partCodePrefix: normalizePartCodeSegment(effectivePartCodePrefix),
+      hasMaterialAttrs: materialState.hasMaterialAttrs,
       defaultColor: leadEl.strokeColor || '',
-      category: validCat,
+      ...(shouldUpdateSidebarCat ? { category: validCat } : {}),
       measureMode: effectiveMeasureMode,
     });
     showToast(
-      ownerLibraryGroup
-        ? `已存為預設（圖塊群只同步名稱「${effectiveBlockName.trim() || backingDef?.name}」）`
-        : `已將「${effectiveBlockName.trim() || backingDef?.name}」屬性存為圖塊庫預設`
+      `已將「${effectiveBlockName.trim() || backingDef?.name}」階段 1 基礎屬性存回圖塊庫預設`
     );
   };
 
   const stampBomBadge = (() => {
-    if (selectionColorSummary.role === 'NEW') {
-      if (effectivePartCode.trim()) {
-        return {
-          text: '全紅・計入BOM',
-          cls: 'bg-red-50 text-red-700 border-red-200',
-        };
-      }
+    if (!materialState.hasMaterialAttrs) {
       return {
-        text: '全紅・未填物料編號',
-        cls: 'bg-amber-50 text-amber-700 border-amber-200',
+        text: '無屬性・不計BOM',
+        cls: 'bg-slate-100 text-slate-600 border-slate-200',
       };
     }
-    if (selectionColorSummary.role === 'EXISTING') {
+    if (!materialState.isCompletePart) {
       return {
-        text: '既設・不計BOM',
-        cls: 'bg-blue-50 text-blue-700 border-blue-200',
+        text: '屬性未完成',
+        cls: 'bg-amber-50 text-amber-800 border-amber-300',
+      };
+    }
+    if (materialState.countsInBom) {
+      return {
+        text: '有效零件・計入新設領料',
+        cls: 'bg-red-50 text-red-700 border-red-200',
       };
     }
     return {
-      text: '其他・不計BOM',
-      cls: 'bg-slate-100 text-slate-600 border-slate-200',
+      text: '既設・僅供標示查詢',
+      cls: 'bg-blue-50 text-blue-700 border-blue-200',
     };
   })();
 
@@ -1333,44 +1451,60 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
         <div className="w-px h-5 bg-slate-200 mx-0.5 shrink-0" />
 
-        {/* 紅／藍快速切換按鈕（點擊只在紅・新設與藍・既設兩色中切換） */}
-        {selectionColorSummary.canColor && (
-          <button
-            type="button"
-            disabled={allLocked}
-            onClick={() => {
-              const nextHex =
-                selectionColorSummary.role === 'NEW'
-                  ? ELEMENT_COLOR_EXISTING
-                  : ELEMENT_COLOR_NEW;
-              applyColorChoice(nextHex);
-            }}
-            data-tooltip={
-              selectionColorSummary.role === 'NEW'
-                ? '目前：紅・新設（點擊切換為藍・既設）'
-                : '目前：藍・既設（點擊切換為紅・新設）'
-            }
-            data-tooltip-pos="top"
-            aria-label="紅藍兩色快速切換"
-            className="w-[34px] h-[34px] rounded-lg flex items-center justify-center hover:bg-slate-100 transition disabled:opacity-35 shrink-0"
-          >
-            <span
-              className="w-[18px] h-[18px] rounded-full border-2 border-white shadow-xs ring-1 ring-slate-300"
-              style={
-                selectionColorSummary.role === 'NEW'
-                  ? { backgroundColor: ELEMENT_COLOR_NEW }
-                  : selectionColorSummary.role === 'EXISTING'
-                    ? { backgroundColor: ELEMENT_COLOR_EXISTING }
-                    : selectionColorSummary.uniformHex
-                      ? { backgroundColor: selectionColorSummary.uniformHex }
-                      : {
-                          background:
-                            'conic-gradient(#dc2626 0deg 180deg, #1d4ed8 180deg 360deg)',
-                        }
+        {/* 紅／藍快速切換按鈕（貼圖區僅有屬性圖塊顯示，切換新設↔既設完整保留全部 6 項屬性） */}
+        {selectionColorSummary.canColor &&
+          (workspaceMode !== 'STAMP' || materialState.hasMaterialAttrs) && (
+            <button
+              type="button"
+              disabled={allLocked}
+              onClick={() => {
+                if (workspaceMode === 'STAMP' && materialState.hasMaterialAttrs) {
+                  const nextStatus =
+                    materialState.installStatus === 'NEW' ? 'EXISTING' : 'NEW';
+                  setSelectedInstallStatus(nextStatus, true);
+                  showToast(
+                    nextStatus === 'EXISTING'
+                      ? '已切換為「既設（藍）」，完整保留 6 項物料屬性（不計入新設領料）'
+                      : '已切換為「新設（紅）」，完整保留 6 項物料屬性'
+                  );
+                  return;
+                }
+                const nextHex =
+                  selectionColorSummary.role === 'NEW'
+                    ? ELEMENT_COLOR_EXISTING
+                    : ELEMENT_COLOR_NEW;
+                applyColorChoice(nextHex);
+              }}
+              data-tooltip={
+                workspaceMode === 'STAMP' && materialState.hasMaterialAttrs
+                  ? materialState.installStatus === 'NEW'
+                    ? '目前：新設（紅・計入領料）— 點擊切換為既設（藍・保留 6 項屬性）'
+                    : '目前：既設（藍・僅供標示）— 點擊切換為新設（紅・保留 6 項屬性）'
+                  : selectionColorSummary.role === 'NEW'
+                    ? '目前：紅・新設（點擊切換為藍・既設）'
+                    : '目前：藍・既設（點擊切換為紅・新設）'
               }
-            />
-          </button>
-        )}
+              data-tooltip-pos="top"
+              aria-label="新設既設紅藍切換"
+              className="w-[34px] h-[34px] rounded-lg flex items-center justify-center hover:bg-slate-100 transition disabled:opacity-35 shrink-0"
+            >
+              <span
+                className="w-[18px] h-[18px] rounded-full border-2 border-white shadow-xs ring-1 ring-slate-300"
+                style={
+                  selectionColorSummary.role === 'NEW'
+                    ? { backgroundColor: ELEMENT_COLOR_NEW }
+                    : selectionColorSummary.role === 'EXISTING'
+                      ? { backgroundColor: ELEMENT_COLOR_EXISTING }
+                      : selectionColorSummary.uniformHex
+                        ? { backgroundColor: selectionColorSummary.uniformHex }
+                        : {
+                            background:
+                              'conic-gradient(#dc2626 0deg 180deg, #1d4ed8 180deg 360deg)',
+                          }
+                }
+              />
+            </button>
+          )}
 
         {/* 緊鄰紅藍按鈕右側：快速變更尺寸輸入框（直線／管線 M 數／矩形／圓形／文字） */}
         {drawLineMetrics && (
@@ -1750,20 +1884,32 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           </div>
         )}
 
-        {/* 按需展開屬性區（繪圖區：物件屬性區；貼圖區：圖塊屬性區） */}
+        {/* 按需展開屬性區（繪圖區：物件屬性區；貼圖區：進階屬性面板） */}
         <button
           type="button"
           onClick={toggleFloatDetails}
-          data-tooltip={workspaceMode === 'DRAW' ? '物件屬性區' : '圖塊屬性區'}
+          data-tooltip={
+            workspaceMode === 'DRAW'
+              ? '物件屬性區'
+              : materialState.showIncompleteHint
+                ? `進階屬性面板（屬性未完成：缺 ${materialState.missingFields.join('、')}）`
+                : '進階屬性面板'
+          }
           data-tooltip-pos="top"
-          aria-label={workspaceMode === 'DRAW' ? '物件屬性區' : '圖塊屬性區'}
-          className={`w-[34px] h-[34px] rounded-lg flex items-center justify-center transition ${
+          aria-label={workspaceMode === 'DRAW' ? '物件屬性區' : '進階屬性面板'}
+          className={`relative w-[34px] h-[34px] rounded-lg flex items-center justify-center transition ${
             floatDetailsOpen
               ? 'bg-blue-600 text-white'
               : 'text-slate-700 hover:bg-slate-100'
           }`}
         >
           <SlidersHorizontal className="w-5 h-5" />
+          {workspaceMode === 'STAMP' && materialState.showIncompleteHint && !floatDetailsOpen && (
+            <span
+              className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white"
+              aria-hidden="true"
+            />
+          )}
         </button>
       </div>
       </div>
@@ -2741,26 +2887,34 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               )}
             </div>
           ) : (
-            /* ==================== 貼圖區：圖塊屬性區（6 大屬性） ==================== */
+            /* ==================== 貼圖區：進階屬性面板（階段 2 補齊與新設/既設切換） ==================== */
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-100">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="font-bold text-slate-800 text-[11px] shrink-0">
                     {isMulti && !isSingleCustomBlockGroup
                       ? `多選圖塊 (${selectedElements.length})`
-                      : '圖塊屬性'}
+                      : materialState.hasMaterialAttrs
+                        ? '物料屬性'
+                        : '無屬性圖塊'}
                   </span>
                   <span
-                    className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${stampBomBadge.cls}`}
+                    className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold flex items-center gap-1 shrink-0 ${stampBomBadge.cls}`}
                   >
-                    {stampBomBadge.text}
+                    {materialState.hasMaterialAttrs && !materialState.isCompletePart && (
+                      <AlertCircle className="w-3 h-3 shrink-0" />
+                    )}
+                    {materialState.hasMaterialAttrs && materialState.isCompletePart && (
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                    )}
+                    <span>{stampBomBadge.text}</span>
                   </span>
                 </div>
-                {backingDefId && (
+                {materialState.hasMaterialAttrs && backingDefId && (
                   <button
                     type="button"
                     onClick={handleSaveToLibraryDefaults}
-                    data-tooltip="將這組屬性存回右側圖塊庫預設（圖塊群只同步名稱）"
+                    data-tooltip="將階段 1 基礎 4 項屬性存回右側圖塊庫預設"
                     data-tooltip-pos="top"
                     className="px-1.5 py-0.5 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-semibold flex items-center gap-0.5 shrink-0 transition"
                   >
@@ -2770,111 +2924,325 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 )}
               </div>
 
-              {/* 1. 名稱 & 2. 物料編號 */}
-              <div className="grid grid-cols-5 gap-1.5">
-                <div className="col-span-3">
-                  <label className="flex items-center gap-1 text-[10px] font-semibold text-slate-500 mb-0.5">
-                    <span>名稱</span>
-                    {ownerLibraryGroup && (
-                      <span className="px-1 rounded bg-indigo-50 text-indigo-700 text-[9px] border border-indigo-200">
-                        群組同名
-                      </span>
-                    )}
-                  </label>
-                  <input
-                    type="text"
-                    disabled={allLocked}
-                    value={effectiveBlockName}
-                    placeholder="圖塊名稱"
-                    onChange={(e) =>
-                      updateSelectedProps({ blockName: e.target.value })
-                    }
-                    className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                    物料編號
-                  </label>
-                  <input
-                    type="text"
-                    disabled={allLocked}
-                    value={effectivePartCode}
-                    placeholder="填物料編號計BOM"
-                    onChange={(e) =>
-                      updateSelectedProps({ partCode: e.target.value })
-                    }
-                    className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono"
-                  />
-                </div>
-              </div>
-
-              {/* 3. 分類 & 4. 單位（M / 只） + 規格 */}
-              <div className="grid grid-cols-12 gap-1.5">
-                <div className="col-span-4">
-                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                    分類
-                  </label>
-                  <select
-                    disabled={allLocked}
-                    value={effectiveCategory}
-                    onChange={(e) =>
-                      updateSelectedProps({ blockCategory: e.target.value })
-                    }
-                    className="w-full px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs"
-                  >
-                    {categoryOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                    <option value="">無</option>
-                  </select>
-                </div>
-                <div className="col-span-3">
-                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                    單位
-                  </label>
-                  <select
-                    disabled={allLocked}
-                    value={effectiveMeasureMode}
-                    onChange={(e) =>
-                      updateSelectedProps(
-                        { measureMode: e.target.value as BlockMeasureMode },
-                        true
-                      )
-                    }
-                    className="w-full px-1 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
-                  >
-                    <option value="METER">M</option>
-                    <option value="UNIT">只</option>
-                  </select>
-                </div>
-                <div className="col-span-5">
-                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                    規格
-                  </label>
-                  <input
-                    type="text"
-                    disabled={allLocked}
-                    value={effectiveSpec}
-                    placeholder="如 Ø25"
-                    onChange={(e) =>
-                      updateSelectedProps({ diameter: e.target.value })
-                    }
-                    className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono"
-                  />
-                </div>
-              </div>
-
-              {/* 5. 顏色（變更圖塊內物件顏色） */}
-              {selectionColorSummary.canColor && (
-                <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80">
-                  <div className="text-[10px] font-semibold text-slate-500 mb-1.5">
-                    顏色（圖塊內物件顏色）
+              {!materialState.hasMaterialAttrs ? (
+                /* 無屬性圖塊（其他顏色）：隱藏 6 項物料欄位，不計入零件統計 */
+                <>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200/90 px-2.5 py-2 text-[11px] text-slate-600 leading-relaxed">
+                    此圖塊為<strong>無屬性圖塊（其他顏色）</strong>，不具備 6 項物料屬性，不計入新設領料統計清單。
                   </div>
-                  {renderColorControls(true)}
-                </div>
+
+                  {selectionColorSummary.canColor && (
+                    <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80">
+                      <div className="text-[10px] font-semibold text-slate-500 mb-1.5">
+                        顯示顏色（其他顏色）
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {OTHER_COLOR_SWATCHES.map((sw) => (
+                          <button
+                            key={sw.hex}
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => applyColorChoice(sw.hex)}
+                            data-tooltip={sw.title}
+                            data-tooltip-pos="top"
+                            aria-label={sw.title}
+                            style={{ backgroundColor: sw.hex }}
+                            className={`w-5 h-5 rounded-full transition disabled:opacity-35 ${
+                              (selectionColorSummary.uniformHex?.toLowerCase() || '') === sw.hex
+                                ? 'ring-2 ring-offset-1 ring-slate-800 scale-110'
+                                : 'border border-black/15 opacity-90 hover:opacity-100'
+                            }`}
+                          />
+                        ))}
+                        {selectionColorSummary.hasRestorableOverride && (
+                          <button
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => applyColorChoice(undefined, '已恢復圖塊原色')}
+                            className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] text-slate-600 hover:bg-slate-100 disabled:opacity-35 flex items-center gap-0.5"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>原色</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                /* 有屬性圖塊：新設↔既設一鍵切換 + 階段 2 補齊（規格 / 後5碼＋自動記憶）+ 階段 1 繼承 4 項 */
+                <>
+                  {/* 一鍵切換：新設（紅）↔ 既設（藍），完整保留 6 項物料屬性 */}
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100/90 border border-slate-200/80">
+                    <button
+                      type="button"
+                      disabled={allLocked}
+                      onClick={() => {
+                        if (materialState.installStatus !== 'NEW') {
+                          setSelectedInstallStatus('NEW', true);
+                          showToast('已切換為「新設（紅）」，完整保留 6 項物料屬性');
+                        }
+                      }}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-40 ${
+                        materialState.installStatus === 'NEW'
+                          ? 'bg-red-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          materialState.installStatus === 'NEW' ? 'bg-white' : 'bg-[#dc2626]'
+                        }`}
+                      />
+                      <span>新設（紅・計入領料）</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={allLocked}
+                      onClick={() => {
+                        if (materialState.installStatus !== 'EXISTING') {
+                          setSelectedInstallStatus('EXISTING', true);
+                          showToast('已切換為「既設（藍）」，完整保留 6 項屬性（不計入新設領料）');
+                        }
+                      }}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-40 ${
+                        materialState.installStatus === 'EXISTING'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          materialState.installStatus === 'EXISTING' ? 'bg-white' : 'bg-[#1d4ed8]'
+                        }`}
+                      />
+                      <span>既設（藍・僅供標示）</span>
+                    </button>
+                  </div>
+
+                  {/* 階段 2：補齊「規格」與「物料編號-後5碼」（含規格↔後5碼雙向自動記憶） */}
+                  <div
+                    className={`rounded-xl p-2.5 border space-y-2 transition ${
+                      materialState.isCompletePart
+                        ? 'border-emerald-200/90 bg-emerald-50/30'
+                        : 'border-amber-300/90 bg-amber-50/45'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
+                        <Sparkles className="w-3 h-3 text-amber-600" />
+                        <span>階段 2：補齊規格與後 5 碼</span>
+                      </span>
+                      {effectiveFullPartCode ? (
+                        <span className="text-[10px] font-mono font-bold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200">
+                          {effectiveFullPartCode}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-amber-700">
+                          缺：{materialState.missingFields.join('、')}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* 5. 規格（快選 + 手動輸入） */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[10px] font-semibold text-slate-600">
+                          規格 <span className="text-slate-400 font-normal">（選取或輸入自動帶出後5碼）</span>
+                        </label>
+                      </div>
+                      <input
+                        type="text"
+                        disabled={allLocked}
+                        value={effectiveSpec}
+                        placeholder="例：Ø25（可手動輸入或點下方快選）"
+                        onChange={(e) => handleStage2SpecChange(e.target.value, false)}
+                        onBlur={commitSpecSuffixMemory}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') {
+                            commitSpecSuffixMemory();
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className={`w-full px-2 py-1 rounded-lg border bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/25 ${
+                          !effectiveSpec.trim() ? 'border-amber-400' : 'border-slate-300'
+                        }`}
+                      />
+                      <div className="flex flex-wrap gap-1 pt-0.5 max-h-16 overflow-y-auto no-scrollbar">
+                        {specQuickPicks.map((item) => {
+                          const isActive =
+                            normalizeSpecKey(effectiveSpec) === normalizeSpecKey(item.spec);
+                          return (
+                            <button
+                              key={`${item.remembered ? 'mem' : 'pre'}-${item.spec}`}
+                              type="button"
+                              disabled={allLocked}
+                              onClick={() => handleStage2SpecChange(item.spec, true)}
+                              data-tooltip={
+                                item.remembered && item.suffix
+                                  ? `已記憶：${item.spec} ↔ ${item.suffix}`
+                                  : `快選規格 ${item.spec}`
+                              }
+                              data-tooltip-pos="top"
+                              className={`px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-semibold transition disabled:opacity-40 ${
+                                isActive
+                                  ? 'border-blue-600 bg-blue-600 text-white'
+                                  : item.remembered
+                                    ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              <span>{item.spec}</span>
+                              {item.remembered && item.suffix && (
+                                <span
+                                  className={`ml-1 text-[9px] ${
+                                    isActive ? 'text-blue-100' : 'text-indigo-500'
+                                  }`}
+                                >
+                                  ·{item.suffix}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 6. 物料編號-後5碼（與規格雙向聯動記憶） */}
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                        物料編號-後5碼{' '}
+                        <span className="text-slate-400 font-normal">（輸入可反查已記憶規格）</span>
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <span
+                          className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-100 text-xs font-mono font-bold text-slate-600 shrink-0"
+                          title="階段 1 繼承的前 4 碼"
+                        >
+                          {effectivePartCodePrefix || '前4碼'}
+                        </span>
+                        <span className="text-slate-400 font-mono font-bold">-</span>
+                        <input
+                          type="text"
+                          disabled={allLocked}
+                          value={effectivePartCodeSuffix}
+                          placeholder="例：00025"
+                          onChange={(e) => handleStage2SuffixChange(e.target.value)}
+                          onBlur={commitSpecSuffixMemory}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              commitSpecSuffixMemory();
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/25 ${
+                            !effectivePartCodeSuffix ? 'border-amber-400' : 'border-slate-300'
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 階段 1：繼承的 4 項基礎屬性（名稱 / 前4碼 / 分類 / 單位） */}
+                  <div className="rounded-xl bg-slate-50/85 border border-slate-200/80 p-2 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        階段 1 繼承基礎屬性（4 項）
+                      </span>
+                      {ownerLibraryGroup && (
+                        <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 text-[9px] font-semibold border border-indigo-200">
+                          圖塊群繼承
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1.5">
+                      <div className="col-span-3">
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          名稱
+                        </label>
+                        <input
+                          type="text"
+                          disabled={allLocked}
+                          value={effectiveBlockName}
+                          placeholder="例：PE管"
+                          onChange={(e) => updateSelectedProps({ blockName: e.target.value })}
+                          className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          前4碼
+                        </label>
+                        <input
+                          type="text"
+                          disabled={allLocked}
+                          value={effectivePartCodePrefix}
+                          placeholder="例：A010"
+                          onChange={(e) => handleStage1PrefixChange(e.target.value)}
+                          onBlur={commitSpecSuffixMemory}
+                          className={`w-full px-2 py-1 rounded-lg border bg-white text-xs font-mono uppercase ${
+                            !effectivePartCodePrefix ? 'border-amber-400' : 'border-slate-300'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1.5">
+                      <div className="col-span-3">
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          分類
+                        </label>
+                        <select
+                          disabled={allLocked}
+                          value={effectiveCategory}
+                          onChange={(e) => updateSelectedProps({ blockCategory: e.target.value })}
+                          className="w-full px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs"
+                        >
+                          {categoryOptions.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                          <option value="">無</option>
+                        </select>
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          單位
+                        </label>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => updateSelectedProps({ measureMode: 'UNIT' }, true)}
+                            className={`py-1 rounded-lg border text-[11px] font-bold transition disabled:opacity-40 ${
+                              effectiveMeasureMode === 'UNIT'
+                                ? 'border-blue-500 bg-blue-50 text-blue-700'
+                                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            只
+                          </button>
+                          <button
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => updateSelectedProps({ measureMode: 'METER' }, true)}
+                            className={`py-1 rounded-lg border text-[11px] font-bold transition disabled:opacity-40 ${
+                              effectiveMeasureMode === 'METER'
+                                ? 'border-blue-500 bg-blue-50 text-blue-700'
+                                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            M
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
               )}
 
               {/* 管段圖塊變更長度（僅勾選 isResizablePipe 的管子顯示，連動推移下游管線） */}

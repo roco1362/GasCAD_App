@@ -62,11 +62,20 @@ export interface CanvasElement {
   // 欣中竣工圖框表頭資料
   frameData?: FrameData;
 
-  // 圖塊 6 大工程屬性（名稱 / 編號 / 規格[material+diameter] / 顏色[strokeColor] / 分類 / M數或個體）
+  // 圖塊 6 大工程屬性（名稱 / 物料編號-前4碼 / 物料編號-後5碼 / 分類 / 單位[M或只] / 規格[diameter]）
   blockName?: string;
+  /** 舊版或完整合併物料編號（向下相容，如 A010-00025） */
   partCode?: string;
+  /** 階段 1 繼承：物料編號-前4碼（例：A010） */
+  partCodePrefix?: string;
+  /** 階段 2 畫布補齊：物料編號-後5碼（例：00025） */
+  partCodeSuffix?: string;
   blockCategory?: string;
   measureMode?: 'METER' | 'UNIT';
+  /** 是否為「有屬性圖塊」（紅/藍）；false 代表「無屬性圖塊」（其他顏色，不顯示進階屬性也不統計） */
+  hasMaterialAttrs?: boolean;
+  /** 施工狀態（NEW=新設紅・計入領料統計 / EXISTING=既設藍・僅供標示查詢） */
+  installStatus?: 'NEW' | 'EXISTING';
 
   // 若此物件由自訂圖塊展開置入，記錄來源圖塊 ID 與名稱（供全紅圖塊零件統計）
   sourceBlockId?: string;

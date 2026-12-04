@@ -33,10 +33,35 @@ export interface ConnectionPoint {
   y: number;
 }
 
-/** 圖塊預設屬性（名稱 / 編號 / 規格 / 顏色 / 分類 / M數或個體 / 自製接續點 / 可伸縮管段） */
+/** 同一「物料編號-前4碼」下的「規格 ↔ 物料編號-後5碼」雙向記憶項目 */
+export interface SpecSuffixEntry {
+  spec: string;
+  suffix: string;
+  updatedAt: string;
+}
+
+/** 規格 ↔ 物料編號-後5碼對照記憶庫（key 為正規化大寫前4碼，例：'A010'） */
+export type SpecSuffixCatalog = Record<string, SpecSuffixEntry[]>;
+
+/** 圖塊群／圖塊階段 1 的 4 項基礎屬性（名稱 / 物料編號-前4碼 / 分類 / 單位）＋有屬性圖塊開關 */
+export interface GroupBaseMaterialAttributes {
+  name?: string;
+  partCodePrefix?: string;
+  category?: Exclude<LibraryCategoryId, 'FAVORITES'>;
+  measureMode?: BlockMeasureMode;
+  hasMaterialAttrs?: boolean;
+  defaultColor?: string;
+}
+
+/** 圖塊預設屬性（階段 1 基礎 4 項 / 顏色 / 自製接續點 / 可伸縮管段） */
 export interface BlockAttributesConfig {
   name?: string;
+  /** 舊版完整物料編號（向下相容） */
   partCode?: string;
+  /** 階段 1：物料編號-前4碼（例：A010） */
+  partCodePrefix?: string;
+  /** 是否為「有屬性圖塊」（預設由顏色紅/藍推斷；false 代表無屬性圖塊） */
+  hasMaterialAttrs?: boolean;
   spec?: string;
   material?: string;
   defaultColor?: string;
@@ -59,6 +84,10 @@ export interface BlockDef {
   isFrame?: boolean;
   isCustom?: boolean;
   partCode?: string;
+  /** 階段 1：物料編號-前4碼（例：A010） */
+  partCodePrefix?: string;
+  /** 是否為「有屬性圖塊」（未指定時依顏色紅/藍推斷） */
+  hasMaterialAttrs?: boolean;
   material?: string;
   diameter?: string;
   defaultColor?: string;
@@ -86,6 +115,10 @@ export interface CustomBlockRecord {
   name: string;
   category: Exclude<LibraryCategoryId, 'FAVORITES'>;
   partCode?: string;
+  /** 階段 1：物料編號-前4碼（例：A010） */
+  partCodePrefix?: string;
+  /** 是否為「有屬性圖塊」（未指定時依顏色紅/藍推斷） */
+  hasMaterialAttrs?: boolean;
   spec?: string;
   material?: string;
   defaultColor?: string;
@@ -102,12 +135,22 @@ export interface CustomBlockRecord {
   createdAt: string;
 }
 
-/** 右側圖塊庫的「圖塊群」（同類型多個圖塊收納於一格，第 0 顆固定為代表封面，長按往左橫向展開列；群內圖塊共享同一個名稱） */
+/** 右側圖塊庫的「圖塊群」（同類型多個圖塊收納於一格，第 0 顆固定為代表封面，長按往左橫向展開列；群內圖塊自動繼承階段 1 基礎 4 項屬性） */
 export interface LibraryBlockGroup {
   id: string;
   category: LibraryCategoryId;
-  /** 圖塊群共享名稱（群內所有圖塊皆屬於同一個名稱） */
+  /** 圖塊群共享名稱（基礎屬性 1） */
   name?: string;
+  /** 圖塊群共享物料編號-前4碼（基礎屬性 2） */
+  partCodePrefix?: string;
+  /** 圖塊群共享物料分類（基礎屬性 3） */
+  baseCategory?: Exclude<LibraryCategoryId, 'FAVORITES'>;
+  /** 圖塊群共享單位（基礎屬性 4：METER=M / UNIT=只） */
+  measureMode?: BlockMeasureMode;
+  /** 圖塊群是否為有屬性圖塊 */
+  hasMaterialAttrs?: boolean;
+  /** 圖塊群預設顯示顏色 */
+  defaultColor?: string;
   /** 群內圖塊 ID 列表（依序排列，第 0 顆固定作為封面） */
   memberIds: string[];
   createdAt: string;
@@ -143,8 +186,10 @@ export interface LibraryStoragePayload {
   deletedBuiltinCategoryIds?: string[];
   /** 上次選用的圖塊類別 ID（跨重開持久化記憶） */
   activeCategory?: LibraryCategoryId;
-  /** 各圖塊（內建與自訂）的 6 大預設屬性覆寫設定 */
+  /** 各圖塊（內建與自訂）的預設屬性覆寫設定 */
   blockMetadata?: Record<string, BlockAttributesConfig>;
+  /** 跨專案持久化「物料編號-前4碼」下「規格 ↔ 物料編號-後5碼」雙向記憶庫 */
+  specSuffixCatalog?: SpecSuffixCatalog;
   /** 單調遞增版本號（每次實質異動 +1，防止舊快取或空白預設覆蓋已存圖塊與圖塊群） */
   revision?: number;
 }
