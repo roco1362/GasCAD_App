@@ -28,6 +28,8 @@ export function customRecordToBlockDef(rec: CustomBlockRecord): BlockDef {
     isCustom: true,
     isResizablePipe: Boolean(rec.isResizablePipe),
     partCode: rec.partCode,
+    partCodePrefix: rec.partCodePrefix,
+    hasMaterialAttrs: rec.hasMaterialAttrs,
     material: rec.material,
     diameter: rec.spec,
     defaultColor: rec.defaultColor,

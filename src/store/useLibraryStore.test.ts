@@ -356,40 +356,53 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     expect(useLibraryStore.getState().activeCategory).toBe('FAVORITES');
   });
 
-  it('圖塊群只同步名稱，群內各圖塊的編號、規格、顏色與計量方式維持各自獨立', () => {
+  it('圖塊群階段 1 的 4 項基礎屬性（名稱、前4碼、分類、單位）自動套用至全群成員，且個別圖塊可微調', () => {
     const store = useLibraryStore.getState();
     store.setActiveCategory('PE');
 
     const grp = store.mergeIntoGroup('pe_elbow_45', 'pe_elbow_90', 'PE');
     expect(grp).not.toBeNull();
 
-    // 分別為兩個群內圖塊設定不同編號與不同規格
-    useLibraryStore.getState().updateBlockMetadata('pe_elbow_90', {
-      partCode: 'ELB-90-25',
-      spec: 'Ø25',
-      measureMode: 'UNIT',
-    });
-    useLibraryStore.getState().updateBlockMetadata('pe_elbow_45', {
-      partCode: 'ELB-45-50',
-      spec: 'Ø50',
-      defaultColor: '#1d4ed8',
-      measureMode: 'UNIT',
-    });
+    // 在圖塊群層級設定一次 4 項基礎屬性
+    expect(
+      useLibraryStore.getState().updateBlockGroupBaseAttributes(grp!.id, {
+        name: 'PE 電融彎頭',
+        partCodePrefix: 'a020',
+        category: 'PE',
+        measureMode: 'UNIT',
+        hasMaterialAttrs: true,
+      })
+    ).toBe(true);
 
-    // 修改圖塊群名稱 -> 只同步名稱，不影響各自編號／規格／顏色
-    expect(useLibraryStore.getState().renameBlockGroup(grp!.id, 'PE 統一彎頭')).toBe(true);
-
+    // 群內全體成員自動繼承階段 1 的 4 項基礎屬性，且階段 2 規格與後 5 碼預設留空等待畫布補齊
     const def90 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_90');
     const def45 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_45');
 
-    expect(def90.blockName).toBe('PE 統一彎頭');
-    expect(def45.blockName).toBe('PE 統一彎頭');
-    expect(def90.partCode).toBe('ELB-90-25');
-    expect(def45.partCode).toBe('ELB-45-50');
-    expect(def90.diameter).toBe('Ø25');
-    expect(def45.diameter).toBe('Ø50');
-    expect(def90.strokeColor).toBeUndefined();
-    expect(def45.strokeColor).toBe('#1d4ed8');
+    expect(def90.blockName).toBe('PE 電融彎頭');
+    expect(def45.blockName).toBe('PE 電融彎頭');
+    expect(def90.partCodePrefix).toBe('A020');
+    expect(def45.partCodePrefix).toBe('A020');
+    expect(def90.blockCategory).toBe('PE');
+    expect(def45.blockCategory).toBe('PE');
+    expect(def90.measureMode).toBe('UNIT');
+    expect(def45.measureMode).toBe('UNIT');
+    expect(def90.partCodeSuffix).toBe('');
+    expect(def90.diameter).toBe('');
+    expect(def90.hasMaterialAttrs).toBe(true);
+    expect(def90.installStatus).toBe('NEW');
+    expect(def90.strokeColor).toBe('#dc2626');
+
+    // 個別圖塊仍可獨立微調，不影響群組其他成員
+    useLibraryStore.getState().updateBlockMetadata('pe_elbow_45', {
+      partCodePrefix: 'A025',
+      defaultColor: '#1d4ed8',
+    });
+    const updated90 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_90');
+    const updated45 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_45');
+    expect(updated90.partCodePrefix).toBe('A020');
+    expect(updated45.partCodePrefix).toBe('A025');
+    expect(updated45.installStatus).toBe('EXISTING');
+    expect(updated45.strokeColor).toBe('#1d4ed8');
   });
 
   it('任何時候建立的自訂圖塊、圖塊群與屬性在重啟 hydrate 後完整保留，且支援跨分頁同步', async () => {

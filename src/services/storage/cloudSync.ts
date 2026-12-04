@@ -1,3 +1,4 @@
+import { mergeSpecSuffixCatalogs } from '../../engine/materialCatalog';
 import type { LibraryStoragePayload } from '../../types/block';
 import type { ProjectFolder, SavedProject } from '../../types/project';
 import {
@@ -109,6 +110,7 @@ function libraryContentFingerprint(p: LibraryStoragePayload): string {
     customCategories: p.customCategories || [],
     deletedBuiltinCategoryIds: p.deletedBuiltinCategoryIds || [],
     blockMetadata: p.blockMetadata || {},
+    specSuffixCatalog: p.specSuffixCatalog || {},
   });
 }
 
@@ -146,6 +148,10 @@ function unionMergeLibraries(
     ...(secondary.blockMetadata || {}),
     ...(preferred.blockMetadata || {}),
   };
+  const mergedCatalog = mergeSpecSuffixCatalogs(
+    preferred.specSuffixCatalog,
+    secondary.specSuffixCatalog
+  );
   const nextRev = Math.max(local.revision || 0, remote.revision || 0) + 1;
 
   return normalizeLibraryPayload({
@@ -158,6 +164,7 @@ function unionMergeLibraries(
     favorites: mergedFavorites,
     categoryOrder: mergedCategoryOrder,
     blockMetadata: mergedMetadata,
+    specSuffixCatalog: mergedCatalog,
   });
 }
 

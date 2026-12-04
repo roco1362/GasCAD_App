@@ -898,7 +898,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   className="w-full px-2.5 py-1.5 text-left text-blue-700 hover:bg-blue-50 flex items-center gap-1.5 font-medium"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                  <span>修改圖塊群名稱</span>
+                  <span>編輯圖塊群基礎屬性（4 項）</span>
                 </button>
                 <button
                   type="button"
@@ -920,7 +920,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   className="w-full px-2.5 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 font-medium"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-slate-500" />
-                  <span>編輯封面圖塊屬性</span>
+                  <span>微調封面圖塊屬性</span>
                 </button>
                 <button
                   type="button"
@@ -988,7 +988,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     className="w-full px-2.5 py-1.5 text-left text-blue-700 hover:bg-blue-50 flex items-center gap-1.5 font-medium"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                    <span>編輯圖塊屬性</span>
+                    <span>編輯圖塊基礎屬性（4 項）</span>
                   </button>
                   {allowBlockGroups &&
                     existingGroupsInCategory.map((gEntry) => (

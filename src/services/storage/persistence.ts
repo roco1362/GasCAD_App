@@ -81,6 +81,7 @@ export function createDefaultLibraryPayload(): LibraryStoragePayload {
     deletedBuiltinCategoryIds: [],
     activeCategory: 'FAVORITES',
     blockMetadata: {},
+    specSuffixCatalog: {},
   };
 }
 
@@ -109,6 +110,10 @@ export function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): Li
         : def.activeCategory,
     blockMetadata:
       raw.blockMetadata && typeof raw.blockMetadata === 'object' ? raw.blockMetadata : {},
+    specSuffixCatalog:
+      raw.specSuffixCatalog && typeof raw.specSuffixCatalog === 'object'
+        ? raw.specSuffixCatalog
+        : {},
   };
 }
 
@@ -126,6 +131,7 @@ export function hasUserLibraryData(p: LibraryStoragePayload): boolean {
   if (p.deletedBuiltinIds.length > 0) return true;
   if ((p.deletedBuiltinCategoryIds?.length || 0) > 0) return true;
   if (p.blockMetadata && Object.keys(p.blockMetadata).length > 0) return true;
+  if (p.specSuffixCatalog && Object.keys(p.specSuffixCatalog).length > 0) return true;
   if (Object.keys(p.categoryOrder || {}).length > 0) return true;
   return false;
 }
@@ -135,7 +141,8 @@ function scoreLibraryRichness(p: LibraryStoragePayload): number {
     p.customBlocks.length * 10 +
     (p.blockGroups?.length || 0) * 5 +
     (p.customCategories?.length || 0) * 3 +
-    Object.keys(p.blockMetadata || {}).length * 2
+    Object.keys(p.blockMetadata || {}).length * 2 +
+    Object.keys(p.specSuffixCatalog || {}).length * 2
   );
 }
 
