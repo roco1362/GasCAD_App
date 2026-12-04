@@ -118,43 +118,46 @@ describe('自製接續點、三向軸心旋轉翻轉與管段拓撲推移引擎'
   });
 
   it('三向角度鎖定雙向旋轉（順時針 ↻ / 逆時針 ↺）與非標準角吸附正確，且已接合時固定接合點不脫落', () => {
-    // 順時針循環（SVG 角度遞增 = 畫面順時針）：0° → 90° → 135° → 180° → 270° → 315° → 0°
-    expect(getNextIsometricAngle(0, 'cw')).toBe(90);
-    expect(getNextIsometricAngle(90, 'cw')).toBe(135);
-    expect(getNextIsometricAngle(135, 'cw')).toBe(180);
-    expect(getNextIsometricAngle(180, 'cw')).toBe(270);
-    expect(getNextIsometricAngle(270, 'cw')).toBe(315);
-    expect(getNextIsometricAngle(315, 'cw')).toBe(0);
-    expect(getNextTriAxisAngle(0)).toBe(90);
+    // 順時針循環（SVG 角度遞增 = 畫面順時針）：0° → 45° → 90° → 180° → 225° → 270° → 0°
+    expect(getNextIsometricAngle(0, 'cw')).toBe(45);
+    expect(getNextIsometricAngle(45, 'cw')).toBe(90);
+    expect(getNextIsometricAngle(90, 'cw')).toBe(180);
+    expect(getNextIsometricAngle(180, 'cw')).toBe(225);
+    expect(getNextIsometricAngle(225, 'cw')).toBe(270);
+    expect(getNextIsometricAngle(270, 'cw')).toBe(0);
+    expect(getNextTriAxisAngle(0)).toBe(45);
 
-    // 逆時針循環（SVG 角度遞減 = 畫面逆時針）：0° → 315° → 270° → 180° → 135° → 90° → 0°
-    expect(getNextIsometricAngle(0, 'ccw')).toBe(315);
-    expect(getNextIsometricAngle(315, 'ccw')).toBe(270);
-    expect(getNextIsometricAngle(270, 'ccw')).toBe(180);
-    expect(getNextIsometricAngle(180, 'ccw')).toBe(135);
-    expect(getNextIsometricAngle(135, 'ccw')).toBe(90);
-    expect(getNextIsometricAngle(90, 'ccw')).toBe(0);
+    // 逆時針循環（SVG 角度遞減 = 畫面逆時針）：0° → 270° → 225° → 180° → 90° → 45° → 0°
+    expect(getNextIsometricAngle(0, 'ccw')).toBe(270);
+    expect(getNextIsometricAngle(270, 'ccw')).toBe(225);
+    expect(getNextIsometricAngle(225, 'ccw')).toBe(180);
+    expect(getNextIsometricAngle(180, 'ccw')).toBe(90);
+    expect(getNextIsometricAngle(90, 'ccw')).toBe(45);
+    expect(getNextIsometricAngle(45, 'ccw')).toBe(0);
 
     // 負角與 360° 等價正規化
-    expect(getNextIsometricAngle(-45, 'cw')).toBe(0);
-    expect(getNextIsometricAngle(-90, 'ccw')).toBe(180);
-    expect(getNextIsometricAngle(360, 'cw')).toBe(90);
+    expect(getNextIsometricAngle(-90, 'cw')).toBe(0);
+    expect(getNextIsometricAngle(-90, 'ccw')).toBe(225);
+    expect(getNextIsometricAngle(-135, 'cw')).toBe(270);
+    expect(getNextIsometricAngle(360, 'cw')).toBe(45);
 
     // 非標準角度依方向吸附至最接近的下一個標準角
-    expect(getNextIsometricAngle(12, 'cw')).toBe(90);
+    expect(getNextIsometricAngle(12, 'cw')).toBe(45);
     expect(getNextIsometricAngle(12, 'ccw')).toBe(0);
-    expect(getNextIsometricAngle(100, 'cw')).toBe(135);
-    expect(getNextIsometricAngle(100, 'ccw')).toBe(90);
-    expect(getNextIsometricAngle(200, 'cw')).toBe(270);
+    expect(getNextIsometricAngle(60, 'cw')).toBe(90);
+    expect(getNextIsometricAngle(60, 'ccw')).toBe(45);
+    expect(getNextIsometricAngle(135, 'cw')).toBe(180);
+    expect(getNextIsometricAngle(135, 'ccw')).toBe(90);
+    expect(getNextIsometricAngle(200, 'cw')).toBe(225);
     expect(getNextIsometricAngle(200, 'ccw')).toBe(180);
-    expect(getNextIsometricAngle(350, 'cw')).toBe(0);
-    expect(getNextIsometricAngle(350, 'ccw')).toBe(315);
+    expect(getNextIsometricAngle(315, 'cw')).toBe(0);
+    expect(getNextIsometricAngle(315, 'ccw')).toBe(270);
 
     // 跨 0°/360° 方向角度差（順時針恆正、逆時針恆負）
     expect(computeDirectionalDeltaDeg(270, 0, 'cw')).toBe(90);
-    expect(computeDirectionalDeltaDeg(315, 0, 'cw')).toBe(45);
-    expect(computeDirectionalDeltaDeg(0, 315, 'ccw')).toBe(-45);
+    expect(computeDirectionalDeltaDeg(0, 45, 'cw')).toBe(45);
     expect(computeDirectionalDeltaDeg(0, 270, 'ccw')).toBe(-90);
+    expect(computeDirectionalDeltaDeg(45, 0, 'ccw')).toBe(-45);
 
     const elbowRec = makeCustomBlock(
       'custom_elbow',

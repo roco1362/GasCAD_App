@@ -1438,14 +1438,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           </svg>
         </button>
 
-        {/* 向左轉（逆時針 ↺；三向鎖定時 0°→315°→270°→180°→135°→90°→0°，自由模式 -15°，快捷鍵 Shift+R） */}
+        {/* 向左轉（逆時針 ↺；三向鎖定時 0°→270°→225°→180°→90°→45°→0°，自由模式 -15°，快捷鍵 Shift+R） */}
         <button
           type="button"
           disabled={allLocked}
           onClick={() => rotateSelectedByDirection('ccw', customBlocks, blockMetadata)}
           data-tooltip={
             triAxisLock
-              ? '向左轉（逆時針・三向角度鎖定循環 · Shift+R）'
+              ? '向左轉（逆時針・0°→270°→225°→180°→90°→45° · Shift+R）'
               : '向左轉（逆時針 -15° 自由旋轉 · Shift+R）'
           }
           data-tooltip-pos="top"
@@ -1455,14 +1455,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           <RotateCcw className="w-5 h-5" />
         </button>
 
-        {/* 向右轉（順時針 ↻；三向鎖定時 0°→90°→135°→180°→270°→315°→0°，自由模式 +15°，快捷鍵 R） */}
+        {/* 向右轉（順時針 ↻；三向鎖定時 0°→45°→90°→180°→225°→270°→0°，自由模式 +15°，快捷鍵 R） */}
         <button
           type="button"
           disabled={allLocked}
           onClick={() => rotateSelectedByDirection('cw', customBlocks, blockMetadata)}
           data-tooltip={
             triAxisLock
-              ? '向右轉（順時針・三向角度鎖定循環 · R）'
+              ? '向右轉（順時針・0°→45°→90°→180°→225°→270° · R）'
               : '向右轉（順時針 +15° 自由旋轉 · R）'
           }
           data-tooltip-pos="top"
@@ -1480,7 +1480,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             showToast(
               triAxisLock
                 ? '已關閉三向角度鎖定（旋轉改為自由 ±15°）'
-                : '已開啟三向角度鎖定（0° / 90° / 135° / 180° / 270° / 315° 循環）'
+                : '已開啟三向角度鎖定（0° / 45° / 90° / 180° / 225° / 270° 循環）'
             );
           }}
           data-tooltip={
