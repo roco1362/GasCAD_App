@@ -132,7 +132,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const toggleLockSelected = useEditorStore((s) => s.toggleLockSelected);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const mirrorSelected = useEditorStore((s) => s.mirrorSelected);
-  const rotateSelectedTriAxis = useEditorStore((s) => s.rotateSelectedTriAxis);
+  const rotateSelectedByDirection = useEditorStore((s) => s.rotateSelectedByDirection);
+  const triAxisLock = useEditorStore((s) => s.triAxisLock);
+  const toggleTriAxisLock = useEditorStore((s) => s.toggleTriAxisLock);
   const resizePipeElementWithTopology = useEditorStore((s) => s.resizePipeElementWithTopology);
   const togglePipeFixedEnd = useEditorStore((s) => s.togglePipeFixedEnd);
   const toggleFloatDetails = useEditorStore((s) => s.toggleFloatDetails);
@@ -1436,17 +1438,92 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           </svg>
         </button>
 
-        {/* 三向角度旋轉（0° → -45° → -90° 循環，快捷鍵 R；已接合時自動以接合點為軸心） */}
+        {/* 向左轉（逆時針 ↺；三向鎖定時 0°→315°→270°→180°→135°→90°→0°，自由模式 -15°，快捷鍵 Shift+R） */}
         <button
           type="button"
           disabled={allLocked}
-          onClick={() => rotateSelectedTriAxis(customBlocks, blockMetadata)}
-          data-tooltip="三向旋轉 0° / -45° / -90° (R)"
+          onClick={() => rotateSelectedByDirection('ccw', customBlocks, blockMetadata)}
+          data-tooltip={
+            triAxisLock
+              ? '向左轉（逆時針・三向角度鎖定循環 · Shift+R）'
+              : '向左轉（逆時針 -15° 自由旋轉 · Shift+R）'
+          }
           data-tooltip-pos="top"
-          aria-label="三向角度旋轉"
+          aria-label="向左轉（逆時針）"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition shrink-0"
+        >
+          <RotateCcw className="w-5 h-5" />
+        </button>
+
+        {/* 向右轉（順時針 ↻；三向鎖定時 0°→90°→135°→180°→270°→315°→0°，自由模式 +15°，快捷鍵 R） */}
+        <button
+          type="button"
+          disabled={allLocked}
+          onClick={() => rotateSelectedByDirection('cw', customBlocks, blockMetadata)}
+          data-tooltip={
+            triAxisLock
+              ? '向右轉（順時針・三向角度鎖定循環 · R）'
+              : '向右轉（順時針 +15° 自由旋轉 · R）'
+          }
+          data-tooltip-pos="top"
+          aria-label="向右轉（順時針）"
           className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition shrink-0"
         >
           <RotateCw className="w-5 h-5" />
+        </button>
+
+        {/* 三向角度鎖定開關（與左側繪圖工具列同步，繪圖區與貼圖區皆可即時切換） */}
+        <button
+          type="button"
+          onClick={() => {
+            toggleTriAxisLock();
+            showToast(
+              triAxisLock
+                ? '已關閉三向角度鎖定（旋轉改為自由 ±15°）'
+                : '已開啟三向角度鎖定（0° / 90° / 135° / 180° / 270° / 315° 循環）'
+            );
+          }}
+          data-tooltip={
+            triAxisLock
+              ? '三向角度鎖定：已開啟（─ │ ╱ 循環，點擊改為自由 ±15°）'
+              : '三向角度鎖定：已關閉（自由 ±15°，點擊恢復三向鎖定）'
+          }
+          data-tooltip-pos="top"
+          aria-label={triAxisLock ? '三向角度鎖定已開啟' : '三向角度鎖定已關閉'}
+          aria-pressed={triAxisLock}
+          className={`w-[34px] h-[34px] rounded-lg border flex items-center justify-center transition shrink-0 ${
+            triAxisLock
+              ? 'border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100'
+              : 'border-transparent text-slate-500 hover:bg-slate-100'
+          }`}
+        >
+          {triAxisLock ? (
+            <svg
+              className="w-[18px] h-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+            >
+              <line x1="4" y1="12" x2="20" y2="12" />
+              <line x1="12" y1="4" x2="12" y2="20" />
+              <line x1="6" y1="18" x2="18" y2="6" />
+            </svg>
+          ) : (
+            <svg
+              className="w-[18px] h-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+            >
+              <circle cx="12" cy="12" r="8" strokeDasharray="3 3" />
+              <line x1="12" y1="12" x2="18" y2="7" />
+              <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+            </svg>
+          )}
         </button>
 
         <div className="w-px h-5 bg-slate-200 mx-0.5 shrink-0" />

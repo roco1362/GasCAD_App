@@ -16,13 +16,16 @@ import {
 import { getDefById } from '../data/blocks';
 import {
   applyElementTransformWithPivot,
+  computeDirectionalDeltaDeg,
   computePipeResizeWithTopology,
   findTransformPivotForElement,
+  FREE_ROTATION_STEP_DEG,
   getInitialPipeLengthM,
-  getNextTriAxisAngle,
+  getNextIsometricAngle,
   isBlockResizablePipe,
   reconcileConnections,
   type PipeResizeTopologyResult,
+  type RotationDirection,
 } from '../engine/connectionTopology';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
 import { classifyHexColor } from '../engine/elementColor';
@@ -329,6 +332,11 @@ export interface EditorState {
   ) => void;
   rotateSelected: (
     deltaDeg: number,
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => void;
+  rotateSelectedByDirection: (
+    direction: RotationDirection,
     customBlocks?: CustomBlockRecord[],
     blockMetadata?: Record<string, BlockAttributesConfig>
   ) => void;
@@ -1783,12 +1791,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ elements: nextElements, connections: reconciled.connections });
   },
 
-  rotateSelectedTriAxis: (customBlocks = [], blockMetadata = {}) => {
+  rotateSelectedByDirection: (direction, customBlocks = [], blockMetadata = {}) => {
     const s = get();
     const selSet = new Set(s.selectedIds);
     const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked);
     if (movable.length === 0) return;
 
+    // 關閉三向角度鎖定：自由步進旋轉（SVG +Y 向下：順時針 +15°、逆時針 -15°）
+    if (!s.triAxisLock) {
+      const stepDeg = direction === 'cw' ? FREE_ROTATION_STEP_DEG : -FREE_ROTATION_STEP_DEG;
+      s.rotateSelected(stepDeg, customBlocks, blockMetadata);
+      return;
+    }
+
+    // 開啟三向角度鎖定：依 ISOMETRIC_ANGLES 順／逆序循環並自動吸附非標準角度
     if (movable.length === 1) {
       s.pushHistory();
       const target = movable[0];
@@ -1800,7 +1816,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         blockMetadata,
         scaleCtx
       );
-      const nextAngle = getNextTriAxisAngle(target.angle || 0);
+      const nextAngle = getNextIsometricAngle(target.angle || 0, direction);
       const transformed = applyElementTransformWithPivot(
         target,
         {
@@ -1826,11 +1842,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return;
     }
 
-    // 多選時依領頭物件的下一三向角計算角度差，整體繞聯集中心旋轉
+    // 多選時依領頭物件與方向計算有號角度差（順時針恆正、逆時針恆負），整體繞聯集中心旋轉
     const leadAngle = movable[0].angle || 0;
-    const nextAngle = getNextTriAxisAngle(leadAngle);
-    const deltaDeg = nextAngle - leadAngle;
+    const nextAngle = getNextIsometricAngle(leadAngle, direction);
+    const deltaDeg = computeDirectionalDeltaDeg(leadAngle, nextAngle, direction);
     s.rotateSelected(deltaDeg, customBlocks, blockMetadata);
+  },
+
+  rotateSelectedTriAxis: (customBlocks = [], blockMetadata = {}) => {
+    get().rotateSelectedByDirection('cw', customBlocks, blockMetadata);
   },
 
   reconcileElementConnections: (movedIds, customBlocks = [], blockMetadata = {}) => {

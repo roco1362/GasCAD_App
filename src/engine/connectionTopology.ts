@@ -11,8 +11,22 @@ import type { BlockConnectionEdge } from '../types/project';
 import { getElementLabelPose, localToWorld } from './geometry';
 import { metersToPx, pxToMeters } from './scale';
 
-/** 三向圖標準旋轉循環序列：水平 0° → 右上斜 -45° → 垂直 -90°（嚴格排除非三向的 45° / -135°） */
-export const TRI_AXIS_ROTATION_ANGLES = [0, -45, -90] as const;
+/**
+ * 三向圖標準旋轉循環序列（SVG +Y 向下，對齊本軟體三向格線 ─ │ ╱）：
+ * - 水平：0° (→)、180° (←)
+ * - 垂直：90° (↓)、270° (↑，等價 -90°)
+ * - 左下↔右上斜軸（╱）：135° (↙)、315° (↗，等價 -45°)
+ * 依序遞增為畫面順時針（向右轉 ↻），逆序遞減為畫面逆時針（向左轉 ↺）。
+ */
+export const ISOMETRIC_ANGLES = [0, 90, 135, 180, 270, 315] as const;
+
+/** @deprecated 請改用 ISOMETRIC_ANGLES */
+export const TRI_AXIS_ROTATION_ANGLES = ISOMETRIC_ANGLES;
+
+/** 解除三向角度鎖定時的自由旋轉步進角度（度） */
+export const FREE_ROTATION_STEP_DEG = 15;
+
+export type RotationDirection = 'cw' | 'ccw';
 
 export interface ResolvedConnectionPointWorld {
   id: string;
@@ -330,26 +344,66 @@ export function normalizeAngleDeg(deg: number): number {
   return Number(a.toFixed(2));
 }
 
-/** 計算三向旋轉按鈕／快捷鍵 R 的下一個三向角度（0° → -45° → -90° → 0°） */
-export function getNextTriAxisAngle(currentAngle: number): number {
-  const norm = normalizeAngleDeg(currentAngle || 0);
-  for (let i = 0; i < TRI_AXIS_ROTATION_ANGLES.length; i += 1) {
-    if (Math.abs(norm - TRI_AXIS_ROTATION_ANGLES[i]) < 1) {
-      return TRI_AXIS_ROTATION_ANGLES[(i + 1) % TRI_AXIS_ROTATION_ANGLES.length];
+/** 正規化角度至 [0, 360) */
+export function normalizeAngle360(deg: number): number {
+  let a = ((deg % 360) + 360) % 360;
+  if (Math.abs(a) < 0.001 || Math.abs(a - 360) < 0.001) a = 0;
+  return Number(a.toFixed(2));
+}
+
+/**
+ * 計算三向角度循環鎖定下的下一個標準角度（回傳 [0, 360) 內之標準角）：
+ * - direction === 'cw'（向右轉 ↻，畫面順時針）：0° → 90° → 135° → 180° → 270° → 315° → 0°
+ * - direction === 'ccw'（向左轉 ↺，畫面逆時針）：0° → 315° → 270° → 180° → 135° → 90° → 0°
+ * - 若目前角度不在標準陣列中，自動沿該方向吸附至最接近的下一個標準角度。
+ */
+export function getNextIsometricAngle(
+  currentAngle: number,
+  direction: RotationDirection = 'cw'
+): number {
+  const EPS = 0.5;
+  let cur = normalizeAngle360(currentAngle || 0);
+  if (cur >= 360 - EPS) cur = 0;
+
+  if (direction === 'cw') {
+    for (let i = 0; i < ISOMETRIC_ANGLES.length; i += 1) {
+      if (ISOMETRIC_ANGLES[i] > cur + EPS) {
+        return ISOMETRIC_ANGLES[i];
+      }
+    }
+    return ISOMETRIC_ANGLES[0];
+  }
+
+  for (let i = ISOMETRIC_ANGLES.length - 1; i >= 0; i -= 1) {
+    if (ISOMETRIC_ANGLES[i] < cur - EPS) {
+      return ISOMETRIC_ANGLES[i];
     }
   }
-  // 若原角度不在 0 / -45 / -90 內，找最接近的三向角並前進一格
-  let bestIdx = 0;
-  let bestDiff = Infinity;
-  for (let i = 0; i < TRI_AXIS_ROTATION_ANGLES.length; i += 1) {
-    let diff = Math.abs(norm - TRI_AXIS_ROTATION_ANGLES[i]);
-    if (diff > 180) diff = 360 - diff;
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestIdx = i;
-    }
+  return ISOMETRIC_ANGLES[ISOMETRIC_ANGLES.length - 1];
+}
+
+/** 計算指定旋轉方向由 fromAngle 轉至 toAngle 的有號角度差（順時針恆正、逆時針恆負） */
+export function computeDirectionalDeltaDeg(
+  fromAngle: number,
+  toAngle: number,
+  direction: RotationDirection
+): number {
+  const from360 = normalizeAngle360(fromAngle || 0);
+  const to360 = normalizeAngle360(toAngle || 0);
+  if (direction === 'cw') {
+    const diff = (to360 - from360 + 360) % 360;
+    return diff < 0.001 ? 0 : Number(diff.toFixed(2));
   }
-  return TRI_AXIS_ROTATION_ANGLES[(bestIdx + 1) % TRI_AXIS_ROTATION_ANGLES.length];
+  const diff = (from360 - to360 + 360) % 360;
+  return diff < 0.001 ? 0 : -Number(diff.toFixed(2));
+}
+
+/** 計算三向旋轉按鈕／快捷鍵 R 的下一個三向角度（預設順時針） */
+export function getNextTriAxisAngle(
+  currentAngle: number,
+  direction: RotationDirection = 'cw'
+): number {
+  return getNextIsometricAngle(currentAngle, direction);
 }
 
 /** 尋找單一圖塊變換（旋轉／翻轉）時的智慧軸心：已接合則取接合點世界座標，否則取幾何中心 */
