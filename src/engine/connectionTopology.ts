@@ -12,13 +12,11 @@ import { getElementLabelPose, localToWorld } from './geometry';
 import { metersToPx, pxToMeters } from './scale';
 
 /**
- * 三向圖標準旋轉循環序列（SVG +Y 向下，對齊本軟體三向格線 ─ │ ╱）：
- * - 水平：0° (→)、180° (←)
- * - 垂直：90° (↓)、270° (↑，等價 -90°)
- * - 左下↔右上斜軸（╱）：135° (↙)、315° (↗，等價 -45°)
+ * 三向圖標準旋轉循環序列（SVG +Y 向下，以直立向上 0° 圖塊為基準）：
+ * - 0° (↑) → 45° (↗) → 90° (→) → 180° (↓) → 225° (↙) → 270° (←) → 0° (↑)
  * 依序遞增為畫面順時針（向右轉 ↻），逆序遞減為畫面逆時針（向左轉 ↺）。
  */
-export const ISOMETRIC_ANGLES = [0, 90, 135, 180, 270, 315] as const;
+export const ISOMETRIC_ANGLES = [0, 45, 90, 180, 225, 270] as const;
 
 /** @deprecated 請改用 ISOMETRIC_ANGLES */
 export const TRI_AXIS_ROTATION_ANGLES = ISOMETRIC_ANGLES;
@@ -353,8 +351,8 @@ export function normalizeAngle360(deg: number): number {
 
 /**
  * 計算三向角度循環鎖定下的下一個標準角度（回傳 [0, 360) 內之標準角）：
- * - direction === 'cw'（向右轉 ↻，畫面順時針）：0° → 90° → 135° → 180° → 270° → 315° → 0°
- * - direction === 'ccw'（向左轉 ↺，畫面逆時針）：0° → 315° → 270° → 180° → 135° → 90° → 0°
+ * - direction === 'cw'（向右轉 ↻，畫面順時針）：0° → 45° → 90° → 180° → 225° → 270° → 0°
+ * - direction === 'ccw'（向左轉 ↺，畫面逆時針）：0° → 270° → 225° → 180° → 90° → 45° → 0°
  * - 若目前角度不在標準陣列中，自動沿該方向吸附至最接近的下一個標準角度。
  */
 export function getNextIsometricAngle(
