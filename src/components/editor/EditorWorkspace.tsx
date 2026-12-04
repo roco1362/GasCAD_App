@@ -248,7 +248,11 @@ export function EditorWorkspace() {
       if (!ctrl && e.key.toLowerCase() === 'r' && st.selectedIds.length > 0) {
         const libSt = useLibraryStore.getState();
         e.preventDefault();
-        st.rotateSelectedTriAxis(libSt.customBlocks, libSt.blockMetadata);
+        st.rotateSelectedByDirection(
+          e.shiftKey ? 'ccw' : 'cw',
+          libSt.customBlocks,
+          libSt.blockMetadata
+        );
         return;
       }
 
