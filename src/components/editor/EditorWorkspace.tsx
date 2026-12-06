@@ -8,6 +8,7 @@ import {
   downloadOutputSvgFile,
   printOutputStandalonePdf,
 } from '../../engine/exporter';
+import { getArrowKeyNudgeDelta } from '../../engine/orthoDrag';
 import { clientToWorldPoint } from '../../engine/viewport';
 import { getActiveDeviceProfile } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
@@ -249,8 +250,11 @@ export function EditorWorkspace() {
   // 全域快捷鍵
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || targetEl?.isContentEditable) {
+        return;
+      }
 
       const st = useEditorStore.getState();
       const ctrl = e.ctrlKey || e.metaKey;
@@ -301,6 +305,34 @@ export function EditorWorkspace() {
         const res = st.toggleGroupSelected();
         if (res === 'grouped') showToast('已鎖定群組');
         if (res === 'ungrouped') showToast('已解除群組');
+        return;
+      }
+
+      // 方向鍵「畫布圖面 1mm」定點微動（固定圖面 1mm 不隨比例尺縮放，不顯示距離標籤或輔助線）
+      const arrowDelta = !ctrl && !e.altKey ? getArrowKeyNudgeDelta(e.key) : null;
+      if (arrowDelta && st.selectedIds.length > 0) {
+        const ui = useUiStore.getState();
+        if (
+          ui.settingsModalOpen ||
+          ui.saveModalOpen ||
+          ui.bomModalOpen ||
+          ui.clearModalOpen ||
+          ui.cloudSyncModalOpen
+        ) {
+          return;
+        }
+        const movableIds = st.elements
+          .filter((el) => st.selectedIds.includes(el.id) && !el.locked)
+          .map((el) => el.id);
+        if (movableIds.length === 0) return;
+
+        e.preventDefault();
+        // 單次點按各記 1 步 Undo；按住不放（e.repeat）合併為同 1 步 Undo
+        st.nudgeSelected(arrowDelta.dx, arrowDelta.dy, !e.repeat);
+        const libSt = useLibraryStore.getState();
+        useEditorStore
+          .getState()
+          .reconcileElementConnections(movableIds, libSt.customBlocks, libSt.blockMetadata);
         return;
       }
 
