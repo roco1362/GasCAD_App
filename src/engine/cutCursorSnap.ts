@@ -1,4 +1,4 @@
-import type { DeviceSnapProfile } from '../constants/deviceProfiles';
+import type { DeviceMode, DeviceSnapProfile } from '../constants/deviceProfiles';
 import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
 import {
@@ -15,6 +15,40 @@ import {
 } from './lineCutter';
 import { findNearbyAndSnapNode } from './nodes';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
+
+/** iPhone／行動觸控模式切割游標防手指遮擋之固定 Y 軸向上偏移量（螢幕像素 px） */
+export const CUT_MOBILE_TOUCH_OFFSET_Y = 45;
+
+/**
+ * 計算拉線切割工具（Knife Tool）的螢幕空間原始座標：
+ * - 僅於 mobile 模式且輸入來源為 touch 時，固定向上偏移 45px（screenY - 45）避免指腹遮擋
+ * - 電腦桌面模式（desktop）或非觸控輸入（滑鼠／觸控筆）維持 0px 偏移，緊跟指標尖端
+ * - 起點（pointerdown）、拖曳（pointermove）與放開（pointerup）皆共用同一偏移公式，確保 100% 重合無跳動
+ */
+export function applyCutTouchScreenOffset(
+  rawScreen: Point,
+  options: {
+    deviceMode: DeviceMode;
+    pointerType: string;
+    rectWidth?: number;
+    rectHeight?: number;
+  }
+): Point {
+  const offsetY =
+    options.deviceMode === 'mobile' && options.pointerType === 'touch'
+      ? CUT_MOBILE_TOUCH_OFFSET_Y
+      : 0;
+  const x =
+    typeof options.rectWidth === 'number' && options.rectWidth > 16
+      ? Math.max(8, Math.min(options.rectWidth - 8, rawScreen.x))
+      : rawScreen.x;
+  const shiftedY = rawScreen.y - offsetY;
+  const y =
+    typeof options.rectHeight === 'number' && options.rectHeight > 16
+      ? Math.max(8, Math.min(options.rectHeight - 8, shiftedY))
+      : shiftedY;
+  return { x, y };
+}
 
 export type CutSnapKind =
   | 'endpoint'

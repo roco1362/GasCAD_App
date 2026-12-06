@@ -28,7 +28,7 @@ import {
   localToWorld,
   normalizeReadableLineAngle,
 } from '../../engine/geometry';
-import { resolveCutCursorSnap } from '../../engine/cutCursorSnap';
+import { applyCutTouchScreenOffset, resolveCutCursorSnap } from '../../engine/cutCursorSnap';
 import {
   computeLeaderLabelLayout,
   computeLinearLabelGrabOffsetPx,
@@ -439,14 +439,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setHoveredHandleKey(null);
       setHoverNode(null);
       setGridSnapPoint(null);
-      const c = containerRef.current;
-      if (c) {
-        setCutCursor((prev) => {
-          const next = prev ?? { x: c.clientWidth / 2, y: c.clientHeight / 2 };
-          cutCursorRef.current = next;
-          return next;
-        });
-      }
+      cutCursorRef.current = null;
+      cutStartWorldRef.current = null;
+      setCutCursor(null);
+      setCutStartWorld(null);
+      setIsDraggingCutCursor(false);
     } else {
       if (inter.mode === 'CUT_MOVE') {
         inter.mode = null;
@@ -459,9 +456,26 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
   }, [activeTool, workspaceMode]);
 
-  const resolveCutCursorSnapNow = () => {
+  /** 依目前裝置模式與輸入類型計算切割工具螢幕座標（僅 mobile + touch 套用 screenY - 45 防指腹遮擋；desktop／滑鼠為 0px 偏移） */
+  const getCutOffsetScreen = (
+    clientX: number,
+    clientY: number,
+    pointerType: string,
+    rect: DOMRect
+  ): Point =>
+    applyCutTouchScreenOffset(
+      { x: clientX - rect.left, y: clientY - rect.top },
+      {
+        deviceMode: getActiveDeviceProfile().mode,
+        pointerType,
+        rectWidth: rect.width,
+        rectHeight: rect.height,
+      }
+    );
+
+  const resolveCutCursorSnapAtScreen = (overrideRawScreen?: Point) => {
     const svg = svgRef.current;
-    const rawScreen = cutCursorRef.current || cutCursor;
+    const rawScreen = overrideRawScreen ?? cutCursorRef.current ?? cutCursor;
     if (!svg || !rawScreen) return null;
     const rect = svg.getBoundingClientRect();
     const st = useEditorStore.getState();
@@ -564,37 +578,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       intersections,
     };
   }, [workspaceMode, activeTool, cutStartWorld, cutSnapState, elements]);
-
-  const confirmCutStart = () => {
-    const resolved = resolveCutCursorSnapNow();
-    if (!resolved) return;
-    cutStartWorldRef.current = resolved.snappedWorld;
-    setCutStartWorld(resolved.snappedWorld);
-    showToast(
-      resolved.snapped
-        ? `已定切割起點（磁吸：${resolved.label}），滑動畫布任意處拉出切割線`
-        : '已定切割起點，滑動畫布任意處拉出切割線'
-    );
-  };
-
-  const resetCutLine = () => {
-    cutStartWorldRef.current = null;
-    setCutStartWorld(null);
-  };
-
-  const executeCutLine = () => {
-    const startPt = cutStartWorldRef.current;
-    const resolved = resolveCutCursorSnapNow();
-    if (!startPt || !resolved) return;
-    const res = useEditorStore.getState().cutDrawElementsByLine(startPt, resolved.snappedWorld);
-    if (res.changed) {
-      showToast(`✂ 已於 ${res.cutCount} 處交點切開 ${res.splitElementCount} 個物件（2 指輕點可復原）`);
-      cutStartWorldRef.current = null;
-      setCutStartWorld(null);
-    } else {
-      showToast('切割線未與可切割之線段或多邊形相交（文字與圖塊受保護）');
-    }
-  };
 
   // 雙指觸控縮放追蹤狀態（2指外撥放大、2指往內縮小）與多指輕點復原／重做狀態機
   const activeTouchesRef = useRef<Map<number, Point>>(new Map());
@@ -1044,6 +1027,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.anchorOffset = null;
         inter.resizeElId = null;
         setIsErasingActive(false);
+        cutStartWorldRef.current = null;
+        cutCursorRef.current = null;
+        setCutStartWorld(null);
+        setCutCursor(null);
+        setIsDraggingCutCursor(false);
         setMarquee(null);
         setDraftShape(null);
         setNearbyNodes([]);
@@ -1152,17 +1140,24 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 相對位移「拉線切割工具（方式 B）」：於畫布任意處按住滑動控制紅點十字準心，輕點或按鈕依序定起點與確認切割
+    // 拉線切割工具（一氣呵成模式）：按下第一點即套用觸控向上偏移（mobile+touch）與磁吸捕捉鎖定起點，拖曳預覽、放開自動切割
     if (st.activeTool === 'CUT') {
       const rect = svg.getBoundingClientRect();
-      const curScreen = cutCursorRef.current ?? { x: rect.width / 2, y: rect.height / 2 };
-      cutCursorRef.current = curScreen;
-      setCutCursor(curScreen);
+      const startScreen = getCutOffsetScreen(e.clientX, e.clientY, e.pointerType, rect);
+      cutCursorRef.current = startScreen;
+      setCutCursor(startScreen);
+      const resolved = resolveCutCursorSnapAtScreen(startScreen);
+      const startWorld =
+        resolved?.snappedWorld ??
+        getWorldFromClient(rect.left + startScreen.x, rect.top + startScreen.y);
+      cutStartWorldRef.current = startWorld;
+      setCutStartWorld(startWorld);
       setIsDraggingCutCursor(true);
       inter.mode = 'CUT_MOVE';
       inter.startClient = { x: e.clientX, y: e.clientY };
-      inter.relativeStartScreen = { x: curScreen.x, y: curScreen.y };
+      inter.relativeStartScreen = { x: startScreen.x, y: startScreen.y };
       inter.dragMoved = false;
+      onCursorWorldChange(startWorld);
       try {
         svg.setPointerCapture(e.pointerId);
       } catch {
@@ -1531,13 +1526,34 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     };
     const worldPt = getWorldFromClient(e.clientX, e.clientY);
 
-    // 1. 游標未按住時：相對位移工具（橡皮擦／拉線切割）維持紅點原地不動，避免游標跳移
+    // 1. 游標未按住時：橡皮擦維持紅點原地不動；拉線切割於桌面滑鼠懸停時即時預覽十字準心與磁吸目標（0px 偏移）
     if (!inter.mode) {
-      if ((st.activeTool === 'ERASER' || st.activeTool === 'CUT') && st.workspaceMode === 'DRAW') {
+      if (st.activeTool === 'ERASER' && st.workspaceMode === 'DRAW') {
         if (hoveredHandleKey !== null) setHoveredHandleKey(null);
         if (hoveredElId !== null) setHoveredElId(null);
         if (hoverNode) setHoverNode(null);
         if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+        return;
+      }
+
+      if (st.activeTool === 'CUT' && st.workspaceMode === 'DRAW') {
+        if (hoveredHandleKey !== null) setHoveredHandleKey(null);
+        if (hoveredElId !== null) setHoveredElId(null);
+        if (hoverNode) setHoverNode(null);
+        if (gridSnapPoint) setGridSnapPoint(null);
+        if (e.pointerType !== 'touch') {
+          const svg = svgRef.current;
+          if (svg) {
+            const rect = svg.getBoundingClientRect();
+            const hoverScreen = getCutOffsetScreen(e.clientX, e.clientY, e.pointerType, rect);
+            cutCursorRef.current = hoverScreen;
+            setCutCursor(hoverScreen);
+            const resolved = resolveCutCursorSnapAtScreen(hoverScreen);
+            onCursorWorldChange(resolved ? resolved.snappedWorld : worldPt);
+            return;
+          }
+        }
         onCursorWorldChange(worldPt);
         return;
       }
@@ -1672,7 +1688,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 1a2. 相對位移拉線切割工具：依指標相對位移 (Δx, Δy) 累加原始游標座標（與吸附座標分離防黏滯）
+    // 1a2. 拉線切割工具拖曳終點：與起點套用完全相同的觸控向上偏移（mobile+touch 為 screenY - 45，desktop／滑鼠為 0px）並即時磁吸預覽
     if (inter.mode === 'CUT_MOVE') {
       const svg = svgRef.current;
       if (!svg) return;
@@ -1682,13 +1698,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (Math.hypot(dx, dy) > 4) {
         inter.dragMoved = true;
       }
-      const nextScreen: Point = {
-        x: Math.max(8, Math.min(rect.width - 8, inter.relativeStartScreen.x + dx)),
-        y: Math.max(8, Math.min(rect.height - 8, inter.relativeStartScreen.y + dy)),
-      };
+      const nextScreen = getCutOffsetScreen(e.clientX, e.clientY, e.pointerType, rect);
       cutCursorRef.current = nextScreen;
       setCutCursor(nextScreen);
-      const resolved = resolveCutCursorSnapNow();
+      const resolved = resolveCutCursorSnapAtScreen(nextScreen);
       onCursorWorldChange(
         resolved ? resolved.snappedWorld : getWorldFromClient(rect.left + nextScreen.x, rect.top + nextScreen.y)
       );
@@ -2675,17 +2688,40 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setIsErasingActive(false);
     }
 
-    // H. 相對位移拉線切割工具（輕點未拖曳：步驟 1 定起點、步驟 2 確認切割）
+    // H. 拉線切割工具（一氣呵成模式）：放開終點瞬間自動於所有交點執行切割並寫入復原歷史；距離過短或無交點自動取消
     if (inter.mode === 'CUT_MOVE') {
-      setIsDraggingCutCursor(false);
-      if (!inter.dragMoved) {
-        if (!cutStartWorldRef.current) {
-          confirmCutStart();
-        } else if (cutPreview && cutPreview.intersections.length > 0) {
-          executeCutLine();
-        } else {
-          showToast('請滑動畫布將切割線拉過欲切割的線段或多邊形');
+      const startPt = cutStartWorldRef.current;
+      const rect = svg?.getBoundingClientRect();
+      const endScreen = rect
+        ? getCutOffsetScreen(e.clientX, e.clientY, e.pointerType, rect)
+        : cutCursorRef.current;
+      const resolved = endScreen ? resolveCutCursorSnapAtScreen(endScreen) : null;
+      const endPt = resolved?.snappedWorld;
+
+      if (startPt && endPt) {
+        const screenDist = Math.hypot(endPt.x - startPt.x, endPt.y - startPt.y) * st.zoom;
+        if (inter.dragMoved || screenDist >= 4) {
+          const res = useEditorStore.getState().cutDrawElementsByLine(startPt, endPt);
+          if (res.changed) {
+            const showKeys = getActiveDeviceProfile().layout.showKeyboardHints;
+            showToast(
+              showKeys
+                ? `✂ 已於 ${res.cutCount} 處交點切開 ${res.splitElementCount} 個物件（Ctrl+Z 可復原）`
+                : `✂ 已於 ${res.cutCount} 處交點切開 ${res.splitElementCount} 個物件（2 指輕點可復原）`
+            );
+          }
         }
+      }
+
+      cutStartWorldRef.current = null;
+      setCutStartWorld(null);
+      setIsDraggingCutCursor(false);
+      if (e.pointerType === 'touch') {
+        cutCursorRef.current = null;
+        setCutCursor(null);
+      } else if (endScreen) {
+        cutCursorRef.current = endScreen;
+        setCutCursor(endScreen);
       }
     }
 
@@ -2752,6 +2788,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.startedFromEmptySpace = false;
     inter.anchorOffset = null;
     inter.resizeElId = null;
+    cutStartWorldRef.current = null;
+    cutCursorRef.current = null;
+    setCutStartWorld(null);
+    setCutCursor(null);
     setIsPanning(false);
     setIsErasingActive(false);
     setIsDraggingCutCursor(false);
@@ -3031,6 +3071,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             setHoveredElId(null);
             setHoveredHandleKey(null);
             setGridSnapPoint(null);
+            cutCursorRef.current = null;
+            setCutCursor(null);
           }
         }}
       >
@@ -3881,14 +3923,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         </div>
       )}
 
-      {/* 相對位移「拉線切割工具」十字紅點游標（吸附成功時顯示綠色高亮定位框／光圈，未吸附維持紅點） */}
+      {/* 拉線切割工具十字紅點游標（mobile+touch 自動上移 45px 防指腹遮擋；desktop 緊跟滑鼠 0px 偏移；吸附時亮起綠色定位框） */}
       {workspaceMode === 'DRAW' &&
         activeTool === 'CUT' &&
+        cutCursor &&
         (() => {
-          const c = containerRef.current;
-          const fallbackPt = c ? { x: c.clientWidth / 2, y: c.clientHeight / 2 } : null;
-          const pt = cutSnapState?.snappedScreen || cutCursor || fallbackPt;
-          if (!pt) return null;
+          const pt = cutSnapState?.snappedScreen || cutCursor;
           const isSnapped = Boolean(cutSnapState?.snapped);
           return (
             <div
@@ -3928,15 +3968,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           );
         })()}
 
-      {/* 拉線切割工具浮動操作列（兩步驟相對位移控制＋即時磁吸鎖定狀態＋交點數＋一鍵確認切割） */}
+      {/* 拉線切割工具極簡狀態膠囊（單筆按住拖曳、放開即切，零確認按鈕干擾） */}
       {workspaceMode === 'DRAW' && activeTool === 'CUT' && (
         <div
           id="cut-tool-bar"
-          onPointerDown={(e) => e.stopPropagation()}
-          onPointerUp={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-          onWheel={(e) => e.stopPropagation()}
-          className={`no-print absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-white/95 backdrop-blur-md border rounded-2xl shadow-lg shadow-slate-900/10 px-3 py-1.5 text-xs max-w-[94vw] transition-colors ${
+          className={`no-print pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-white/95 backdrop-blur-md border rounded-2xl shadow-lg shadow-slate-900/10 px-3 py-1.5 text-xs max-w-[94vw] transition-colors ${
             cutSnapState?.snapped ? 'border-emerald-300/95' : 'border-rose-200/90'
           }`}
         >
@@ -3951,42 +3987,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             </span>
           )}
           {!cutStartWorld ? (
-            <>
-              <span className="font-semibold text-slate-700 truncate">
-                步驟 1：滑動畫布移紅點，輕點或按鈕定起點
-              </span>
-              <button
-                type="button"
-                onClick={confirmCutStart}
-                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 transition"
-              >
-                設定起點
-              </button>
-            </>
+            <span className="font-semibold text-slate-700 truncate">
+              按住起點拖曳，放開即自動切割
+            </span>
           ) : (
-            <>
-              <span className="font-semibold text-slate-700 truncate">
-                步驟 2：滑動拉切割線
-                <span className="ml-1.5 font-mono text-rose-600 font-bold">
-                  ({cutPreview?.intersections.length ?? 0} 處交點)
-                </span>
+            <span className="font-semibold text-slate-700 truncate">
+              放開即自動切割
+              <span className="ml-1.5 font-mono text-rose-600 font-bold">
+                ({cutPreview?.intersections.length ?? 0} 處交點)
               </span>
-              <button
-                type="button"
-                disabled={!cutPreview || cutPreview.intersections.length === 0}
-                onClick={executeCutLine}
-                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white font-semibold shrink-0 transition"
-              >
-                確認切割
-              </button>
-              <button
-                type="button"
-                onClick={resetCutLine}
-                className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 font-semibold shrink-0 transition"
-              >
-                重設
-              </button>
-            </>
+            </span>
           )}
         </div>
       )}

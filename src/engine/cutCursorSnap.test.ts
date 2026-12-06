@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { CanvasElement } from '../types/element';
-import { resolveCutCursorSnap } from './cutCursorSnap';
+import {
+  applyCutTouchScreenOffset,
+  CUT_MOBILE_TOUCH_OFFSET_Y,
+  resolveCutCursorSnap,
+} from './cutCursorSnap';
 import { getGridStepPx } from './gridSnap';
 
 const SCALE = { scaleCm: 1, scaleM: 1 };
@@ -175,5 +179,49 @@ describe('拉線切割工具（方式 B）游標磁吸捕捉引擎', () => {
     );
     expect(res.snapped).toBe(false);
     expect(res.point).toEqual({ x: 2, y: 52 });
+  });
+
+  it('僅在 mobile 模式且輸入為 touch 時套用固定 screenY - 45 向上偏移，desktop 或滑鼠嚴格維持 0px 偏移', () => {
+    expect(CUT_MOBILE_TOUCH_OFFSET_Y).toBe(45);
+
+    // iPhone / 行動觸控模式 + touch：起點、拖曳、放開一律精準上移 45px
+    const mobileTouchStart = applyCutTouchScreenOffset(
+      { x: 180, y: 300 },
+      { deviceMode: 'mobile', pointerType: 'touch', rectWidth: 390, rectHeight: 700 }
+    );
+    expect(mobileTouchStart).toEqual({ x: 180, y: 255 });
+
+    const mobileTouchEnd = applyCutTouchScreenOffset(
+      { x: 260, y: 420 },
+      { deviceMode: 'mobile', pointerType: 'touch', rectWidth: 390, rectHeight: 700 }
+    );
+    expect(mobileTouchEnd).toEqual({ x: 260, y: 375 });
+
+    // 貼近畫布頂部時安全夾於 8px 不超出邊界
+    const clampedTop = applyCutTouchScreenOffset(
+      { x: 100, y: 20 },
+      { deviceMode: 'mobile', pointerType: 'touch', rectWidth: 390, rectHeight: 700 }
+    );
+    expect(clampedTop).toEqual({ x: 100, y: 8 });
+
+    // 電腦桌面模式 + mouse：嚴格維持 0px 偏移
+    const desktopMouse = applyCutTouchScreenOffset(
+      { x: 500, y: 300 },
+      { deviceMode: 'desktop', pointerType: 'mouse', rectWidth: 1280, rectHeight: 800 }
+    );
+    expect(desktopMouse).toEqual({ x: 500, y: 300 });
+
+    // 電腦桌面模式即使收到 touch 或 mobile 收到 mouse：均維持 0px 偏移
+    const desktopTouch = applyCutTouchScreenOffset(
+      { x: 500, y: 300 },
+      { deviceMode: 'desktop', pointerType: 'touch', rectWidth: 1280, rectHeight: 800 }
+    );
+    expect(desktopTouch).toEqual({ x: 500, y: 300 });
+
+    const mobileMouse = applyCutTouchScreenOffset(
+      { x: 180, y: 300 },
+      { deviceMode: 'mobile', pointerType: 'mouse', rectWidth: 390, rectHeight: 700 }
+    );
+    expect(mobileMouse).toEqual({ x: 180, y: 300 });
   });
 });
