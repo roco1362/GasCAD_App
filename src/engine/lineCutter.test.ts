@@ -52,7 +52,7 @@ describe('拉線交點切割演算法（方式 B）', () => {
     expect(res.elements[1].strokeDashArray).toBe('6 4');
   });
 
-  it('橫切矩形產生 2 個交點並切開為上下 2 個獨立連續區段，且重算緊貼邊界框與中心點並清除舊寬高', () => {
+  it('橫切矩形產生 2 個交點並切開為上下 2 個獨立連續區段，且重算緊貼邊界框、中心點與實際寬高', () => {
     const rect = makeEl({ id: 'rect_1', defId: 'draw_rect', x: 100, y: 100, w: 120, h: 80 });
     const preview = computeCutIntersections([rect], { x: 0, y: 100 }, { x: 200, y: 100 });
     expect(preview).toHaveLength(2);
@@ -72,8 +72,8 @@ describe('拉線交點切割演算法（方式 B）', () => {
     for (const frag of res.elements) {
       expect(frag.defId).toBe('draw_freehand');
       expect(frag.x).toBeCloseTo(100, 2);
-      expect('w' in frag).toBe(false);
-      expect('h' in frag).toBe(false);
+      expect(frag.w).toBeCloseTo(120, 2);
+      expect(frag.h).toBeCloseTo(40, 2);
       expect('r' in frag).toBe(false);
       expect('sides' in frag).toBe(false);
       const localBox = getFreehandLocalBox(frag)!;
@@ -84,10 +84,11 @@ describe('拉線交點切割演算法（方式 B）', () => {
     }
   });
 
-  it('偏心切割圓形時：各弧段納入真實軸向極值點、捨棄舊半徑外框並將中心重設至最小包絡矩形中心', () => {
+  it('偏心切割圓形時：各弧段納入真實軸向極值點、寫入緊貼寬高並僅保留 strokeWidth/2 外框緩衝', () => {
     // 圓心 (0, 0)、半徑 50，於 y = 30 水平切開 → 交點 (±40, 30)
-    // 小弧段應緊貼 x ∈ [-40, 40], y ∈ [30, 50] → 新中心 (0, 40)
-    // 大弧段應命中左右極值 x = ±50 與頂端極值 y = -50 → x ∈ [-50, 50], y ∈ [-50, 30] → 新中心 (0, -10)
+    // 小弧段幾何範圍 x ∈ [-40, 40], y ∈ [30, 50] → 新中心 (0, 40), w=80, h=20
+    // 大弧段幾何範圍 x ∈ [-50, 50], y ∈ [-50, 30] → 新中心 (0, -10), w=100, h=80
+    // 線寬 strokeWidth = 3.5 → 外框緩衝半寬 = 1.75
     const circle = makeEl({ id: 'c_1', defId: 'draw_circle', x: 0, y: 0, r: 50 });
     const preview = computeCutIntersections([circle], { x: -80, y: 30 }, { x: 80, y: 30 });
     expect(preview).toHaveLength(2);
@@ -106,29 +107,33 @@ describe('拉線交點切割演算法（方式 B）', () => {
     expect('r' in minorArc).toBe(false);
     expect('r' in majorArc).toBe(false);
 
-    // 小弧段緊貼包圍盒與新中心
+    // 小弧段緊貼包圍盒、新寬高與新中心（含 strokeWidth/2 = 1.75）
     expect(minorArc.x).toBeCloseTo(0, 2);
     expect(minorArc.y).toBeCloseTo(40, 2);
+    expect(minorArc.w).toBeCloseTo(80, 1);
+    expect(minorArc.h).toBeCloseTo(20, 1);
     const minorWorld = getElementWorldBounds(minorArc, SCALE);
-    expect(minorWorld.minX).toBeCloseTo(-40, 1);
-    expect(minorWorld.maxX).toBeCloseTo(40, 1);
-    expect(minorWorld.minY).toBeCloseTo(30, 1);
-    expect(minorWorld.maxY).toBeCloseTo(50, 1);
+    expect(minorWorld.minX).toBeCloseTo(-41.75, 1);
+    expect(minorWorld.maxX).toBeCloseTo(41.75, 1);
+    expect(minorWorld.minY).toBeCloseTo(28.25, 1);
+    expect(minorWorld.maxY).toBeCloseTo(51.75, 1);
     const minorLocal = getFreehandLocalBox(minorArc)!;
     expect((minorLocal.minX + minorLocal.maxX) / 2).toBeCloseTo(0, 2);
     expect((minorLocal.minY + minorLocal.maxY) / 2).toBeCloseTo(0, 2);
 
-    // 大弧段精準命中 ±50 極值點與新中心 (0, -10)
+    // 大弧段精準命中 ±50 極值點、新寬高與新中心 (0, -10)
     expect(majorArc.x).toBeCloseTo(0, 2);
     expect(majorArc.y).toBeCloseTo(-10, 2);
+    expect(majorArc.w).toBeCloseTo(100, 1);
+    expect(majorArc.h).toBeCloseTo(80, 1);
     const majorWorld = getElementWorldBounds(majorArc, SCALE);
-    expect(majorWorld.minX).toBeCloseTo(-50, 2);
-    expect(majorWorld.maxX).toBeCloseTo(50, 2);
-    expect(majorWorld.minY).toBeCloseTo(-50, 2);
-    expect(majorWorld.maxY).toBeCloseTo(30, 1);
+    expect(majorWorld.minX).toBeCloseTo(-51.75, 2);
+    expect(majorWorld.maxX).toBeCloseTo(51.75, 2);
+    expect(majorWorld.minY).toBeCloseTo(-51.75, 2);
+    expect(majorWorld.maxY).toBeCloseTo(31.75, 1);
   });
 
-  it('切割二次曲線（draw_curve）後依真實極值點重算最小包絡矩形與中心，並清除舊控制點欄位', () => {
+  it('切割二次曲線（draw_curve）後依真實極值點重算緊貼邊界框與中心，並清除舊控制點欄位', () => {
     // 拱形二次曲線：P1=(-60, 0), Ctrl=(0, -80), P2=(60, 0) → 最高點在 t=0.5 為 (0, -40)
     const curve = makeEl({
       id: 'cv_1',
@@ -156,15 +161,44 @@ describe('拉線交點切割演算法（方式 B）', () => {
     expect('cy' in leftArc).toBe(false);
     expect(leftArc.x).toBeCloseTo(-30, 1);
     expect(leftArc.y).toBeCloseTo(-20, 1);
+    expect(leftArc.w).toBeCloseTo(60, 1);
+    expect(leftArc.h).toBeCloseTo(40, 1);
     expect(rightArc.x).toBeCloseTo(30, 1);
     expect(rightArc.y).toBeCloseTo(-20, 1);
 
+    // 含 strokeWidth/2 = 1.75 緩衝
     const leftWorld = getElementWorldBounds(leftArc, SCALE);
-    expect(leftWorld.minX).toBeCloseTo(-60, 1);
-    expect(leftWorld.maxX).toBeCloseTo(0, 1);
-    expect(leftWorld.minY).toBeCloseTo(-40, 1);
-    expect(leftWorld.maxY).toBeCloseTo(0, 1);
+    expect(leftWorld.minX).toBeCloseTo(-61.75, 1);
+    expect(leftWorld.maxX).toBeCloseTo(1.75, 1);
+    expect(leftWorld.minY).toBeCloseTo(-41.75, 1);
+    expect(leftWorld.maxY).toBeCloseTo(1.75, 1);
   });
+
+  it('切割屬於群組的圓形為上下半圓時，兩獨立殘片自動解除群組關聯（groupId = null）避免選取外框黏連', () => {
+    const groupedCircle = makeEl({
+      id: 'grp_c_1',
+      defId: 'draw_circle',
+      x: 0,
+      y: 0,
+      r: 50,
+      groupId: 'grp_test',
+    });
+    let seq = 60;
+    const res = cutElementsWithLine([groupedCircle], { x: -80, y: 0 }, { x: 80, y: 0 }, SCALE, () => `el_${seq++}`);
+    expect(res.changed).toBe(true);
+    expect(res.elements).toHaveLength(2);
+
+    const sorted = [...res.elements].sort((a, b) => a.y - b.y);
+    expect(sorted[0].groupId).toBeNull();
+    expect(sorted[1].groupId).toBeNull();
+    expect(sorted[0].y).toBeCloseTo(-25, 1);
+    expect(sorted[1].y).toBeCloseTo(25, 1);
+    expect(sorted[0].w).toBeCloseTo(100, 1);
+    expect(sorted[0].h).toBeCloseTo(50, 1);
+    expect(sorted[1].w).toBeCloseTo(100, 1);
+    expect(sorted[1].h).toBeCloseTo(50, 1);
+  });
+
 
   it('嚴格保護文字標示、鎖定物件與標準零件圖塊不被誤切', () => {
     const textEl = makeEl({ id: 'txt_1', defId: 'draw_text', customText: 'PE Ø25-3.0' });
