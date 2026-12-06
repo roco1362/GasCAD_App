@@ -40,6 +40,14 @@ export interface CanvasElement {
   labelAngle: number;
   /** 線型圖塊（管線）於屬性面板輸入之標示長度字串（例：'3.0'），用於組合 `PE Ø25-3.0` 與 BOM 強制計量（與畫布繪製長度 lengthM 解耦） */
   pipeLabelLength?: string;
+  /** 線型圖塊標示文字沿線相對比例位置（0=起點、0.5=中點、1=終點，允許 [-0.25, 1.25]，預設 0.5） */
+  labelPosRatio?: number;
+  /** 線型圖塊標示文字所在法線側（-1=視覺上側、1=視覺下側，預設 -1） */
+  labelSide?: -1 | 1;
+  /** 非線性圖塊兩段式折線引線「中間折點」相對圖塊中心 (el.x, el.y) 的世界偏移量 */
+  labelLeaderElbow?: Point;
+  /** 非線性圖塊兩段式折線引線「末端文字控制點」相對圖塊中心 (el.x, el.y) 的世界偏移量 */
+  labelLeaderText?: Point;
 
   // 基礎繪圖幾何與外觀欄位（strokeWidth / fontSize 亦供貼圖區圖塊覆寫線粗與標示字級並隨專案保存）
   x1?: number;
