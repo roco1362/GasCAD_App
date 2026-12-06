@@ -66,6 +66,7 @@ import {
   computeOrthoLockedDelta,
   formatOrthoDragBadgeText,
   getSelectionBoundsCenter,
+  isPointInsideSelectionBounds,
   type OrthoLockAxis,
 } from '../../engine/orthoDrag';
 import {
@@ -1501,13 +1502,25 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // C. 多選群組外框熱區拖曳
+    // C. 優先判定：游標命中「目前已選取的物件／多選群組熱區／選取外框包圍盒內」
+    // 無論是否按住 Shift 鍵，一律優先進入物件拖曳移動（DRAG_EL / DRAG_GROUP），絕不誤入框選或取消選取
+    const selectedEls = st.elements.filter((el) => st.selectedIds.includes(el.id));
+    const elNode = target?.closest?.('[data-el-id]');
+    const hitElId = elNode ? elNode.getAttribute('data-el-id') : null;
+    const hitSelectedDom = Boolean(hitElId && st.selectedIds.includes(hitElId));
     const groupZone = target?.closest?.('[data-group-drag-zone]');
-    if (groupZone && st.selectedIds.length >= 2) {
-      const movable = st.elements.filter((el) => st.selectedIds.includes(el.id) && !el.locked);
+    const hitSelectedArea =
+      selectedEls.length > 0 &&
+      (Boolean(groupZone && st.selectedIds.length >= 2) ||
+        hitSelectedDom ||
+        ((e.shiftKey || !hitElId) &&
+          isPointInsideSelectionBounds(worldPt, selectedEls, sc, st.zoom, cBlocks, bMeta)));
+
+    if (hitSelectedArea) {
+      const movable = selectedEls.filter((el) => !el.locked);
       if (movable.length === 0) return;
       const rect = svg.getBoundingClientRect();
-      inter.mode = 'DRAG_GROUP';
+      inter.mode = movable.length >= 2 ? 'DRAG_GROUP' : 'DRAG_EL';
       inter.startWorld = worldPt;
       inter.startClient = { x: e.clientX, y: e.clientY };
       inter.dragPointerType = e.pointerType;
@@ -1539,19 +1552,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // D. 點選單一物件（自動展開同群組；已選取物件按住 Shift 點擊時延後至未拖曳放開才取消選取，以支援「先按 Shift 看十字線再拖曳」）
-    const elNode = target?.closest?.('[data-el-id]');
-    if (elNode) {
-      const elId = elNode.getAttribute('data-el-id')!;
-      let deferredShiftDeselectId: string | null = null;
+    // D. 點選未選取的其他物件（無 Shift 改選該物件；按住 Shift 則加選入多選並進入拖曳）
+    if (hitElId) {
       if (e.shiftKey) {
-        if (st.selectedIds.includes(elId)) {
-          deferredShiftDeselectId = elId;
-        } else {
-          st.setSelectedIds([...st.selectedIds, elId], true);
-        }
-      } else if (!st.selectedIds.includes(elId)) {
-        st.setSelectedIds([elId], true);
+        st.setSelectedIds([...st.selectedIds, hitElId], true);
+      } else {
+        st.setSelectedIds([hitElId], true);
         st.setFloatDetailsOpen(false);
       }
 
@@ -1566,7 +1572,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.lastDragWorld = worldPt;
         inter.lastDragScreen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
         inter.dragStartCenter = getSelectionBoundsCenter(movable, sc, cBlocks, bMeta) || worldPt;
-        inter.pendingShiftDeselectId = deferredShiftDeselectId;
+        inter.pendingShiftDeselectId = null;
         inter.dragMoved = false;
         inter.historyPushed = false;
         inter.overLibrary = false;
@@ -1584,17 +1590,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         }
         inter.anchorOffset = bestAnchor ? { x: bestAnchor.x - worldPt.x, y: bestAnchor.y - worldPt.y } : null;
         svg.setPointerCapture(e.pointerId);
-      } else if (deferredShiftDeselectId) {
-        // 鎖定物件無法拖曳，維持原本 Shift+Click 立即取消選取行為
-        st.setSelectedIds(
-          st.selectedIds.filter((id) => id !== deferredShiftDeselectId),
-          false
-        );
       }
       return;
     }
 
-    // E. 已有選取物件時：無論鼠標在畫布何處，按住左鍵拖曳即可直接移動選取物件（純點擊不拖曳則取消選取）
+    // E. 已有選取物件且未按 Shift：於空白畫布拖曳可直接移動選取物件（純點擊不拖曳則取消選取）
     if (!e.shiftKey && st.selectedIds.length > 0) {
       const movable = st.elements.filter((el) => st.selectedIds.includes(el.id) && !el.locked);
       if (movable.length > 0) {
@@ -1618,7 +1618,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // F. 無選取物件（或按住 Shift）時在空白處左鍵：準備 AutoCAD 雙向框選
+    // F. 僅於空白畫布區域按下左鍵（無選取物件，或按住 Shift 於選取外框外之空白處）：啟動 AutoCAD 雙向框選
     if (!e.shiftKey) {
       st.clearSelection();
     }
@@ -4010,12 +4010,18 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 const inv = 1 / Math.max(0.15, zoom);
                 const span = 200000;
                 return (
-                  <g className="no-print pointer-events-none" data-shift-crosshair="true">
+                  <g
+                    className="no-print pointer-events-none"
+                    pointerEvents="none"
+                    style={{ pointerEvents: 'none' }}
+                    data-shift-crosshair="true"
+                  >
                     <line
                       x1={shiftCrosshairCenter.x - span}
                       y1={shiftCrosshairCenter.y}
                       x2={shiftCrosshairCenter.x + span}
                       y2={shiftCrosshairCenter.y}
+                      pointerEvents="none"
                       stroke="#2563eb"
                       strokeOpacity={0.62}
                       strokeWidth={1.15 * inv}
@@ -4026,6 +4032,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       y1={shiftCrosshairCenter.y - span}
                       x2={shiftCrosshairCenter.x}
                       y2={shiftCrosshairCenter.y + span}
+                      pointerEvents="none"
                       stroke="#2563eb"
                       strokeOpacity={0.62}
                       strokeWidth={1.15 * inv}
@@ -4035,6 +4042,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       cx={shiftCrosshairCenter.x}
                       cy={shiftCrosshairCenter.y}
                       r={3.2 * inv}
+                      pointerEvents="none"
                       fill="#2563eb"
                       fillOpacity={0.85}
                       stroke="#ffffff"
@@ -4051,12 +4059,18 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 const span = 200000;
                 const { axis, anchorWorld } = orthoDragGuide;
                 return (
-                  <g className="no-print pointer-events-none" data-ortho-axis={axis}>
+                  <g
+                    className="no-print pointer-events-none"
+                    pointerEvents="none"
+                    style={{ pointerEvents: 'none' }}
+                    data-ortho-axis={axis}
+                  >
                     <line
                       x1={axis === 'X' ? anchorWorld.x - span : anchorWorld.x}
                       y1={axis === 'Y' ? anchorWorld.y - span : anchorWorld.y}
                       x2={axis === 'X' ? anchorWorld.x + span : anchorWorld.x}
                       y2={axis === 'Y' ? anchorWorld.y + span : anchorWorld.y}
+                      pointerEvents="none"
                       stroke="#2563eb"
                       strokeOpacity={0.82}
                       strokeWidth={1.3 * inv}
@@ -4066,6 +4080,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       cx={anchorWorld.x}
                       cy={anchorWorld.y}
                       r={3.2 * inv}
+                      pointerEvents="none"
                       fill="#2563eb"
                       fillOpacity={0.9}
                       stroke="#ffffff"
@@ -4084,12 +4099,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                   key={`drag_ix_${idx}`}
                   transform={`translate(${pt.x}, ${pt.y})`}
                   className="no-print pointer-events-none"
+                  pointerEvents="none"
+                  style={{ pointerEvents: 'none' }}
                   data-drag-intersection={pt.kind}
                 >
                   <circle
                     cx={0}
                     cy={0}
                     r={7.5 * inv}
+                    pointerEvents="none"
                     fill="#f97316"
                     fillOpacity={0.22}
                     stroke="#ffffff"
@@ -4099,6 +4117,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     cx={0}
                     cy={0}
                     r={6.2 * inv}
+                    pointerEvents="none"
                     fill="none"
                     stroke="#ea580c"
                     strokeWidth={1.4 * inv}
@@ -4108,6 +4127,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     y1={-arm}
                     x2={arm}
                     y2={arm}
+                    pointerEvents="none"
                     stroke="#ffffff"
                     strokeWidth={3.2 * inv}
                     strokeLinecap="round"
@@ -4117,6 +4137,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     y1={-arm}
                     x2={-arm}
                     y2={arm}
+                    pointerEvents="none"
                     stroke="#ffffff"
                     strokeWidth={3.2 * inv}
                     strokeLinecap="round"
@@ -4126,6 +4147,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     y1={-arm}
                     x2={arm}
                     y2={arm}
+                    pointerEvents="none"
                     stroke="#ea580c"
                     strokeWidth={1.8 * inv}
                     strokeLinecap="round"
@@ -4135,6 +4157,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     y1={-arm}
                     x2={-arm}
                     y2={arm}
+                    pointerEvents="none"
                     stroke="#ea580c"
                     strokeWidth={1.8 * inv}
                     strokeLinecap="round"
@@ -4237,6 +4260,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               aria-hidden="true"
               style={{
                 transform: `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`,
+                pointerEvents: 'none',
               }}
               className="no-print pointer-events-none absolute left-0 top-0 z-30 px-2 py-0.5 rounded-md bg-slate-900/90 text-white text-[11px] font-mono font-semibold tracking-tight shadow-md border border-blue-400/50 whitespace-nowrap will-change-transform"
             >

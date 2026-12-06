@@ -1,7 +1,7 @@
 import { PX_PER_MM, type DimensionUnit } from '../constants/canvas';
 import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
-import { getUnionBounds } from './geometry';
+import { getElementWorldBounds, getUnionBounds } from './geometry';
 import { pxToMeters } from './scale';
 
 export type OrthoLockAxis = 'X' | 'Y';
@@ -29,6 +29,49 @@ export function getSelectionBoundsCenter(
     x: (bounds.minX + bounds.maxX) / 2,
     y: (bounds.minY + bounds.maxY) / 2,
   };
+}
+
+/**
+ * 判斷世界座標點是否落在目前選取物件的任一外框包圍盒內（或多選聯集外框內），
+ * 供 Shift 正交拖曳優先命中中空圖形（圓形、矩形、切割弧線、圖塊透明中心）而不誤觸框選。
+ */
+export function isPointInsideSelectionBounds(
+  worldPt: Point,
+  selectedElements: CanvasElement[],
+  scaleCtx: ScaleContext,
+  zoom: number,
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
+): boolean {
+  if (selectedElements.length === 0) return false;
+  const pad = 8 / Math.max(0.25, zoom);
+
+  for (const el of selectedElements) {
+    const b = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
+    if (
+      worldPt.x >= b.minX - pad &&
+      worldPt.x <= b.maxX + pad &&
+      worldPt.y >= b.minY - pad &&
+      worldPt.y <= b.maxY + pad
+    ) {
+      return true;
+    }
+  }
+
+  if (selectedElements.length >= 2) {
+    const union = getUnionBounds(selectedElements, scaleCtx, customBlocks, blockMetadata);
+    if (
+      union &&
+      worldPt.x >= union.minX - pad &&
+      worldPt.x <= union.maxX + pad &&
+      worldPt.y >= union.minY - pad &&
+      worldPt.y <= union.maxY + pad
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
