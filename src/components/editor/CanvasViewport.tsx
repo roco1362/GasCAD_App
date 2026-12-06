@@ -1860,9 +1860,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         useUiStore.getState().setCanvasDraggingElement(true);
       }
 
-      const rect = svg.getBoundingClientRect();
+      const rect = svgRef.current?.getBoundingClientRect();
       inter.lastDragWorld = worldPt;
-      inter.lastDragScreen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      inter.lastDragScreen = rect
+        ? { x: e.clientX - rect.left, y: e.clientY - rect.top }
+        : inter.lastDragScreen;
 
       // 僅在「繪圖區」開放將畫布物件拖入右側圖塊庫存成永久圖塊或表格
       const isOverLib = st.workspaceMode === 'DRAW' && onLibraryDragHover(e.clientX, e.clientY);
