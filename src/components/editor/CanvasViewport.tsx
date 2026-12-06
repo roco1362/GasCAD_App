@@ -23,10 +23,12 @@ import {
   getElementLabelColor,
   getElementLabelText,
   getElementTransformAttr,
+  getFreehandLocalBox,
   getUnionBounds,
   localToWorld,
   normalizeReadableLineAngle,
 } from '../../engine/geometry';
+import { resolveCutCursorSnap } from '../../engine/cutCursorSnap';
 import {
   computeLeaderLabelLayout,
   computeLinearLabelGrabOffsetPx,
@@ -238,6 +240,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const zoom = useEditorStore((s) => s.zoom);
   const canvasAngle = useEditorStore((s) => s.canvasAngle);
   const showGrid = useEditorStore((s) => s.showGrid);
+  const snapEnabled = useEditorStore((s) => s.snapEnabled);
   const gridStyle = useEditorStore((s) => s.gridStyle);
   const gridSpacingCm = useEditorStore((s) => s.gridSpacingCm);
   const gridOpacity = useEditorStore((s) => s.gridOpacity);
@@ -454,47 +457,116 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
   }, [activeTool, workspaceMode]);
 
-  const resolveCutCursorWorld = (): Point | null => {
+  const resolveCutCursorSnapNow = () => {
     const svg = svgRef.current;
-    const pt = cutCursorRef.current || cutCursor;
-    if (!svg || !pt) return null;
+    const rawScreen = cutCursorRef.current || cutCursor;
+    if (!svg || !rawScreen) return null;
     const rect = svg.getBoundingClientRect();
     const st = useEditorStore.getState();
-    return clientToWorldPoint(rect.left + pt.x, rect.top + pt.y, rect, {
+    const lib = useLibraryStore.getState();
+    const vp = {
       panX: st.panX,
       panY: st.panY,
       zoom: st.zoom,
       canvasAngle: st.canvasAngle,
+    };
+    const rawWorld = clientToWorldPoint(rect.left + rawScreen.x, rect.top + rawScreen.y, rect, vp);
+    const snap = resolveCutCursorSnap(rawWorld, st.elements, {
+      zoom: st.zoom,
+      snapEnabled: st.snapEnabled,
+      scaleCtx: { scaleCm: st.scaleCm, scaleM: st.scaleM },
+      gridCfg: {
+        showGrid: st.showGrid,
+        gridStyle: st.gridStyle,
+        gridSpacingCm: st.gridSpacingCm,
+        zoom: st.zoom,
+      },
+      customBlocks: lib.customBlocks,
+      blockMetadata: lib.blockMetadata,
     });
+    const snappedScreen = snap.snapped ? worldToContainerPoint(snap.point.x, snap.point.y, vp) : rawScreen;
+    return {
+      rawScreen,
+      rawWorld,
+      snappedWorld: snap.point,
+      snappedScreen,
+      ...snap,
+    };
   };
 
-  const cutPreview = useMemo(() => {
-    if (workspaceMode !== 'DRAW' || activeTool !== 'CUT' || !cutStartWorld || !cutCursor) {
+  /** 即時計算切割游標吸附狀態（保持原始 cutCursor 與吸附後 snappedScreen／snappedWorld 嚴格分離，避免微滑黏滯） */
+  const cutSnapState = useMemo(() => {
+    if (workspaceMode !== 'DRAW' || activeTool !== 'CUT' || !cutCursor) {
       return null;
     }
     const svg = svgRef.current;
     if (!svg) return null;
     const rect = svg.getBoundingClientRect();
-    const endWorld = clientToWorldPoint(rect.left + cutCursor.x, rect.top + cutCursor.y, rect, {
-      panX,
-      panY,
+    const vp = { panX, panY, zoom, canvasAngle };
+    const rawWorld = clientToWorldPoint(rect.left + cutCursor.x, rect.top + cutCursor.y, rect, vp);
+    const snap = resolveCutCursorSnap(rawWorld, elements, {
       zoom,
-      canvasAngle,
+      snapEnabled,
+      scaleCtx: { scaleCm, scaleM },
+      gridCfg: {
+        showGrid,
+        gridStyle,
+        gridSpacingCm,
+        zoom,
+      },
+      customBlocks,
+      blockMetadata,
     });
+    const snappedScreen = snap.snapped ? worldToContainerPoint(snap.point.x, snap.point.y, vp) : cutCursor;
+    return {
+      rawScreen: cutCursor,
+      rawWorld,
+      snappedWorld: snap.point,
+      snappedScreen,
+      ...snap,
+    };
+  }, [
+    workspaceMode,
+    activeTool,
+    cutCursor,
+    elements,
+    panX,
+    panY,
+    zoom,
+    canvasAngle,
+    snapEnabled,
+    scaleCm,
+    scaleM,
+    showGrid,
+    gridStyle,
+    gridSpacingCm,
+    customBlocks,
+    blockMetadata,
+  ]);
+
+  const cutPreview = useMemo(() => {
+    if (workspaceMode !== 'DRAW' || activeTool !== 'CUT' || !cutStartWorld || !cutSnapState) {
+      return null;
+    }
+    const endWorld = cutSnapState.snappedWorld;
     const intersections = computeCutIntersections(elements, cutStartWorld, endWorld);
     return {
       startWorld: cutStartWorld,
       endWorld,
       intersections,
     };
-  }, [workspaceMode, activeTool, cutStartWorld, cutCursor, elements, panX, panY, zoom, canvasAngle]);
+  }, [workspaceMode, activeTool, cutStartWorld, cutSnapState, elements]);
 
   const confirmCutStart = () => {
-    const pt = resolveCutCursorWorld();
-    if (!pt) return;
-    cutStartWorldRef.current = pt;
-    setCutStartWorld(pt);
-    showToast('已定切割起點，滑動畫布任意處拉出切割線');
+    const resolved = resolveCutCursorSnapNow();
+    if (!resolved) return;
+    cutStartWorldRef.current = resolved.snappedWorld;
+    setCutStartWorld(resolved.snappedWorld);
+    showToast(
+      resolved.snapped
+        ? `已定切割起點（磁吸：${resolved.label}），滑動畫布任意處拉出切割線`
+        : '已定切割起點，滑動畫布任意處拉出切割線'
+    );
   };
 
   const resetCutLine = () => {
@@ -504,9 +576,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const executeCutLine = () => {
     const startPt = cutStartWorldRef.current;
-    const endPt = resolveCutCursorWorld();
-    if (!startPt || !endPt) return;
-    const res = useEditorStore.getState().cutDrawElementsByLine(startPt, endPt);
+    const resolved = resolveCutCursorSnapNow();
+    if (!startPt || !resolved) return;
+    const res = useEditorStore.getState().cutDrawElementsByLine(startPt, resolved.snappedWorld);
     if (res.changed) {
       showToast(`✂ 已於 ${res.cutCount} 處交點切開 ${res.splitElementCount} 個物件（2 指輕點可復原）`);
       cutStartWorldRef.current = null;
@@ -1540,7 +1612,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 1a2. 相對位移拉線切割工具：依指標相對位移 (Δx, Δy) 移動紅點十字準心（零手指遮擋）
+    // 1a2. 相對位移拉線切割工具：依指標相對位移 (Δx, Δy) 累加原始游標座標（與吸附座標分離防黏滯）
     if (inter.mode === 'CUT_MOVE') {
       const svg = svgRef.current;
       if (!svg) return;
@@ -1556,7 +1628,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       };
       cutCursorRef.current = nextScreen;
       setCutCursor(nextScreen);
-      onCursorWorldChange(getWorldFromClient(rect.left + nextScreen.x, rect.top + nextScreen.y));
+      const resolved = resolveCutCursorSnapNow();
+      onCursorWorldChange(
+        resolved ? resolved.snappedWorld : getWorldFromClient(rect.left + nextScreen.x, rect.top + nextScreen.y)
+      );
       return;
     }
 
@@ -2668,6 +2743,32 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         });
         continue;
       }
+      if (el.defId === 'draw_freehand') {
+        const box = getFreehandLocalBox(el);
+        if (box) {
+          const freehandPad = 6;
+          const hw = Math.max(4, (box.maxX - box.minX) / 2);
+          const hh = Math.max(4, (box.maxY - box.minY) / 2);
+          const w = (hw + freehandPad) * 2 * zoom;
+          const h = (hh + freehandPad) * 2 * zoom;
+          const worldCenter = localToWorld(
+            el,
+            (box.minX + box.maxX) / 2,
+            (box.minY + box.maxY) / 2
+          );
+          const center = worldToContainerPoint(worldCenter.x, worldCenter.y, vp);
+          list.push({
+            id: el.id,
+            left: center.x - w / 2,
+            top: center.y - h / 2,
+            width: w,
+            height: h,
+            angle: (el.angle || 0) + canvasAngle,
+            locked: Boolean(el.locked),
+          });
+          continue;
+        }
+      }
       const hw = def.isFrame
         ? 360
         : el.defId === 'draw_rect'
@@ -3433,6 +3534,76 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               );
             })()}
 
+            {/* 拉線切割工具：鄰近節點輔助亮點與綠色高亮磁吸定位標記 */}
+            {workspaceMode === 'DRAW' &&
+              activeTool === 'CUT' &&
+              cutSnapState &&
+              (() => {
+                const inv = 1 / Math.max(0.25, zoom);
+                return (
+                  <g className="pointer-events-none" data-cut-snap-overlay="true">
+                    {cutSnapState.nearbyNodes.map((n, idx) => (
+                      <NodeMarker
+                        key={`cut_near_${n.elId}_${n.kind}_${idx}`}
+                        node={n}
+                        color="#10b981"
+                      />
+                    ))}
+                    {cutSnapState.snapped && cutSnapState.kind === 'grid' && (
+                      <GridSnapMarker pt={cutSnapState.point} zoom={zoom} strong />
+                    )}
+                    {cutSnapState.snapped && cutSnapState.kind !== 'grid' && (
+                      <g
+                        transform={`translate(${cutSnapState.point.x.toFixed(2)}, ${cutSnapState.point.y.toFixed(2)})`}
+                      >
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={10.5 * inv}
+                          fill="#10b981"
+                          fillOpacity={0.2}
+                          stroke="#10b981"
+                          strokeWidth={1.6 * inv}
+                        />
+                        {cutSnapState.kind === 'intersection' ? (
+                          <>
+                            <line
+                              x1={-5.5 * inv}
+                              y1={-5.5 * inv}
+                              x2={5.5 * inv}
+                              y2={5.5 * inv}
+                              stroke="#059669"
+                              strokeWidth={2 * inv}
+                              strokeLinecap="round"
+                            />
+                            <line
+                              x1={5.5 * inv}
+                              y1={-5.5 * inv}
+                              x2={-5.5 * inv}
+                              y2={5.5 * inv}
+                              stroke="#059669"
+                              strokeWidth={2 * inv}
+                              strokeLinecap="round"
+                            />
+                          </>
+                        ) : (
+                          <rect
+                            x={-5.5 * inv}
+                            y={-5.5 * inv}
+                            width={11 * inv}
+                            height={11 * inv}
+                            rx={cutSnapState.kind === 'nearest' ? 5.5 * inv : 2 * inv}
+                            fill="none"
+                            stroke="#059669"
+                            strokeWidth={2 * inv}
+                          />
+                        )}
+                      </g>
+                    )}
+                  </g>
+                );
+              })()}
+
             {/* 懸停最近節點提示（端點圓圈 / 中點三角） */}
             {hoverNode && <NodeMarker node={hoverNode} color="#10b981" />}
 
@@ -3604,17 +3775,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         </div>
       )}
 
-      {/* 相對位移「拉線切割工具」十字紅點游標（獨立 GPU 合成 HTML 圖層） */}
+      {/* 相對位移「拉線切割工具」十字紅點游標（吸附成功時顯示綠色高亮定位框／光圈，未吸附維持紅點） */}
       {workspaceMode === 'DRAW' &&
         activeTool === 'CUT' &&
         (() => {
           const c = containerRef.current;
           const fallbackPt = c ? { x: c.clientWidth / 2, y: c.clientHeight / 2 } : null;
-          const pt = cutCursor || fallbackPt;
+          const pt = cutSnapState?.snappedScreen || cutCursor || fallbackPt;
           if (!pt) return null;
+          const isSnapped = Boolean(cutSnapState?.snapped);
           return (
             <div
               id="cut-cursor-overlay"
+              data-cut-snapped={isSnapped ? cutSnapState?.kind || 'true' : 'false'}
               aria-hidden="true"
               style={{
                 transform: `translate3d(${(pt.x - 16).toFixed(1)}px, ${(pt.y - 16).toFixed(1)}px, 0)`,
@@ -3623,14 +3796,33 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 isDraggingCutCursor ? 'scale-105' : ''
               }`}
             >
-              <span className="absolute w-7 h-[1.5px] bg-rose-600/85 shadow-[0_0_2px_#fff]" />
-              <span className="absolute h-7 w-[1.5px] bg-rose-600/85 shadow-[0_0_2px_#fff]" />
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 ring-2 ring-white shadow-sm" />
+              {isSnapped && (
+                <span
+                  className={`absolute w-6 h-6 border-2 border-emerald-500 bg-emerald-400/18 shadow-[0_0_0_1.5px_rgba(255,255,255,0.95),0_0_10px_rgba(16,185,129,0.55)] ${
+                    cutSnapState?.kind === 'nearest' ? 'rounded-full' : 'rounded-md'
+                  }`}
+                />
+              )}
+              <span
+                className={`absolute w-7 h-[1.5px] shadow-[0_0_2px_#fff] ${
+                  isSnapped ? 'bg-emerald-600/90' : 'bg-rose-600/85'
+                }`}
+              />
+              <span
+                className={`absolute h-7 w-[1.5px] shadow-[0_0_2px_#fff] ${
+                  isSnapped ? 'bg-emerald-600/90' : 'bg-rose-600/85'
+                }`}
+              />
+              <span
+                className={`w-2.5 h-2.5 rounded-full ring-2 ring-white shadow-sm ${
+                  isSnapped ? 'bg-emerald-500' : 'bg-rose-600'
+                }`}
+              />
             </div>
           );
         })()}
 
-      {/* 拉線切割工具浮動操作列（兩步驟相對位移控制＋即時交點數＋一鍵確認切割） */}
+      {/* 拉線切割工具浮動操作列（兩步驟相對位移控制＋即時磁吸鎖定狀態＋交點數＋一鍵確認切割） */}
       {workspaceMode === 'DRAW' && activeTool === 'CUT' && (
         <div
           id="cut-tool-bar"
@@ -3638,9 +3830,20 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           onPointerUp={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
-          className="no-print absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-white/95 backdrop-blur-md border border-rose-200/90 rounded-2xl shadow-lg shadow-slate-900/10 px-3 py-1.5 text-xs max-w-[94vw]"
+          className={`no-print absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-white/95 backdrop-blur-md border rounded-2xl shadow-lg shadow-slate-900/10 px-3 py-1.5 text-xs max-w-[94vw] transition-colors ${
+            cutSnapState?.snapped ? 'border-emerald-300/95' : 'border-rose-200/90'
+          }`}
         >
-          <span className="w-2.5 h-2.5 rounded-full bg-rose-600 shrink-0 animate-pulse" />
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              cutSnapState?.snapped ? 'bg-emerald-500' : 'bg-rose-600 animate-pulse'
+            }`}
+          />
+          {cutSnapState?.snapped && (
+            <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-[11px] shrink-0">
+              磁吸：{cutSnapState.label}
+            </span>
+          )}
           {!cutStartWorld ? (
             <>
               <span className="font-semibold text-slate-700 truncate">
