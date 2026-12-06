@@ -7,6 +7,7 @@ import {
   formatOrthoDragBadgeText,
   getArrowKeyNudgeDelta,
   getSelectionBoundsCenter,
+  isPointInsideSelectionBounds,
 } from './orthoDrag';
 
 describe('鍵盤 1mm 定點微動與滑鼠 Shift 正交拖曳鎖定', () => {
@@ -98,6 +99,46 @@ describe('鍵盤 1mm 定點微動與滑鼠 Shift 正交拖曳鎖定', () => {
     const multiCenter = getSelectionBoundsCenter([r1, r2], { scaleCm: 1, scaleM: 1 });
     expect(multiCenter?.x).toBeCloseTo(50, 2);
     expect(multiCenter?.y).toBeCloseTo(30, 2);
+  });
+
+  it('點擊在中空圓形／切割弧線／多選外框內部時優先判定命中選取區，空白畫布則回傳 false', () => {
+    const sc = { scaleCm: 1, scaleM: 1 };
+    const common: Omit<CanvasElement, 'id' | 'defId' | 'x' | 'y'> = {
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+    const hollowCircle: CanvasElement = { ...common, id: 'c1', defId: 'draw_circle', x: 100, y: 100, r: 50 };
+    const cutArc: CanvasElement = {
+      ...common,
+      id: 'arc1',
+      defId: 'draw_freehand',
+      x: 0,
+      y: 25,
+      points: [
+        { x: -50, y: -25 },
+        { x: 0, y: 25 },
+        { x: 50, y: -25 },
+      ],
+    };
+
+    // 點擊中空圓形正中心（十字虛線中心點）→ 命中選取區
+    expect(isPointInsideSelectionBounds({ x: 100, y: 100 }, [hollowCircle], sc, 1)).toBe(true);
+    // 點擊中空圓形外遠處空白畫布 → 未命中
+    expect(isPointInsideSelectionBounds({ x: 250, y: 100 }, [hollowCircle], sc, 1)).toBe(false);
+    // 點擊切割下半圓弧包圍盒中心 (0, 25) → 命中選取區
+    expect(isPointInsideSelectionBounds({ x: 0, y: 25 }, [cutArc], sc, 1)).toBe(true);
+    // 多選聯集包圍盒中央空隙 → 命中選取區
+    expect(isPointInsideSelectionBounds({ x: 50, y: 60 }, [hollowCircle, cutArc], sc, 1)).toBe(true);
   });
 });
 
