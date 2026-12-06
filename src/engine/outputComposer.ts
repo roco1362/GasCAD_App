@@ -10,13 +10,11 @@ import type {
 } from '../types/project';
 import { generateBomSummary, type BomResolveOptions } from './bom';
 import {
-  getElementLabelColor,
-  getElementLabelPose,
-  getElementLabelText,
   getElementTransformAttr,
   getElementWorldBounds,
   getUnionBounds,
 } from './geometry';
+import { renderElementLabelAndLeaderSvg } from './labelLayout';
 import { escXml, getScaleRatioText } from './scale';
 
 export interface OutputTableTemplateMeta {
@@ -501,15 +499,7 @@ export function renderElementsToSvgString(
       const def = getDefById(el.defId, customBlocks);
       if (!def) return '';
       const inner = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
-      const label = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
-      const pose = label ? getElementLabelPose(el, def) : null;
-      const color = label ? getElementLabelColor(el) : '#dc2626';
-      const labelSvg =
-        label && pose
-          ? `<g transform="translate(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)}) rotate(${pose.angleDeg.toFixed(2)})">
-            <text x="0" y="${pose.offsetY}" text-anchor="middle" font-size="12.5" fill="${color}" font-weight="600" font-family="'Noto Sans TC','Inter',sans-serif">${escXml(label)}</text>
-          </g>`
-          : '';
+      const labelSvg = renderElementLabelAndLeaderSvg(el, def, scaleCtx, blockMetadata);
       return `<g transform="${getElementTransformAttr(el)}">${inner}</g>${labelSvg}`;
     })
     .join('\n');

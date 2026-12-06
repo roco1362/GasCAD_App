@@ -21,13 +21,22 @@ import {
   evalQuadBezier,
   getDrawCurveMetrics,
   getElementLabelColor,
-  getElementLabelPose,
   getElementLabelText,
   getElementTransformAttr,
   getUnionBounds,
   localToWorld,
   normalizeReadableLineAngle,
 } from '../../engine/geometry';
+import {
+  computeLeaderLabelLayout,
+  computeLinearLabelGrabOffsetPx,
+  computeLinearLabelLayout,
+  estimateLabelTextWidthPx,
+  isNonLinearLeaderElement,
+  projectPointerOntoLinearLabel,
+  updateLeaderElbowFromPointer,
+  updateLeaderTextFromPointer,
+} from '../../engine/labelLayout';
 import { buildMarqueeRect, selectElementsByMarquee, type MarqueeRect } from '../../engine/marquee';
 import { resolveElementMaterialState } from '../../engine/materialCatalog';
 import {
@@ -95,6 +104,9 @@ type InteractionMode =
   | 'RESIZE_PIPE'
   | 'RESIZE_LINE'
   | 'RESIZE_CURVE'
+  | 'DRAG_LINEAR_LABEL'
+  | 'DRAG_LEADER_ELBOW'
+  | 'DRAG_LEADER_TEXT'
   | 'DRAW_LINE'
   | 'DRAW_CURVE_END'
   | 'DRAW_CURVE_CTRL'
@@ -127,6 +139,7 @@ interface PointerInteractionRef {
   erasedInStroke: boolean;
   overLibrary: boolean;
   startedFromEmptySpace: boolean;
+  labelGrabOffsetPx: number;
   loopWarned?: boolean;
 }
 
@@ -359,6 +372,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     erasedInStroke: false,
     overLibrary: false,
     startedFromEmptySpace: false,
+    labelGrabOffsetPx: 0,
   });
 
   useEffect(() => {
@@ -1018,6 +1032,58 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
+    // 0. 線型圖塊標示文字沿線平行滑動手把（選取狀態下按住文字直接沿管線滑動，拖曳期間隱藏浮動面板避免遮擋）
+    const linearLabelTarget = target?.closest?.('[data-linear-label-drag]');
+    if (linearLabelTarget && st.selectedIds.length === 1) {
+      const targetElId = linearLabelTarget.getAttribute('data-linear-label-drag');
+      const el = st.elements.find((item) => item.id === targetElId && item.id === st.selectedIds[0]);
+      if (el && !el.locked) {
+        const def = getDefById(el.defId, cBlocks);
+        const bMeta = useLibraryStore.getState().blockMetadata;
+        inter.mode = 'DRAG_LINEAR_LABEL';
+        inter.resizeElId = el.id;
+        inter.startClient = { x: e.clientX, y: e.clientY };
+        inter.startWorld = worldPt;
+        inter.dragMoved = false;
+        inter.historyPushed = false;
+        inter.labelGrabOffsetPx = computeLinearLabelGrabOffsetPx(worldPt, el, def, sc, bMeta);
+        if (!useUiStore.getState().isCanvasDraggingElement) {
+          useUiStore.getState().setCanvasDraggingElement(true);
+        }
+        try {
+          svg.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+    }
+
+    // 0b. 非線性圖塊兩段式折線引線控制點（中間折點 elbow ／ 末端文字位置 text）
+    const leaderTarget = target?.closest?.('[data-leader-handle]');
+    if (leaderTarget && st.selectedIds.length === 1) {
+      const handleKind = leaderTarget.getAttribute('data-leader-handle');
+      const targetElId = leaderTarget.getAttribute('data-leader-el-id');
+      const el = st.elements.find((item) => item.id === targetElId && item.id === st.selectedIds[0]);
+      if (el && !el.locked) {
+        inter.mode = handleKind === 'elbow' ? 'DRAG_LEADER_ELBOW' : 'DRAG_LEADER_TEXT';
+        inter.resizeElId = el.id;
+        inter.startClient = { x: e.clientX, y: e.clientY };
+        inter.startWorld = worldPt;
+        inter.dragMoved = false;
+        inter.historyPushed = false;
+        if (!useUiStore.getState().isCanvasDraggingElement) {
+          useUiStore.getState().setCanvasDraggingElement(true);
+        }
+        try {
+          svg.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+    }
+
     // A. 可伸縮管線端點手把（僅 isResizablePipe === true 的管子圖塊才會顯示此手把）
     const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
     if (pipeHandle && st.selectedIds.length === 1) {
@@ -1236,6 +1302,29 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
 
       const target = e.target as Element | null;
+      const linearLabelHandle = target?.closest?.('[data-linear-label-drag]');
+      if (linearLabelHandle) {
+        const elId = linearLabelHandle.getAttribute('data-linear-label-drag') || '';
+        const nextKey = `linear-label-${elId}`;
+        if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
+        if (hoveredElId !== null) setHoveredElId(null);
+        if (hoverNode) setHoverNode(null);
+        if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+        return;
+      }
+      const leaderHandle = target?.closest?.('[data-leader-handle]');
+      if (leaderHandle) {
+        const kind = leaderHandle.getAttribute('data-leader-handle') || 'text';
+        const elId = leaderHandle.getAttribute('data-leader-el-id') || '';
+        const nextKey = `leader-${kind}-${elId}`;
+        if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
+        if (hoveredElId !== null) setHoveredElId(null);
+        if (hoverNode) setHoverNode(null);
+        if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+        return;
+      }
       const curveHandle = target?.closest?.('[data-curve-handle]');
       const lineHandle = target?.closest?.('[data-line-resize-side]');
       const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
@@ -1867,6 +1956,86 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         res.movedDownstreamIds.length > 0
           ? `管長 ${newLenM.toFixed(2)} m（連動推移 ${res.movedDownstreamIds.length} 件）`
           : `管長 ${newLenM.toFixed(2)} m`
+      );
+      return;
+    }
+
+    // 9. 線型圖塊標示文字沿線平行滑動微調（投影鎖定於線段平行軸線，跨過中心線自動切換上下側）
+    if (inter.mode === 'DRAG_LINEAR_LABEL' && inter.resizeElId) {
+      const el = st.elements.find((item) => item.id === inter.resizeElId);
+      if (!el || el.locked) return;
+      const def = getDefById(el.defId, cBlocks);
+      if (!inter.dragMoved && Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) < 2) {
+        return;
+      }
+      if (!inter.historyPushed) {
+        st.pushHistory();
+        inter.historyPushed = true;
+      }
+      inter.dragMoved = true;
+      if (!useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(true);
+      }
+      const next = projectPointerOntoLinearLabel(
+        worldPt,
+        el,
+        def,
+        sc,
+        bMeta,
+        inter.labelGrabOffsetPx
+      );
+      st.updateElementById(el.id, {
+        labelPosRatio: next.labelPosRatio,
+        labelSide: next.labelSide,
+      });
+      setHudText(
+        `沿線位置 ${Math.round(next.labelPosRatio * 100)}% · ${next.labelSide === -1 ? '上側' : '下側'}`
+      );
+      return;
+    }
+
+    // 10. 非線性圖塊兩段式引線：拖曳「中間折點」控制點
+    if (inter.mode === 'DRAG_LEADER_ELBOW' && inter.resizeElId) {
+      const el = st.elements.find((item) => item.id === inter.resizeElId);
+      if (!el || el.locked) return;
+      const def = getDefById(el.defId, cBlocks);
+      const labelText = getElementLabelText(el, def, sc);
+      if (!inter.historyPushed) {
+        st.pushHistory();
+        inter.historyPushed = true;
+      }
+      inter.dragMoved = true;
+      if (!useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(true);
+      }
+      const next = updateLeaderElbowFromPointer(worldPt, el, labelText);
+      st.updateElementById(el.id, next);
+      setHudText(
+        `引線折點 (${Math.round(next.labelLeaderElbow.x)}, ${Math.round(next.labelLeaderElbow.y)})`
+      );
+      return;
+    }
+
+    // 11. 非線性圖塊兩段式引線：拖曳「末端文字位置」控制點（自動左右翻轉水平延伸方向）
+    if (inter.mode === 'DRAG_LEADER_TEXT' && inter.resizeElId) {
+      const el = st.elements.find((item) => item.id === inter.resizeElId);
+      if (!el || el.locked) return;
+      const def = getDefById(el.defId, cBlocks);
+      const labelText = getElementLabelText(el, def, sc);
+      if (!inter.historyPushed) {
+        st.pushHistory();
+        inter.historyPushed = true;
+      }
+      inter.dragMoved = true;
+      if (!useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(true);
+      }
+      const next = updateLeaderTextFromPointer(worldPt, el, labelText);
+      st.updateElementById(el.id, next);
+      setHudText(
+        next.labelLeaderText.x >= next.labelLeaderElbow.x
+          ? '引線水平方向：向右延伸 →'
+          : '引線水平方向：← 向左延伸'
       );
     }
   };
@@ -2644,8 +2813,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               const isInlineEditing = inlineTextEdit?.elId === el.id;
               const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
               const labelText = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
-              const labelPose = labelText ? getElementLabelPose(el, def) : null;
               const labelColor = labelText ? getElementLabelColor(el) : '#dc2626';
+              const isNonLinearLeader = Boolean(
+                labelText && isNonLinearLeaderElement(el, def, blockMetadata)
+              );
+              const isSingleUnlocked = isSelected && selectedIds.length === 1 && !el.locked;
+              const linearLayout =
+                labelText && !isNonLinearLeader
+                  ? computeLinearLabelLayout(el, def, scaleCtx, blockMetadata)
+                  : null;
+              const leaderLayout =
+                labelText && isNonLinearLeader ? computeLeaderLabelLayout(el, labelText) : null;
 
               return (
                 <g key={el.id} data-el-id={el.id} className="canvas-el">
@@ -2662,21 +2840,162 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     }
                     dangerouslySetInnerHTML={{ __html: svgMarkup }}
                   />
-                  {labelText && labelPose && (
-                    <g
-                      transform={`translate(${labelPose.x.toFixed(1)}, ${labelPose.y.toFixed(1)}) rotate(${labelPose.angleDeg.toFixed(2)})`}
-                    >
-                      <text
-                        x={0}
-                        y={labelPose.offsetY}
-                        textAnchor="middle"
-                        fontSize={el.fontSize || 12.5}
-                        fill={labelColor}
-                        fontWeight={600}
-                        dangerouslySetInnerHTML={{ __html: escXml(labelText) }}
-                      />
-                    </g>
-                  )}
+                  {labelText && linearLayout && (() => {
+                    const estW = estimateLabelTextWidthPx(labelText, linearLayout.fontSize);
+                    const hitW = Math.max(48, estW + 18);
+                    const hitH = Math.max(24, linearLayout.fontSize + 10);
+                    const isLabelHovered = hoveredHandleKey === `linear-label-${el.id}`;
+                    return (
+                      <g
+                        transform={`translate(${linearLayout.x.toFixed(1)}, ${linearLayout.y.toFixed(1)}) rotate(${linearLayout.angleDeg.toFixed(2)})`}
+                      >
+                        {isSingleUnlocked && (
+                          <rect
+                            x={-hitW / 2}
+                            y={linearLayout.localCenterY - hitH / 2}
+                            width={hitW}
+                            height={hitH}
+                            rx={5}
+                            fill={isLabelHovered ? 'rgba(37, 99, 235, 0.12)' : 'rgba(37, 99, 235, 0.04)'}
+                            stroke="#2563eb"
+                            strokeWidth={isLabelHovered ? 1.15 : 0.85}
+                            strokeDasharray="3 2"
+                            strokeOpacity={isLabelHovered ? 0.85 : 0.45}
+                            data-linear-label-drag={el.id}
+                            className="no-print cursor-ew-resize"
+                          />
+                        )}
+                        <text
+                          x={0}
+                          y={linearLayout.baselineOffsetY}
+                          textAnchor="middle"
+                          fontSize={linearLayout.fontSize}
+                          fill={labelColor}
+                          fontWeight={600}
+                          data-linear-label-drag={isSingleUnlocked ? el.id : undefined}
+                          className={isSingleUnlocked ? 'cursor-ew-resize select-none' : 'pointer-events-none'}
+                          dangerouslySetInnerHTML={{ __html: escXml(labelText) }}
+                        />
+                      </g>
+                    );
+                  })()}
+
+                  {labelText && leaderLayout && (() => {
+                    const polyPts = `${leaderLayout.anchorWorld.x.toFixed(1)},${leaderLayout.anchorWorld.y.toFixed(1)} ${leaderLayout.elbowWorld.x.toFixed(1)},${leaderLayout.elbowWorld.y.toFixed(1)} ${leaderLayout.shelfEndWorld.x.toFixed(1)},${leaderLayout.shelfEndWorld.y.toFixed(1)}`;
+                    const hElbow = hoveredHandleKey === `leader-elbow-${el.id}`;
+                    const hText = hoveredHandleKey === `leader-text-${el.id}`;
+                    return (
+                      <g className="el-label-leader">
+                        <circle
+                          cx={leaderLayout.anchorWorld.x}
+                          cy={leaderLayout.anchorWorld.y}
+                          r={2.2}
+                          fill={labelColor}
+                          className="pointer-events-none"
+                        />
+                        <polyline
+                          points={polyPts}
+                          fill="none"
+                          stroke={labelColor}
+                          strokeWidth={1.2}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="pointer-events-none"
+                        />
+                        {isSingleUnlocked && (
+                          <rect
+                            x={leaderLayout.textHitRect.x}
+                            y={leaderLayout.textHitRect.y}
+                            width={leaderLayout.textHitRect.width}
+                            height={leaderLayout.textHitRect.height}
+                            rx={4}
+                            fill={hText ? 'rgba(37, 99, 235, 0.1)' : 'transparent'}
+                            stroke={hText ? '#2563eb' : 'none'}
+                            strokeWidth={0.9}
+                            strokeDasharray="3 2"
+                            data-leader-handle="text"
+                            data-leader-el-id={el.id}
+                            className="no-print cursor-move"
+                          />
+                        )}
+                        <text
+                          x={leaderLayout.textX}
+                          y={leaderLayout.textBaselineY}
+                          textAnchor={leaderLayout.textAnchor}
+                          fontSize={leaderLayout.fontSize}
+                          fill={labelColor}
+                          fontWeight={600}
+                          data-leader-handle={isSingleUnlocked ? 'text' : undefined}
+                          data-leader-el-id={isSingleUnlocked ? el.id : undefined}
+                          className={isSingleUnlocked ? 'cursor-move select-none' : 'pointer-events-none'}
+                          dangerouslySetInnerHTML={{ __html: escXml(labelText) }}
+                        />
+                        {isSingleUnlocked && (
+                          <g className="no-print">
+                            {/* 控制點 1：中間折點（橘黃） */}
+                            <circle
+                              cx={leaderLayout.elbowWorld.x}
+                              cy={leaderLayout.elbowWorld.y}
+                              r={13}
+                              fill="transparent"
+                              data-leader-handle="elbow"
+                              data-leader-el-id={el.id}
+                              className="cursor-move"
+                            />
+                            {hElbow && (
+                              <circle
+                                cx={leaderLayout.elbowWorld.x}
+                                cy={leaderLayout.elbowWorld.y}
+                                r={8}
+                                fill="#f59e0b"
+                                fillOpacity={0.26}
+                                className="pointer-events-none"
+                              />
+                            )}
+                            <circle
+                              cx={leaderLayout.elbowWorld.x}
+                              cy={leaderLayout.elbowWorld.y}
+                              r={hElbow ? 4.8 : 3.8}
+                              fill={hElbow ? '#fef3c7' : '#ffffff'}
+                              stroke="#d97706"
+                              strokeWidth={hElbow ? 1.6 : 1.3}
+                              className="pointer-events-none"
+                            />
+
+                            {/* 控制點 2：末端文字控制點（藍） */}
+                            <circle
+                              cx={leaderLayout.shelfEndWorld.x}
+                              cy={leaderLayout.shelfEndWorld.y}
+                              r={13}
+                              fill="transparent"
+                              data-leader-handle="text"
+                              data-leader-el-id={el.id}
+                              className="cursor-move"
+                            />
+                            {hText && (
+                              <circle
+                                cx={leaderLayout.shelfEndWorld.x}
+                                cy={leaderLayout.shelfEndWorld.y}
+                                r={8}
+                                fill="#2563eb"
+                                fillOpacity={0.26}
+                                className="pointer-events-none"
+                              />
+                            )}
+                            <circle
+                              cx={leaderLayout.shelfEndWorld.x}
+                              cy={leaderLayout.shelfEndWorld.y}
+                              r={hText ? 4.8 : 3.8}
+                              fill={hText ? '#dbeafe' : '#ffffff'}
+                              stroke="#2563eb"
+                              strokeWidth={hText ? 1.6 : 1.3}
+                              className="pointer-events-none"
+                            />
+                          </g>
+                        )}
+                      </g>
+                    );
+                  })()}
 
                   {/* 單一物件選取高亮框與端點手把 */}
                   {isSelected && (

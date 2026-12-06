@@ -242,15 +242,31 @@ export interface LabelPose {
  * 無論移動、伸縮端點、旋轉或鏡像反轉，文字標示永遠平行於線且保持正向不倒立。
  */
 export function getElementLabelPose(el: CanvasElement, def: BlockDef | undefined): LabelPose {
+  const ratio =
+    typeof el.labelPosRatio === 'number' && Number.isFinite(el.labelPosRatio)
+      ? Math.max(-0.25, Math.min(1.25, el.labelPosRatio))
+      : 0.5;
+  const side: -1 | 1 = el.labelSide === 1 ? 1 : -1;
+  const fs = el.fontSize || 12.5;
+  const computeOffsetY = (defaultSw: number): number => {
+    const sw =
+      typeof el.strokeWidth === 'number' && Number.isFinite(el.strokeWidth) && el.strokeWidth > 0
+        ? el.strokeWidth
+        : defaultSw;
+    return side === -1
+      ? Number(-(sw / 2 + 6).toFixed(2))
+      : Number((sw / 2 + 6 + fs * 0.78).toFixed(2));
+  };
+
   if (el.defId === 'draw_line') {
     const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
     const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
     const rawDeg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
     return {
-      x: (p1.x + p2.x) / 2,
-      y: (p1.y + p2.y) / 2,
+      x: p1.x + ratio * (p2.x - p1.x),
+      y: p1.y + ratio * (p2.y - p1.y),
       angleDeg: normalizeReadableLineAngle(rawDeg),
-      offsetY: -10,
+      offsetY: computeOffsetY(2.2),
     };
   }
 
@@ -258,14 +274,21 @@ export function getElementLabelPose(el: CanvasElement, def: BlockDef | undefined
     const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
     const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
     const ctrl = localToWorld(el, el.cx ?? 0, el.cy ?? -28);
-    const midX = 0.25 * p1.x + 0.5 * ctrl.x + 0.25 * p2.x;
-    const midY = 0.25 * p1.y + 0.5 * ctrl.y + 0.25 * p2.y;
-    const rawDeg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
+    const u = Math.max(0, Math.min(1, ratio));
+    const mu = 1 - u;
+    const midX = mu * mu * p1.x + 2 * mu * u * ctrl.x + u * u * p2.x;
+    const midY = mu * mu * p1.y + 2 * mu * u * ctrl.y + u * u * p2.y;
+    const tx = 2 * mu * (ctrl.x - p1.x) + 2 * u * (p2.x - ctrl.x);
+    const ty = 2 * mu * (ctrl.y - p1.y) + 2 * u * (p2.y - ctrl.y);
+    const rawDeg =
+      Math.hypot(tx, ty) > 1e-4
+        ? (Math.atan2(ty, tx) * 180) / Math.PI
+        : (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
     return {
       x: midX,
       y: midY,
       angleDeg: normalizeReadableLineAngle(rawDeg),
-      offsetY: -10,
+      offsetY: computeOffsetY(2.2),
     };
   }
 
@@ -273,7 +296,8 @@ export function getElementLabelPose(el: CanvasElement, def: BlockDef | undefined
   const p1 = localToWorld(el, -10, 0);
   const p2 = localToWorld(el, 10, 0);
   const rawDeg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
-  const offsetY = def?.isScalablePipe || el.defId === 'building_line' || el.defId === 'ditch_line' ? -10 : -16;
+  const isLine = Boolean(def?.isScalablePipe || el.defId === 'building_line' || el.defId === 'ditch_line');
+  const offsetY = isLine ? computeOffsetY(def?.isScalablePipe ? 3.0 : 2.0) : -16;
 
   return {
     x: el.x,
