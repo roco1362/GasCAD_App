@@ -1,5 +1,7 @@
 import { PX_PER_MM, type DimensionUnit } from '../constants/canvas';
-import type { ScaleContext } from '../types/block';
+import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
+import type { CanvasElement, Point } from '../types/element';
+import { getUnionBounds } from './geometry';
 import { pxToMeters } from './scale';
 
 export type OrthoLockAxis = 'X' | 'Y';
@@ -9,6 +11,24 @@ export interface OrthoDragResult {
   dx: number;
   dy: number;
   distancePx: number;
+}
+
+/**
+ * 計算選取物件（單一或多選）外框包圍盒（Bounding Box）之幾何中心點 (centerX, centerY)。
+ */
+export function getSelectionBoundsCenter(
+  elements: CanvasElement[],
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
+): Point | null {
+  if (elements.length === 0) return null;
+  const bounds = getUnionBounds(elements, scaleCtx, customBlocks, blockMetadata);
+  if (!bounds) return null;
+  return {
+    x: (bounds.minX + bounds.maxX) / 2,
+    y: (bounds.minY + bounds.maxY) / 2,
+  };
 }
 
 /**
