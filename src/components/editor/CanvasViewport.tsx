@@ -305,6 +305,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const cutStartWorldRef = useRef<Point | null>(null);
   const [isDraggingCutCursor, setIsDraggingCutCursor] = useState(false);
   const [isShiftDown, setIsShiftDown] = useState(false);
+  const isShiftDownRef = useRef(false);
   const [orthoDragGuide, setOrthoDragGuide] = useState<OrthoDragOverlayState | null>(null);
   const [dragIntersections, setDragIntersections] = useState<DragIntersectionPoint[]>([]);
 
@@ -437,7 +438,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         (inter.mode !== 'DRAG_EL' && inter.mode !== 'DRAG_GROUP') ||
         !inter.dragMoved ||
         inter.overLibrary ||
-        inter.dragPointerType !== 'mouse' ||
+        inter.dragPointerType === 'touch' ||
         inter.origPositions.size === 0
       ) {
         if (!shiftHeld) setOrthoDragGuide(null);
@@ -514,6 +515,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Shift') return;
       if (isTypingFocus(e.target)) return;
+      isShiftDownRef.current = true;
       setIsShiftDown(true);
       if (!e.repeat) {
         applyOrthoStateForActiveDrag(true);
@@ -521,10 +523,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key !== 'Shift') return;
+      isShiftDownRef.current = false;
       setIsShiftDown(false);
       applyOrthoStateForActiveDrag(false);
     };
     const onBlur = () => {
+      isShiftDownRef.current = false;
       setIsShiftDown(false);
       setOrthoDragGuide(null);
       setDragIntersections([]);
@@ -1412,6 +1416,40 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
+    // 0-Shift. 選取狀態下按住 Shift 鍵並按下滑鼠左鍵：無條件直接進入正交拖曳移動（DRAG_EL / DRAG_GROUP）
+    // 絕不觸發框選（MARQUEE）、平移（PAN）、取消選取或改選其他物件，並阻斷瀏覽器原生 Shift 拖選行為
+    const shiftHeldOnDown = e.shiftKey || isShiftDownRef.current;
+    if (shiftHeldOnDown && e.pointerType !== 'touch' && st.selectedIds.length > 0) {
+      e.preventDefault();
+      const selectedEls = st.elements.filter((el) => st.selectedIds.includes(el.id));
+      const movable = selectedEls.filter((el) => !el.locked);
+      if (movable.length === 0) return;
+      const rect = svg.getBoundingClientRect();
+      inter.mode = movable.length >= 2 ? 'DRAG_GROUP' : 'DRAG_EL';
+      inter.startWorld = worldPt;
+      inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.dragPointerType = e.pointerType;
+      inter.lastDragWorld = worldPt;
+      inter.lastDragScreen = {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+      };
+      inter.dragStartCenter = getSelectionBoundsCenter(movable, sc, cBlocks, bMeta) || worldPt;
+      inter.pendingShiftDeselectId = null;
+      inter.dragMoved = false;
+      inter.historyPushed = false;
+      inter.overLibrary = false;
+      inter.startedFromEmptySpace = false;
+      inter.origPositions = new Map(movable.map((el) => [el.id, { x: el.x, y: el.y }]));
+      inter.anchorOffset = null;
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     // 0. 線型圖塊標示文字沿線平行滑動手把（選取狀態下按住文字直接沿管線滑動，拖曳期間隱藏浮動面板避免遮擋）
     const linearLabelTarget = target?.closest?.('[data-linear-label-drag]');
     if (linearLabelTarget && st.selectedIds.length === 1) {
@@ -1503,7 +1541,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     // C. 優先判定：游標命中「目前已選取的物件／多選群組熱區／選取外框包圍盒內」
-    // 無論是否按住 Shift 鍵，一律優先進入物件拖曳移動（DRAG_EL / DRAG_GROUP），絕不誤入框選或取消選取
     const selectedEls = st.elements.filter((el) => st.selectedIds.includes(el.id));
     const elNode = target?.closest?.('[data-el-id]');
     const hitElId = elNode ? elNode.getAttribute('data-el-id') : null;
@@ -1513,7 +1550,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       selectedEls.length > 0 &&
       (Boolean(groupZone && st.selectedIds.length >= 2) ||
         hitSelectedDom ||
-        ((e.shiftKey || !hitElId) &&
+        ((shiftHeldOnDown || !hitElId) &&
           isPointInsideSelectionBounds(worldPt, selectedEls, sc, st.zoom, cBlocks, bMeta)));
 
     if (hitSelectedArea) {
@@ -1548,18 +1585,18 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         }
       }
       inter.anchorOffset = bestAnchor ? { x: bestAnchor.x - worldPt.x, y: bestAnchor.y - worldPt.y } : null;
-      svg.setPointerCapture(e.pointerId);
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
       return;
     }
 
-    // D. 點選未選取的其他物件（無 Shift 改選該物件；按住 Shift 則加選入多選並進入拖曳）
+    // D. 點選未選取的其他物件
     if (hitElId) {
-      if (e.shiftKey) {
-        st.setSelectedIds([...st.selectedIds, hitElId], true);
-      } else {
-        st.setSelectedIds([hitElId], true);
-        st.setFloatDetailsOpen(false);
-      }
+      st.setSelectedIds([hitElId], true);
+      st.setFloatDetailsOpen(false);
 
       const freshSt = useEditorStore.getState();
       const movable = freshSt.elements.filter((el) => freshSt.selectedIds.includes(el.id) && !el.locked);
@@ -1589,13 +1626,23 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           }
         }
         inter.anchorOffset = bestAnchor ? { x: bestAnchor.x - worldPt.x, y: bestAnchor.y - worldPt.y } : null;
-        svg.setPointerCapture(e.pointerId);
+        try {
+          svg.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
       }
       return;
     }
 
+    // 按住 Shift 鍵時徹底禁用框選（無論點在物件上或空白畫布上，絕不觸發 MARQUEE）
+    if (shiftHeldOnDown) {
+      e.preventDefault();
+      return;
+    }
+
     // E. 已有選取物件且未按 Shift：於空白畫布拖曳可直接移動選取物件（純點擊不拖曳則取消選取）
-    if (!e.shiftKey && st.selectedIds.length > 0) {
+    if (st.selectedIds.length > 0) {
       const movable = st.elements.filter((el) => st.selectedIds.includes(el.id) && !el.locked);
       if (movable.length > 0) {
         const rect = svg.getBoundingClientRect();
@@ -1613,15 +1660,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.startedFromEmptySpace = true;
         inter.origPositions = new Map(movable.map((el) => [el.id, { x: el.x, y: el.y }]));
         inter.anchorOffset = null;
-        svg.setPointerCapture(e.pointerId);
+        try {
+          svg.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
         return;
       }
     }
 
-    // F. 僅於空白畫布區域按下左鍵（無選取物件，或按住 Shift 於選取外框外之空白處）：啟動 AutoCAD 雙向框選
-    if (!e.shiftKey) {
-      st.clearSelection();
-    }
+    // F. 未按 Shift 且於空白畫布區域按下左鍵：啟動 AutoCAD 雙向框選
+    st.clearSelection();
     inter.mode = 'MARQUEE';
     inter.startClient = { x: e.clientX, y: e.clientY };
     inter.startWorld = worldPt;
@@ -1899,8 +1948,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 3. AutoCAD 雙向框選
+    // 3. AutoCAD 雙向框選（按住 Shift 期間完全禁用框選）
     if (inter.mode === 'MARQUEE') {
+      if (e.shiftKey || isShiftDownRef.current) {
+        inter.mode = null;
+        setMarquee(null);
+        setHudText(null);
+        return;
+      }
       if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 4) {
         inter.dragMoved = true;
         const rect = buildMarqueeRect(inter.startWorld, worldPt);
@@ -1948,7 +2003,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       let dy = worldPt.y - inter.startWorld.y;
 
       // 滑鼠拖曳物件時按住 Shift 鍵：純淨正交軸向鎖定（單軸虛線通過物件外框中心點，並同步偵測碰撞交點）
-      if (e.pointerType === 'mouse' && e.shiftKey) {
+      if (e.pointerType !== 'touch' && (e.shiftKey || isShiftDownRef.current)) {
         const ortho = computeOrthoLockedDelta(dx, dy);
         setNearbyNodes([]);
         setMovingSnapNodes([]);
@@ -3295,7 +3350,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         onMouseDown={(e) => {
-          if (e.button === 1) e.preventDefault();
+          if (e.button === 1 || (e.button === 0 && e.shiftKey)) e.preventDefault();
         }}
         onAuxClick={(e) => {
           if (e.button === 1) e.preventDefault();
@@ -4209,6 +4264,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             transform: `translate3d(${box.left.toFixed(1)}px, ${box.top.toFixed(1)}px, 0) rotate(${box.angle.toFixed(2)}deg)`,
             width: `${Math.max(0, box.width).toFixed(1)}px`,
             height: `${Math.max(0, box.height).toFixed(1)}px`,
+            pointerEvents: 'none',
           }}
           className={`no-print pointer-events-none absolute left-0 top-0 z-10 rounded will-change-transform border-[1.5px] border-dashed ${
             box.locked
@@ -4225,6 +4281,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             transform: `translate3d(${multiUnionOverlay.left.toFixed(1)}px, ${multiUnionOverlay.top.toFixed(1)}px, 0) rotate(${canvasAngle.toFixed(2)}deg)`,
             width: `${Math.max(0, multiUnionOverlay.width).toFixed(1)}px`,
             height: `${Math.max(0, multiUnionOverlay.height).toFixed(1)}px`,
+            pointerEvents: 'none',
           }}
           className="no-print pointer-events-none absolute left-0 top-0 z-10 rounded will-change-transform border-[1.5px] border-dashed border-blue-600 bg-blue-600/[0.04]"
         />
@@ -4238,6 +4295,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             transform: `translate3d(${marqueeOverlay.left.toFixed(1)}px, ${marqueeOverlay.top.toFixed(1)}px, 0) rotate(${canvasAngle.toFixed(2)}deg)`,
             width: `${Math.max(0, marqueeOverlay.width).toFixed(1)}px`,
             height: `${Math.max(0, marqueeOverlay.height).toFixed(1)}px`,
+            pointerEvents: 'none',
           }}
           className={`no-print pointer-events-none absolute left-0 top-0 z-20 will-change-transform ${
             marqueeOverlay.mode === 'WINDOW'
