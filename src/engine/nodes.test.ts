@@ -153,4 +153,71 @@ describe('節點偵測與磁性吸附', () => {
     expect(res.dy).toBeCloseTo(-4);
     expect(res.nearbyMoving.some((n) => n.elId === 'g2' && n.kind === 'midpoint')).toBe(true);
   });
+
+  it('切割後的下半圓弧（非等距採樣點）應精準回傳兩端點與真實弧長中點而非陣列索引中點', () => {
+    // 模擬下半圓弧（圓心原為 (0,0), r=50 → 切割後原點重設為 (0,25)）
+    // 右象限採 20 段、左象限採 10 段（刻意讓陣列索引中點偏移至 x ≈ +19.1），
+    // 驗證 getElementNodes 以累積弧長計算的中點仍精準落在底部正中央 (0, 50)
+    const angles: number[] = [];
+    for (let i = 0; i < 20; i++) angles.push((i / 20) * (Math.PI / 2));
+    for (let i = 0; i <= 10; i++) angles.push(Math.PI / 2 + (i / 10) * (Math.PI / 2));
+    const points = angles.map((a) => ({
+      x: 50 * Math.cos(a),
+      y: 50 * Math.sin(a) - 25,
+    }));
+    const lowerArc: CanvasElement = {
+      ...makeLine('arc_lower', 0, 0, 1, 0),
+      defId: 'draw_freehand',
+      x: 0,
+      y: 25,
+      w: 100,
+      h: 50,
+      points,
+    };
+
+    const nodes = getElementNodes(lowerArc, scaleCtx);
+    const endpoints = nodes.filter((n) => n.kind === 'endpoint');
+    const midpoints = nodes.filter((n) => n.kind === 'midpoint');
+
+    expect(endpoints.some((n) => Math.abs(n.x - 50) < 0.1 && Math.abs(n.y - 0) < 0.1)).toBe(true);
+    expect(endpoints.some((n) => Math.abs(n.x + 50) < 0.1 && Math.abs(n.y - 0) < 0.1)).toBe(true);
+    expect(midpoints).toHaveLength(1);
+    expect(midpoints[0].x).toBeCloseTo(0, 1);
+    expect(midpoints[0].y).toBeCloseTo(50, 1);
+  });
+
+  it('切割後的 U 字形矩形殘片應同時輸出切口兩端點、兩個直角轉折端點與精準中點', () => {
+    // U 字形頂部殘片：世界座標 (40,100) -> (40,60) -> (160,60) -> (160,100)
+    // 中心 (100, 80) → 局部座標 (-60,20), (-60,-20), (60,-20), (60,20)
+    const uShape: CanvasElement = {
+      ...makeLine('rect_top', 0, 0, 1, 0),
+      defId: 'draw_freehand',
+      x: 100,
+      y: 80,
+      w: 120,
+      h: 40,
+      points: [
+        { x: -60, y: 20 },
+        { x: -60, y: -20 },
+        { x: 60, y: -20 },
+        { x: 60, y: 20 },
+      ],
+    };
+
+    const nodes = getElementNodes(uShape, scaleCtx);
+    const endpoints = nodes.filter((n) => n.kind === 'endpoint');
+    const midpoints = nodes.filter((n) => n.kind === 'midpoint');
+
+    expect(endpoints).toHaveLength(4);
+    expect(endpoints.some((n) => Math.abs(n.x - 40) < 0.1 && Math.abs(n.y - 100) < 0.1)).toBe(true);
+    expect(endpoints.some((n) => Math.abs(n.x - 40) < 0.1 && Math.abs(n.y - 60) < 0.1)).toBe(true);
+    expect(endpoints.some((n) => Math.abs(n.x - 160) < 0.1 && Math.abs(n.y - 60) < 0.1)).toBe(true);
+    expect(endpoints.some((n) => Math.abs(n.x - 160) < 0.1 && Math.abs(n.y - 100) < 0.1)).toBe(true);
+
+    // 總長 = 40 + 120 + 40 = 200 → 弧長中點在頂邊正中 (100, 60)
+    expect(midpoints).toHaveLength(1);
+    expect(midpoints[0].x).toBeCloseTo(100, 2);
+    expect(midpoints[0].y).toBeCloseTo(60, 2);
+  });
 });
+

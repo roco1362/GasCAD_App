@@ -95,14 +95,64 @@ export function getElementNodes(
   }
 
   if (el.defId === 'draw_freehand' && Array.isArray(el.points) && el.points.length >= 2) {
-    const first = el.points[0];
-    const mid = el.points[Math.floor(el.points.length / 2)];
-    const last = el.points[el.points.length - 1];
-    return [
-      { ...localToWorld(el, first.x, first.y), kind: 'endpoint', elId: el.id },
-      { ...localToWorld(el, last.x, last.y), kind: 'endpoint', elId: el.id },
-      { ...localToWorld(el, mid.x, mid.y), kind: 'midpoint', elId: el.id },
+    const worldPts = el.points.map((p) => localToWorld(el, p.x, p.y));
+    const first = worldPts[0];
+    const last = worldPts[worldPts.length - 1];
+    const out: SnapNode[] = [
+      { x: first.x, y: first.y, kind: 'endpoint', elId: el.id },
+      { x: last.x, y: last.y, kind: 'endpoint', elId: el.id },
     ];
+
+    // 偵測折線內的明顯轉角頂點（如矩形／多邊形切開後的角點，轉角 > 20°），補齊端點鎖點
+    const CORNER_COS_THRESHOLD = Math.cos((20 * Math.PI) / 180);
+    for (let i = 1; i < worldPts.length - 1; i += 1) {
+      const prev = worldPts[i - 1];
+      const cur = worldPts[i];
+      const next = worldPts[i + 1];
+      const v1x = cur.x - prev.x;
+      const v1y = cur.y - prev.y;
+      const v2x = next.x - cur.x;
+      const v2y = next.y - cur.y;
+      const l1 = Math.hypot(v1x, v1y);
+      const l2 = Math.hypot(v2x, v2y);
+      if (l1 < 2 || l2 < 2) continue;
+      const cosTheta = (v1x * v2x + v1y * v2y) / (l1 * l2);
+      if (cosTheta < CORNER_COS_THRESHOLD) {
+        out.push({ x: cur.x, y: cur.y, kind: 'endpoint', elId: el.id });
+      }
+    }
+
+    // 依真實累積弧長計算二分中點（確保圓弧與多邊形切段中點 100% 精準，不受點位分布不均偏移）
+    let totalLen = 0;
+    const segLens: number[] = [];
+    for (let i = 0; i < worldPts.length - 1; i += 1) {
+      const segLen = Math.hypot(
+        worldPts[i + 1].x - worldPts[i].x,
+        worldPts[i + 1].y - worldPts[i].y
+      );
+      segLens.push(segLen);
+      totalLen += segLen;
+    }
+
+    let midPt: Point = worldPts[Math.floor(worldPts.length / 2)];
+    if (totalLen > 1e-6) {
+      const halfLen = totalLen / 2;
+      let acc = 0;
+      for (let i = 0; i < segLens.length; i += 1) {
+        const segLen = segLens[i];
+        if (acc + segLen >= halfLen && segLen > 1e-6) {
+          const ratio = (halfLen - acc) / segLen;
+          midPt = {
+            x: worldPts[i].x + (worldPts[i + 1].x - worldPts[i].x) * ratio,
+            y: worldPts[i].y + (worldPts[i + 1].y - worldPts[i].y) * ratio,
+          };
+          break;
+        }
+        acc += segLen;
+      }
+    }
+    out.push({ x: midPt.x, y: midPt.y, kind: 'midpoint', elId: el.id });
+    return out;
   }
 
   if (def.isDrawShape) return [];

@@ -24,6 +24,7 @@ import {
   getElementLabelText,
   getElementTransformAttr,
   getFreehandLocalBox,
+  getFreehandStrokeHalfWidth,
   getUnionBounds,
   localToWorld,
   normalizeReadableLineAngle,
@@ -2892,11 +2893,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (el.defId === 'draw_freehand') {
         const box = getFreehandLocalBox(el);
         if (box) {
-          const freehandPad = 6;
-          const hw = Math.max(4, (box.maxX - box.minX) / 2);
-          const hh = Math.max(4, (box.maxY - box.minY) / 2);
-          const w = (hw + freehandPad) * 2 * zoom;
-          const h = (hh + freehandPad) * 2 * zoom;
+          const halfStroke = getFreehandStrokeHalfWidth(el);
+          const w = Math.max(6, (box.maxX - box.minX + halfStroke * 2) * zoom + 2);
+          const h = Math.max(6, (box.maxY - box.minY + halfStroke * 2) * zoom + 2);
           const worldCenter = localToWorld(
             el,
             (box.minX + box.maxX) / 2,

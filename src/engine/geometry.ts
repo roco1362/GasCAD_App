@@ -25,6 +25,15 @@ export function getElementTransformAttr(el: CanvasElement): string {
   return `translate(${el.x.toFixed(2)}, ${el.y.toFixed(2)}) rotate(${(el.angle || 0).toFixed(2)}) scale(${sx}, ${sy})`;
 }
 
+/** 取得折線／切割弧段必要之半線寬緩衝（世界 px），避免選取框留下過多空白 */
+export function getFreehandStrokeHalfWidth(el: Pick<CanvasElement, 'strokeWidth'>): number {
+  const sw =
+    typeof el.strokeWidth === 'number' && Number.isFinite(el.strokeWidth) && el.strokeWidth > 0
+      ? el.strokeWidth
+      : 2.2;
+  return Math.max(0.5, sw / 2);
+}
+
 /** 遍歷手繪／切割後獨立折線（draw_freehand）實際保留頂點，計算緊貼局部最小包絡矩形 */
 export function getFreehandLocalBox(
   el: Pick<CanvasElement, 'points'>
@@ -60,6 +69,31 @@ export function getElementWorldBounds(
     return { minX: el.x - 360, minY: el.y - 520, maxX: el.x + 360, maxY: el.y + 520 };
   }
 
+  // 手繪／切割後獨立弧段與折線：嚴格遍歷所有實際保留頂點，僅保留必要之線寬（strokeWidth/2）緩衝
+  if (el.defId === 'draw_freehand' && Array.isArray(el.points) && el.points.length > 0) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const pt of el.points) {
+      if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+      const wp = localToWorld(el, pt.x, pt.y);
+      if (wp.x < minX) minX = wp.x;
+      if (wp.y < minY) minY = wp.y;
+      if (wp.x > maxX) maxX = wp.x;
+      if (wp.y > maxY) maxY = wp.y;
+    }
+    if (Number.isFinite(minX) && Number.isFinite(minY)) {
+      const pad = getFreehandStrokeHalfWidth(el);
+      return {
+        minX: minX - pad,
+        minY: minY - pad,
+        maxX: maxX + pad,
+        maxY: maxY + pad,
+      };
+    }
+  }
+
   let localCorners: Point[] = [];
   const meta = blockMetadata[def.id];
   const resolvedCps = meta?.connectionPoints ?? def.connectionPoints ?? [];
@@ -90,8 +124,6 @@ export function getElementWorldBounds(
         y: mt * mt * p1.y + 2 * mt * t * ctrl.y + t * t * p2.y,
       });
     }
-  } else if (el.defId === 'draw_freehand' && el.points && el.points.length > 0) {
-    localCorners = el.points;
   } else if (el.defId === 'draw_polygon') {
     const dims = getPolygonElementDimensions(el);
     if (dims.sides === 0) {

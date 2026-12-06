@@ -218,7 +218,8 @@ function makeLineFragment(
   id: string,
   p1: Point,
   p2: Point,
-  scaleCtx: ScaleContext
+  scaleCtx: ScaleContext,
+  detachGroup = false
 ): CanvasElement {
   const base = stripLegacyGeometryFields(template);
   const bounds = computeTightBoundsFromPoints([p1, p2]);
@@ -230,6 +231,7 @@ function makeLineFragment(
     ...base,
     id,
     defId: 'draw_line',
+    groupId: detachGroup ? null : base.groupId,
     x: cx,
     y: cy,
     angle: 0,
@@ -248,22 +250,28 @@ function makePolylineFragment(
   template: CanvasElement,
   id: string,
   worldPts: Point[],
-  scaleCtx: ScaleContext
+  scaleCtx: ScaleContext,
+  detachGroup = false
 ): CanvasElement {
   if (worldPts.length === 2) {
-    return makeLineFragment(template, id, worldPts[0], worldPts[1], scaleCtx);
+    return makeLineFragment(template, id, worldPts[0], worldPts[1], scaleCtx, detachGroup);
   }
   const base = stripLegacyGeometryFields(template);
   const bounds = computeTightBoundsFromPoints(worldPts);
   const cx = bounds.centerX;
   const cy = bounds.centerY;
+  const tightW = Number((bounds.maxX - bounds.minX).toFixed(2));
+  const tightH = Number((bounds.maxY - bounds.minY).toFixed(2));
   const lenPx = polylineLength(worldPts);
   return {
     ...base,
     id,
     defId: 'draw_freehand',
+    groupId: detachGroup ? null : base.groupId,
     x: cx,
     y: cy,
+    w: tightW,
+    h: tightH,
     angle: 0,
     flipX: false,
     flipY: false,
@@ -590,8 +598,8 @@ export function cutElementsWithLine(
       changed = true;
       cutCount += 1;
       splitElementCount += 1;
-      nextElements.push(makeLineFragment(el, el.id, m.p1, hit.point, scaleCtx));
-      nextElements.push(makeLineFragment(el, allocId(), hit.point, m.p2, scaleCtx));
+      nextElements.push(makeLineFragment(el, el.id, m.p1, hit.point, scaleCtx, true));
+      nextElements.push(makeLineFragment(el, allocId(), hit.point, m.p2, scaleCtx, true));
       continue;
     }
 
@@ -606,9 +614,10 @@ export function cutElementsWithLine(
       changed = true;
       cutCount += res.hits.length;
       splitElementCount += 1;
+      const detachGroup = res.segments.length > 1;
       res.segments.forEach((seg, idx) => {
         const fragId = idx === 0 ? el.id : allocId();
-        nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx));
+        nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx, detachGroup));
       });
       continue;
     }
@@ -626,9 +635,10 @@ export function cutElementsWithLine(
       changed = true;
       cutCount += res.hits.length;
       splitElementCount += 1;
+      const detachGroup = res.segments.length > 1;
       res.segments.forEach((seg, idx) => {
         const fragId = idx === 0 ? el.id : allocId();
-        nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx));
+        nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx, detachGroup));
       });
       continue;
     }
@@ -655,9 +665,10 @@ export function cutElementsWithLine(
         changed = true;
         cutCount += hits.length;
         splitElementCount += 1;
+        const detachGroup = arcs.length > 1;
         arcs.forEach((arc, idx) => {
           const fragId = idx === 0 ? el.id : allocId();
-          nextElements.push(makePolylineFragment(el, fragId, arc, scaleCtx));
+          nextElements.push(makePolylineFragment(el, fragId, arc, scaleCtx, detachGroup));
         });
         continue;
       }
@@ -671,9 +682,10 @@ export function cutElementsWithLine(
       changed = true;
       cutCount += res.hits.length;
       splitElementCount += 1;
+      const detachGroup = res.segments.length > 1;
       res.segments.forEach((seg, idx) => {
         const fragId = idx === 0 ? el.id : allocId();
-        nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx));
+        nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx, detachGroup));
       });
       continue;
     }
