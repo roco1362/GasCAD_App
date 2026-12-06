@@ -1,6 +1,12 @@
 import type { ScaleContext } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
-import { evalQuadBezier, getDrawCurveMetrics, getDrawLineMetrics, localToWorld } from './geometry';
+import {
+  evalQuadBezier,
+  getDrawCurveMetrics,
+  getDrawLineMetrics,
+  localToWorld,
+  normalizeReadableLineAngle,
+} from './geometry';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 import { pxToMeters } from './scale';
 
@@ -126,6 +132,87 @@ function deduplicatePoints(pts: Point[]): Point[] {
   return out;
 }
 
+/** 徹底捨棄切割前原物件的舊邊界框、半徑、寬高與控制點殘留欄位 */
+function stripLegacyGeometryFields(template: CanvasElement): CanvasElement {
+  const next: CanvasElement = { ...template };
+  delete next.x1;
+  delete next.y1;
+  delete next.x2;
+  delete next.y2;
+  delete next.cx;
+  delete next.cy;
+  delete next.w;
+  delete next.h;
+  delete next.r;
+  delete next.sides;
+  delete next.points;
+  delete next.labelLeaderElbow;
+  delete next.labelLeaderText;
+  return next;
+}
+
+/** 遍歷實際保留頂點計算緊貼最小包絡矩形（Tight Bounding Box）與幾何中心 */
+export function computeTightBoundsFromPoints(pts: Point[]): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  centerX: number;
+  centerY: number;
+} {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    centerX: (minX + maxX) / 2,
+    centerY: (minY + maxY) / 2,
+  };
+}
+
+/** 取樣二次貝茲曲線並解析納入真實 X/Y 極值點（確保切出弧段的最小包絡矩形零內縮誤差） */
+export function sampleQuadBezierWithExtrema(
+  p1: Point,
+  ctrl: Point,
+  p2: Point,
+  steps: number
+): Point[] {
+  const ts: number[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    ts.push(i / steps);
+  }
+  const denomX = p1.x - 2 * ctrl.x + p2.x;
+  if (Math.abs(denomX) > 1e-9) {
+    const tx = (p1.x - ctrl.x) / denomX;
+    if (tx > 1e-6 && tx < 1 - 1e-6) ts.push(tx);
+  }
+  const denomY = p1.y - 2 * ctrl.y + p2.y;
+  if (Math.abs(denomY) > 1e-9) {
+    const ty = (p1.y - ctrl.y) / denomY;
+    if (ty > 1e-6 && ty < 1 - 1e-6) ts.push(ty);
+  }
+  ts.sort((a, b) => a - b);
+
+  const sampled: Point[] = [];
+  let prevT = -1;
+  for (const t of ts) {
+    if (t - prevT < 1e-6) continue;
+    prevT = t;
+    sampled.push(evalQuadBezier(p1, ctrl, p2, t));
+  }
+  return sampled;
+}
+
 function makeLineFragment(
   template: CanvasElement,
   id: string,
@@ -133,11 +220,14 @@ function makeLineFragment(
   p2: Point,
   scaleCtx: ScaleContext
 ): CanvasElement {
-  const cx = (p1.x + p2.x) / 2;
-  const cy = (p1.y + p2.y) / 2;
+  const base = stripLegacyGeometryFields(template);
+  const bounds = computeTightBoundsFromPoints([p1, p2]);
+  const cx = bounds.centerX;
+  const cy = bounds.centerY;
   const lenPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  const rawDeg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
   return {
-    ...template,
+    ...base,
     id,
     defId: 'draw_line',
     x: cx,
@@ -145,17 +235,11 @@ function makeLineFragment(
     angle: 0,
     flipX: false,
     flipY: false,
+    labelAngle: normalizeReadableLineAngle(rawDeg),
     x1: p1.x - cx,
     y1: p1.y - cy,
     x2: p2.x - cx,
     y2: p2.y - cy,
-    cx: undefined,
-    cy: undefined,
-    w: undefined,
-    h: undefined,
-    r: undefined,
-    sides: undefined,
-    points: undefined,
     lengthM: Math.max(0.01, Number(pxToMeters(lenPx, scaleCtx).toFixed(2))),
   };
 }
@@ -169,20 +253,13 @@ function makePolylineFragment(
   if (worldPts.length === 2) {
     return makeLineFragment(template, id, worldPts[0], worldPts[1], scaleCtx);
   }
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const p of worldPts) {
-    if (p.x < minX) minX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y > maxY) maxY = p.y;
-  }
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
+  const base = stripLegacyGeometryFields(template);
+  const bounds = computeTightBoundsFromPoints(worldPts);
+  const cx = bounds.centerX;
+  const cy = bounds.centerY;
+  const lenPx = polylineLength(worldPts);
   return {
-    ...template,
+    ...base,
     id,
     defId: 'draw_freehand',
     x: cx,
@@ -190,16 +267,8 @@ function makePolylineFragment(
     angle: 0,
     flipX: false,
     flipY: false,
-    x1: undefined,
-    y1: undefined,
-    x2: undefined,
-    y2: undefined,
-    cx: undefined,
-    cy: undefined,
-    w: undefined,
-    h: undefined,
-    r: undefined,
-    sides: undefined,
+    labelAngle: 0,
+    lengthM: Math.max(0.01, Number(pxToMeters(lenPx, scaleCtx).toFixed(2))),
     points: worldPts.map((p) => ({ x: p.x - cx, y: p.y - cy })),
   };
 }
@@ -355,7 +424,7 @@ function splitClosedPolygon(
   return { hits: dedupHits, segments };
 }
 
-/** 將圓形於交點角度處切開為獨立平滑弧段折線 */
+/** 將圓形於交點角度處切開為獨立平滑弧段折線（強制納入區間內真實軸向極值角，確保最小邊界框精準無內縮） */
 function splitCircleAtAngles(center: Point, radius: number, anglesRad: number[]): Point[][] {
   if (anglesRad.length === 0) return [];
   const sorted = [...anglesRad].sort((a, b) => a - b);
@@ -366,9 +435,27 @@ function splitCircleAtAngles(center: Point, radius: number, anglesRad: number[])
     if (sweep <= 0) sweep += Math.PI * 2;
     const arcLen = sweep * radius;
     const steps = Math.max(8, Math.min(96, Math.ceil(arcLen / 4)));
-    const pts: Point[] = [];
+    const sampleAngles: number[] = [];
     for (let i = 0; i <= steps; i += 1) {
-      const a = startRad + (sweep * i) / steps;
+      sampleAngles.push(startRad + (sweep * i) / steps);
+    }
+    // 納入弧段起訖角之間的真實軸向極值角（k * π/2），確保圓弧外切邊界點 100% 精確
+    const quarterPi = Math.PI / 2;
+    const endUnwrapped = startRad + sweep;
+    const firstK = Math.floor(startRad / quarterPi) + 1;
+    for (let k = firstK; k * quarterPi < endUnwrapped - 1e-6; k += 1) {
+      const a = k * quarterPi;
+      if (a > startRad + 1e-6 && a < endUnwrapped - 1e-6) {
+        sampleAngles.push(a);
+      }
+    }
+    sampleAngles.sort((a, b) => a - b);
+
+    const pts: Point[] = [];
+    let prevAngle = -Infinity;
+    for (const a of sampleAngles) {
+      if (a - prevAngle < 1e-6) continue;
+      prevAngle = a;
       pts.push({ x: center.x + Math.cos(a) * radius, y: center.y + Math.sin(a) * radius });
     }
     return pts;
@@ -426,10 +513,7 @@ export function computeCutIntersections(
     if (el.defId === 'draw_curve') {
       const m = getDrawCurveMetrics(el);
       const steps = Math.max(28, Math.min(120, Math.ceil(m.arcLengthPx / 3)));
-      const sampled: Point[] = [];
-      for (let i = 0; i <= steps; i += 1) {
-        sampled.push(evalQuadBezier(m.p1, m.ctrl, m.p2, i / steps));
-      }
+      const sampled = sampleQuadBezierWithExtrema(m.p1, m.ctrl, m.p2, steps);
       const res = splitOpenPolyline(sampled, cutA, cutB);
       for (const h of res.hits) {
         allHits.push({ x: h.x, y: h.y, elId: el.id });
@@ -533,10 +617,7 @@ export function cutElementsWithLine(
     if (el.defId === 'draw_curve') {
       const m = getDrawCurveMetrics(el);
       const steps = Math.max(28, Math.min(120, Math.ceil(m.arcLengthPx / 3)));
-      const sampled: Point[] = [];
-      for (let i = 0; i <= steps; i += 1) {
-        sampled.push(evalQuadBezier(m.p1, m.ctrl, m.p2, i / steps));
-      }
+      const sampled = sampleQuadBezierWithExtrema(m.p1, m.ctrl, m.p2, steps);
       const res = splitOpenPolyline(sampled, cutA, cutB);
       if (res.hits.length === 0 || res.segments.length === 0) {
         nextElements.push(el);

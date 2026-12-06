@@ -25,6 +25,26 @@ export function getElementTransformAttr(el: CanvasElement): string {
   return `translate(${el.x.toFixed(2)}, ${el.y.toFixed(2)}) rotate(${(el.angle || 0).toFixed(2)}) scale(${sx}, ${sy})`;
 }
 
+/** 遍歷手繪／切割後獨立折線（draw_freehand）實際保留頂點，計算緊貼局部最小包絡矩形 */
+export function getFreehandLocalBox(
+  el: Pick<CanvasElement, 'points'>
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  if (!Array.isArray(el.points) || el.points.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of el.points) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+  return { minX, minY, maxX, maxY };
+}
+
 export function getElementWorldBounds(
   el: CanvasElement,
   scaleCtx: ScaleContext,

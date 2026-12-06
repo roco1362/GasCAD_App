@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest';
+import type { CanvasElement } from '../types/element';
+import { resolveCutCursorSnap } from './cutCursorSnap';
+import { getGridStepPx } from './gridSnap';
+
+const SCALE = { scaleCm: 1, scaleM: 1 };
+
+function makeEl(partial: Partial<CanvasElement>): CanvasElement {
+  return {
+    id: 'el_1',
+    defId: 'draw_line',
+    x: 0,
+    y: 0,
+    angle: 0,
+    flipX: false,
+    flipY: false,
+    locked: false,
+    groupId: null,
+    material: '',
+    diameter: '',
+    lengthM: 1,
+    omitDraw: false,
+    customText: '',
+    showLabel: false,
+    labelAngle: 0,
+    strokeColor: '#dc2626',
+    strokeWidth: 2.2,
+    ...partial,
+  };
+}
+
+const DEFAULT_GRID_OFF = {
+  showGrid: false,
+  gridStyle: 'SQUARE' as const,
+  gridSpacingCm: 1,
+  zoom: 1,
+};
+
+const DEFAULT_GRID_ON = {
+  showGrid: true,
+  gridStyle: 'SQUARE' as const,
+  gridSpacingCm: 1,
+  zoom: 1,
+};
+
+describe('拉線切割工具（方式 B）游標磁吸捕捉引擎', () => {
+  it('支援吸附線段端點、中點與多邊形頂點，且端點優先於相近中點與背景網點', () => {
+    const step = getGridStepPx(1);
+    const line = makeEl({
+      id: 'l1',
+      defId: 'draw_line',
+      x: step,
+      y: step,
+      x1: -60,
+      y1: 0,
+      x2: 60,
+      y2: 0,
+    });
+    const rect = makeEl({
+      id: 'r1',
+      defId: 'draw_rect',
+      x: 200,
+      y: 200,
+      w: 80,
+      h: 60,
+    });
+
+    // 接近端點 (step - 60, step)
+    const endSnap = resolveCutCursorSnap(
+      { x: step - 55, y: step + 4 },
+      [line, rect],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_ON }
+    );
+    expect(endSnap.snapped).toBe(true);
+    expect(endSnap.kind).toBe('endpoint');
+    expect(endSnap.point.x).toBeCloseTo(step - 60, 2);
+    expect(endSnap.point.y).toBeCloseTo(step, 2);
+
+    // 接近中點 (step, step)
+    const midSnap = resolveCutCursorSnap(
+      { x: step + 5, y: step - 4 },
+      [line],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_ON }
+    );
+    expect(midSnap.snapped).toBe(true);
+    expect(midSnap.kind).toBe('midpoint');
+    expect(midSnap.point.x).toBeCloseTo(step, 2);
+    expect(midSnap.point.y).toBeCloseTo(step, 2);
+
+    // 接近多邊形頂點 (240, 170)
+    const vertSnap = resolveCutCursorSnap(
+      { x: 236, y: 173 },
+      [rect],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_ON }
+    );
+    expect(vertSnap.snapped).toBe(true);
+    expect(vertSnap.kind).toBe('endpoint');
+    expect(vertSnap.point.x).toBeCloseTo(240, 2);
+    expect(vertSnap.point.y).toBeCloseTo(170, 2);
+  });
+
+  it('支援吸附線段交點（線↔線、線↔圓、圓↔圓）且交點優先於線上最近點與網點', () => {
+    const hLine = makeEl({ id: 'h1', defId: 'draw_line', x: 50, y: 40, x1: -100, y1: 0, x2: 100, y2: 0 });
+    const vLine = makeEl({ id: 'v1', defId: 'draw_line', x: 20, y: 80, x1: 0, y1: -100, x2: 0, y2: 100 });
+    // 兩線真實交點為 (20, 40)，非任一端點或中點
+    const interSnap = resolveCutCursorSnap(
+      { x: 24, y: 43 },
+      [hLine, vLine],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_ON }
+    );
+    expect(interSnap.snapped).toBe(true);
+    expect(interSnap.kind).toBe('intersection');
+    expect(interSnap.point.x).toBeCloseTo(20, 2);
+    expect(interSnap.point.y).toBeCloseTo(40, 2);
+
+    // 線與圓交點：圓心 (200, 0), r=50 與 y=30 水平線交於 (160, 30) 與 (240, 30)
+    const circle = makeEl({ id: 'c1', defId: 'draw_circle', x: 200, y: 0, r: 50 });
+    const chord = makeEl({ id: 'l2', defId: 'draw_line', x: 200, y: 30, x1: -100, y1: 0, x2: 100, y2: 0 });
+    const lcSnap = resolveCutCursorSnap(
+      { x: 237, y: 33 },
+      [circle, chord],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_OFF }
+    );
+    expect(lcSnap.snapped).toBe(true);
+    expect(lcSnap.kind).toBe('intersection');
+    expect(lcSnap.point.x).toBeCloseTo(240, 1);
+    expect(lcSnap.point.y).toBeCloseTo(30, 1);
+  });
+
+  it('支援吸附線上最近點（線段與圓周），並於離開物件後平滑吸附背景網點與脫離防黏滯', () => {
+    const line = makeEl({ id: 'l1', defId: 'draw_line', x: 100, y: 100, x1: -100, y1: 0, x2: 100, y2: 0 });
+
+    // 在線段非端點／非中點處附近（x=135, y=105）→ 精準吸附至線上 (135, 100)
+    const nearestSnap = resolveCutCursorSnap(
+      { x: 135, y: 105 },
+      [line],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_ON }
+    );
+    expect(nearestSnap.snapped).toBe(true);
+    expect(nearestSnap.kind).toBe('nearest');
+    expect(nearestSnap.point.x).toBeCloseTo(135, 2);
+    expect(nearestSnap.point.y).toBeCloseTo(100, 2);
+
+    // 原始游標微幅滑離線段超過吸附半徑且未開啟網格 → 順暢脫離回到 rawWorld，絕不黏滯
+    const freeRaw = { x: 135, y: 120 };
+    const released = resolveCutCursorSnap(freeRaw, [line], {
+      zoom: 1,
+      snapEnabled: true,
+      scaleCtx: SCALE,
+      gridCfg: DEFAULT_GRID_OFF,
+    });
+    expect(released.snapped).toBe(false);
+    expect(released.kind).toBeNull();
+    expect(released.point).toEqual(freeRaw);
+
+    // 空白處開啟網格時 → 吸附至最近背景網點
+    const step = getGridStepPx(1);
+    const gridSnap = resolveCutCursorSnap(
+      { x: step * 5 + 3, y: step * 8 - 2 },
+      [],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_ON }
+    );
+    expect(gridSnap.snapped).toBe(true);
+    expect(gridSnap.kind).toBe('grid');
+    expect(gridSnap.point.x).toBeCloseTo(step * 5, 2);
+    expect(gridSnap.point.y).toBeCloseTo(step * 8, 2);
+  });
+
+  it('關閉磁吸開關（snapEnabled=false）時跳過物件節點與交點吸附，僅保留背景網點（若已開格線）', () => {
+    const line = makeEl({ id: 'l1', defId: 'draw_line', x: 50, y: 50, x1: -50, y1: 0, x2: 50, y2: 0 });
+    const res = resolveCutCursorSnap(
+      { x: 2, y: 52 },
+      [line],
+      { zoom: 1, snapEnabled: false, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_OFF }
+    );
+    expect(res.snapped).toBe(false);
+    expect(res.point).toEqual({ x: 2, y: 52 });
+  });
+});
