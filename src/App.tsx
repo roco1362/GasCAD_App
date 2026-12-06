@@ -36,7 +36,11 @@ export default function App() {
 
   useEffect(() => {
     void (async () => {
-      await Promise.all([hydrateLibrary(), hydrateProjects()]);
+      await Promise.all([
+        hydrateLibrary(),
+        hydrateProjects(),
+        useCloudSyncStore.getState().hydrateConfig(),
+      ]);
       const status = await requestAndCheckPersistence();
       setStorageStatus(status);
       // 若已設定跨裝置雲端同步，啟動完成後立即雙向同步最新圖塊庫與案件

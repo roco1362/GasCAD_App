@@ -11,6 +11,7 @@ export const FOLDERS_STORAGE_KEY = 'giso_project_folders_v1';
 export const FOLDERS_MIGRATED_KEY = 'giso_folders_migrated_v1';
 export const GALLERY_NOTE_KEY = 'giso_gallery_note_v3';
 export const GALLERY_SORT_KEY = 'giso_gallery_sort_v1';
+export const DELETED_TOMBSTONES_KEY = 'giso_deleted_tombstones_v1';
 
 const LIB_CACHE_NAME = 'giso_permanent_library_cache_v1';
 const LIB_CACHE_REQ_PATH = '/__giso_library_snapshot_v3__.json';
@@ -533,3 +534,77 @@ export function saveGallerySort(sort: GallerySort): void {
     // ignore
   }
 }
+
+export interface DeletedTombstones {
+  projects: Record<string, string>;
+  folders: Record<string, string>;
+}
+
+function normalizeTombstoneRecord(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string' && v) out[k] = v;
+  }
+  return out;
+}
+
+function mergeTombstoneMaps(
+  a: Record<string, string>,
+  b: Record<string, string>
+): Record<string, string> {
+  const merged: Record<string, string> = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    if (!merged[k] || parseTimeMs(v) > parseTimeMs(merged[k])) {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
+export async function loadDeletedTombstonesFromStorage(): Promise<DeletedTombstones> {
+  let fromLs: DeletedTombstones = { projects: {}, folders: {} };
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(DELETED_TOMBSTONES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<DeletedTombstones>;
+        fromLs = {
+          projects: normalizeTombstoneRecord(parsed.projects),
+          folders: normalizeTombstoneRecord(parsed.folders),
+        };
+      }
+    }
+  } catch {
+    // ignore corrupt JSON
+  }
+
+  const rawIdb = await idbGet<Partial<DeletedTombstones>>(DELETED_TOMBSTONES_KEY);
+  const fromIdb: DeletedTombstones = rawIdb
+    ? {
+        projects: normalizeTombstoneRecord(rawIdb.projects),
+        folders: normalizeTombstoneRecord(rawIdb.folders),
+      }
+    : { projects: {}, folders: {} };
+
+  return {
+    projects: mergeTombstoneMaps(fromLs.projects, fromIdb.projects),
+    folders: mergeTombstoneMaps(fromLs.folders, fromIdb.folders),
+  };
+}
+
+export async function saveDeletedTombstonesToStorage(tombstones: DeletedTombstones): Promise<void> {
+  const payload: DeletedTombstones = {
+    projects: normalizeTombstoneRecord(tombstones.projects),
+    folders: normalizeTombstoneRecord(tombstones.folders),
+  };
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DELETED_TOMBSTONES_KEY, JSON.stringify(payload));
+    }
+  } catch {
+    // ignore quota errors; IndexedDB retains full tombstones
+  }
+  await idbSet(DELETED_TOMBSTONES_KEY, payload);
+}
+

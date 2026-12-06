@@ -5,8 +5,10 @@ import {
   fetchSyncGistSnapshot,
   findExistingSyncGist,
   loadCloudSyncConfig,
+  loadCloudSyncConfigAsync,
   mergeLibraryForCloud,
   mergeProjectsForCloud,
+  parseTokenOrPairingInput,
   saveCloudSyncConfig,
   updateSyncGist,
   verifyGitHubToken,
@@ -23,6 +25,7 @@ interface CloudSyncState {
   lastSyncedAt: string | null;
   lastError: string | null;
 
+  hydrateConfig: () => Promise<void>;
   connectWithToken: (
     rawToken: string,
     syncProjects?: boolean
@@ -45,12 +48,12 @@ function initAutoPushSubscribers() {
   if (subscribersInitialized) return;
   subscribersInitialized = true;
 
-  // 監聽圖塊庫異動（revision 遞增）：建立圖塊、圖塊群、改屬性、改分類皆自動排程同步至雲端
+  // 監聽圖塊庫實質資料異動（revision 遞增）：建立圖塊、圖塊群、改屬性、改分類皆自動排程同步至雲端
   useLibraryStore.subscribe((state, prevState) => {
     if (suppressAutoPush) return;
     if (!useCloudSyncStore.getState().config) return;
     if (state.revision !== prevState.revision && state.revision > 0) {
-      useCloudSyncStore.getState().scheduleAutoSync(1200);
+      useCloudSyncStore.getState().scheduleAutoSync(2000);
     }
   });
 
@@ -65,7 +68,7 @@ function initAutoPushSubscribers() {
       state.folders !== prevState.folders ||
       state.galleryNote !== prevState.galleryNote
     ) {
-      useCloudSyncStore.getState().scheduleAutoSync(2000);
+      useCloudSyncStore.getState().scheduleAutoSync(3000);
     }
   });
 }
@@ -78,10 +81,27 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
   lastSyncedAt: initialConfig?.lastSyncedAt || null,
   lastError: null,
 
+  hydrateConfig: async () => {
+    if (get().config) {
+      initAutoPushSubscribers();
+      return;
+    }
+    const restored = await loadCloudSyncConfigAsync();
+    if (restored && !get().config) {
+      initAutoPushSubscribers();
+      set({
+        config: restored,
+        status: 'idle',
+        lastSyncedAt: restored.lastSyncedAt || null,
+        lastError: null,
+      });
+    }
+  },
+
   connectWithToken: async (rawToken, syncProjects = true) => {
-    const token = rawToken.trim();
+    const { token, gistId: pairedGistId } = parseTokenOrPairingInput(rawToken);
     if (!token) {
-      return { ok: false, message: '請貼上 GitHub 同步金鑰 (Token)' };
+      return { ok: false, message: '請貼上 GitHub 同步金鑰 (ghp_...) 或配對碼' };
     }
 
     initAutoPushSubscribers();
@@ -89,12 +109,19 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
 
     try {
       const user = await verifyGitHubToken(token);
-      let gistId = await findExistingSyncGist(token);
+
+      // 若使用一鍵配對碼，優先直接鎖定同一份 Gist ID，杜絕跨裝置重複建立 Gist
+      let remoteSnapshot = pairedGistId
+        ? await fetchSyncGistSnapshot(token, pairedGistId)
+        : null;
+      let gistId = remoteSnapshot ? remoteSnapshot.gistId : await findExistingSyncGist(token);
 
       const localLib = useLibraryStore.getState().exportPayload();
       const localProjects = syncProjects
         ? useProjectStore.getState().exportCloudProjectsPayload()
         : null;
+
+      let warningMessage: string | null = null;
 
       if (!gistId) {
         const nextLib = {
@@ -110,7 +137,7 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           suppressAutoPush = false;
         }
       } else {
-        const remote = await fetchSyncGistSnapshot(token, gistId);
+        const remote = remoteSnapshot || (await fetchSyncGistSnapshot(token, gistId));
         const libMerge = mergeLibraryForCloud(localLib, remote?.library || null, {
           unionInitial: true,
         });
@@ -118,6 +145,18 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           syncProjects && localProjects
             ? mergeProjectsForCloud(localProjects, remote?.projects || null)
             : null;
+
+        // 驗證與 Gist 定位已成功：先保存連線設定，即使後續上傳遇暫時限流也不必重貼金鑰
+        const preliminaryConfig: CloudSyncConfig = {
+          provider: 'github_gist',
+          token,
+          gistId,
+          ownerLogin: user.login,
+          syncProjects,
+          lastSyncedAt: get().lastSyncedAt || undefined,
+        };
+        saveCloudSyncConfig(preliminaryConfig);
+        set({ config: preliminaryConfig });
 
         suppressAutoPush = true;
         try {
@@ -132,12 +171,15 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
         }
 
         if (libMerge.needsRemoteUpdate || projMerge?.needsRemoteUpdate) {
-          await updateSyncGist(
+          const uploadRes = await updateSyncGist(
             token,
             gistId,
             libMerge.merged,
             projMerge ? projMerge.merged : null
           );
+          if (uploadRes.projectsSkippedReason) {
+            warningMessage = uploadRes.projectsSkippedReason;
+          }
         }
       }
 
@@ -153,14 +195,16 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
       saveCloudSyncConfig(nextConfig);
       set({
         config: nextConfig,
-        status: 'synced',
+        status: warningMessage ? 'error' : 'synced',
         lastSyncedAt: syncedAt,
-        lastError: null,
+        lastError: warningMessage,
       });
 
       return {
         ok: true,
-        message: `已連線 GitHub (${user.login}) 並完成雲端同步`,
+        message: warningMessage
+          ? `已連線 GitHub (${user.login})，圖塊庫已同步（案件因體積過大已略過）`
+          : `已連線 GitHub (${user.login}) 並完成雲端同步`,
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : '雲端連線失敗，請檢查網路與金鑰';
@@ -197,7 +241,7 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
     }
   },
 
-  scheduleAutoSync: (delayMs = 1400) => {
+  scheduleAutoSync: (delayMs = 2000) => {
     initAutoPushSubscribers();
     if (!get().config) return;
     if (debounceTimer) clearTimeout(debounceTimer);
@@ -233,6 +277,8 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           ? useProjectStore.getState().exportCloudProjectsPayload()
           : null;
 
+        let warningMessage: string | null = null;
+
         if (!gistId) {
           const nextLib = {
             ...localLib,
@@ -241,9 +287,18 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           };
           gistId = await createSyncGist(cfg.token, nextLib, localProjects);
         } else {
-          const remote = await fetchSyncGistSnapshot(cfg.token, gistId);
+          let remote = await fetchSyncGistSnapshot(cfg.token, gistId);
           if (!remote) {
-            // 若原 Gist 被刪，重新建立私有 Gist 保護本機資料
+            // 404 時先搜尋帳號內是否仍有現存同步 Gist，避免輕易重複建立新 Gist
+            const rediscoveredId = await findExistingSyncGist(cfg.token);
+            if (rediscoveredId && rediscoveredId !== gistId) {
+              gistId = rediscoveredId;
+              remote = await fetchSyncGistSnapshot(cfg.token, gistId);
+            }
+          }
+
+          if (!remote) {
+            // 確認原 Gist 已被手動刪除，重新建立私有 Gist 保護本機資料
             gistId = await createSyncGist(cfg.token, localLib, localProjects);
           } else {
             const libMerge = mergeLibraryForCloud(localLib, remote.library, {
@@ -267,12 +322,15 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
             }
 
             if (libMerge.needsRemoteUpdate || projMerge?.needsRemoteUpdate) {
-              await updateSyncGist(
+              const uploadRes = await updateSyncGist(
                 cfg.token,
                 gistId,
                 libMerge.merged,
                 projMerge ? projMerge.merged : null
               );
+              if (uploadRes.projectsSkippedReason) {
+                warningMessage = uploadRes.projectsSkippedReason;
+              }
             }
           }
         }
@@ -288,15 +346,19 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           saveCloudSyncConfig(updatedCfg);
           set({
             config: updatedCfg,
-            status: 'synced',
+            status: warningMessage ? 'error' : 'synced',
             lastSyncedAt: syncedAt,
-            lastError: null,
+            lastError: warningMessage,
           });
         }
 
         return {
           ok: true,
-          message: reason === 'manual' ? '已完成雲端雙向同步' : '雲端同步完成',
+          message: warningMessage
+            ? '圖塊庫已同步完成（案件檔過大暫未上傳，點擊雲端狀態查看詳情）'
+            : reason === 'manual'
+              ? '已完成雲端雙向同步'
+              : '雲端同步完成',
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : '雲端同步失敗';
@@ -309,7 +371,7 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
         inFlightSync = null;
         if (pendingResyncAfterFlight && get().config) {
           pendingResyncAfterFlight = false;
-          get().scheduleAutoSync(800);
+          get().scheduleAutoSync(1500);
         }
       }
     };
@@ -323,3 +385,4 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
 if (initialConfig) {
   initAutoPushSubscribers();
 }
+
