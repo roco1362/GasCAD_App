@@ -7,23 +7,36 @@ const PANEL_PREFS_KEY = 'giso_panel_prefs_v1';
 
 interface PanelPrefs {
   drawToolbarOpen: boolean;
+  drawToolbarPinned: boolean;
   libraryPanelOpen: boolean;
 }
 
 function loadInitialPanelPrefs(): PanelPrefs {
-  const defaultOpen = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
+  const defaultLibOpen = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
   try {
     const raw = localStorage.getItem(PANEL_PREFS_KEY);
-    if (!raw) return { drawToolbarOpen: defaultOpen, libraryPanelOpen: defaultOpen };
+    if (!raw) {
+      return {
+        drawToolbarOpen: false,
+        drawToolbarPinned: false,
+        libraryPanelOpen: defaultLibOpen,
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<PanelPrefs>;
+    const pinned = typeof parsed.drawToolbarPinned === 'boolean' ? parsed.drawToolbarPinned : false;
     return {
-      drawToolbarOpen:
-        typeof parsed.drawToolbarOpen === 'boolean' ? parsed.drawToolbarOpen : defaultOpen,
+      // 預設為自動隱藏模式（未釘選時初次進入收合至邊緣；釘選時固定展開）
+      drawToolbarPinned: pinned,
+      drawToolbarOpen: pinned,
       libraryPanelOpen:
-        typeof parsed.libraryPanelOpen === 'boolean' ? parsed.libraryPanelOpen : defaultOpen,
+        typeof parsed.libraryPanelOpen === 'boolean' ? parsed.libraryPanelOpen : defaultLibOpen,
     };
   } catch {
-    return { drawToolbarOpen: defaultOpen, libraryPanelOpen: defaultOpen };
+    return {
+      drawToolbarOpen: false,
+      drawToolbarPinned: false,
+      libraryPanelOpen: defaultLibOpen,
+    };
   }
 }
 
@@ -51,7 +64,13 @@ interface UiState {
   outputDragTarget: 'artwork' | 'view';
   outputViewZoom: number;
   drawToolbarOpen: boolean;
+  /** 繪圖工具欄是否已釘選常駐（false = 自動隱藏模式［預設］；true = 常駐固定顯示） */
+  drawToolbarPinned: boolean;
   libraryPanelOpen: boolean;
+  /** 沉浸式全螢幕作業模式（收合頂部工具列與底部狀態列，撐滿 100dvh） */
+  isFullscreen: boolean;
+  /** 是否正於畫布上拖曳移動圖塊或拉動手把（拖曳期間自動隱藏浮動功能列） */
+  isCanvasDraggingElement: boolean;
 
   setActiveView: (view: ActiveView) => void;
   showToast: (msg: string) => void;
@@ -72,8 +91,13 @@ interface UiState {
   setOutputViewZoom: (zoom: number) => void;
   setDrawToolbarOpen: (open: boolean) => void;
   toggleDrawToolbar: () => void;
+  setDrawToolbarPinned: (pinned: boolean) => void;
+  toggleDrawToolbarPinned: () => void;
   setLibraryPanelOpen: (open: boolean) => void;
   toggleLibraryPanel: () => void;
+  setFullscreen: (fullscreen: boolean) => void;
+  toggleFullscreen: () => void;
+  setCanvasDraggingElement: (dragging: boolean) => void;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -92,7 +116,10 @@ export const useUiStore = create<UiState>((set) => ({
   outputDragTarget: 'artwork',
   outputViewZoom: 0.62,
   drawToolbarOpen: initialPanelPrefs.drawToolbarOpen,
+  drawToolbarPinned: initialPanelPrefs.drawToolbarPinned,
   libraryPanelOpen: initialPanelPrefs.libraryPanelOpen,
+  isFullscreen: false,
+  isCanvasDraggingElement: false,
 
   setActiveView: (view) => set({ activeView: view }),
 
@@ -122,24 +149,65 @@ export const useUiStore = create<UiState>((set) => ({
 
   setDrawToolbarOpen: (open) =>
     set((s) => {
-      savePanelPrefs({ drawToolbarOpen: open, libraryPanelOpen: s.libraryPanelOpen });
+      savePanelPrefs({
+        drawToolbarOpen: open,
+        drawToolbarPinned: s.drawToolbarPinned,
+        libraryPanelOpen: s.libraryPanelOpen,
+      });
       return { drawToolbarOpen: open };
     }),
   toggleDrawToolbar: () =>
     set((s) => {
       const next = !s.drawToolbarOpen;
-      savePanelPrefs({ drawToolbarOpen: next, libraryPanelOpen: s.libraryPanelOpen });
+      savePanelPrefs({
+        drawToolbarOpen: next,
+        drawToolbarPinned: s.drawToolbarPinned,
+        libraryPanelOpen: s.libraryPanelOpen,
+      });
       return { drawToolbarOpen: next };
+    }),
+  setDrawToolbarPinned: (pinned) =>
+    set((s) => {
+      const nextOpen = pinned ? true : s.drawToolbarOpen;
+      savePanelPrefs({
+        drawToolbarOpen: nextOpen,
+        drawToolbarPinned: pinned,
+        libraryPanelOpen: s.libraryPanelOpen,
+      });
+      return { drawToolbarPinned: pinned, drawToolbarOpen: nextOpen };
+    }),
+  toggleDrawToolbarPinned: () =>
+    set((s) => {
+      const nextPinned = !s.drawToolbarPinned;
+      const nextOpen = nextPinned ? true : s.drawToolbarOpen;
+      savePanelPrefs({
+        drawToolbarOpen: nextOpen,
+        drawToolbarPinned: nextPinned,
+        libraryPanelOpen: s.libraryPanelOpen,
+      });
+      return { drawToolbarPinned: nextPinned, drawToolbarOpen: nextOpen };
     }),
   setLibraryPanelOpen: (open) =>
     set((s) => {
-      savePanelPrefs({ drawToolbarOpen: s.drawToolbarOpen, libraryPanelOpen: open });
+      savePanelPrefs({
+        drawToolbarOpen: s.drawToolbarOpen,
+        drawToolbarPinned: s.drawToolbarPinned,
+        libraryPanelOpen: open,
+      });
       return { libraryPanelOpen: open };
     }),
   toggleLibraryPanel: () =>
     set((s) => {
       const next = !s.libraryPanelOpen;
-      savePanelPrefs({ drawToolbarOpen: s.drawToolbarOpen, libraryPanelOpen: next });
+      savePanelPrefs({
+        drawToolbarOpen: s.drawToolbarOpen,
+        drawToolbarPinned: s.drawToolbarPinned,
+        libraryPanelOpen: next,
+      });
       return { libraryPanelOpen: next };
     }),
+  setFullscreen: (isFullscreen) => set({ isFullscreen }),
+  toggleFullscreen: () => set((s) => ({ isFullscreen: !s.isFullscreen })),
+  setCanvasDraggingElement: (isCanvasDraggingElement) =>
+    set((s) => (s.isCanvasDraggingElement === isCanvasDraggingElement ? s : { isCanvasDraggingElement })),
 }));

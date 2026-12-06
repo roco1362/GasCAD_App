@@ -1,4 +1,4 @@
-import { ChevronLeft, Crosshair, Star } from 'lucide-react';
+import { ChevronLeft, ChevronUp, Crosshair, Star } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { getBlockSvgContent } from '../../data/blocks';
 import type { BlockDef } from '../../types/block';
@@ -29,6 +29,8 @@ interface LibraryBlockCardProps {
   isCoverInRow?: boolean;
   /** 橫向展開列內固定 56x56 尺寸 */
   inExpandedRow?: boolean;
+  /** 手機版底部橫向滑動 Dock 模式（固定 52x52 正方形純圖示，停用 HTML5 draggable 避免干擾手指橫滑） */
+  inBottomDock?: boolean;
   isFavorite: boolean;
   isDragging: boolean;
   onAddToCenter: (defId: string) => void;
@@ -58,6 +60,7 @@ export function LibraryBlockCard({
   sourceGroupId,
   isCoverInRow = false,
   inExpandedRow = false,
+  inBottomDock = false,
   isFavorite,
   isDragging,
   onAddToCenter,
@@ -130,10 +133,14 @@ export function LibraryBlockCard({
       ref={cardRef}
       data-lib-card-id={inExpandedRow ? undefined : resolvedEntryId}
       data-lib-row-block-id={inExpandedRow ? def.id : undefined}
-      draggable
+      draggable={!inBottomDock}
       data-tooltip={tooltip}
-      data-tooltip-pos={inExpandedRow ? 'top' : 'left'}
+      data-tooltip-pos={inExpandedRow || inBottomDock ? 'top' : 'left'}
       onDragStart={(e) => {
+        if (inBottomDock) {
+          e.preventDefault();
+          return;
+        }
         clearLeftHold();
         clearRightHold();
         activeLibraryDragDefId = def.id;
@@ -215,8 +222,10 @@ export function LibraryBlockCard({
           onOpenContextMenu(resolvedEntryId, def.id, e.clientX, e.clientY);
         }
       }}
-      className={`lib-card-item group relative rounded-xl border bg-white hover:border-blue-400 hover:shadow-sm cursor-grab active:cursor-grabbing flex items-center justify-center p-1 overflow-hidden shrink-0 transition-all ${
-        inExpandedRow ? 'w-14 h-14' : 'lib-card-square'
+      className={`lib-card-item group relative rounded-xl border bg-white hover:border-blue-400 hover:shadow-sm ${
+        inBottomDock ? 'cursor-pointer active:scale-95' : 'cursor-grab active:cursor-grabbing'
+      } flex items-center justify-center p-1 overflow-hidden shrink-0 transition-all ${
+        inBottomDock ? 'w-[52px] h-[52px]' : inExpandedRow ? 'w-14 h-14' : 'lib-card-square'
       } ${
         isMergeTarget
           ? 'border-indigo-500 ring-2 ring-indigo-400 bg-indigo-50/70 scale-[1.04]'
@@ -237,13 +246,21 @@ export function LibraryBlockCard({
         />
       </svg>
 
-      {/* 圖塊群專屬微提示：左側細小向左箭頭（長按向左展開） */}
+      {/* 圖塊群專屬微提示：右側欄向左展開／手機底部 Dock 向上展開 */}
       {isGroupCard && !isMergeTarget && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-indigo-400/80 group-hover:text-indigo-600 transition-colors"
+          className={
+            inBottomDock
+              ? 'pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 text-indigo-400/85 group-hover:text-indigo-600 transition-colors'
+              : 'pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-indigo-400/80 group-hover:text-indigo-600 transition-colors'
+          }
         >
-          <ChevronLeft className="w-2.5 h-2.5 stroke-[2.5]" />
+          {inBottomDock ? (
+            <ChevronUp className="w-2.5 h-2.5 stroke-[2.5]" />
+          ) : (
+            <ChevronLeft className="w-2.5 h-2.5 stroke-[2.5]" />
+          )}
         </span>
       )}
 

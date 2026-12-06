@@ -1,12 +1,13 @@
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import {
   ChevronLeft,
-  ChevronRight,
   Eraser,
   Hand,
   Minus,
   MousePointer2,
   Pencil,
+  Pin,
+  PinOff,
   Settings,
   Type,
 } from 'lucide-react';
@@ -77,62 +78,182 @@ export function LeftDrawToolbar() {
   } = useEditorStore();
 
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
-  const toggleDrawToolbar = useUiStore((s) => s.toggleDrawToolbar);
+  const drawToolbarPinned = useUiStore((s) => s.drawToolbarPinned);
+  const setDrawToolbarOpen = useUiStore((s) => s.setDrawToolbarOpen);
+  const toggleDrawToolbarPinned = useUiStore((s) => s.toggleDrawToolbarPinned);
+  const showToast = useUiStore((s) => s.showToast);
+
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const edgeSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const asideRef = useRef<HTMLElement>(null);
+
+  const clearLeaveTimer = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (!drawToolbarOpen) setSettingsOpen(false);
   }, [drawToolbarOpen]);
 
+  useEffect(() => {
+    return () => clearLeaveTimer();
+  }, []);
+
+  // 自動隱藏模式下：當使用者在畫布開始繪圖或點擊空白處時自動平滑收合
+  useEffect(() => {
+    if (drawToolbarPinned || !drawToolbarOpen || settingsOpen) return;
+    const canvasEl = document.getElementById('canvas-container');
+    if (!canvasEl) return;
+    const onCanvasInteract = () => {
+      const ui = useUiStore.getState();
+      if (!ui.drawToolbarPinned && ui.drawToolbarOpen) {
+        ui.setDrawToolbarOpen(false);
+      }
+    };
+    canvasEl.addEventListener('pointerdown', onCanvasInteract, { passive: true });
+    return () => {
+      canvasEl.removeEventListener('pointerdown', onCanvasInteract);
+    };
+  }, [drawToolbarPinned, drawToolbarOpen, settingsOpen]);
+
   const activeToolMeta = TOOLS.find((t) => t.id === activeTool) || TOOLS[0];
-  const ActiveToolIcon = activeToolMeta.icon;
+
+  const handleMouseEnterEdgeOrBar = () => {
+    clearLeaveTimer();
+    if (!drawToolbarOpen) {
+      setDrawToolbarOpen(true);
+    }
+  };
+
+  const handleMouseLeaveBar = () => {
+    if (drawToolbarPinned || settingsOpen) return;
+    clearLeaveTimer();
+    leaveTimerRef.current = setTimeout(() => {
+      const ui = useUiStore.getState();
+      if (!ui.drawToolbarPinned) {
+        ui.setDrawToolbarOpen(false);
+      }
+    }, 240);
+  };
 
   return (
     <>
-      {/* 收合狀態：左上角精簡展開鈕（顯示目前作用中工具與畫筆顏色，不佔繪圖空間） */}
+      {/* 自動隱藏收合狀態：左側極細半透明感應邊條（滑鼠移入、手指右滑或輕觸即平滑滑出） */}
       {!drawToolbarOpen && (
-        <button
-          type="button"
-          onClick={toggleDrawToolbar}
-          onPointerDown={(e) => e.stopPropagation()}
-          data-tooltip={`展開繪圖欄（目前：${activeToolMeta.tooltip}）`}
-          data-tooltip-pos="right"
-          aria-label="展開繪圖欄"
+        <div
+          id="left-toolbar-edge-sensor"
+          role="button"
+          tabIndex={0}
+          aria-label="展開繪圖工具欄"
           aria-expanded={false}
-          className="no-print absolute top-2.5 left-2 z-20 h-9 px-2 rounded-xl bg-white/94 backdrop-blur-md border border-slate-200/90 shadow-md shadow-slate-900/10 text-slate-700 hover:bg-white hover:text-blue-600 hover:border-blue-300 flex items-center gap-1 transition"
+          data-tooltip={`移入或右滑展開繪圖欄（目前：${activeToolMeta.tooltip}）`}
+          data-tooltip-pos="right"
+          onMouseEnter={handleMouseEnterEdgeOrBar}
+          onClick={(e) => {
+            e.stopPropagation();
+            setDrawToolbarOpen(true);
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => {
+            e.stopPropagation();
+            const t = e.touches[0];
+            if (t) edgeSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+          }}
+          onTouchMove={(e) => {
+            e.stopPropagation();
+            const start = edgeSwipeStartRef.current;
+            const t = e.touches[0];
+            if (!start || !t) return;
+            const dx = t.clientX - start.x;
+            const dy = Math.abs(t.clientY - start.y);
+            if (dx >= 14 && dx > dy) {
+              edgeSwipeStartRef.current = null;
+              setDrawToolbarOpen(true);
+            }
+          }}
+          onTouchEnd={(e) => {
+            e.stopPropagation();
+            edgeSwipeStartRef.current = null;
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setDrawToolbarOpen(true);
+            }
+          }}
+          className="no-print absolute top-0 bottom-0 left-0 w-4 z-20 flex items-center justify-start cursor-pointer group touch-pan-y"
         >
-          <span className="relative flex items-center justify-center">
-            <ActiveToolIcon className="w-4 h-4 text-blue-600" />
+          {/* 極細半透明視覺邊條，絕不遮擋畫布 */}
+          <div className="w-[7px] h-28 rounded-r-full bg-slate-800/18 group-hover:bg-blue-600/45 backdrop-blur-xs border-y border-r border-white/50 shadow-xs flex flex-col items-center justify-center gap-1.5 transition-all duration-150 group-hover:w-[9px]">
             <span
-              className="w-2 h-2 rounded-full border border-white absolute -bottom-1 -right-1 shadow-xs"
+              className="w-1.5 h-1.5 rounded-full shadow-2xs"
               style={{ backgroundColor: drawColor }}
             />
-          </span>
-          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-        </button>
+            <span className="w-[2px] h-7 rounded-full bg-white/85" />
+          </div>
+        </div>
       )}
 
-      {/* 展開狀態：左側浮動覆蓋式繪圖欄（滑入／滑出，畫布永遠維持 100% 滿版寬度） */}
+      {/* 展開狀態：左側浮動覆蓋式繪圖欄（支援自動隱藏與一鍵釘選常駐） */}
       <aside
+        ref={asideRef}
         id="left-draw-toolbar"
         aria-hidden={!drawToolbarOpen}
+        onMouseEnter={handleMouseEnterEdgeOrBar}
+        onMouseLeave={handleMouseLeaveBar}
         onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
         className={`absolute top-0 bottom-0 left-0 w-11 bg-white/96 backdrop-blur-md border-r border-slate-200/90 shadow-lg shadow-slate-900/10 flex flex-col items-center py-1.5 gap-1 overflow-y-auto no-scrollbar z-20 no-print transition-transform duration-200 ease-out ${
           drawToolbarOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-full pointer-events-none'
         }`}
       >
-        {/* 頂部收合繪圖欄按鈕 */}
+        {/* 頂部角落：圖釘（釘選常駐／自動隱藏切換）＋ 快速收合按鈕 */}
         <button
           type="button"
-          onClick={toggleDrawToolbar}
-          data-tooltip="隱藏繪圖欄（加大繪圖空間）"
+          onClick={() => {
+            const nextPinned = !drawToolbarPinned;
+            toggleDrawToolbarPinned();
+            showToast(
+              nextPinned
+                ? '📌 繪圖工具欄已釘選常駐顯示'
+                : '繪圖工具欄已切換為自動隱藏模式'
+            );
+          }}
+          data-tooltip={
+            drawToolbarPinned
+              ? '已釘選常駐（點擊恢復自動隱藏模式）'
+              : '釘選工具欄（鎖定常駐不自動收起）'
+          }
           data-tooltip-pos="right"
-          aria-label="隱藏繪圖欄"
-          aria-expanded={drawToolbarOpen}
-          className="w-8 h-7 rounded-lg bg-slate-100/90 text-slate-500 hover:bg-blue-50 hover:text-blue-600 flex items-center justify-center transition shrink-0"
+          aria-label={drawToolbarPinned ? '取消釘選（恢復自動隱藏）' : '釘選繪圖工具欄'}
+          aria-pressed={drawToolbarPinned}
+          className={`w-8 h-7 rounded-lg flex items-center justify-center transition shrink-0 border ${
+            drawToolbarPinned
+              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+              : 'bg-slate-100/90 text-slate-600 border-transparent hover:bg-blue-50 hover:text-blue-600'
+          }`}
         >
-          <ChevronLeft className="w-4 h-4" />
+          {drawToolbarPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
         </button>
+
+        {!drawToolbarPinned && (
+          <button
+            type="button"
+            onClick={() => setDrawToolbarOpen(false)}
+            data-tooltip="收合至左側邊緣"
+            data-tooltip-pos="right"
+            aria-label="收合繪圖欄"
+            className="w-8 h-5 rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 flex items-center justify-center transition shrink-0"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         <div className="w-6 h-px bg-slate-200 my-0.5 shrink-0" />
 
@@ -143,7 +264,12 @@ export function LeftDrawToolbar() {
             <button
               key={tool.id}
               type="button"
-              onClick={() => setActiveTool(tool.id)}
+              onClick={() => {
+                setActiveTool(tool.id);
+                if (!drawToolbarPinned && !settingsOpen) {
+                  setDrawToolbarOpen(false);
+                }
+              }}
               data-tooltip={tool.tooltip}
               data-tooltip-pos="right"
               aria-label={tool.tooltip}

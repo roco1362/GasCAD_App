@@ -1,3 +1,4 @@
+import { Minimize } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildCustomBlockFromElements } from '../../engine/customBlockBuilder';
 import {
@@ -59,8 +60,79 @@ export function EditorWorkspace() {
 
   const setActiveView = useUiStore((s) => s.setActiveView);
   const showToast = useUiStore((s) => s.showToast);
+  const isFullscreen = useUiStore((s) => s.isFullscreen);
+  const setFullscreen = useUiStore((s) => s.setFullscreen);
+  const libraryPanelOpen = useUiStore((s) => s.libraryPanelOpen);
 
   const initializedViewModesRef = useRef<Set<string>>(new Set());
+  const nativeFsEnteredRef = useRef(false);
+
+  const toggleFullscreenMode = useCallback(() => {
+    const currentlyFullscreen = useUiStore.getState().isFullscreen;
+    const next = !currentlyFullscreen;
+    setFullscreen(next);
+
+    const docEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+
+    if (next) {
+      try {
+        const req = docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.();
+        if (req && typeof (req as Promise<void>).catch === 'function') {
+          (req as Promise<void>).catch(() => {
+            // iPhone Chrome / WebKit 不支援原生 Fullscreen API 時，維持應用內無邊框全螢幕
+          });
+        }
+      } catch {
+        // 靜默降級為應用內無邊框全螢幕
+      }
+      // iPhone Chrome：捲動觸發收合瀏覽器上下網址與導航列
+      window.scrollTo(0, 1);
+      window.setTimeout(() => window.scrollTo(0, 1), 80);
+      showToast('已進入全螢幕作業模式（點擊右上角按鈕或按 Esc 恢復）');
+    } else {
+      nativeFsEnteredRef.current = false;
+      try {
+        const activeNativeFs = doc.fullscreenElement || doc.webkitFullscreenElement;
+        if (activeNativeFs) {
+          const ex = doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.();
+          if (ex && typeof (ex as Promise<void>).catch === 'function') {
+            (ex as Promise<void>).catch(() => {});
+          }
+        }
+      } catch {
+        // 忽略原生退出失敗
+      }
+      showToast('已恢復標準檢視');
+    }
+  }, [setFullscreen, showToast]);
+
+  // 同步瀏覽器原生 Fullscreen 退出事件（例如桌面瀏覽器按 Esc 退出原生全螢幕）
+  useEffect(() => {
+    const onNativeFsChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const activeNativeFs = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+      if (activeNativeFs) {
+        nativeFsEnteredRef.current = true;
+      } else if (nativeFsEnteredRef.current) {
+        nativeFsEnteredRef.current = false;
+        if (useUiStore.getState().isFullscreen) {
+          setFullscreen(false);
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', onNativeFsChange);
+    document.addEventListener('webkitfullscreenchange', onNativeFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onNativeFsChange);
+      document.removeEventListener('webkitfullscreenchange', onNativeFsChange);
+    };
+  }, [setFullscreen]);
 
   useEffect(() => {
     initializedViewModesRef.current.clear();
@@ -83,11 +155,18 @@ export function EditorWorkspace() {
       }
     }, 40);
     window.addEventListener('resize', syncSize);
+    const canvasEl = document.getElementById('canvas-container');
+    let ro: ResizeObserver | null = null;
+    if (canvasEl && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncSize);
+      ro.observe(canvasEl);
+    }
     return () => {
       clearTimeout(timer);
       window.removeEventListener('resize', syncSize);
+      ro?.disconnect();
     };
-  }, [projectId, workspaceMode]);
+  }, [projectId, workspaceMode, isFullscreen, libraryPanelOpen]);
 
   const persistCurrentProject = useCallback(
     (silent = true, override?: { id?: string; name?: string; status?: ProjectStatus }) => {
@@ -176,7 +255,13 @@ export function EditorWorkspace() {
         return;
       }
 
-      // 出圖區僅保留儲存快捷鍵，避免誤刪或誤觸畫布工具
+      if (e.key === 'Escape' && useUiStore.getState().isFullscreen) {
+        e.preventDefault();
+        toggleFullscreenMode();
+        return;
+      }
+
+      // 出圖區僅保留儲存與退出全螢幕快捷鍵，避免誤刪或誤觸畫布工具
       if (st.workspaceMode === 'OUTPUT') return;
 
       if (ctrl && e.key.toLowerCase() === 'z') {
@@ -278,9 +363,12 @@ export function EditorWorkspace() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [persistCurrentProject, showToast]);
+  }, [persistCurrentProject, showToast, toggleFullscreenMode]);
 
   const handleReturnToGallery = () => {
+    if (useUiStore.getState().isFullscreen) {
+      toggleFullscreenMode();
+    }
     persistCurrentProject(true);
     setActiveView('gallery');
   };
@@ -331,7 +419,7 @@ export function EditorWorkspace() {
       libSt.customBlocks,
       libSt.getBlockEffectiveDefaults(defId),
       true,
-      false,
+      true,
       libSt.blockMetadata
     );
   };
@@ -446,39 +534,62 @@ export function EditorWorkspace() {
   };
 
   return (
-    <div id="editor-workspace" className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 text-slate-800">
-      <TopToolbar
-        onReturnToGallery={handleReturnToGallery}
-        onResetView={() => {
-          if (useEditorStore.getState().workspaceMode === 'OUTPUT') {
-            outputRef.current?.fitPaperToPreview();
-          } else {
-            canvasRef.current?.resetViewToFit();
-          }
-        }}
-        onZoomStep={(factor) => {
-          if (useEditorStore.getState().workspaceMode === 'OUTPUT') {
-            outputRef.current?.zoomByStep(factor);
-          } else {
-            canvasRef.current?.zoomByCenter(factor);
-          }
-        }}
-        onExportGiso={() => {
-          const st = useEditorStore.getState();
-          downloadGisoFile(
-            st.projectName,
-            st.projectStatus,
-            st.buildPayload(useLibraryStore.getState().activeCategory)
-          );
-          showToast('已下載 .giso 專案檔');
-        }}
-        onExportPng={handleExportOutputPng}
-        onExportSvg={handleExportOutputSvg}
-        onPrintPdf={handlePrintOutputPdf}
-        onOutputImportMap={() => outputRef.current?.openMapFilePicker()}
-        onOutputClearMap={() => outputRef.current?.clearMapPhoto()}
-        onOutputToggleMapMask={() => outputRef.current?.toggleMapMask()}
-      />
+    <div
+      id="editor-workspace"
+      className="app-viewport-dvh w-screen overflow-hidden flex flex-col bg-slate-100 text-slate-800 relative"
+    >
+      {!isFullscreen && (
+        <TopToolbar
+          onReturnToGallery={handleReturnToGallery}
+          onResetView={() => {
+            if (useEditorStore.getState().workspaceMode === 'OUTPUT') {
+              outputRef.current?.fitPaperToPreview();
+            } else {
+              canvasRef.current?.resetViewToFit();
+            }
+          }}
+          onZoomStep={(factor) => {
+            if (useEditorStore.getState().workspaceMode === 'OUTPUT') {
+              outputRef.current?.zoomByStep(factor);
+            } else {
+              canvasRef.current?.zoomByCenter(factor);
+            }
+          }}
+          onExportGiso={() => {
+            const st = useEditorStore.getState();
+            downloadGisoFile(
+              st.projectName,
+              st.projectStatus,
+              st.buildPayload(useLibraryStore.getState().activeCategory)
+            );
+            showToast('已下載 .giso 專案檔');
+          }}
+          onExportPng={handleExportOutputPng}
+          onExportSvg={handleExportOutputSvg}
+          onPrintPdf={handlePrintOutputPdf}
+          onOutputImportMap={() => outputRef.current?.openMapFilePicker()}
+          onOutputClearMap={() => outputRef.current?.clearMapPhoto()}
+          onOutputToggleMapMask={() => outputRef.current?.toggleMapMask()}
+          onToggleFullscreen={toggleFullscreenMode}
+        />
+      )}
+
+      {isFullscreen && (
+        <button
+          type="button"
+          id="exit-fullscreen-btn"
+          onClick={toggleFullscreenMode}
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          data-tooltip="退出全螢幕模式 (Esc)"
+          data-tooltip-pos="bottom"
+          aria-label="退出全螢幕模式"
+          className="fixed top-2 right-2 z-40 safe-area-top h-8 px-2.5 rounded-full bg-slate-900/75 hover:bg-slate-900 text-white backdrop-blur-md border border-white/15 shadow-lg flex items-center gap-1.5 text-[11px] font-semibold transition active:scale-95 no-print"
+        >
+          <Minimize className="w-3.5 h-3.5" />
+          <span>退出全螢幕</span>
+        </button>
+      )}
 
       <main id="editor-main" className="flex-1 flex min-h-0 overflow-hidden relative">
         {workspaceMode === 'OUTPUT' ? (
@@ -513,7 +624,7 @@ export function EditorWorkspace() {
         )}
       </main>
 
-      <StatusFooter cursorWorld={cursorWorld} autoSaveState={autoSaveState} />
+      {!isFullscreen && <StatusFooter cursorWorld={cursorWorld} autoSaveState={autoSaveState} />}
 
       {/* 彈窗模組 */}
       <SettingsModal
