@@ -148,6 +148,15 @@ export interface NearbySnapResult {
   nearby: SnapNode[];
 }
 
+export interface NodeSnapRadiusOptions {
+  /** 節點磁性吸附半徑（螢幕 px，自動依 zoom 換算） */
+  snapRadiusPx?: number;
+  /** 鄰近節點輔助亮起半徑（螢幕 px，自動依 zoom 換算） */
+  showRadiusPx?: number;
+  /** 端點／接續點優先於中點的微小加權補償（螢幕 px） */
+  midpointTiePenaltyPx?: number;
+}
+
 export function findNearbyAndSnapNode(
   worldPt: Point,
   elements: CanvasElement[],
@@ -156,11 +165,12 @@ export function findNearbyAndSnapNode(
   scaleCtx: ScaleContext,
   customBlocks: CustomBlockRecord[] = [],
   excludeIds: Set<string> = new Set(),
-  blockMetadata: Record<string, BlockAttributesConfig> = {}
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  snapOpts?: NodeSnapRadiusOptions
 ): NearbySnapResult {
   const safeZoom = Math.max(0.2, zoom);
-  const snapRadius = 18 / safeZoom;
-  const showRadius = 96 / safeZoom;
+  const snapRadius = (snapOpts?.snapRadiusPx ?? 18) / safeZoom;
+  const showRadius = (snapOpts?.showRadiusPx ?? 96) / safeZoom;
 
   let bestSnap: SnapNode | null = null;
   let bestSnapDist = snapRadius;
@@ -211,12 +221,13 @@ export function findClosestEndpointSnapPair(
   snapEnabled: boolean,
   scaleCtx: ScaleContext,
   customBlocks: CustomBlockRecord[] = [],
-  blockMetadata: Record<string, BlockAttributesConfig> = {}
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  snapOpts?: NodeSnapRadiusOptions
 ): ObjectEndpointSnapResult {
   const safeZoom = Math.max(0.2, zoom);
-  const snapRadius = 20 / safeZoom;
-  const showRadius = 110 / safeZoom;
-  const midpointTiePenalty = 1.5 / safeZoom;
+  const snapRadius = (snapOpts?.snapRadiusPx ?? 20) / safeZoom;
+  const showRadius = (snapOpts?.showRadiusPx ?? 110) / safeZoom;
+  const midpointTiePenalty = (snapOpts?.midpointTiePenaltyPx ?? 1.5) / safeZoom;
 
   const movingIds = new Set(movingElements.map((el) => el.id));
   const movingNodes: SnapNode[] = [];

@@ -6,6 +6,7 @@ import { HomeGalleryView } from './components/gallery/HomeGalleryView';
 import { CloudSyncModal } from './components/modals/CloudSyncModal';
 import { LIB_STORAGE_KEY, requestAndCheckPersistence } from './services/storage/persistence';
 import { useCloudSyncStore } from './store/useCloudSyncStore';
+import { attachDeviceAutoDetection } from './store/useDeviceStore';
 import { useEditorStore } from './store/useEditorStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { useProjectStore } from './store/useProjectStore';
@@ -25,6 +26,13 @@ export default function App() {
   const setActiveView = useUiStore((s) => s.setActiveView);
   const setStorageStatus = useUiStore((s) => s.setStorageStatus);
   const showToast = useUiStore((s) => s.showToast);
+
+  // 純自動裝置偵測（iPhone 觸控 vs Windows 桌面），視窗／轉向變化時即時同步獨立佈局與磁吸參數
+  useEffect(() => {
+    return attachDeviceAutoDetection((nextMode) => {
+      useUiStore.getState().applyDeviceModePanelPrefs(nextMode);
+    });
+  }, []);
 
   useEffect(() => {
     void (async () => {

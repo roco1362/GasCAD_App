@@ -13,6 +13,7 @@ import {
   Type,
 } from 'lucide-react';
 import { DRAW_COLOR_SWATCHES } from '../../constants/canvas';
+import { useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { DrawTool } from '../../types/interaction';
@@ -84,6 +85,8 @@ export function LeftDrawToolbar() {
   const setDrawToolbarOpen = useUiStore((s) => s.setDrawToolbarOpen);
   const toggleDrawToolbarPinned = useUiStore((s) => s.toggleDrawToolbarPinned);
   const showToast = useUiStore((s) => s.showToast);
+  const enableEdgeHoverExpand = useDeviceStore((s) => s.profile.layout.enableEdgeHoverExpand);
+  const useSafeAreaBottom = useDeviceStore((s) => s.profile.layout.useSafeAreaBottom);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -125,6 +128,7 @@ export function LeftDrawToolbar() {
   const activeToolMeta = TOOLS.find((t) => t.id === activeTool) || TOOLS[0];
 
   const handleMouseEnterEdgeOrBar = () => {
+    if (!enableEdgeHoverExpand) return;
     clearLeaveTimer();
     if (!drawToolbarOpen) {
       setDrawToolbarOpen(true);
@@ -132,7 +136,7 @@ export function LeftDrawToolbar() {
   };
 
   const handleMouseLeaveBar = () => {
-    if (drawToolbarPinned || settingsOpen) return;
+    if (!enableEdgeHoverExpand || drawToolbarPinned || settingsOpen) return;
     clearLeaveTimer();
     leaveTimerRef.current = setTimeout(() => {
       const ui = useUiStore.getState();
@@ -212,6 +216,8 @@ export function LeftDrawToolbar() {
         onTouchMove={(e) => e.stopPropagation()}
         onTouchEnd={(e) => e.stopPropagation()}
         className={`absolute top-0 bottom-0 left-0 w-11 bg-white/96 backdrop-blur-md border-r border-slate-200/90 shadow-lg shadow-slate-900/10 flex flex-col items-center py-1.5 gap-1 overflow-y-auto no-scrollbar z-20 no-print transition-transform duration-200 ease-out ${
+          useSafeAreaBottom ? 'safe-area-bottom' : ''
+        } ${
           drawToolbarOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-full pointer-events-none'
         }`}
       >

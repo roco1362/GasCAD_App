@@ -9,6 +9,7 @@ import {
   printOutputStandalonePdf,
 } from '../../engine/exporter';
 import { clientToWorldPoint } from '../../engine/viewport';
+import { getActiveDeviceProfile } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -94,7 +95,12 @@ export function EditorWorkspace() {
       // iPhone Chrome：捲動觸發收合瀏覽器上下網址與導航列
       window.scrollTo(0, 1);
       window.setTimeout(() => window.scrollTo(0, 1), 80);
-      showToast('已進入全螢幕作業模式（點擊右上角按鈕或按 Esc 恢復）');
+      const showKeys = getActiveDeviceProfile().layout.showKeyboardHints;
+      showToast(
+        showKeys
+          ? '已進入全螢幕作業模式（點擊右上角按鈕或按 Esc 恢復）'
+          : '已進入全螢幕作業模式（輕點右上角按鈕即可恢復）'
+      );
     } else {
       nativeFsEnteredRef.current = false;
       try {
