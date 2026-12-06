@@ -174,6 +174,53 @@ export function applyColorOverrideToSvg(svg: string, overrideColor: string): str
 }
 
 /**
+ * 將圖塊內所有具可見線條（非 transparent / none）之幾何圖元統一覆寫為指定線粗（stroke-width）：
+ * - 嚴格略過 stroke="transparent" / stroke="none" 的隱形點擊命中區，確保選取與拖移手感不受影響
+ * - 略過 <text> / <tspan> 文字節點，避免意外替文字加上描邊
+ */
+export function applyStrokeWidthOverrideToSvg(svg: string, overrideWidth: number): string {
+  if (!svg || !Number.isFinite(overrideWidth) || overrideWidth <= 0) return svg;
+  const formattedWidth = String(Number(overrideWidth.toFixed(3)));
+
+  return svg.replace(SVG_GRAPHIC_TAG_RE, (_full, rawTag: string, attrs: string, selfClose: string) => {
+    const tag = rawTag.toLowerCase();
+    if (tag === 'text' || tag === 'tspan') {
+      return `<${rawTag}${attrs}${selfClose}>`;
+    }
+
+    const strokeVal = getSvgAttrValue(attrs, 'stroke');
+    if (isIgnoredCssColor(strokeVal)) {
+      return `<${rawTag}${attrs}${selfClose}>`;
+    }
+
+    let nextAttrs = attrs;
+    const swAttrRe = /(\bstroke-width\s*=\s*)(?:"[^"]*"|'[^']*')/i;
+    if (swAttrRe.test(nextAttrs)) {
+      nextAttrs = nextAttrs.replace(swAttrRe, `$1"${formattedWidth}"`);
+    } else {
+      const styleRe = /(\bstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
+      const styleMatch = styleRe.exec(nextAttrs);
+      const styleStr = styleMatch ? (styleMatch[2] ?? styleMatch[3] ?? '') : '';
+      const propRe = /((?:^|;)\s*stroke-width\s*:\s*)([^;]+)/i;
+      if (styleMatch && propRe.test(styleStr)) {
+        nextAttrs = nextAttrs.replace(
+          styleRe,
+          (_sFull, prefix: string, dq: string | undefined, sq: string | undefined) => {
+            const inner = dq ?? sq ?? '';
+            return `${prefix}"${inner.replace(propRe, `$1${formattedWidth}`)}"`;
+          }
+        );
+      } else {
+        const spacer = nextAttrs.length > 0 && !/\s$/.test(nextAttrs) ? ' ' : '';
+        nextAttrs = `${nextAttrs}${spacer}stroke-width="${formattedWidth}"`;
+      }
+    }
+
+    return `<${rawTag}${nextAttrs}${selfClose}>`;
+  });
+}
+
+/**
  * 擷取 SVG 圖塊內所有可見物件的實際色彩（已正規化為 Hex），用於判定是否為「全紅 / 全藍 / 其他」。
  * - 忽略 transparent / none（隱形命中區）
  * - 忽略有框線幾何圖形上的白色遮罩填底（#ffffff）

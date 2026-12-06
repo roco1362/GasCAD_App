@@ -283,6 +283,107 @@ export function getElementLabelPose(el: CanvasElement, def: BlockDef | undefined
   };
 }
 
+const KNOWN_PIPE_MATERIAL_CODES = new Set(['PE', 'BPE', 'GIP', 'VI', 'CIP', 'PVC']);
+
+/** 剝除管徑規格前方的直徑符號（Ø/ø/Φ/φ）與空白，避免組合標示時重複出現 ØØ */
+export function normalizePipeDiameterNumber(rawDiameter: string | undefined | null): string {
+  return (rawDiameter || '').trim().replace(/^[ØøΦφ]+\s*/, '');
+}
+
+/** 依圖塊實例、圖塊定義、覆寫設定與分類，自動抓取管線材質代碼（例：PE / GIP / VI / CIP / PVC） */
+export function resolvePipeMaterialCode(
+  el: Partial<CanvasElement> | undefined,
+  def: BlockDef | undefined,
+  options: {
+    blockMetadata?: Record<string, BlockAttributesConfig>;
+    blockGroups?: Array<{ memberIds: string[]; baseCategory?: string }>;
+  } = {}
+): string {
+  const fromEl = (el?.material || '').trim();
+  if (fromEl) return fromEl;
+
+  const meta = def ? options.blockMetadata?.[def.id] : undefined;
+  const fromMeta = (meta?.material || '').trim();
+  if (fromMeta) return fromMeta;
+
+  const fromDef = (def?.material || '').trim();
+  if (fromDef) return fromDef;
+
+  const ownerGroup = def
+    ? options.blockGroups?.find((g) => g.memberIds.includes(def.id))
+    : undefined;
+  const rawCat = (
+    el?.blockCategory ||
+    meta?.category ||
+    ownerGroup?.baseCategory ||
+    (def?.category && def.category !== '_DRAW_' ? def.category : '') ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
+  if (KNOWN_PIPE_MATERIAL_CODES.has(rawCat)) {
+    return rawCat;
+  }
+
+  const nameCandidate = (el?.blockName || meta?.name || def?.name || '').trim();
+  const leadingCode = /^([A-Za-z]{2,5})\b/.exec(nameCandidate) || /^([A-Za-z]{2,5})(?=[\u4e00-\u9fff\sØø])/.exec(nameCandidate);
+  if (leadingCode) {
+    return leadingCode[1].toUpperCase();
+  }
+  return '';
+}
+
+/** 組合線型圖塊標示前綴：`[材質] + [半形空格] + Ø + [尺寸]`（例：`PE Ø25`） */
+export function formatPipeLabelPrefix(
+  material: string | undefined | null,
+  diameter: string | undefined | null
+): string {
+  const mat = (material || '').trim();
+  const size = normalizePipeDiameterNumber(diameter);
+  if (mat && size) return `${mat} Ø${size}`;
+  if (size) return `Ø${size}`;
+  return mat;
+}
+
+/**
+ * 嚴格依格式組合線型圖塊標示文字：
+ * `[材質] + [半形空格] + Ø + [尺寸] + - + [長度]`
+ * 範例：`PE Ø25-3.0`
+ */
+export function formatPipeLabelText(
+  material: string | undefined | null,
+  diameter: string | undefined | null,
+  lengthText: string | undefined | null
+): string {
+  const prefix = formatPipeLabelPrefix(material, diameter);
+  const len = (lengthText || '').trim();
+  if (!len) return prefix;
+  if (!prefix) return len;
+  return `${prefix}-${len}`;
+}
+
+/** 從線型圖塊標示文字中抓取最後一個連字號 `-` 後方的原始長度字串（保留小數點如 '3.0'） */
+export function extractPipeLengthTokenFromLabel(labelText: string | undefined | null): string | null {
+  if (!labelText || typeof labelText !== 'string') return null;
+  const trimmed = labelText.trim();
+  if (!trimmed) return null;
+  const dashIdx = trimmed.lastIndexOf('-');
+  if (dashIdx < 0) return null;
+  const tail = trimmed.slice(dashIdx + 1).trim();
+  const m = /^(\d+(?:\.\d+)?)\s*(?:[mM]|公尺)?$/.exec(tail);
+  if (!m) return null;
+  const num = Number(m[1]);
+  return Number.isFinite(num) && num > 0 ? m[1] : null;
+}
+
+/** 從線型圖塊標示文字中解析連字號 `-` 後方的長度數值（公尺）；無效則回傳 null */
+export function parsePipeLengthFromLabel(labelText: string | undefined | null): number | null {
+  const token = extractPipeLengthTokenFromLabel(labelText);
+  if (!token) return null;
+  const val = Number(token);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
 export function getElementLabelText(
   el: CanvasElement,
   def: BlockDef | undefined,
@@ -326,9 +427,9 @@ export function getElementLabelText(
   if (el.customText && el.customText.trim() !== '') {
     return el.customText.trim();
   }
-  if (def.isResizablePipe || def.isScalablePipe) {
-    const parts = [el.material, el.diameter, `${Number(el.lengthM || 1).toFixed(2).replace(/\.00$/, '')}M`].filter(Boolean);
-    return parts.join(' ');
+  if (el.measureMode === 'METER' || def.isResizablePipe || def.isScalablePipe) {
+    const mat = resolvePipeMaterialCode(el, def);
+    return formatPipeLabelText(mat, el.diameter, el.pipeLabelLength);
   }
   if (el.material || el.diameter) {
     return [el.material, el.diameter].filter(Boolean).join(' ');

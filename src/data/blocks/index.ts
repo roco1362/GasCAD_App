@@ -1,4 +1,7 @@
-import { applyColorOverrideToSvg } from '../../engine/elementColor';
+import {
+  applyColorOverrideToSvg,
+  applyStrokeWidthOverrideToSvg,
+} from '../../engine/elementColor';
 import { metersToPx } from '../../engine/scale';
 import type { BlockAttributesConfig, BlockDef, CustomBlockRecord, ScaleContext } from '../../types/block';
 import type { CanvasElement } from '../../types/element';
@@ -113,6 +116,17 @@ export function getBlockSvgContent(
     !def.isFrame && !def.isDrawShape && colorOverride
       ? applyColorOverrideToSvg(raw, colorOverride)
       : raw;
+
+  if (
+    !isThumb &&
+    !def.isFrame &&
+    !def.isDrawShape &&
+    typeof el?.strokeWidth === 'number' &&
+    Number.isFinite(el.strokeWidth) &&
+    el.strokeWidth > 0
+  ) {
+    finalSvg = applyStrokeWidthOverrideToSvg(finalSvg, el.strokeWidth);
+  }
 
   if (!isThumb && el) {
     const axialTransform = computePipeAxialSvgTransform(def, el, scaleCtx, blockMetadata);

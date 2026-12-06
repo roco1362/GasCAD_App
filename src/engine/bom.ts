@@ -7,6 +7,7 @@ import type {
 } from '../types/block';
 import type { CanvasElement } from '../types/element';
 import { extractVisibleSvgColors, getColorRoleFromColors } from './elementColor';
+import { parsePipeLengthFromLabel } from './geometry';
 import {
   combinePartCode,
   normalizePartCodeSegment,
@@ -46,6 +47,33 @@ export interface BomSummary {
   totalFittingCount: number;
   /** 遮罩內符合全紅（新設）有屬性但 6 項物料屬性尚未填完的圖塊數量（不記錄於 BOM） */
   unnumberedRedCount: number;
+  /** 遮罩內新設（紅）有效管線圖塊中，尚未填入標示文字長度（`-數值`）的段數（強制排除畫布繪製線長，計為 0.00 M） */
+  unlabeledPipeCount: number;
+}
+
+/**
+ * 強制鎖定文字計量：
+ * 計算新設管線長度時強制排除畫布實際繪製長度（el.lengthM），
+ * 一律僅解析標示文字連字號 `-` 後方數值（優先）或屬性面板輸入之 `pipeLabelLength` 欄位值；
+ * 若皆未填寫有效長度數值，回傳 0。
+ */
+export function resolveBomPipeLengthM(
+  el: Pick<CanvasElement, 'customText' | 'pipeLabelLength'>
+): { lengthM: number; hasDeclaredLength: boolean } {
+  const fromLabel = parsePipeLengthFromLabel(el.customText);
+  if (fromLabel !== null) {
+    return { lengthM: fromLabel, hasDeclaredLength: true };
+  }
+
+  const rawField = (el.pipeLabelLength || '').trim();
+  if (/^\d+(?:\.\d+)?$/.test(rawField)) {
+    const val = Number(rawField);
+    if (Number.isFinite(val) && val > 0) {
+      return { lengthM: val, hasDeclaredLength: true };
+    }
+  }
+
+  return { lengthM: 0, hasDeclaredLength: false };
 }
 
 export interface BomResolveOptions {
@@ -163,6 +191,7 @@ export function generateBomSummary(
     { blockId: string; fallbackName: string; members: CanvasElement[] }
   >();
   let unnumberedRedCount = 0;
+  let unlabeledPipeCount = 0;
 
   for (const el of elements) {
     const def = getDefById(el.defId, customBlocks);
@@ -206,13 +235,17 @@ export function generateBomSummary(
     const material = (el.material || meta?.material || def.material || '').trim();
 
     if (matState.measureMode === 'METER') {
+      const resolvedLen = resolveBomPipeLengthM(el);
+      if (!resolvedLen.hasDeclaredLength) {
+        unlabeledPipeCount += 1;
+      }
       addPipeLength(pipeMap, {
         name: matState.name,
         partCode: matState.fullPartCode,
         category: matState.categoryLabel,
         material,
         diameter: matState.spec,
-        lengthM: Number(el.lengthM) || 0,
+        lengthM: resolvedLen.lengthM,
       });
     } else {
       addFittingCount(fittingMap, {
@@ -311,13 +344,26 @@ export function generateBomSummary(
     }
 
     if (measureMode === 'METER') {
+      let resolvedLen = resolveBomPipeLengthM(lead);
+      if (!resolvedLen.hasDeclaredLength) {
+        for (const m of instance.members) {
+          const cand = resolveBomPipeLengthM(m);
+          if (cand.hasDeclaredLength) {
+            resolvedLen = cand;
+            break;
+          }
+        }
+      }
+      if (!resolvedLen.hasDeclaredLength) {
+        unlabeledPipeCount += 1;
+      }
       addPipeLength(pipeMap, {
         name: blockName,
         partCode: fullPartCode,
         category,
         material,
         diameter,
-        lengthM: Number(lead.lengthM) || 0,
+        lengthM: resolvedLen.lengthM,
       });
     } else {
       addFittingCount(fittingMap, {
@@ -350,6 +396,7 @@ export function generateBomSummary(
     totalPipeM: totalNewPipeM,
     totalFittingCount: fittings.reduce((acc, cur) => acc + cur.count, 0),
     unnumberedRedCount,
+    unlabeledPipeCount,
   };
 }
 
@@ -358,7 +405,7 @@ export function formatBomAsText(projectName: string, summary: BomSummary): strin
     `【瓦斯竣工圖材料統計表 (BOM)】`,
     `案件名稱：${projectName}`,
     `產生時間：${new Date().toLocaleString('zh-TW')}`,
-    `統計範圍：僅計出圖區遮罩內之新設（紅）且 6 項物料屬性完整圖塊（同物料編號累計）`,
+    `統計範圍：僅計出圖區遮罩內之新設（紅）且 6 項物料屬性完整圖塊（管線長度依標示文字「-」後方數值計量，排除畫布繪製線長）`,
     ``,
     `一、管線長度彙總（M）`,
   ];
@@ -376,6 +423,9 @@ export function formatBomAsText(projectName: string, summary: BomSummary): strin
       );
     }
     lines.push(`  ▶ 新設管合計：${summary.totalNewPipeM.toFixed(2)} M`);
+    if (summary.unlabeledPipeCount > 0) {
+      lines.push(`  ※ 另有 ${summary.unlabeledPipeCount} 段新設管線尚未填入標示長度（已計為 0.00 M）`);
+    }
   }
 
   lines.push('', '二、零件數量統計（只）');

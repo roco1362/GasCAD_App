@@ -66,11 +66,16 @@ export const GPS_BLOCK_DEFS: BlockDef[] = [
     renderSvg(el, isThumb) {
       const txt = el?.customText || 'Ø100x25';
       const show = el?.showLabel !== false;
+      const fs = isThumb
+        ? 10
+        : typeof el?.fontSize === 'number' && Number.isFinite(el.fontSize) && el.fontSize > 0
+          ? el.fontSize
+          : 12.5;
       return `
         <g>
           <polyline points="0,0 -22,-22 -64,-22" fill="none" stroke="#94a3b8" stroke-width="1.5" />
           <circle cx="0" cy="0" r="2.5" fill="#94a3b8" />
-          ${show ? `<text x="-62" y="-26" font-size="${isThumb ? 10 : 12.5}" fill="#64748b" font-weight="500">${escXml(txt)}</text>` : ''}
+          ${show ? `<text x="-62" y="-26" font-size="${fs}" fill="#64748b" font-weight="500">${escXml(txt)}</text>` : ''}
         </g>
       `;
     },
@@ -89,14 +94,19 @@ export const GPS_BLOCK_DEFS: BlockDef[] = [
       const l1 = parts[0] || 'OF:1.1';
       const l2 = parts[1] || 'DP:0.2';
       const show = el?.showLabel !== false;
+      const fs = isThumb
+        ? 11
+        : typeof el?.fontSize === 'number' && Number.isFinite(el.fontSize) && el.fontSize > 0
+          ? el.fontSize
+          : 13;
       return `
         <g>
           <rect x="-32" y="-18" width="64" height="36" fill="transparent" />
           ${
             show
               ? `
-            <text x="0" y="-3" text-anchor="middle" font-size="${isThumb ? 11 : 13}" fill="#0284c7" font-weight="600">${escXml(l1)}</text>
-            <text x="0" y="13" text-anchor="middle" font-size="${isThumb ? 11 : 13}" fill="#0284c7" font-weight="600">${escXml(l2)}</text>
+            <text x="0" y="-3" text-anchor="middle" font-size="${fs}" fill="#0284c7" font-weight="600">${escXml(l1)}</text>
+            <text x="0" y="13" text-anchor="middle" font-size="${fs}" fill="#0284c7" font-weight="600">${escXml(l2)}</text>
           `
               : '<circle cx="0" cy="0" r="3" fill="#0284c7" />'
           }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getBlockSvgContent, getDefById } from '../data/blocks';
 import {
   applyColorOverrideToSvg,
+  applyStrokeWidthOverrideToSvg,
   classifyHexColor,
   extractVisibleSvgColors,
   getColorRoleFromColors,
@@ -89,5 +90,31 @@ describe('圖塊內物件色彩解析、變色與語意角色引擎', () => {
     expect(recolored).toContain('fill="none"');
     expect(recolored).toContain('stroke="#dc2626"');
     expect(recolored).not.toContain('#1d4ed8');
+  });
+
+  it('applyStrokeWidthOverrideToSvg 與 getBlockSvgContent 正確覆寫圖塊線粗且保留隱形命中區與文字', () => {
+    const raw =
+      '<line x1="-10" y1="0" x2="10" y2="0" stroke="transparent" stroke-width="16" />' +
+      '<path d="M 0 0 L 10 10" fill="none" stroke="#dc2626" stroke-width="2" />' +
+      '<text x="0" y="3" font-size="12" fill="#dc2626">R</text>';
+    const thick = applyStrokeWidthOverrideToSvg(raw, 4.5);
+    expect(thick).toContain('stroke="transparent" stroke-width="16"');
+    expect(thick).toContain('stroke="#dc2626" stroke-width="4.5"');
+    expect(thick).not.toContain('<text x="0" y="3" font-size="12" fill="#dc2626" stroke-width');
+
+    const scaleCtx = { scaleCm: 1, scaleM: 1 };
+    const pePipe = getDefById('pe_pipe_iso')!;
+    const pipeSvg = getBlockSvgContent(pePipe, { strokeWidth: 3.75 }, false, scaleCtx);
+    expect(pipeSvg).toContain('stroke="transparent" stroke-width="16"');
+    expect(pipeSvg).toContain('stroke="#dc2626" stroke-width="3.75"');
+
+    const specLeader = getDefById('spec_leader')!;
+    const leaderSvg = getBlockSvgContent(
+      specLeader,
+      { customText: 'Ø50', showLabel: true, fontSize: 18 },
+      false,
+      scaleCtx
+    );
+    expect(leaderSvg).toContain('font-size="18"');
   });
 });
