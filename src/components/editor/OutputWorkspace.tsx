@@ -1,13 +1,16 @@
 import {
   ArrowRight,
   Check,
+  Compass,
   Download,
   Eye,
   EyeOff,
   FileText,
   ImagePlus,
+  MapPin,
   PanelRightOpen,
   PenTool,
+  Plus,
   Printer,
   RotateCcw,
   RotateCw,
@@ -27,6 +30,15 @@ import {
   useState,
 } from 'react';
 import { OUTPUT_PAPER_SIZES } from '../../constants/canvas';
+import {
+  computeCompassAngleFromPointer,
+  createDefaultMapAnnotationPin,
+  formatOfDpLine,
+  getMapCompassCenter,
+  normalizeCompassAngle,
+  paperDeltaToMapLocalDelta,
+  paperToMapLocalPoint,
+} from '../../engine/mapInsetTransform';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
   clientToPaperPoint,
@@ -48,7 +60,11 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { FrameData } from '../../types/element';
-import type { OutputMapPhotoConfig, OutputPaperSize } from '../../types/project';
+import type {
+  OutputMapAnnotationPin,
+  OutputMapPhotoConfig,
+  OutputPaperSize,
+} from '../../types/project';
 import { readMapImageFile } from '../../utils/mapImageImport';
 
 export interface OutputWorkspaceHandle {
@@ -107,6 +123,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   const [panelTab, setPanelTab] = useState<PanelTab>('templates');
   const [showAllCustomBlocks, setShowAllCustomBlocks] = useState(false);
   const [activeMaskZone, setActiveMaskZone] = useState<ActiveMaskZone>('none');
+  const [selectedMapPinId, setSelectedMapPinId] = useState<string | null>(null);
   const [isDraggingArtwork, setIsDraggingArtwork] = useState(false);
   const [isPinchingArtwork, setIsPinchingArtwork] = useState(false);
 
@@ -114,21 +131,23 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   useEffect(() => {
     if (dragTarget === 'view') {
       setActiveMaskZone('none');
+      setSelectedMapPinId(null);
     }
   }, [dragTarget]);
 
   // 按 Esc 快速收合表格功能區或結束遮罩區啟用狀態
   useEffect(() => {
-    if (!panelOpen && activeMaskZone === 'none') return;
+    if (!panelOpen && activeMaskZone === 'none' && !selectedMapPinId) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (panelOpen) setPanelOpen(false);
+        if (selectedMapPinId) setSelectedMapPinId(null);
+        else if (panelOpen) setPanelOpen(false);
         else if (activeMaskZone !== 'none') setActiveMaskZone('none');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [panelOpen, setPanelOpen, activeMaskZone]);
+  }, [panelOpen, setPanelOpen, activeMaskZone, selectedMapPinId]);
 
   // 預覽視窗縮放與平移狀態（獨立於貼圖作品與地圖相片偏移）
   const [viewZoom, setViewZoom] = useState(0.62);
@@ -139,13 +158,25 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   }, [viewZoom, setOutputViewZoom]);
 
   const dragRef = useRef<{
-    mode: 'artwork' | 'map' | 'view' | null;
+    mode:
+      | 'artwork'
+      | 'map'
+      | 'view'
+      | 'compass'
+      | 'map_pin'
+      | 'map_leader_end'
+      | 'map_ref_p1'
+      | 'map_ref_p2'
+      | 'map_label'
+      | null;
     startClientX: number;
     startClientY: number;
     origOffsetX: number;
     origOffsetY: number;
     origPanX: number;
     origPanY: number;
+    pinId?: string;
+    origPin?: OutputMapAnnotationPin;
   }>({
     mode: null,
     startClientX: 0,
@@ -174,6 +205,20 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   const mapSizeCm = getMapInsetMaskSizeCm(outputConfig.paperSize);
   const showMapMask = outputConfig.showMapMask !== false;
   const mapPhoto = outputConfig.mapPhoto || null;
+  const mapCompassAngle = normalizeCompassAngle(outputConfig.mapCompassAngle || 0);
+  const mapAnnotations = outputConfig.mapAnnotations || [];
+  const selectedMapPin = useMemo(
+    () => mapAnnotations.find((p) => p.id === selectedMapPinId) || null,
+    [mapAnnotations, selectedMapPinId]
+  );
+  const mapCenter = useMemo(
+    () => ({
+      x: mapClipRect.x + mapClipRect.width / 2,
+      y: mapClipRect.y + mapClipRect.height / 2,
+    }),
+    [mapClipRect]
+  );
+  const mapCompassCenter = useMemo(() => getMapCompassCenter(mapClipRect), [mapClipRect]);
 
   const mapPhotoDraw = useMemo(
     () => (mapPhoto ? computeMapPhotoDrawSize(mapPhoto, mapClipRect) : null),
@@ -192,6 +237,47 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       });
     },
     [updateOutputConfig]
+  );
+
+  const setMapCompassAngle = useCallback(
+    (deg: number) => {
+      updateOutputConfig({ mapCompassAngle: normalizeCompassAngle(deg) });
+    },
+    [updateOutputConfig]
+  );
+
+  const addMapAnnotationPin = useCallback(() => {
+    const curList = useEditorStore.getState().outputConfig.mapAnnotations || [];
+    const created = createDefaultMapAnnotationPin(curList.length);
+    updateOutputConfig({
+      showMapMask: true,
+      mapAnnotations: [...curList, created],
+    });
+    setActiveMaskZone('map');
+    setSelectedMapPinId(created.id);
+    showToast(`已新增位置略圖標記 #${curList.length + 1}（可拖曳水滴、藍線與 OF/DP 文字）`);
+  }, [updateOutputConfig, showToast]);
+
+  const updateMapAnnotationPin = useCallback(
+    (pinId: string, patch: Partial<OutputMapAnnotationPin>) => {
+      const curList = useEditorStore.getState().outputConfig.mapAnnotations || [];
+      updateOutputConfig({
+        mapAnnotations: curList.map((p) => (p.id === pinId ? { ...p, ...patch } : p)),
+      });
+    },
+    [updateOutputConfig]
+  );
+
+  const deleteMapAnnotationPin = useCallback(
+    (pinId: string) => {
+      const curList = useEditorStore.getState().outputConfig.mapAnnotations || [];
+      updateOutputConfig({
+        mapAnnotations: curList.filter((p) => p.id !== pinId),
+      });
+      setSelectedMapPinId((prev) => (prev === pinId ? null : prev));
+      showToast('已刪除位置略圖標記');
+    },
+    [updateOutputConfig, showToast]
   );
 
   const handleImportMapFiles = useCallback(
@@ -373,8 +459,13 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
             curPaper.height
           );
           if (isPointInClipRect(pt, curMapClip)) {
-            relPivotX = pt.x - mcx;
-            relPivotY = pt.y - mcy;
+            const localPivot = paperToMapLocalPoint(
+              pt,
+              { x: mcx, y: mcy },
+              cfg.mapCompassAngle || 0
+            );
+            relPivotX = localPivot.x;
+            relPivotY = localPivot.y;
           }
         }
         const next = computeOutputArtworkWheelZoom(
@@ -500,7 +591,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
           ? clientToPaperPoint(midX, midY, paperRect, paper.width, paper.height)
           : null;
 
-        // 1. 若已啟用地圖小遮罩：雙指縮放與平移地圖相片
+        // 1. 若已啟用地圖小遮罩：雙指縮放與平移地圖相片（含指北針旋轉反變換）
         if (
           showMapMask &&
           touchSessionZoneRef.current === 'map' &&
@@ -510,6 +601,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
         ) {
           const mcx = mapClipRect.x + mapClipRect.width / 2;
           const mcy = mapClipRect.y + mapClipRect.height / 2;
+          const localMid = paperToMapLocalPoint(midPaper, { x: mcx, y: mcy }, mapCompassAngle);
           setActiveMaskZone('map');
           setIsDraggingArtwork(false);
           setIsPinchingArtwork(true);
@@ -519,8 +611,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
             startScale: mapPhoto.scale || 1,
             startOffsetX: baseMapOffX,
             startOffsetY: baseMapOffY,
-            startRelX: midPaper.x - mcx,
-            startRelY: midPaper.y - mcy,
+            startRelX: localMid.x,
+            startRelY: localMid.y,
             mapCenterX: mcx,
             mapCenterY: mcy,
           };
@@ -565,34 +657,96 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       if (outputPinchRef.current) return;
     }
 
-    // 優先判定是否點擊「地圖小遮罩」→ 其次「主遮罩區」→ 其餘視為遮罩區外恢復正常
     const paperRect = paperRef.current?.getBoundingClientRect();
     const downPaper = paperRect
       ? clientToPaperPoint(e.clientX, e.clientY, paperRect, paper.width, paper.height)
       : null;
+    const targetEl = e.target as Element | null;
 
-    const canEditMask = e.button !== 1 && dragTarget !== 'view' && downPaper !== null;
-    const clickedMapMask = Boolean(
-      canEditMask && showMapMask && mapPhoto && downPaper && isPointInClipRect(downPaper, mapClipRect)
-    );
-    const clickedMainMask = Boolean(
-      canEditMask && !clickedMapMask && downPaper && isPointInClipRect(downPaper, clipRect)
-    );
-
-    if (clickedMapMask && mapPhoto) {
+    // 優先級 1：拖曳位置略圖左下角「360° 連動指北針」
+    if (showMapMask && e.button !== 1 && downPaper && targetEl?.closest?.('[data-map-compass="true"]')) {
       setActiveMaskZone('map');
+      const nextAngle = computeCompassAngleFromPointer(mapCompassCenter, downPaper);
+      setMapCompassAngle(nextAngle);
       dragRef.current = {
-        mode: 'map',
+        mode: 'compass',
         startClientX: e.clientX,
         startClientY: e.clientY,
-        origOffsetX: mapPhoto.offsetX || 0,
-        origOffsetY: mapPhoto.offsetY || 0,
+        origOffsetX: 0,
+        origOffsetY: 0,
         origPanX: viewPan.x,
         origPanY: viewPan.y,
       };
       setIsDraggingArtwork(false);
       return;
     }
+
+    // 優先級 2：拖曳位置略圖內之「紅色定位標記 / 紅色引線 / 藍色基準線 / OF-DP 支距文字」
+    const pinHandleEl = targetEl?.closest?.('[data-map-pin-id]');
+    if (showMapMask && e.button !== 1 && pinHandleEl) {
+      const pinId = pinHandleEl.getAttribute('data-map-pin-id') || '';
+      const pinPart = pinHandleEl.getAttribute('data-map-pin-part') || 'pin';
+      const origPin = mapAnnotations.find((p) => p.id === pinId);
+      if (origPin) {
+        setSelectedMapPinId(pinId);
+        setActiveMaskZone('map');
+        const modeMap: Record<string, typeof dragRef.current.mode> = {
+          pin: 'map_pin',
+          leader: 'map_leader_end',
+          ref1: 'map_ref_p1',
+          ref2: 'map_ref_p2',
+          label: 'map_label',
+        };
+        dragRef.current = {
+          mode: modeMap[pinPart] || 'map_pin',
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origOffsetX: 0,
+          origOffsetY: 0,
+          origPanX: viewPan.x,
+          origPanY: viewPan.y,
+          pinId,
+          origPin: {
+            ...origPin,
+            refLineP1: { ...origPin.refLineP1 },
+            refLineP2: { ...origPin.refLineP2 },
+          },
+        };
+        setIsDraggingArtwork(false);
+        return;
+      }
+    }
+
+    // 優先級 3：點擊「位置略圖遮罩」→ 其次「主遮罩區」→ 其餘視為遮罩區外恢復正常
+    const canEditMask = e.button !== 1 && dragTarget !== 'view' && downPaper !== null;
+    const clickedMapMask = Boolean(
+      canEditMask && showMapMask && downPaper && isPointInClipRect(downPaper, mapClipRect)
+    );
+    const clickedMainMask = Boolean(
+      canEditMask && !clickedMapMask && downPaper && isPointInClipRect(downPaper, clipRect)
+    );
+
+    if (clickedMapMask) {
+      setActiveMaskZone('map');
+      setSelectedMapPinId(null);
+      if (mapPhoto) {
+        dragRef.current = {
+          mode: 'map',
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origOffsetX: mapPhoto.offsetX || 0,
+          origOffsetY: mapPhoto.offsetY || 0,
+          origPanX: viewPan.x,
+          origPanY: viewPan.y,
+        };
+      } else {
+        dragRef.current.mode = null;
+      }
+      setIsDraggingArtwork(false);
+      return;
+    }
+
+    setSelectedMapPinId(null);
 
     if (clickedMainMask) {
       setActiveMaskZone('main');
@@ -638,6 +792,11 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
         const paperRect = paperRef.current?.getBoundingClientRect();
         if (paperRect) {
           const curPaper = clientToPaperPoint(midX, midY, paperRect, paper.width, paper.height);
+          const localCur = paperToMapLocalPoint(
+            curPaper,
+            { x: p.mapCenterX, y: p.mapCenterY },
+            mapCompassAngle
+          );
           const next = computeOutputArtworkPinch(
             p.startScale,
             p.startOffsetX,
@@ -646,8 +805,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
             p.startRelY,
             p.startDist,
             curDist,
-            curPaper.x - p.mapCenterX,
-            curPaper.y - p.mapCenterY,
+            localCur.x,
+            localCur.y,
             0.3,
             6
           );
@@ -696,6 +855,15 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     const dx = e.clientX - d.startClientX;
     const dy = e.clientY - d.startClientY;
 
+    if (d.mode === 'compass') {
+      const paperRect = paperRef.current?.getBoundingClientRect();
+      if (paperRect) {
+        const curPaper = clientToPaperPoint(e.clientX, e.clientY, paperRect, paper.width, paper.height);
+        setMapCompassAngle(computeCompassAngleFromPointer(mapCompassCenter, curPaper));
+      }
+      return;
+    }
+
     if (d.mode === 'view') {
       setViewPan({ x: d.origPanX + dx, y: d.origPanY + dy });
       return;
@@ -705,10 +873,57 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     const worldDy = dy / Math.max(0.1, viewZoom);
 
     if (d.mode === 'map') {
+      const localDelta = paperDeltaToMapLocalDelta({ x: worldDx, y: worldDy }, mapCompassAngle);
       updateMapPhoto({
-        offsetX: Number((d.origOffsetX + worldDx).toFixed(1)),
-        offsetY: Number((d.origOffsetY + worldDy).toFixed(1)),
+        offsetX: Number((d.origOffsetX + localDelta.x).toFixed(1)),
+        offsetY: Number((d.origOffsetY + localDelta.y).toFixed(1)),
       });
+      return;
+    }
+
+    if (
+      (d.mode === 'map_pin' ||
+        d.mode === 'map_leader_end' ||
+        d.mode === 'map_ref_p1' ||
+        d.mode === 'map_ref_p2' ||
+        d.mode === 'map_label') &&
+      d.pinId &&
+      d.origPin
+    ) {
+      const localDelta = paperDeltaToMapLocalDelta({ x: worldDx, y: worldDy }, mapCompassAngle);
+      const r1 = (v: number) => Number(v.toFixed(1));
+      if (d.mode === 'map_pin') {
+        updateMapAnnotationPin(d.pinId, {
+          x: r1(d.origPin.x + localDelta.x),
+          y: r1(d.origPin.y + localDelta.y),
+        });
+      } else if (d.mode === 'map_leader_end') {
+        updateMapAnnotationPin(d.pinId, {
+          leaderEndX: r1(d.origPin.leaderEndX + localDelta.x),
+          leaderEndY: r1(d.origPin.leaderEndY + localDelta.y),
+        });
+      } else if (d.mode === 'map_ref_p1') {
+        updateMapAnnotationPin(d.pinId, {
+          refLineP1: {
+            x: r1(d.origPin.refLineP1.x + localDelta.x),
+            y: r1(d.origPin.refLineP1.y + localDelta.y),
+          },
+        });
+      } else if (d.mode === 'map_ref_p2') {
+        updateMapAnnotationPin(d.pinId, {
+          refLineP2: {
+            x: r1(d.origPin.refLineP2.x + localDelta.x),
+            y: r1(d.origPin.refLineP2.y + localDelta.y),
+          },
+        });
+      } else if (d.mode === 'map_label') {
+        updateMapAnnotationPin(d.pinId, {
+          labelX: r1(d.origPin.labelX + localDelta.x),
+          labelY: r1(d.origPin.labelY + localDelta.y),
+          leaderEndX: r1(d.origPin.leaderEndX + localDelta.x),
+          leaderEndY: r1(d.origPin.leaderEndY + localDelta.y),
+        });
+      }
       return;
     }
 
@@ -840,9 +1055,9 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                 </g>
               )}
 
-              {/* 左上角地圖相片小遮罩（A4：10×10cm、A3：15×15cm，可自由顯示／隱藏） */}
+              {/* 左上角位置略圖固定邊界遮罩（A4：10×10cm、A3：15×15cm，與指北針同步旋轉） */}
               {showMapMask &&
-                (mapPhoto && mapPhotoDraw ? (
+                (mapPhoto || mapAnnotations.length > 0 ? (
                   <g id="output-live-map-inset">
                     <g clipPath="url(#output-live-map-clip)">
                       <rect
@@ -853,21 +1068,215 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                         fill="#ffffff"
                       />
                       <g
-                        transform={`translate(${(mapPhotoDraw.centerX + (mapPhoto.offsetX || 0)).toFixed(
+                        transform={`translate(${mapCenter.x.toFixed(2)}, ${mapCenter.y.toFixed(
                           2
-                        )}, ${(mapPhotoDraw.centerY + (mapPhoto.offsetY || 0)).toFixed(2)}) scale(${Math.max(
-                          0.15,
-                          mapPhoto.scale || 1
-                        ).toFixed(4)})`}
+                        )}) rotate(${mapCompassAngle.toFixed(1)})`}
                       >
-                        <image
-                          href={mapPhoto.dataUrl}
-                          x={-mapPhotoDraw.drawW / 2}
-                          y={-mapPhotoDraw.drawH / 2}
-                          width={mapPhotoDraw.drawW}
-                          height={mapPhotoDraw.drawH}
-                          preserveAspectRatio="none"
-                        />
+                        {mapPhoto && mapPhotoDraw && (
+                          <g
+                            transform={`translate(${(mapPhoto.offsetX || 0).toFixed(2)}, ${(
+                              mapPhoto.offsetY || 0
+                            ).toFixed(2)}) scale(${Math.max(0.15, mapPhoto.scale || 1).toFixed(4)})`}
+                          >
+                            <image
+                              href={mapPhoto.dataUrl}
+                              x={-mapPhotoDraw.drawW / 2}
+                              y={-mapPhotoDraw.drawH / 2}
+                              width={mapPhotoDraw.drawW}
+                              height={mapPhotoDraw.drawH}
+                              preserveAspectRatio="none"
+                            />
+                          </g>
+                        )}
+
+                        {/* 多組紅色定位標記（水滴點 + 紅色引線 + 藍色基準線 + 反向補償正向 OF/DP 支距文字） */}
+                        {mapAnnotations.map((pin) => {
+                          const isSel = pin.id === selectedMapPinId;
+                          const ofText = formatOfDpLine('OF', pin.ofValue);
+                          const dpText = formatOfDpLine('DP', pin.dpValue);
+                          const counterDeg = -mapCompassAngle;
+                          return (
+                            <g key={pin.id} className="map-annotation-pin">
+                              {pin.showRefLine !== false && (
+                                <g>
+                                  <line
+                                    x1={pin.refLineP1.x}
+                                    y1={pin.refLineP1.y}
+                                    x2={pin.refLineP2.x}
+                                    y2={pin.refLineP2.y}
+                                    stroke="#2563eb"
+                                    strokeWidth={2.2}
+                                    strokeLinecap="round"
+                                    className="pointer-events-none"
+                                  />
+                                  <circle
+                                    cx={pin.refLineP1.x}
+                                    cy={pin.refLineP1.y}
+                                    r={11}
+                                    fill="transparent"
+                                    data-map-pin-id={pin.id}
+                                    data-map-pin-part="ref1"
+                                    className="cursor-move"
+                                  />
+                                  <circle
+                                    cx={pin.refLineP1.x}
+                                    cy={pin.refLineP1.y}
+                                    r={isSel ? 4 : 2.6}
+                                    fill={isSel ? '#ffffff' : '#2563eb'}
+                                    stroke="#2563eb"
+                                    strokeWidth={1.6}
+                                    className="pointer-events-none"
+                                  />
+                                  <circle
+                                    cx={pin.refLineP2.x}
+                                    cy={pin.refLineP2.y}
+                                    r={11}
+                                    fill="transparent"
+                                    data-map-pin-id={pin.id}
+                                    data-map-pin-part="ref2"
+                                    className="cursor-move"
+                                  />
+                                  <circle
+                                    cx={pin.refLineP2.x}
+                                    cy={pin.refLineP2.y}
+                                    r={isSel ? 4 : 2.6}
+                                    fill={isSel ? '#ffffff' : '#2563eb'}
+                                    stroke="#2563eb"
+                                    strokeWidth={1.6}
+                                    className="pointer-events-none"
+                                  />
+                                </g>
+                              )}
+
+                              {/* 紅色引線 */}
+                              <line
+                                x1={pin.x}
+                                y1={pin.y}
+                                x2={pin.leaderEndX}
+                                y2={pin.leaderEndY}
+                                stroke="#dc2626"
+                                strokeWidth={1.6}
+                                strokeLinecap="round"
+                                className="pointer-events-none"
+                              />
+                              {isSel && (
+                                <>
+                                  <circle
+                                    cx={pin.leaderEndX}
+                                    cy={pin.leaderEndY}
+                                    r={11}
+                                    fill="transparent"
+                                    data-map-pin-id={pin.id}
+                                    data-map-pin-part="leader"
+                                    className="cursor-move"
+                                  />
+                                  <circle
+                                    cx={pin.leaderEndX}
+                                    cy={pin.leaderEndY}
+                                    r={3.6}
+                                    fill="#ffffff"
+                                    stroke="#dc2626"
+                                    strokeWidth={1.5}
+                                    className="pointer-events-none"
+                                  />
+                                </>
+                              )}
+
+                              {/* 紅色水滴定位點（尖端精準對準 pin.x, pin.y） */}
+                              <g
+                                transform={`translate(${pin.x.toFixed(1)}, ${pin.y.toFixed(
+                                  1
+                                )}) rotate(${counterDeg.toFixed(1)})`}
+                              >
+                                <circle
+                                  cx={0}
+                                  cy={-10}
+                                  r={15}
+                                  fill="transparent"
+                                  data-map-pin-id={pin.id}
+                                  data-map-pin-part="pin"
+                                  className="cursor-move"
+                                />
+                                {isSel && (
+                                  <circle
+                                    cx={0}
+                                    cy={-14.5}
+                                    r={11}
+                                    fill="#dc2626"
+                                    fillOpacity={0.2}
+                                    className="pointer-events-none"
+                                  />
+                                )}
+                                <path
+                                  d="M 0 0 C -5 -6 -8 -10.5 -8 -14.5 A 8 8 0 1 1 8 -14.5 C 8 -10.5 5 -6 0 0 Z"
+                                  fill="#dc2626"
+                                  stroke="#ffffff"
+                                  strokeWidth={1.3}
+                                  className="pointer-events-none"
+                                />
+                                <circle
+                                  cx={0}
+                                  cy={-14.5}
+                                  r={3}
+                                  fill="#ffffff"
+                                  className="pointer-events-none"
+                                />
+                              </g>
+
+                              {/* 紅色 OF / DP 支距文字（反向補償旋轉保持水平正向可讀，可自由拖曳與點擊編輯） */}
+                              <g
+                                transform={`translate(${pin.labelX.toFixed(1)}, ${pin.labelY.toFixed(
+                                  1
+                                )}) rotate(${counterDeg.toFixed(1)})`}
+                              >
+                                <rect
+                                  x={-6}
+                                  y={-16}
+                                  width={64}
+                                  height={34}
+                                  rx={4}
+                                  fill={isSel ? 'rgba(220, 38, 38, 0.1)' : 'transparent'}
+                                  stroke={isSel ? '#dc2626' : 'none'}
+                                  strokeWidth={1}
+                                  strokeDasharray="3 2"
+                                  data-map-pin-id={pin.id}
+                                  data-map-pin-part="label"
+                                  className="cursor-move"
+                                />
+                                <text
+                                  x={0}
+                                  y={-2}
+                                  fontSize={11.5}
+                                  fontWeight={700}
+                                  fill="#dc2626"
+                                  stroke="#ffffff"
+                                  strokeWidth={3}
+                                  paintOrder="stroke"
+                                  data-map-pin-id={pin.id}
+                                  data-map-pin-part="label"
+                                  className="cursor-move select-none"
+                                >
+                                  {ofText}
+                                </text>
+                                <text
+                                  x={0}
+                                  y={11}
+                                  fontSize={11.5}
+                                  fontWeight={700}
+                                  fill="#dc2626"
+                                  stroke="#ffffff"
+                                  strokeWidth={3}
+                                  paintOrder="stroke"
+                                  data-map-pin-id={pin.id}
+                                  data-map-pin-part="label"
+                                  className="cursor-move select-none"
+                                >
+                                  {dpText}
+                                </text>
+                              </g>
+                            </g>
+                          );
+                        })}
                       </g>
                     </g>
                   </g>
@@ -885,6 +1294,73 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
               {/* 表格遮罩圖層（內建欣中表格或繪圖區自訂表格） */}
               <g dangerouslySetInnerHTML={{ __html: tableMaskSvgMarkup }} />
 
+              {/* 位置略圖外框「左下方」360° 可拖曳連動指北針（同步旋轉底圖與所有定位／支距標註） */}
+              {showMapMask && (
+                <g
+                  id="output-live-map-compass"
+                  transform={`translate(${mapCompassCenter.x.toFixed(1)}, ${mapCompassCenter.y.toFixed(1)})`}
+                  data-map-compass="true"
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    setMapCompassAngle(0);
+                    showToast('指北針已歸零至正北 0°');
+                  }}
+                  className="cursor-grab active:cursor-grabbing"
+                >
+                  <circle cx={0} cy={0} r={28} fill="transparent" data-map-compass="true" />
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={22}
+                    fill="#ffffff"
+                    fillOpacity={0.96}
+                    stroke={activeMaskZone === 'map' ? '#dc2626' : '#334155'}
+                    strokeWidth={1.6}
+                    className="pointer-events-none"
+                  />
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={18.5}
+                    fill="none"
+                    stroke="#cbd5e1"
+                    strokeWidth={0.9}
+                    strokeDasharray="2 2"
+                    className="pointer-events-none"
+                  />
+                  <g transform={`rotate(${mapCompassAngle.toFixed(1)})`} className="pointer-events-none">
+                    <polygon points="0,-16 -5.2,1 0,-2.5 5.2,1" fill="#dc2626" />
+                    <polygon points="0,16 -5.2,-1 0,2.5 5.2,-1" fill="#94a3b8" />
+                    <circle cx={0} cy={0} r={2.2} fill="#0f172a" />
+                    <text
+                      x={0}
+                      y={-17.5}
+                      textAnchor="middle"
+                      fontSize={8.5}
+                      fontWeight={800}
+                      fill="#dc2626"
+                      stroke="#ffffff"
+                      strokeWidth={2}
+                      paintOrder="stroke"
+                    >
+                      N
+                    </text>
+                  </g>
+                  <text
+                    x={0}
+                    y={32}
+                    textAnchor="middle"
+                    fontSize={9.5}
+                    fontWeight={700}
+                    fill="#334155"
+                    fontFamily="monospace"
+                    className="pointer-events-none"
+                  >
+                    {`${Math.round(mapCompassAngle)}°`}
+                  </text>
+                </g>
+              )}
+
               {/* 點擊主遮罩區啟用／拖曳對位／雙指縮放時，於最上層清晰顯示主遮罩虛線框 */}
               {(activeMaskZone === 'main' || isDraggingArtwork) && (
                 <rect
@@ -901,7 +1377,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
               )}
 
               {/* 點擊左上角地圖小遮罩啟用時，於最上層清晰顯示地圖遮罩虛線框 */}
-              {showMapMask && activeMaskZone === 'map' && mapPhoto && (
+              {showMapMask && activeMaskZone === 'map' && (
                 <rect
                   x={mapClipRect.x}
                   y={mapClipRect.y}
@@ -916,8 +1392,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
               )}
             </svg>
 
-            {/* 尚未匯入地圖相片且小遮罩顯示中時，於小遮罩中央顯示精簡純圖標匯入入口（僅預覽顯示，不列入出圖） */}
-            {showMapMask && !mapPhoto && (
+            {/* 尚未匯入地圖相片且尚無定位標記時，於小遮罩中央顯示精簡純圖標匯入入口（僅預覽顯示，不列入出圖） */}
+            {showMapMask && !mapPhoto && mapAnnotations.length === 0 && (
               <div
                 style={{
                   left: mapClipRect.x + paper.width / 2,
@@ -927,37 +1403,128 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                 }}
                 className="pointer-events-none absolute flex items-center justify-center"
               >
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => mapFileInputRef.current?.click()}
-                  data-tooltip={`匯入地圖相片（${mapSizeCm}×${mapSizeCm}cm，僅限 PNG / JPEG）`}
-                  data-tooltip-pos="bottom"
-                  aria-label={`匯入 ${mapSizeCm}×${mapSizeCm}cm 地圖相片`}
-                  className="pointer-events-auto px-3.5 py-2 rounded-2xl bg-white/90 hover:bg-emerald-50 border border-slate-300/90 hover:border-emerald-400 text-slate-600 hover:text-emerald-700 shadow-sm flex flex-col items-center gap-1 transition"
-                >
-                  <ImagePlus className="w-6 h-6" />
-                  <span className="font-mono text-xs font-bold tracking-tight">
-                    {mapSizeCm}×{mapSizeCm}cm
-                  </span>
-                </button>
+                <div className="pointer-events-auto flex flex-col items-center gap-1.5">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => mapFileInputRef.current?.click()}
+                    data-tooltip={`匯入地圖相片（${mapSizeCm}×${mapSizeCm}cm，僅限 PNG / JPEG）`}
+                    data-tooltip-pos="bottom"
+                    aria-label={`匯入 ${mapSizeCm}×${mapSizeCm}cm 地圖相片`}
+                    className="px-3.5 py-2 rounded-2xl bg-white/90 hover:bg-emerald-50 border border-slate-300/90 hover:border-emerald-400 text-slate-600 hover:text-emerald-700 shadow-sm flex flex-col items-center gap-1 transition"
+                  >
+                    <ImagePlus className="w-6 h-6" />
+                    <span className="font-mono text-xs font-bold tracking-tight">
+                      {mapSizeCm}×{mapSizeCm}cm
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={addMapAnnotationPin}
+                    className="px-2.5 py-1 rounded-full bg-rose-600/90 hover:bg-rose-700 text-white text-[11px] font-bold shadow-sm flex items-center gap-1 transition"
+                  >
+                    <MapPin className="w-3 h-3" />
+                    <span>新增 OF/DP 標記</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
-          {/* 遮罩區或地圖小遮罩啟用／雙指縮放時浮動顯示目前比例 */}
+          {/* 遮罩區或地圖小遮罩啟用／雙指縮放時浮動顯示目前比例與快速新增／編輯標記列 */}
           {(activeMaskZone === 'main' || (isPinchingArtwork && activeMaskZone !== 'map')) && (
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-blue-600/85 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg z-20 flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               <span>{Math.round((outputConfig.artworkScale || 1) * 100)}%</span>
             </div>
           )}
-          {showMapMask && activeMaskZone === 'map' && mapPhoto && (
-            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-emerald-600/85 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg z-20 flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-              <span>
-                {mapSizeCm}×{mapSizeCm}cm · {Math.round((mapPhoto.scale || 1) * 100)}%
+          {showMapMask && (activeMaskZone === 'map' || selectedMapPin) && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-1.5 max-w-[94vw] px-2.5 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-emerald-300 shadow-lg text-xs"
+            >
+              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono text-[11px] font-bold">
+                {mapSizeCm}×{mapSizeCm}cm
+                {mapPhoto ? ` · ${Math.round((mapPhoto.scale || 1) * 100)}%` : ''}
+                {` · ${Math.round(mapCompassAngle)}°`}
               </span>
+              <button
+                type="button"
+                onClick={addMapAnnotationPin}
+                className="px-2 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center gap-1 transition"
+              >
+                <Plus className="w-3 h-3" />
+                <span>新增 OF/DP</span>
+              </button>
+              {mapCompassAngle !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMapCompassAngle(0)}
+                  className="px-1.5 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-[11px] font-semibold"
+                >
+                  指北 0°
+                </button>
+              )}
+              {selectedMapPin && (
+                <>
+                  <div className="h-4 w-px bg-slate-200 mx-0.5" />
+                  <label className="flex items-center gap-1 bg-rose-50/70 border border-rose-200 rounded-lg px-1.5 py-0.5">
+                    <span className="text-[10.5px] font-bold text-rose-600">OF</span>
+                    <input
+                      type="text"
+                      value={selectedMapPin.ofValue}
+                      onChange={(e) =>
+                        updateMapAnnotationPin(selectedMapPin.id, { ofValue: e.target.value })
+                      }
+                      className="w-12 bg-transparent font-mono text-[11px] font-bold text-slate-800 focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1 bg-rose-50/70 border border-rose-200 rounded-lg px-1.5 py-0.5">
+                    <span className="text-[10.5px] font-bold text-rose-600">DP</span>
+                    <input
+                      type="text"
+                      value={selectedMapPin.dpValue}
+                      onChange={(e) =>
+                        updateMapAnnotationPin(selectedMapPin.id, { dpValue: e.target.value })
+                      }
+                      className="w-12 bg-transparent font-mono text-[11px] font-bold text-slate-800 focus:outline-none"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateMapAnnotationPin(selectedMapPin.id, {
+                        showRefLine: selectedMapPin.showRefLine === false,
+                      })
+                    }
+                    className={`px-1.5 py-0.5 rounded-lg text-[10.5px] font-semibold border ${
+                      selectedMapPin.showRefLine !== false
+                        ? 'border-blue-300 bg-blue-50 text-blue-700'
+                        : 'border-slate-200 bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    藍線
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteMapAnnotationPin(selectedMapPin.id)}
+                    aria-label="刪除此定位標記"
+                    className="p-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMapPinId(null)}
+                    aria-label="結束編輯標記"
+                    className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
             </div>
           )}
 
@@ -1610,6 +2177,147 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                     />
                   </div>
                 )}
+
+                {/* 360° 連動指北針旋轉控制（同步旋轉略圖底圖與所有標註） */}
+                <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10.5px] font-bold text-slate-600 flex items-center gap-1">
+                      <Compass className="w-3.5 h-3.5 text-rose-600" />
+                      <span>360° 連動指北針</span>
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-rose-600">
+                      {Math.round(mapCompassAngle)}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={359}
+                    step={1}
+                    value={Math.round(mapCompassAngle)}
+                    onChange={(e) => setMapCompassAngle(Number(e.target.value))}
+                    className="w-full accent-rose-600 cursor-pointer"
+                  />
+                  <div className="grid grid-cols-4 gap-1">
+                    {[0, 90, 180, 270].map((deg) => (
+                      <button
+                        key={deg}
+                        type="button"
+                        onClick={() => setMapCompassAngle(deg)}
+                        className={`py-1 rounded-md text-[10.5px] font-mono font-semibold border transition ${
+                          Math.round(mapCompassAngle) === deg
+                            ? 'border-rose-500 bg-rose-50 text-rose-700'
+                            : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-600'
+                        }`}
+                      >
+                        {deg}°
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 多組紅色定位標記與 OF / DP 支距標註管理 */}
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-bold text-slate-600 flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-rose-600" />
+                      <span>定位與支距標記 ({mapAnnotations.length})</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addMapAnnotationPin}
+                      className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-bold flex items-center gap-1 transition"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>新增標記</span>
+                    </button>
+                  </div>
+
+                  {mapAnnotations.length > 0 && (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                      {mapAnnotations.map((pin, idx) => {
+                        const isSel = pin.id === selectedMapPinId;
+                        return (
+                          <div
+                            key={pin.id}
+                            onClick={() => {
+                              setSelectedMapPinId(pin.id);
+                              setActiveMaskZone('map');
+                            }}
+                            className={`p-2 rounded-xl border space-y-1.5 transition cursor-pointer ${
+                              isSel
+                                ? 'border-rose-400 bg-rose-50/50 ring-1 ring-rose-200'
+                                : 'border-slate-200 bg-white hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[10.5px] font-bold text-rose-700">
+                                標記 #{idx + 1}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateMapAnnotationPin(pin.id, {
+                                      showRefLine: pin.showRefLine === false,
+                                    });
+                                  }}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                    pin.showRefLine !== false
+                                      ? 'border-blue-200 bg-blue-50 text-blue-700'
+                                      : 'border-slate-200 bg-slate-100 text-slate-500'
+                                  }`}
+                                >
+                                  藍基準線
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    deleteMapAnnotationPin(pin.id);
+                                  }}
+                                  aria-label={`刪除標記 #${idx + 1}`}
+                                  className="p-1 rounded hover:bg-rose-100 text-slate-400 hover:text-rose-600 transition"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-0.5">
+                                <span className="text-[10px] font-bold text-rose-600 shrink-0">OF</span>
+                                <input
+                                  type="text"
+                                  value={pin.ofValue}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) =>
+                                    updateMapAnnotationPin(pin.id, { ofValue: e.target.value })
+                                  }
+                                  placeholder="1.1"
+                                  className="w-full min-w-0 text-[11px] font-mono text-slate-800 focus:outline-none"
+                                />
+                              </label>
+                              <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-0.5">
+                                <span className="text-[10px] font-bold text-rose-600 shrink-0">DP</span>
+                                <input
+                                  type="text"
+                                  value={pin.dpValue}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) =>
+                                    updateMapAnnotationPin(pin.id, { dpValue: e.target.value })
+                                  }
+                                  placeholder="0.2"
+                                  className="w-full min-w-0 text-[11px] font-mono text-slate-800 focus:outline-none"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* 自訂表格遮罩邊距裁切設定 */}

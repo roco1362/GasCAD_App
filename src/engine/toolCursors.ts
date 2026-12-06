@@ -123,6 +123,8 @@ export function getToolCursor(tool: DrawTool, isPanning = false): string {
       return TEXT_CURSOR;
     case 'ERASER':
       return ERASER_CURSOR;
+    case 'CUT':
+      return 'crosshair';
     default:
       return 'default';
   }

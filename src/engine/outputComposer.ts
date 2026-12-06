@@ -3,6 +3,7 @@ import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, FrameData, WorldBounds } from '../types/element';
 import type {
+  OutputMapAnnotationPin,
   OutputMapPhotoConfig,
   OutputPaperSize,
   OutputTableConfig,
@@ -15,6 +16,12 @@ import {
   getUnionBounds,
 } from './geometry';
 import { renderElementLabelAndLeaderSvg } from './labelLayout';
+import {
+  getMapCompassCenter,
+  normalizeCompassAngle,
+  renderMapCompassSvg,
+  renderMapInsetAnnotationsSvg,
+} from './mapInsetTransform';
 import { escXml, getScaleRatioText } from './scale';
 
 export interface OutputTableTemplateMeta {
@@ -110,6 +117,40 @@ export function normalizeOutputPaperSize(paperSize?: string): OutputPaperSize {
   return 'A4';
 }
 
+function cloneMapAnnotations(
+  list?: OutputMapAnnotationPin[]
+): OutputMapAnnotationPin[] {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  return list
+    .filter((pin): pin is OutputMapAnnotationPin => Boolean(pin && typeof pin === 'object'))
+    .map((pin, idx) => {
+      const x = Number.isFinite(pin.x) ? pin.x : 0;
+      const y = Number.isFinite(pin.y) ? pin.y : 0;
+      const leaderEndX = Number.isFinite(pin.leaderEndX) ? pin.leaderEndX : x + 46;
+      const leaderEndY = Number.isFinite(pin.leaderEndY) ? pin.leaderEndY : y - 34;
+      const p1x = Number.isFinite(pin.refLineP1?.x) ? pin.refLineP1.x : x - 28;
+      const p1y = Number.isFinite(pin.refLineP1?.y) ? pin.refLineP1.y : y + 18;
+      const p2x = Number.isFinite(pin.refLineP2?.x) ? pin.refLineP2.x : x + 28;
+      const p2y = Number.isFinite(pin.refLineP2?.y) ? pin.refLineP2.y : y + 18;
+      const labelX = Number.isFinite(pin.labelX) ? pin.labelX : leaderEndX + 8;
+      const labelY = Number.isFinite(pin.labelY) ? pin.labelY : leaderEndY - 6;
+      return {
+        id: typeof pin.id === 'string' && pin.id.trim() ? pin.id : `map_pin_${idx + 1}`,
+        x,
+        y,
+        leaderEndX,
+        leaderEndY,
+        refLineP1: { x: p1x, y: p1y },
+        refLineP2: { x: p2x, y: p2y },
+        showRefLine: pin.showRefLine !== false,
+        labelX,
+        labelY,
+        ofValue: typeof pin.ofValue === 'string' ? pin.ofValue : '',
+        dpValue: typeof pin.dpValue === 'string' ? pin.dpValue : '',
+      };
+    });
+}
+
 export function createDefaultOutputConfig(
   override?: Partial<OutputTableConfig>
 ): OutputTableConfig {
@@ -131,6 +172,8 @@ export function createDefaultOutputConfig(
     showOverflowGhost: override?.showOverflowGhost ?? true,
     showMapMask: override?.showMapMask ?? true,
     mapPhoto: override?.mapPhoto ?? null,
+    mapCompassAngle: normalizeCompassAngle(override?.mapCompassAngle ?? 0),
+    mapAnnotations: cloneMapAnnotations(override?.mapAnnotations),
   };
 }
 
@@ -817,23 +860,44 @@ export function buildOutputCompositionSvg(
     : '';
 
   const mapPhoto = outputConfig.mapPhoto;
+  const mapCompassAngle = normalizeCompassAngle(outputConfig.mapCompassAngle || 0);
+  const mapAnnotations = outputConfig.mapAnnotations || [];
+  const mapCenterX = mapClip.x + mapClip.width / 2;
+  const mapCenterY = mapClip.y + mapClip.height / 2;
+  const mapAnnotationsSvg = renderMapInsetAnnotationsSvg(mapAnnotations, mapCompassAngle);
+  const hasMapContent = Boolean((mapPhoto && mapPhoto.dataUrl) || mapAnnotations.length > 0);
+
   const mapPhotoGroup =
-    outputConfig.showMapMask !== false && mapPhoto && mapPhoto.dataUrl
+    outputConfig.showMapMask !== false && hasMapContent
       ? (() => {
-          const { drawW, drawH, centerX, centerY } = computeMapPhotoDrawSize(mapPhoto, mapClip);
-          const mScale = Math.max(0.15, mapPhoto.scale || 1);
-          const mOffX = mapPhoto.offsetX || 0;
-          const mOffY = mapPhoto.offsetY || 0;
-          const safeHref = escXml(mapPhoto.dataUrl);
+          const photoInner =
+            mapPhoto && mapPhoto.dataUrl
+              ? (() => {
+                  const { drawW, drawH } = computeMapPhotoDrawSize(mapPhoto, mapClip);
+                  const mScale = Math.max(0.15, mapPhoto.scale || 1);
+                  const mOffX = mapPhoto.offsetX || 0;
+                  const mOffY = mapPhoto.offsetY || 0;
+                  const safeHref = escXml(mapPhoto.dataUrl);
+                  return `<g transform="translate(${mOffX.toFixed(2)}, ${mOffY.toFixed(2)}) scale(${mScale.toFixed(4)})">
+            <image href="${safeHref}" xlink:href="${safeHref}" x="${(-drawW / 2).toFixed(2)}" y="${(-drawH / 2).toFixed(2)}" width="${drawW.toFixed(2)}" height="${drawH.toFixed(2)}" preserveAspectRatio="none" />
+          </g>`;
+                })()
+              : '';
           return `<g id="output-map-inset">
         <g clip-path="url(#${mapClipId})">
           <rect x="${mapClip.x.toFixed(2)}" y="${mapClip.y.toFixed(2)}" width="${mapClip.width.toFixed(2)}" height="${mapClip.height.toFixed(2)}" fill="#ffffff" />
-          <g transform="translate(${(centerX + mOffX).toFixed(2)}, ${(centerY + mOffY).toFixed(2)}) scale(${mScale.toFixed(4)})">
-            <image href="${safeHref}" xlink:href="${safeHref}" x="${(-drawW / 2).toFixed(2)}" y="${(-drawH / 2).toFixed(2)}" width="${drawW.toFixed(2)}" height="${drawH.toFixed(2)}" preserveAspectRatio="none" />
+          <g transform="translate(${mapCenterX.toFixed(2)}, ${mapCenterY.toFixed(2)}) rotate(${mapCompassAngle.toFixed(1)})">
+            ${photoInner}
+            ${mapAnnotationsSvg}
           </g>
         </g>
       </g>`;
         })()
+      : '';
+
+  const mapCompassGroup =
+    outputConfig.showMapMask !== false && (hasMapContent || mapCompassAngle !== 0)
+      ? renderMapCompassSvg(getMapCompassCenter(mapClip), mapCompassAngle)
       : '';
 
   if (options.forThumbnail) {
@@ -859,6 +923,7 @@ export function buildOutputCompositionSvg(
       ${artworkGroup}
       ${mapPhotoGroup}
       ${tableMaskSvg}
+      ${mapCompassGroup}
     </svg>`;
 
     return { svg, width: paper.width, height: paper.height, paper };
@@ -882,6 +947,7 @@ export function buildOutputCompositionSvg(
   ${artworkGroup}
   ${mapPhotoGroup}
   ${tableMaskSvg}
+  ${mapCompassGroup}
 </svg>`;
 
   return { svg, width: paper.width, height: paper.height, paper };
