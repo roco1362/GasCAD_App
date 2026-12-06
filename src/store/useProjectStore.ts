@@ -2,12 +2,14 @@ import { create } from 'zustand';
 import { createBlankProjectPayload } from '../data/demoProjects';
 import {
   hasFoldersAutoMigrated,
+  loadDeletedTombstonesFromStorage,
   loadFoldersFromStorage,
   loadFoldersSyncFromLocalStorage,
   loadGalleryNote,
   loadGallerySort,
   loadProjectsFromStorage,
   markFoldersAutoMigrated,
+  saveDeletedTombstonesToStorage,
   saveFoldersToStorage,
   saveGalleryNote,
   saveGallerySort,
@@ -173,9 +175,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   searchQuery: '',
 
   hydrate: async () => {
-    let [projects, folders] = await Promise.all([
+    let [projects, folders, tombstones] = await Promise.all([
       loadProjectsFromStorage(),
       loadFoldersFromStorage(),
+      loadDeletedTombstonesFromStorage(),
     ]);
     const galleryNote = loadGalleryNote();
 
@@ -207,6 +210,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       loaded: true,
       projects,
       folders,
+      deletedProjectIds: tombstones.projects,
+      deletedFolderIds: tombstones.folders,
       currentFolderId: validCurFid,
       galleryNote,
       sort: loadGallerySort(),
@@ -237,6 +242,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const nextProjects = Array.isArray(payload.projects) ? payload.projects : [];
     const nextFolders = Array.isArray(payload.folders) ? payload.folders : [];
     const nextNote = typeof payload.galleryNote === 'string' ? payload.galleryNote : '';
+    const nextDeletedProjects = payload.deletedProjectIds || {};
+    const nextDeletedFolders = payload.deletedFolderIds || {};
     const curFid = get().currentFolderId;
     const validCurFid = curFid && nextFolders.some((f) => f.id === curFid) ? curFid : null;
     const curPid = get().currentProjectId;
@@ -246,14 +253,18 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       loaded: true,
       projects: nextProjects,
       folders: nextFolders,
-      deletedProjectIds: payload.deletedProjectIds || {},
-      deletedFolderIds: payload.deletedFolderIds || {},
+      deletedProjectIds: nextDeletedProjects,
+      deletedFolderIds: nextDeletedFolders,
       currentFolderId: validCurFid,
       currentProjectId: validCurPid,
       galleryNote: nextNote,
     });
     void saveFoldersToStorage(nextFolders);
     void saveProjectsToStorage(nextProjects);
+    void saveDeletedTombstonesToStorage({
+      projects: nextDeletedProjects,
+      folders: nextDeletedFolders,
+    });
     saveGalleryNote(nextNote);
   },
 
@@ -464,6 +475,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     });
     void saveFoldersToStorage(nextFolders);
     void saveProjectsToStorage(nextProjects);
+    void saveDeletedTombstonesToStorage({
+      projects: nextDeletedProjects,
+      folders: nextDeletedFolders,
+    });
   },
 
   createBlankProject: (folderId) => {
@@ -620,12 +635,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const now = new Date().toISOString();
     const nextProjects = get().projects.filter((p) => p.id !== id);
     const nextCurrent = get().currentProjectId === id ? null : get().currentProjectId;
+    const nextDeletedProjects = { ...get().deletedProjectIds, [id]: now };
     set({
       projects: nextProjects,
       currentProjectId: nextCurrent,
-      deletedProjectIds: { ...get().deletedProjectIds, [id]: now },
+      deletedProjectIds: nextDeletedProjects,
     });
     void saveProjectsToStorage(nextProjects);
+    void saveDeletedTombstonesToStorage({
+      projects: nextDeletedProjects,
+      folders: get().deletedFolderIds,
+    });
   },
 
   importGisoFiles: async (files, targetFolderId) => {

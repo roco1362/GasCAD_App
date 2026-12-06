@@ -9,8 +9,14 @@ import {
   GIST_LIB_FILENAME,
   GIST_PROJECTS_FILENAME,
   GIST_SYNC_DESCRIPTION,
+  encodePairingCode,
+  isFineGrainedGitHubToken,
   mergeLibraryForCloud,
   mergeProjectsForCloud,
+  parseTokenOrPairingInput,
+  setCloudSyncRetryDelaysForTest,
+  updateSyncGist,
+  verifyGitHubToken,
   type CloudProjectsPayload,
 } from './cloudSync';
 import { createDefaultLibraryPayload } from './persistence';
@@ -100,6 +106,7 @@ describe('GitHub 私有 Gist 跨裝置雲端同步 (mergeLibraryForCloud / merge
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    setCloudSyncRetryDelaysForTest(null);
     vi.restoreAllMocks();
   });
 
@@ -367,4 +374,88 @@ describe('GitHub 私有 Gist 跨裝置雲端同步 (mergeLibraryForCloud / merge
     expect(useCloudSyncStore.getState().config).toBeNull();
     expect(useCloudSyncStore.getState().status).toBe('disconnected');
   });
+
+  it('支援一鍵配對碼（gascad-sync:<gistId>:<token>）解析並清除空白，且即時攔截 Fine-grained Token', async () => {
+    const code = encodePairingCode('ghp_abc123', 'gist_999');
+    expect(code).toBe('gascad-sync:gist_999:ghp_abc123');
+    expect(parseTokenOrPairingInput(`  ${code}\n`)).toEqual({
+      gistId: 'gist_999',
+      token: 'ghp_abc123',
+    });
+    expect(parseTokenOrPairingInput(' ghp_only_token \n')).toEqual({
+      token: 'ghp_only_token',
+    });
+    expect(isFineGrainedGitHubToken('github_pat_11ABC')).toBe(true);
+    expect(isFineGrainedGitHubToken('ghp_classic')).toBe(false);
+
+    await expect(verifyGitHubToken('github_pat_11ABC')).rejects.toThrow('Classic Token');
+  });
+
+  it('PATCH 遭遇 GitHub 403 次要限流時會自動退避重試成功；持續限流則回報限流訊息而非誤報金鑰過期', async () => {
+    setCloudSyncRetryDelaysForTest([0, 0]);
+    const lib = makeLibrary({ revision: 2 });
+
+    // 情境 1：第一次 403 Secondary rate limit → 自動重試後第二次 200 成功
+    let patchCalls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      patchCalls += 1;
+      if (patchCalls === 1) {
+        return new Response(
+          JSON.stringify({ message: 'You have exceeded a secondary rate limit' }),
+          { status: 403 }
+        );
+      }
+      return new Response(JSON.stringify({ id: 'gist_1' }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const okRes = await updateSyncGist('ghp_ok', 'gist_1', lib, null);
+    expect(okRes.projectsSkippedReason).toBeUndefined();
+    expect(patchCalls).toBe(2);
+
+    // 情境 2：持續 403 Rate Limit → 明確提示「限流保護」而非誤報「金鑰權限不足或已過期」
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ message: 'API rate limit exceeded' }), { status: 403 })
+    ) as unknown as typeof fetch;
+
+    await expect(updateSyncGist('ghp_ok', 'gist_1', lib, null)).rejects.toThrow('限流保護');
+  });
+
+  it('案件檔過大導致 422 拒收時，自動降級僅上傳圖塊庫以確保圖塊同步不中斷', async () => {
+    setCloudSyncRetryDelaysForTest([0, 0]);
+    const lib = makeLibrary({ revision: 3 });
+    const bigProjects: CloudProjectsPayload = {
+      format: 'GISO_CLOUD_PROJECTS',
+      version: '3.0',
+      updatedAt: '2026-12-06T00:00:00.000Z',
+      projects: [makeProject('p1', '大型地圖案', '2026-12-06T00:00:00.000Z')],
+      folders: [],
+      galleryNote: '',
+    };
+
+    const uploadedFileLists: string[][] = [];
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body || '{}')) as { files?: Record<string, unknown> };
+      const keys = Object.keys(parsed.files || {});
+      uploadedFileLists.push(keys);
+      if (keys.includes(GIST_PROJECTS_FILENAME)) {
+        return new Response(JSON.stringify({ message: 'Validation Failed' }), { status: 422 });
+      }
+      return new Response(JSON.stringify({ id: 'gist_1' }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const res = await updateSyncGist('ghp_ok', 'gist_1', lib, bigProjects);
+    expect(uploadedFileLists).toEqual([
+      [GIST_LIB_FILENAME, GIST_PROJECTS_FILENAME],
+      [GIST_LIB_FILENAME],
+    ]);
+    expect(res.projectsSkippedReason).toContain('圖塊庫已同步成功');
+  });
+
+  it('僅切換圖塊分類頁籤不會遞增 revision，避免無效觸發 GitHub 寫入限流或誤蓋另一端資料', () => {
+    useLibraryStore.setState({ loaded: true, revision: 5, activeCategory: 'FAVORITES' });
+    useLibraryStore.getState().setActiveCategory('PE');
+    expect(useLibraryStore.getState().activeCategory).toBe('PE');
+    expect(useLibraryStore.getState().revision).toBe(5);
+  });
 });
+

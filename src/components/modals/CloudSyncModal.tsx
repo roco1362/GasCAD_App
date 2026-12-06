@@ -11,7 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import { GITHUB_TOKEN_CREATE_URL } from '../../services/storage/cloudSync';
+import {
+  GITHUB_TOKEN_CREATE_URL,
+  encodePairingCode,
+  isFineGrainedGitHubToken,
+  parseTokenOrPairingInput,
+} from '../../services/storage/cloudSync';
 import { useCloudSyncStore } from '../../store/useCloudSyncStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -56,6 +61,8 @@ export function CloudSyncModal() {
   if (!open) return null;
 
   const isSyncing = status === 'syncing';
+  const parsedDraft = parseTokenOrPairingInput(tokenInput);
+  const isFineGrainedDraft = isFineGrainedGitHubToken(parsedDraft.token);
 
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,11 +80,12 @@ export function CloudSyncModal() {
 
   const handleCopyTokenForPairing = async () => {
     if (!config?.token) return;
+    const pairingCode = encodePairingCode(config.token, config.gistId);
     try {
-      await navigator.clipboard.writeText(config.token);
-      showToast('已複製同步金鑰！請至另一台裝置（iPhone / 電腦）貼上即可自動同步');
+      await navigator.clipboard.writeText(pairingCode);
+      showToast('已複製配對碼（含金鑰與 Gist ID）！貼到另一台裝置即可鎖定同一個雲端資料庫');
     } catch {
-      showToast('剪貼簿複製失敗，請手動複製金鑰');
+      showToast('剪貼簿複製失敗，請確認瀏覽器剪貼簿權限後重試');
     }
   };
 
@@ -149,8 +157,17 @@ export function CloudSyncModal() {
               本機目前：{customBlockCount} 個自訂圖塊 · {blockGroupCount} 個圖塊群 · {projectCount} 份案件
             </div>
 
+            {config?.gistId && (
+              <div
+                className="mt-1 text-[10px] font-mono text-slate-500 truncate"
+                title={config.gistId}
+              >
+                雲端資料庫 ID：{config.gistId.slice(0, 12)}…（請確認電腦與 iPhone 顯示相同）
+              </div>
+            )}
+
             {lastError && (
-              <div className="mt-2 text-[11px] text-rose-700 bg-white/80 border border-rose-200 rounded-lg px-2 py-1">
+              <div className="mt-2 text-[11px] text-rose-700 bg-white/80 border border-rose-200 rounded-lg px-2 py-1 leading-relaxed">
                 {lastError}
               </div>
             )}
@@ -179,7 +196,7 @@ export function CloudSyncModal() {
               <div className="rounded-xl bg-blue-50/70 border border-blue-100 p-2.5 text-[11px] text-blue-900 leading-relaxed">
                 <strong>Windows ↔ iPhone 自動同步方式：</strong>
                 <br />
-                點下方「複製同步金鑰」，傳到 iPhone Chrome 開啟本頁 → 雲端同步貼上同一把金鑰，之後兩邊建立圖塊、圖塊群與存檔都會自動同步至您的私人 GitHub Gist（不公開）。
+                點下方「複製配對碼」，傳到 iPhone Chrome 開啟本頁 → 雲端同步貼上，即可 100% 鎖定同一個私人 GitHub Gist 雙向同步（不公開）。
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -198,7 +215,7 @@ export function CloudSyncModal() {
                   className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 flex items-center justify-center gap-1.5 transition"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                  <span>複製配對金鑰</span>
+                  <span>複製配對碼</span>
                 </button>
               </div>
 
@@ -221,13 +238,14 @@ export function CloudSyncModal() {
                 <div className="font-bold text-blue-900">1 分鐘完成 Windows ↔ iPhone 雲端同步：</div>
                 <ol className="list-decimal pl-4 space-y-1">
                   <li>
-                    點下方按鈕前往 GitHub（已自動勾選 <code className="px-1 bg-white rounded">gist</code> 權限），建議到期日選「No expiration」後按 Generate token。
+                    點下方按鈕前往 GitHub 產生 <strong>Classic Token</strong>（已自動勾選{' '}
+                    <code className="px-1 bg-white rounded">gist</code> 權限），建議到期日選「No expiration」後按 Generate token。
                   </li>
                   <li>
                     複製產生的金鑰（<code className="px-1 bg-white rounded">ghp_...</code>），貼到下方欄位按連線。
                   </li>
                   <li>
-                    在 iPhone Chrome 貼上<strong>同一把金鑰</strong>，就會自動找到同一個私有資料庫並雙向同步！
+                    另一台裝置直接貼上「<strong>配對碼</strong>」或同一把金鑰，就會自動對接同一個私有資料庫並雙向同步！
                   </li>
                 </ol>
                 <a
@@ -244,16 +262,21 @@ export function CloudSyncModal() {
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  貼上 GitHub 同步金鑰（僅保存於本機瀏覽器）
+                  貼上 GitHub 同步金鑰（ghp_...）或配對碼（僅保存於本機瀏覽器）
                 </label>
                 <input
                   type="password"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
+                  placeholder="ghp_xxxxxxxxxxxx 或 gascad-sync:..."
                   autoComplete="off"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
                 />
+                {isFineGrainedDraft && (
+                  <div className="mt-1.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                    偵測到 Fine-grained Token（<code>github_pat_...</code>），GitHub 目前不支援此類型存取 Gist，請改用上方按鈕建立 Classic Token（<code>ghp_...</code>）。
+                  </div>
+                )}
               </div>
 
               <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
@@ -268,7 +291,7 @@ export function CloudSyncModal() {
 
               <button
                 type="submit"
-                disabled={isSyncing || !tokenInput.trim()}
+                disabled={isSyncing || !tokenInput.trim() || isFineGrainedDraft}
                 className="w-full px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-45 flex items-center justify-center gap-1.5 transition"
               >
                 {isSyncing ? (

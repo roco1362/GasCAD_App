@@ -80,3 +80,21 @@ export async function idbGet<T>(key: string): Promise<T | null> {
     }
   });
 }
+
+export async function idbDelete(key: string): Promise<boolean> {
+  const db = await openIdb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch {
+      cachedDbPromise = null;
+      resolve(false);
+    }
+  });
+}
+

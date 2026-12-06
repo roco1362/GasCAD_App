@@ -1,7 +1,9 @@
 import { mergeSpecSuffixCatalogs } from '../../engine/materialCatalog';
 import type { LibraryStoragePayload } from '../../types/block';
 import type { ProjectFolder, SavedProject } from '../../types/project';
+import { idbDelete, idbGet, idbSet } from './idb';
 import {
+  PROJECTS_STORAGE_KEY,
   hasUserLibraryData,
   normalizeLibraryPayload,
   pickBestLibrarySnapshot,
@@ -11,6 +13,7 @@ export const CLOUD_SYNC_CONFIG_KEY = 'giso_cloud_sync_config_v1';
 export const GIST_SYNC_DESCRIPTION = '[GasCAD_App] 永久雲端同步資料庫 (請勿手動刪除)';
 export const GIST_LIB_FILENAME = 'gascad_library_v3.json';
 export const GIST_PROJECTS_FILENAME = 'gascad_projects_v3.json';
+export const PAIRING_CODE_PREFIX = 'gascad-sync:';
 export const GITHUB_TOKEN_CREATE_URL =
   'https://github.com/settings/tokens/new?description=GasCAD_Cloud_Sync&scopes=gist';
 
@@ -41,6 +44,10 @@ export interface CloudGistSnapshot {
   projects: CloudProjectsPayload | null;
 }
 
+export interface UpdateSyncGistResult {
+  projectsSkippedReason?: string;
+}
+
 interface GitHubGistFile {
   filename?: string;
   content?: string;
@@ -62,42 +69,106 @@ function parseTimeMs(iso: string | undefined): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
+function normalizeCloudSyncConfig(raw: unknown): CloudSyncConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const parsed = raw as Partial<CloudSyncConfig>;
+  if (typeof parsed.token !== 'string' || !parsed.token.trim()) return null;
+  return {
+    provider: 'github_gist',
+    token: parsed.token.trim(),
+    gistId: typeof parsed.gistId === 'string' ? parsed.gistId.trim() : '',
+    ownerLogin: typeof parsed.ownerLogin === 'string' ? parsed.ownerLogin : undefined,
+    syncProjects: parsed.syncProjects !== false,
+    lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : undefined,
+  };
+}
+
+/** 偵測是否為 GitHub Fine-grained PAT（目前 GitHub Gist API 不支援 Fine-grained Token） */
+export function isFineGrainedGitHubToken(token: string): boolean {
+  return /^github_pat_/i.test(token.trim());
+}
+
+/** 產生跨裝置一鍵配對碼（同時綁定 Gist ID 與金鑰，徹底避免 Windows 與 iPhone 連到不同 Gist） */
+export function encodePairingCode(token: string, gistId?: string): string {
+  const cleanToken = token.trim();
+  const cleanGistId = (gistId || '').trim();
+  if (!cleanGistId) return cleanToken;
+  return `${PAIRING_CODE_PREFIX}${cleanGistId}:${cleanToken}`;
+}
+
+/** 解析使用者貼上的純金鑰（ghp_...）或一鍵配對碼（gascad-sync:<gistId>:<token>），並清除不可見空白 */
+export function parseTokenOrPairingInput(raw: string): { token: string; gistId?: string } {
+  const cleaned = raw.replace(/[\u200B-\u200D\uFEFF\s]+/g, '');
+  if (!cleaned) return { token: '' };
+  if (cleaned.toLowerCase().startsWith(PAIRING_CODE_PREFIX)) {
+    const rest = cleaned.slice(PAIRING_CODE_PREFIX.length);
+    const sepIdx = rest.indexOf(':');
+    if (sepIdx > 0 && sepIdx < rest.length - 1) {
+      const gistId = rest.slice(0, sepIdx).trim();
+      const token = rest.slice(sepIdx + 1).trim();
+      if (gistId && token) {
+        return { gistId, token };
+      }
+    }
+  }
+  return { token: cleaned };
+}
+
 export function loadCloudSyncConfig(): CloudSyncConfig | null {
   if (typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem(CLOUD_SYNC_CONFIG_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CloudSyncConfig>;
-    if (!parsed || typeof parsed.token !== 'string' || !parsed.token.trim()) return null;
-    return {
-      provider: 'github_gist',
-      token: parsed.token.trim(),
-      gistId: typeof parsed.gistId === 'string' ? parsed.gistId.trim() : '',
-      ownerLogin: typeof parsed.ownerLogin === 'string' ? parsed.ownerLogin : undefined,
-      syncProjects: parsed.syncProjects !== false,
-      lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : undefined,
-    };
+    return normalizeCloudSyncConfig(JSON.parse(raw));
   } catch {
     return null;
   }
 }
 
-export function saveCloudSyncConfig(config: CloudSyncConfig): void {
-  if (typeof localStorage === 'undefined') return;
+/** 非同步讀取同步設定：若 iOS localStorage 空間不足遭清空，自動從 IndexedDB 還原 */
+export async function loadCloudSyncConfigAsync(): Promise<CloudSyncConfig | null> {
+  const fromLs = loadCloudSyncConfig();
+  if (fromLs) return fromLs;
   try {
-    localStorage.setItem(CLOUD_SYNC_CONFIG_KEY, JSON.stringify(config));
+    const rawIdb = await idbGet<Partial<CloudSyncConfig>>(CLOUD_SYNC_CONFIG_KEY);
+    const fromIdb = normalizeCloudSyncConfig(rawIdb);
+    if (fromIdb) {
+      saveCloudSyncConfig(fromIdb);
+      return fromIdb;
+    }
   } catch {
-    // ignore storage errors
+    // ignore IDB errors
   }
+  return null;
+}
+
+export function saveCloudSyncConfig(config: CloudSyncConfig): void {
+  const serialized = JSON.stringify(config);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(CLOUD_SYNC_CONFIG_KEY, serialized);
+    } catch {
+      // 若 iOS localStorage 被大型專案快取塞滿，先釋放可由 IndexedDB 完整還原的專案快取再重試
+      try {
+        localStorage.removeItem(PROJECTS_STORAGE_KEY);
+        localStorage.setItem(CLOUD_SYNC_CONFIG_KEY, serialized);
+      } catch {
+        // IndexedDB backup below still preserves config
+      }
+    }
+  }
+  void idbSet(CLOUD_SYNC_CONFIG_KEY, config);
 }
 
 export function clearCloudSyncConfig(): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.removeItem(CLOUD_SYNC_CONFIG_KEY);
-  } catch {
-    // ignore
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(CLOUD_SYNC_CONFIG_KEY);
+    } catch {
+      // ignore
+    }
   }
+  void idbDelete(CLOUD_SYNC_CONFIG_KEY);
 }
 
 function libraryContentFingerprint(p: LibraryStoragePayload): string {
@@ -360,6 +431,15 @@ export function mergeProjectsForCloud(
   };
 }
 
+const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
+const DEFAULT_RETRY_DELAYS_MS = [1200, 2600];
+let retryDelayOverrideMs: number[] | null = null;
+
+/** 供自動化測試調整重試等待時間，正式環境維持預設退避時間 */
+export function setCloudSyncRetryDelaysForTest(delaysMs: number[] | null): void {
+  retryDelayOverrideMs = delaysMs;
+}
+
 function buildGitHubHeaders(token: string): Record<string, string> {
   return {
     Accept: 'application/vnd.github+json',
@@ -368,64 +448,210 @@ function buildGitHubHeaders(token: string): Record<string, string> {
   };
 }
 
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = DEFAULT_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const hasAbort = typeof AbortController !== 'undefined';
+  const controller = hasAbort ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, {
+      ...init,
+      cache: 'no-store',
+      signal: controller ? controller.signal : init.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('連線 GitHub 逾時（超過 20 秒），請檢查網路後再試一次');
+    }
+    throw new Error('無法連線至 GitHub（網路中斷、代理阻擋或暫時異常），請稍後再試');
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function readGitHubErrorMessage(res: Response): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return '';
+    try {
+      const parsed = JSON.parse(text) as { message?: unknown };
+      if (typeof parsed?.message === 'string') return parsed.message.trim();
+    } catch {
+      return text.slice(0, 160).trim();
+    }
+  } catch {
+    // ignore body read errors
+  }
+  return '';
+}
+
+function isRateLimitError(res: Response, ghMessage: string): boolean {
+  if (res.status === 429) return true;
+  if (res.headers?.get('X-RateLimit-Remaining') === '0') return true;
+  if (res.headers?.get('Retry-After')) return true;
+  if (/rate\s*limit|secondary|abuse|too\s*many/i.test(ghMessage)) return true;
+  return false;
+}
+
+function isExplicitPermissionError(ghMessage: string): boolean {
+  return /resource not accessible|bad credentials|requires.*scope|must have|suspended/i.test(
+    ghMessage
+  );
+}
+
+function resolveRetryDelayMs(res: Response, attempt: number): number {
+  const override = retryDelayOverrideMs;
+  if (override) {
+    return override[Math.min(attempt, override.length - 1)] ?? 0;
+  }
+  const retryAfterRaw = res.headers?.get('Retry-After');
+  if (retryAfterRaw) {
+    const sec = Number(retryAfterRaw);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(6000, Math.max(800, Math.round(sec * 1000)));
+    }
+  }
+  return DEFAULT_RETRY_DELAYS_MS[Math.min(attempt, DEFAULT_RETRY_DELAYS_MS.length - 1)] ?? 2600;
+}
+
+function formatByteSizeMb(str: string): string {
+  const bytes = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).length : str.length;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 async function readGistFileText(file: GitHubGistFile | undefined): Promise<string | null> {
   if (!file) return null;
   if (file.truncated && file.raw_url) {
-    const res = await fetch(file.raw_url);
-    if (!res.ok) return null;
+    const res = await fetchWithTimeout(file.raw_url, { method: 'GET' });
+    if (!res.ok) {
+      throw new Error(`下載大型雲端同步檔失敗 (HTTP ${res.status})，為避免覆蓋資料已中止本次同步`);
+    }
     return await res.text();
   }
   return typeof file.content === 'string' ? file.content : null;
 }
 
 export async function verifyGitHubToken(token: string): Promise<{ login: string }> {
-  const res = await fetch('https://api.github.com/user', {
+  if (isFineGrainedGitHubToken(token)) {
+    throw new Error(
+      '偵測到 Fine-grained Token (github_pat_...)：GitHub 目前不支援此類型存取 Gist，請點上方按鈕改產生 Classic Token (ghp_...) 並勾選 gist'
+    );
+  }
+  const res = await fetchWithTimeout('https://api.github.com/user', {
+    method: 'GET',
     headers: buildGitHubHeaders(token),
   });
   if (res.status === 401) {
-    throw new Error('GitHub 金鑰無效或已過期，請重新產生勾選 gist 權限的金鑰');
+    throw new Error('GitHub 金鑰無效或已過期，請重新產生勾選 gist 權限的 Classic Token (ghp_...)');
+  }
+  if (res.status === 403 || res.status === 429) {
+    const ghMsg = await readGitHubErrorMessage(res);
+    if (isRateLimitError(res, ghMsg)) {
+      throw new Error('GitHub 連線請求過於頻繁（限流保護），請等幾秒後再試一次');
+    }
+    throw new Error(
+      `GitHub 金鑰驗證被拒：${ghMsg || '請確認使用 Classic Token 並勾選 gist 權限'}`
+    );
   }
   if (!res.ok) {
-    throw new Error(`GitHub 驗證失敗 (HTTP ${res.status})`);
+    const ghMsg = await readGitHubErrorMessage(res);
+    throw new Error(`GitHub 驗證失敗 (HTTP ${res.status}${ghMsg ? `：${ghMsg}` : ''})`);
   }
+
+  const scopesHeader = res.headers?.get('X-OAuth-Scopes');
+  if (scopesHeader && scopesHeader.trim().length > 0) {
+    const scopes = scopesHeader
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (scopes.length > 0 && !scopes.includes('gist')) {
+      throw new Error('此 GitHub 金鑰缺少「gist」權限，請重新產生並勾選 gist 選項');
+    }
+  }
+
   const data = (await res.json()) as { login?: string };
   return { login: data.login || 'GitHub 使用者' };
 }
 
 export async function findExistingSyncGist(token: string): Promise<string | null> {
-  const res = await fetch('https://api.github.com/gists?per_page=100', {
-    headers: buildGitHubHeaders(token),
-  });
-  if (res.status === 401 || res.status === 403) {
-    throw new Error('金鑰缺少 gist 權限，請確認產生金鑰時已勾選「gist」');
+  let fallbackDescMatch: string | null = null;
+  const MAX_PAGES = 3;
+
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const url =
+      page === 1
+        ? 'https://api.github.com/gists?per_page=100'
+        : `https://api.github.com/gists?per_page=100&page=${page}`;
+    const res = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: buildGitHubHeaders(token),
+    });
+    if (res.status === 401) {
+      throw new Error('GitHub 金鑰無效或已過期，請重新產生勾選 gist 權限的 Classic Token');
+    }
+    if (res.status === 403 || res.status === 429) {
+      const ghMsg = await readGitHubErrorMessage(res);
+      if (isRateLimitError(res, ghMsg)) {
+        throw new Error('GitHub 查詢頻率過高（限流保護），請等幾秒後再試一次');
+      }
+      throw new Error(
+        `金鑰缺少 gist 權限，請確認產生 Classic Token 時已勾選「gist」${ghMsg ? `（${ghMsg}）` : ''}`
+      );
+    }
+    if (!res.ok) {
+      const ghMsg = await readGitHubErrorMessage(res);
+      throw new Error(`無法查詢雲端同步紀錄 (HTTP ${res.status}${ghMsg ? `：${ghMsg}` : ''})`);
+    }
+
+    const list = (await res.json()) as GitHubGistRecord[];
+    if (!Array.isArray(list) || list.length === 0) break;
+
+    const exactLibMatch = list.find((g) => Boolean(g.files?.[GIST_LIB_FILENAME]));
+    if (exactLibMatch) return exactLibMatch.id;
+
+    if (!fallbackDescMatch) {
+      const descMatch = list.find(
+        (g) => typeof g.description === 'string' && g.description.includes('[GasCAD_App]')
+      );
+      if (descMatch) fallbackDescMatch = descMatch.id;
+    }
+
+    if (list.length < 100) break;
   }
-  if (!res.ok) {
-    throw new Error(`無法查詢雲端同步紀錄 (HTTP ${res.status})`);
-  }
-  const list = (await res.json()) as GitHubGistRecord[];
-  if (!Array.isArray(list)) return null;
-  const found = list.find(
-    (g) =>
-      Boolean(g.files?.[GIST_LIB_FILENAME]) ||
-      (typeof g.description === 'string' && g.description.includes('[GasCAD_App]'))
-  );
-  return found ? found.id : null;
+
+  return fallbackDescMatch;
 }
 
 export async function fetchSyncGistSnapshot(
   token: string,
   gistId: string
 ): Promise<CloudGistSnapshot | null> {
-  const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+  const res = await fetchWithTimeout(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+    method: 'GET',
     headers: buildGitHubHeaders(token),
-    cache: 'no-store',
   });
   if (res.status === 404) return null;
-  if (res.status === 401 || res.status === 403) {
-    throw new Error('GitHub 金鑰權限不足或已失效');
+  if (res.status === 401) {
+    throw new Error('GitHub 金鑰無效或已過期，請重新連線');
+  }
+  if (res.status === 403 || res.status === 429) {
+    const ghMsg = await readGitHubErrorMessage(res);
+    if (isRateLimitError(res, ghMsg)) {
+      throw new Error('GitHub 讀取頻率過高（限流保護），請等幾秒後再試一次');
+    }
+    throw new Error(`GitHub 讀取權限不足或已失效${ghMsg ? `（${ghMsg}）` : ''}`);
   }
   if (!res.ok) {
-    throw new Error(`讀取雲端資料失敗 (HTTP ${res.status})`);
+    const ghMsg = await readGitHubErrorMessage(res);
+    throw new Error(`讀取雲端資料失敗 (HTTP ${res.status}${ghMsg ? `：${ghMsg}` : ''})`);
   }
   const data = (await res.json()) as GitHubGistRecord;
   const libText = await readGistFileText(data.files?.[GIST_LIB_FILENAME]);
@@ -472,6 +698,49 @@ export async function fetchSyncGistSnapshot(
   };
 }
 
+async function sendGistWriteWithRetry(
+  url: string,
+  method: 'POST' | 'PATCH',
+  token: string,
+  body: string
+): Promise<{ res: Response; ghMsg: string }> {
+  const MAX_RETRIES = 2;
+  let lastRes: Response | null = null;
+  let lastMsg = '';
+
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    const res = await fetchWithTimeout(url, {
+      method,
+      headers: {
+        ...buildGitHubHeaders(token),
+        'Content-Type': 'application/json',
+      },
+      body,
+    });
+    if (res.ok) {
+      return { res, ghMsg: '' };
+    }
+
+    const ghMsg = await readGitHubErrorMessage(res);
+    lastRes = res;
+    lastMsg = ghMsg;
+
+    const rateLimited = isRateLimitError(res, ghMsg);
+    const transientServer = res.status === 502 || res.status === 503 || res.status === 504;
+    // PATCH 階段若收到非明確權限錯誤的 403（常見於 GitHub 次要限流未帶標頭），自動退避重試一次
+    const ambiguousPatch403 =
+      method === 'PATCH' && res.status === 403 && !isExplicitPermissionError(ghMsg) && attempt === 0;
+
+    if ((rateLimited || transientServer || ambiguousPatch403) && attempt < MAX_RETRIES) {
+      await sleep(resolveRetryDelayMs(res, attempt));
+      continue;
+    }
+    break;
+  }
+
+  return { res: lastRes!, ghMsg: lastMsg };
+}
+
 export async function createSyncGist(
   token: string,
   library: LibraryStoragePayload,
@@ -484,24 +753,30 @@ export async function createSyncGist(
     files[GIST_PROJECTS_FILENAME] = { content: JSON.stringify(projects) };
   }
 
-  const res = await fetch('https://api.github.com/gists', {
-    method: 'POST',
-    headers: {
-      ...buildGitHubHeaders(token),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  const { res, ghMsg } = await sendGistWriteWithRetry(
+    'https://api.github.com/gists',
+    'POST',
+    token,
+    JSON.stringify({
       description: GIST_SYNC_DESCRIPTION,
       public: false,
       files,
-    }),
-  });
+    })
+  );
 
-  if (res.status === 401 || res.status === 403) {
-    throw new Error('建立雲端資料庫失敗：請確認金鑰已勾選「gist」權限');
+  if (res.status === 401) {
+    throw new Error('建立雲端資料庫失敗：GitHub 金鑰無效或已過期');
+  }
+  if (res.status === 403 || res.status === 429) {
+    if (isRateLimitError(res, ghMsg)) {
+      throw new Error('GitHub 寫入頻率過高（短時間限流保護），請等幾秒後再按一次同步');
+    }
+    throw new Error(
+      `建立雲端資料庫失敗：請確認金鑰為 Classic Token 且已勾選「gist」權限${ghMsg ? `（${ghMsg}）` : ''}`
+    );
   }
   if (!res.ok) {
-    throw new Error(`建立雲端資料庫失敗 (HTTP ${res.status})`);
+    throw new Error(`建立雲端資料庫失敗 (HTTP ${res.status}${ghMsg ? `：${ghMsg}` : ''})`);
   }
   const created = (await res.json()) as GitHubGistRecord;
   return created.id;
@@ -512,30 +787,60 @@ export async function updateSyncGist(
   gistId: string,
   library: LibraryStoragePayload,
   projects: CloudProjectsPayload | null
-): Promise<void> {
+): Promise<UpdateSyncGistResult> {
+  const libJson = JSON.stringify(library);
+  const projJson = projects ? JSON.stringify(projects) : null;
   const files: Record<string, { content: string }> = {
-    [GIST_LIB_FILENAME]: { content: JSON.stringify(library) },
+    [GIST_LIB_FILENAME]: { content: libJson },
   };
-  if (projects) {
-    files[GIST_PROJECTS_FILENAME] = { content: JSON.stringify(projects) };
+  if (projJson) {
+    files[GIST_PROJECTS_FILENAME] = { content: projJson };
   }
 
-  const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
-    method: 'PATCH',
-    headers: {
-      ...buildGitHubHeaders(token),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  const url = `https://api.github.com/gists/${encodeURIComponent(gistId)}`;
+  const { res, ghMsg } = await sendGistWriteWithRetry(
+    url,
+    'PATCH',
+    token,
+    JSON.stringify({
       description: GIST_SYNC_DESCRIPTION,
       files,
-    }),
-  });
+    })
+  );
 
-  if (res.status === 401 || res.status === 403) {
-    throw new Error('更新雲端資料失敗：金鑰權限不足或已過期');
+  if (res.ok) {
+    return {};
   }
-  if (!res.ok) {
-    throw new Error(`上傳雲端資料失敗 (HTTP ${res.status})`);
+
+  // 若含地圖照片之案件檔過大導致 413 / 422 拒收，自動降級先同步圖塊庫，確保圖塊庫不受牽連
+  if (projJson && (res.status === 413 || res.status === 422)) {
+    const fallback = await sendGistWriteWithRetry(
+      url,
+      'PATCH',
+      token,
+      JSON.stringify({
+        description: GIST_SYNC_DESCRIPTION,
+        files: { [GIST_LIB_FILENAME]: { content: libJson } },
+      })
+    );
+    if (fallback.res.ok) {
+      return {
+        projectsSkippedReason: `圖塊庫已同步成功，但案件檔體積過大（約 ${formatByteSizeMb(projJson)}，可能含高解析度地圖照片）超出 GitHub Gist 單檔限制，請先關閉「同步案件」或改用完整備份檔搬移大型案件`,
+      };
+    }
   }
+
+  if (res.status === 401) {
+    throw new Error('更新雲端資料失敗：GitHub 金鑰無效或已過期，請重新產生 Classic Token');
+  }
+  if (res.status === 403 || res.status === 429) {
+    if (isRateLimitError(res, ghMsg)) {
+      throw new Error('GitHub 寫入頻率過高（短時間限流保護），請等幾秒後再按一次同步');
+    }
+    throw new Error(
+      `更新雲端資料被 GitHub 拒絕（可能為暫時限流或金鑰權限不足${ghMsg ? `：${ghMsg}` : '，HTTP 403'}），請稍候幾秒再按同步`
+    );
+  }
+  throw new Error(`上傳雲端資料失敗 (HTTP ${res.status}${ghMsg ? `：${ghMsg}` : ''})`);
 }
+

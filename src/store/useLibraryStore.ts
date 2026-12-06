@@ -662,7 +662,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       : 'FAVORITES';
     if (s.activeCategory === resolved) return;
     set({ activeCategory: resolved });
-    persistState({ ...get(), activeCategory: resolved });
+    // 僅切換檢視頁籤不屬於圖塊庫資料異動，不得遞增 revision，避免誤觸發 GitHub 寫入限流或以舊資料覆蓋另一端
+    persistState({ ...get(), activeCategory: resolved }, { bumpRevision: false });
   },
 
   restoreCategoryForProject: (cat) => {
@@ -676,7 +677,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         : 'FAVORITES';
     if (s.activeCategory !== target) {
       set({ activeCategory: target });
-      persistState({ ...get(), activeCategory: target });
+      persistState({ ...get(), activeCategory: target }, { bumpRevision: false });
     }
     return target;
   },
