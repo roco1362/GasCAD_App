@@ -12,7 +12,9 @@ import {
   Lock,
   Magnet,
   Map as MapIcon,
+  Maximize,
   Maximize2,
+  Minimize,
   Move,
   PanelRightClose,
   PanelRightOpen,
@@ -51,6 +53,7 @@ interface TopToolbarProps {
   onOutputImportMap: () => void;
   onOutputClearMap: () => void;
   onOutputToggleMapMask: () => void;
+  onToggleFullscreen: () => void;
 }
 
 const MODE_BUTTONS: Array<{
@@ -90,6 +93,7 @@ export function TopToolbar({
   onOutputImportMap,
   onOutputClearMap,
   onOutputToggleMapMask,
+  onToggleFullscreen,
 }: TopToolbarProps) {
   const {
     projectName,
@@ -126,6 +130,7 @@ export function TopToolbar({
     outputDragTarget,
     setOutputDragTarget,
     outputViewZoom,
+    isFullscreen,
   } = useUiStore();
 
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -407,6 +412,26 @@ export function TopToolbar({
                   <Download className="w-4 h-4" />
                 </button>
 
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  data-tooltip={isFullscreen ? '退出全螢幕模式 (Esc)' : '全螢幕作業模式 (Esc 退出)'}
+                  data-tooltip-pos="bottom"
+                  aria-label={isFullscreen ? '退出全螢幕模式' : '切換全螢幕作業模式'}
+                  aria-pressed={isFullscreen}
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                    isFullscreen
+                      ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                      : 'border-transparent text-slate-600 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700'
+                  }`}
+                >
+                  {isFullscreen ? (
+                    <Minimize className="w-4 h-4" />
+                  ) : (
+                    <Maximize className="w-4 h-4" />
+                  )}
+                </button>
+
                 <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
 
                 {/* 顯示／隱藏與匯入左上角地圖相片小遮罩 */}
@@ -652,6 +677,26 @@ export function TopToolbar({
                   }`}
                 >
                   <Magnet className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  data-tooltip={isFullscreen ? '退出全螢幕模式 (Esc)' : '全螢幕繪圖模式 (Esc 退出)'}
+                  data-tooltip-pos="bottom"
+                  aria-label={isFullscreen ? '退出全螢幕模式' : '切換全螢幕繪圖模式'}
+                  aria-pressed={isFullscreen}
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                    isFullscreen
+                      ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                      : 'border-transparent text-slate-600 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700'
+                  }`}
+                >
+                  {isFullscreen ? (
+                    <Minimize className="w-4 h-4" />
+                  ) : (
+                    <Maximize className="w-4 h-4" />
+                  )}
                 </button>
 
                 <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />

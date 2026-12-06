@@ -1,6 +1,8 @@
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Cloud,
   Crosshair,
   Download,
@@ -81,17 +83,34 @@ type LibraryContextMenuState =
     };
 
 /**
- * 右側 1/2 精簡窄版管件圖塊區（寬度 74~78px）：
- * - 單欄 1:1 正方形純圖塊（不顯示說明文字，自動幾何置中）
- * - 支援「圖塊群」：拖曳重疊合併或右鍵加入，預設顯示單顆固定封面圖塊
- * - 長按圖塊群往左側橫向浮出一列顯示群內全部圖塊，點擊置入畫布並自動收合
- * - 支援展開列內左右拖曳排序（第 0 格為封面）、拖回右側移出群組、右鍵管理
+ * 響應式圖塊庫面板：
+ * - 電腦版（>= 768px）：右側 1/2 精簡窄版垂直清單（74~78px），單欄 1:1 正方形純圖塊
+ * - 手機版 / iPhone Chrome（< 768px）：畫布最底層「橫向滑動式 Bottom Dock」，保留 100% 畫布寬度、
+ *   上方精簡分類標籤＋收合拉柄，並完全隔離所有觸控與滾輪事件，絕不誤觸底層畫布
  */
 export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibraryPanelProps>(
   function RightLibraryPanel({ onAddBlockToCenter, onExportLibrary, onImportLibrary }, ref) {
     const panelRef = useRef<HTMLElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const expandedRowRef = useRef<HTMLDivElement>(null);
+    const dockSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+    const [isMobileDock, setIsMobileDock] = useState<boolean>(() =>
+      typeof window !== 'undefined' ? window.innerWidth < 768 : false
+    );
+
+    useEffect(() => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+      const mq = window.matchMedia('(max-width: 767px)');
+      const sync = () => setIsMobileDock(mq.matches);
+      sync();
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', sync);
+        return () => mq.removeEventListener('change', sync);
+      }
+      mq.addListener(sync);
+      return () => mq.removeListener(sync);
+    }, []);
 
     // 明確訂閱所有影響圖塊清單、排序與圖塊群的狀態
     const activeCategory = useLibraryStore((s) => s.activeCategory);
@@ -119,6 +138,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const showToast = useUiStore((s) => s.showToast);
     const openCloudSyncModal = useUiStore((s) => s.openCloudSyncModal);
     const libraryPanelOpen = useUiStore((s) => s.libraryPanelOpen);
+    const setLibraryPanelOpen = useUiStore((s) => s.setLibraryPanelOpen);
     const toggleLibraryPanel = useUiStore((s) => s.toggleLibraryPanel);
     const cloudConfig = useCloudSyncStore((s) => s.config);
     const cloudStatus = useCloudSyncStore((s) => s.status);
@@ -135,7 +155,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const [reorderDropIndex, setReorderDropIndex] = useState<number | null>(null);
     const [mergeTargetEntryId, setMergeTargetEntryId] = useState<string | null>(null);
 
-    // 長按展開中的圖塊群（往左側橫向浮出一列）
+    // 長按展開中的圖塊群（電腦版往左側橫向浮出／手機版往上方浮出）
     const [expandedGroup, setExpandedGroup] = useState<{
       groupId: string;
       top: number;
@@ -509,301 +529,561 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     };
 
     const panelWidth = panelRef.current?.offsetWidth || 78;
+    const stopDockEvent = (e: { stopPropagation: () => void }) => {
+      e.stopPropagation();
+    };
+
+    const allMobileCategories: Array<{ id: LibraryCategoryId; label: string }> = [
+      ...visibleBuiltinCategories.map((c) => ({ id: c.id as LibraryCategoryId, label: c.shortLabel })),
+      ...customCategories.map((c) => ({ id: c.id as LibraryCategoryId, label: c.name })),
+    ];
 
     return (
       <>
-        {/* 收合狀態：右上角精簡展開鈕（顯示圖塊圖示與目前分類，不佔繪圖空間） */}
-        {!libraryPanelOpen && (
-          <button
-            type="button"
-            onClick={toggleLibraryPanel}
-            onPointerDown={(e) => e.stopPropagation()}
-            data-tooltip={`展開圖塊區（目前：${activeCategoryLabel || '圖塊'} · ${totalBlockCount} 個）`}
-            data-tooltip-pos="left"
-            aria-label="展開圖塊區"
-            aria-expanded={false}
-            className="no-print absolute top-2.5 right-2 z-20 h-9 px-2 rounded-xl bg-white/94 backdrop-blur-md border border-slate-200/90 shadow-md shadow-slate-900/10 text-slate-700 hover:bg-white hover:text-blue-600 hover:border-blue-300 flex items-center gap-1 transition"
-          >
-            <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
-            <Layers className="w-4 h-4 text-blue-600" />
-            <span className="text-[11px] font-bold text-slate-700 max-w-[48px] truncate">
-              {activeCategoryLabel || '圖塊'}
-            </span>
-          </button>
-        )}
-
-        {/* 展開狀態：右側浮動覆蓋式圖塊區（滑入／滑出，畫布永遠維持 100% 滿版寬度） */}
-        <aside
-          id="right-library-panel"
-          ref={panelRef}
-          aria-hidden={!libraryPanelOpen}
-          onPointerDown={(e) => e.stopPropagation()}
-          className={`absolute top-0 bottom-0 right-0 w-[74px] sm:w-[78px] bg-white/96 backdrop-blur-md border-l shadow-lg shadow-slate-900/10 flex flex-col min-h-0 z-20 no-print transition-[transform,border-color,background-color] duration-200 ease-out ${
-            libraryPanelOpen ? 'translate-x-0 pointer-events-auto' : 'translate-x-full pointer-events-none'
-          } ${
-            activeDropIndex !== null || effectiveMergeTargetId
-              ? 'border-blue-500 bg-blue-50/60'
-              : 'border-slate-200'
-          }`}
-        >
-          {/* 頂部精簡標題、收合鈕與下拉分類 */}
-          <div className="p-1 border-b border-slate-200 bg-slate-50/90 flex flex-col gap-1 shrink-0">
-            <div className="flex items-center justify-between px-0.5 gap-0.5">
-              <button
-                type="button"
-                onClick={toggleLibraryPanel}
-                data-tooltip="隱藏圖塊區（加大繪圖空間）"
-                data-tooltip-pos="left"
-                aria-label="隱藏圖塊區"
-                aria-expanded={libraryPanelOpen}
-                className="h-5 px-1 rounded bg-slate-200/80 hover:bg-blue-100 text-slate-600 hover:text-blue-700 flex items-center gap-0.5 transition shrink-0"
+        {isMobileDock ? (
+          <>
+            {/* 手機版（iPhone Chrome）收合狀態：畫布最底層置中展開拉柄（不佔畫布寬度，輕觸或上滑展開） */}
+            {!libraryPanelOpen && (
+              <div
+                id="mobile-library-dock-handle"
+                onPointerDown={stopDockEvent}
+                onPointerMove={stopDockEvent}
+                onPointerUp={stopDockEvent}
+                onTouchStart={(e) => {
+                  e.stopPropagation();
+                  const t = e.touches[0];
+                  if (t) dockSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+                }}
+                onTouchMove={(e) => {
+                  e.stopPropagation();
+                  const start = dockSwipeStartRef.current;
+                  const t = e.touches[0];
+                  if (!start || !t) return;
+                  if (start.y - t.clientY >= 16) {
+                    dockSwipeStartRef.current = null;
+                    setLibraryPanelOpen(true);
+                  }
+                }}
+                onTouchEnd={(e) => {
+                  e.stopPropagation();
+                  dockSwipeStartRef.current = null;
+                }}
+                onWheel={stopDockEvent}
+                className="no-print absolute bottom-2 left-1/2 -translate-x-1/2 z-20 safe-area-bottom"
               >
-                <span className="text-[10px] font-bold">圖塊</span>
-                <ChevronRight className="w-3 h-3" />
-              </button>
-              <div className="flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    setExpandedGroup(null);
-                    setCategoryModalOpen(true);
-                  }}
-                  data-tooltip={`新增或管理類別（目前 ${totalBlockCount} 個圖塊）`}
-                  data-tooltip-pos="left"
-                  aria-label="新增或管理類別"
-                  className="w-5 h-5 rounded flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-100/80 transition"
+                  onClick={() => setLibraryPanelOpen(true)}
+                  aria-label="展開底部圖塊欄"
+                  aria-expanded={false}
+                  className="h-9 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/95 shadow-lg shadow-slate-900/15 text-slate-700 active:scale-95 flex items-center gap-1.5 transition"
                 >
-                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span className="w-5 h-1 rounded-full bg-slate-300 mr-0.5" aria-hidden="true" />
+                  <Layers className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span className="text-[11px] font-bold text-slate-800 max-w-[84px] truncate">
+                    {activeCategoryLabel || '圖塊'}
+                  </span>
+                  <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </button>
               </div>
-            </div>
-            <select
-              value={activeCategory}
-              onChange={(e) => {
-                const val = e.target.value;
-                setExpandedGroup(null);
-                if (val === ADD_CATEGORY_SENTINEL) {
-                  setCategoryModalOpen(true);
-                  return;
-                }
-                setActiveCategory(val as LibraryCategoryId);
-              }}
-              data-tooltip="切換圖塊分類"
-              data-tooltip-pos="left"
-              aria-label="切換圖塊分類"
-              className="w-full px-0.5 py-0.5 text-[10px] font-semibold border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-400"
-            >
-              {visibleBuiltinCategories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.shortLabel}
-                </option>
-              ))}
-              {customCategories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-              <option value={ADD_CATEGORY_SENTINEL}>＋ 新增類別...</option>
-            </select>
-          </div>
+            )}
 
-          {/* 單欄 1:1 正方形純圖塊清單（支援拖入新增、上下排序、重疊合併成圖塊群與長按展開） */}
-          <div
-            ref={listRef}
-            onDragOver={handleListDragOver}
-            onDragLeave={handleListDragLeave}
-            onDrop={handleListDrop}
-            className="flex-1 overflow-y-auto p-1.5 flex flex-col gap-1.5 no-scrollbar"
-          >
-            {visibleEntries.length === 0 && activeDropIndex === null && (
-              <div className="text-[9px] text-slate-400 text-center py-6 leading-relaxed flex flex-col items-center gap-2">
-                <div>
-                  無圖塊
-                  <br />
-                  可拖入新增
+            {/* 手機版（iPhone Chrome）展開狀態：畫布最底層橫向滑動式圖塊欄（Bottom Dock，完全事件隔離） */}
+            <aside
+              id="mobile-library-dock"
+              ref={panelRef}
+              aria-hidden={!libraryPanelOpen}
+              onPointerDown={stopDockEvent}
+              onPointerMove={stopDockEvent}
+              onPointerUp={stopDockEvent}
+              onTouchStart={stopDockEvent}
+              onTouchMove={stopDockEvent}
+              onTouchEnd={stopDockEvent}
+              onWheel={stopDockEvent}
+              className={`no-print absolute left-0 right-0 bottom-0 z-20 bg-white/97 backdrop-blur-md border-t border-slate-200/95 shadow-[0_-6px_22px_rgba(15,23,42,0.12)] safe-area-bottom flex flex-col transition-transform duration-200 ease-out ${
+                libraryPanelOpen
+                  ? 'translate-y-0 pointer-events-auto'
+                  : 'translate-y-full pointer-events-none'
+              }`}
+            >
+              {/* 頂部：收合拉柄（點按或下滑收合）＋ 單手橫向滑動分類標籤 ＋ 管理／同步鈕 */}
+              <div
+                onTouchStart={(e) => {
+                  e.stopPropagation();
+                  const t = e.touches[0];
+                  if (t) dockSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+                }}
+                onTouchMove={(e) => {
+                  e.stopPropagation();
+                  const start = dockSwipeStartRef.current;
+                  const t = e.touches[0];
+                  if (!start || !t) return;
+                  const dy = t.clientY - start.y;
+                  const dx = Math.abs(t.clientX - start.x);
+                  if (dy >= 20 && dy > dx) {
+                    dockSwipeStartRef.current = null;
+                    setLibraryPanelOpen(false);
+                  }
+                }}
+                onTouchEnd={(e) => {
+                  e.stopPropagation();
+                  dockSwipeStartRef.current = null;
+                }}
+                className="flex items-center gap-1 px-2 pt-1.5 pb-1 border-b border-slate-200/80 bg-slate-50/90"
+              >
+                {/* 一鍵收合拉柄按鈕 */}
+                <button
+                  type="button"
+                  onClick={toggleLibraryPanel}
+                  aria-label="收合底部圖塊欄"
+                  aria-expanded={libraryPanelOpen}
+                  className="shrink-0 h-6 px-1.5 rounded-lg bg-slate-200/80 active:bg-slate-300 text-slate-600 flex items-center gap-0.5 transition"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+
+                {/* 精簡橫向滑動分類標籤列（單手一鍵切換，不彈出 iOS 系統滾輪） */}
+                <div className="flex-1 min-w-0 overflow-x-auto toolbar-scroll-rail touch-pan-x flex items-center gap-1 py-0.5">
+                  {allMobileCategories.map((cat) => {
+                    const active = activeCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setExpandedGroup(null);
+                          setActiveCategory(cat.id);
+                        }}
+                        className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                            : 'bg-white text-slate-600 border-slate-200 active:bg-slate-100'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    );
+                  })}
                 </div>
-                {activeCategory !== 'FAVORITES' && (
+
+                {/* 右側精簡管理與雲端同步鈕 */}
+                <div className="shrink-0 flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => {
-                      const label = activeCategoryLabel || '此類別';
                       setExpandedGroup(null);
-                      deleteCategory(activeCategory);
-                      showToast(`已刪除類別「${label}」`);
+                      setCategoryModalOpen(true);
                     }}
-                    data-tooltip={`刪除空的「${activeCategoryLabel}」類別`}
-                    data-tooltip-pos="left"
-                    aria-label="刪除空類別"
-                    className="w-8 h-8 rounded-lg border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-600 flex items-center justify-center transition"
+                    aria-label="新增或管理類別"
+                    className="w-6 h-6 rounded-lg bg-white border border-slate-200 text-slate-600 flex items-center justify-center active:bg-blue-50"
                   >
-                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={openCloudSyncModal}
+                    aria-label="跨裝置雲端同步"
+                    className={`w-6 h-6 rounded-lg border flex items-center justify-center ${
+                      cloudConfig
+                        ? cloudStatus === 'error'
+                          ? 'bg-rose-50 border-rose-200 text-rose-600'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-600'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {cloudStatus === 'syncing' ? (
+                      <RefreshCw className="w-3 h-3 animate-spin text-blue-600" />
+                    ) : (
+                      <Cloud className="w-3 h-3" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* 單列橫向滑動正方形純圖示格子（手勢完全隔離，不誤觸畫布縮放平移） */}
+              <div
+                ref={listRef}
+                onPointerDown={stopDockEvent}
+                onPointerMove={stopDockEvent}
+                onTouchStart={stopDockEvent}
+                onTouchMove={stopDockEvent}
+                onTouchEnd={stopDockEvent}
+                className="w-full overflow-x-auto toolbar-scroll-rail touch-pan-x px-2 py-1.5 flex flex-row flex-nowrap items-center gap-1.5 min-h-[64px]"
+              >
+                {visibleEntries.length === 0 ? (
+                  <div className="w-full text-center text-[11px] text-slate-400 py-2">
+                    此分類尚無圖塊
+                  </div>
+                ) : (
+                  visibleEntries.map((entry) => {
+                    const coverDef = entry.kind === 'group' ? entry.members[0] : entry.block;
+                    const isGroup = entry.kind === 'group';
+                    return (
+                      <LibraryBlockCard
+                        key={entry.entryId}
+                        def={coverDef}
+                        entryId={entry.entryId}
+                        inBottomDock
+                        groupCount={isGroup ? entry.members.length : undefined}
+                        isMergeTarget={effectiveMergeTargetId === entry.entryId}
+                        isExpandedGroup={isGroup && expandedGroup?.groupId === entry.group.id}
+                        isFavorite={favorites.includes(coverDef.id)}
+                        isDragging={false}
+                        onAddToCenter={(defId) => {
+                          setExpandedGroup(null);
+                          onAddBlockToCenter(defId);
+                        }}
+                        onToggleFavorite={(id) => toggleFavorite(id)}
+                        onOpenConnectionEditor={(id) => {
+                          setExpandedGroup(null);
+                          setConnectionEditorDefId(id);
+                        }}
+                        onDragStartBlock={() => {}}
+                        onDragEndBlock={() => {}}
+                        onLongPressGroup={
+                          isGroup
+                            ? (groupId, rect) => openExpandedRowForGroup(groupId, rect.top)
+                            : undefined
+                        }
+                        onOpenContextMenu={(entryId, defId, x, y) => {
+                          if (isGroup) {
+                            setContextMenu({
+                              kind: 'group',
+                              groupId: entry.group.id,
+                              coverDefId: coverDef.id,
+                              coverName: coverDef.name,
+                              count: entry.members.length,
+                              cardTop: y,
+                              x: Math.max(8, Math.min(x, window.innerWidth - 196)),
+                              y: Math.max(54, Math.min(y - 180, window.innerHeight - 240)),
+                            });
+                          } else {
+                            setContextMenu({
+                              kind: 'single',
+                              entryId,
+                              defId,
+                              name: coverDef.name,
+                              x: Math.max(8, Math.min(x, window.innerWidth - 196)),
+                              y: Math.max(54, Math.min(y - 180, window.innerHeight - 220)),
+                            });
+                          }
+                        }}
+                      />
+                    );
+                  })
                 )}
               </div>
-            )}
-
-            {visibleEntries.map((entry, idx) => {
-              const coverDef = entry.kind === 'group' ? entry.members[0] : entry.block;
-              const isGroup = entry.kind === 'group';
-              return (
-                <Fragment key={entry.entryId}>
-                  {activeDropIndex === idx && (
-                    <div
-                      className={
-                        isReordering
-                          ? 'h-2 rounded-full bg-blue-500/80 shadow-xs transition-all shrink-0 my-0.5'
-                          : 'lib-drop-slot'
-                      }
-                      title={isReordering ? '放開以移動至此順序' : '放開以永久插入至此'}
-                    >
-                      {!isReordering && '＋'}
-                    </div>
-                  )}
-                  <LibraryBlockCard
-                    def={coverDef}
-                    entryId={entry.entryId}
-                    groupCount={isGroup ? entry.members.length : undefined}
-                    isMergeTarget={effectiveMergeTargetId === entry.entryId}
-                    isExpandedGroup={isGroup && expandedGroup?.groupId === entry.group.id}
-                    isFavorite={favorites.includes(coverDef.id)}
-                    isDragging={
-                      draggingState?.entryId === entry.entryId && !draggingState.sourceGroupId
-                    }
-                    onAddToCenter={(defId) => {
-                      setExpandedGroup(null);
-                      onAddBlockToCenter(defId);
-                    }}
-                    onToggleFavorite={(id) => toggleFavorite(id)}
-                    onOpenConnectionEditor={(id) => {
-                      setExpandedGroup(null);
-                      setConnectionEditorDefId(id);
-                    }}
-                    onDragStartBlock={(entryId, defId) => {
-                      setExpandedGroup(null);
-                      setDraggingState({ entryId, defId });
-                    }}
-                    onDragEndBlock={() => {
-                      setDraggingState(null);
-                      setReorderDropIndex(null);
-                      setMergeTargetEntryId(null);
-                      setRowDropIndex(null);
-                    }}
-                    onLongPressGroup={
-                      isGroup
-                        ? (groupId, rect) => openExpandedRowForGroup(groupId, rect.top)
-                        : undefined
-                    }
-                    onOpenContextMenu={(entryId, defId, x, y) => {
-                      if (isGroup) {
-                        const cardEl = listRef.current?.querySelector<HTMLElement>(
-                          `[data-lib-card-id="${entryId}"]`
-                        );
-                        setContextMenu({
-                          kind: 'group',
-                          groupId: entry.group.id,
-                          coverDefId: coverDef.id,
-                          coverName: coverDef.name,
-                          count: entry.members.length,
-                          cardTop: cardEl ? cardEl.getBoundingClientRect().top : y,
-                          x: Math.min(x, window.innerWidth - 188),
-                          y: Math.min(y, window.innerHeight - 160),
-                        });
-                      } else {
-                        setContextMenu({
-                          kind: 'single',
-                          entryId,
-                          defId,
-                          name: coverDef.name,
-                          x: Math.min(x, window.innerWidth - 196),
-                          y: Math.min(y, window.innerHeight - 190),
-                        });
-                      }
-                    }}
-                  />
-                </Fragment>
-              );
-            })}
-
-            {activeDropIndex !== null && activeDropIndex >= visibleEntries.length && (
-              <div
-                className={
-                  isReordering
-                    ? 'h-2 rounded-full bg-blue-500/80 shadow-xs transition-all shrink-0 my-0.5'
-                    : 'lib-drop-slot'
-                }
+            </aside>
+          </>
+        ) : (
+          <>
+            {/* 電腦版收合狀態：右上角精簡展開鈕（顯示圖塊圖示與目前分類，不佔繪圖空間） */}
+            {!libraryPanelOpen && (
+              <button
+                type="button"
+                onClick={toggleLibraryPanel}
+                onPointerDown={(e) => e.stopPropagation()}
+                data-tooltip={`展開圖塊區（目前：${activeCategoryLabel || '圖塊'} · ${totalBlockCount} 個）`}
+                data-tooltip-pos="left"
+                aria-label="展開圖塊區"
+                aria-expanded={false}
+                className="no-print absolute top-2.5 right-2 z-20 h-9 px-2 rounded-xl bg-white/94 backdrop-blur-md border border-slate-200/90 shadow-md shadow-slate-900/10 text-slate-700 hover:bg-white hover:text-blue-600 hover:border-blue-300 flex items-center gap-1 transition"
               >
-                {!isReordering && '＋'}
-              </div>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+                <Layers className="w-4 h-4 text-blue-600" />
+                <span className="text-[11px] font-bold text-slate-700 max-w-[48px] truncate">
+                  {activeCategoryLabel || '圖塊'}
+                </span>
+              </button>
             )}
-          </div>
 
-          {/* 底部 .gisolib 匯出 / 匯入 / 雲端同步按鈕 */}
-          <div className="p-1 border-t border-slate-200 bg-slate-50 flex items-center justify-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={onExportLibrary}
-              data-tooltip="匯出圖塊庫 (.gisolib)"
-              data-tooltip-pos="top"
-              aria-label="匯出圖塊庫"
-              className="flex-1 h-6 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center transition"
-            >
-              <Download className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={onImportLibrary}
-              data-tooltip="匯入圖塊庫 (.gisolib)"
-              data-tooltip-pos="top"
-              aria-label="匯入圖塊庫"
-              className="flex-1 h-6 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center transition"
-            >
-              <Upload className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={openCloudSyncModal}
-              data-tooltip={
-                cloudConfig
-                  ? cloudStatus === 'syncing'
-                    ? '圖塊庫雲端同步中...'
-                    : cloudStatus === 'error'
-                      ? '雲端同步異常（點擊查看）'
-                      : '跨裝置雲端同步中（點擊設定／立即同步）'
-                  : '跨裝置雲端同步（Windows ↔ iPhone）'
-              }
-              data-tooltip-pos="top"
-              aria-label="跨裝置雲端同步"
-              className={`relative flex-1 h-6 rounded-md border flex items-center justify-center transition ${
-                cloudConfig
-                  ? cloudStatus === 'error'
-                    ? 'bg-rose-50 border-rose-200 text-rose-600'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-600 hover:bg-emerald-100'
-                  : 'bg-white hover:bg-blue-50 border-slate-200 text-slate-600 hover:text-blue-600'
+            {/* 電腦版展開狀態：右側浮動覆蓋式圖塊區（滑入／滑出，畫布永遠維持 100% 滿版寬度） */}
+            <aside
+              id="right-library-panel"
+              ref={panelRef}
+              aria-hidden={!libraryPanelOpen}
+              onPointerDown={(e) => e.stopPropagation()}
+              className={`absolute top-0 bottom-0 right-0 w-[74px] sm:w-[78px] bg-white/96 backdrop-blur-md border-l shadow-lg shadow-slate-900/10 flex flex-col min-h-0 z-20 no-print transition-[transform,border-color,background-color] duration-200 ease-out ${
+                libraryPanelOpen ? 'translate-x-0 pointer-events-auto' : 'translate-x-full pointer-events-none'
+              } ${
+                activeDropIndex !== null || effectiveMergeTargetId
+                  ? 'border-blue-500 bg-blue-50/60'
+                  : 'border-slate-200'
               }`}
             >
-              {cloudStatus === 'syncing' ? (
-                <RefreshCw className="w-3 h-3 animate-spin text-blue-600" />
-              ) : (
-                <Cloud className="w-3 h-3" />
-              )}
-            </button>
-          </div>
-        </aside>
+              {/* 頂部精簡標題、收合鈕與下拉分類 */}
+              <div className="p-1 border-b border-slate-200 bg-slate-50/90 flex flex-col gap-1 shrink-0">
+                <div className="flex items-center justify-between px-0.5 gap-0.5">
+                  <button
+                    type="button"
+                    onClick={toggleLibraryPanel}
+                    data-tooltip="隱藏圖塊區（加大繪圖空間）"
+                    data-tooltip-pos="left"
+                    aria-label="隱藏圖塊區"
+                    aria-expanded={libraryPanelOpen}
+                    className="h-5 px-1 rounded bg-slate-200/80 hover:bg-blue-100 text-slate-600 hover:text-blue-700 flex items-center gap-0.5 transition shrink-0"
+                  >
+                    <span className="text-[10px] font-bold">圖塊</span>
+                    <ChevronRight className="w-3 h-3" />
+                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpandedGroup(null);
+                        setCategoryModalOpen(true);
+                      }}
+                      data-tooltip={`新增或管理類別（目前 ${totalBlockCount} 個圖塊）`}
+                      data-tooltip-pos="left"
+                      aria-label="新增或管理類別"
+                      className="w-5 h-5 rounded flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-100/80 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                    </button>
+                  </div>
+                </div>
+                <select
+                  value={activeCategory}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setExpandedGroup(null);
+                    if (val === ADD_CATEGORY_SENTINEL) {
+                      setCategoryModalOpen(true);
+                      return;
+                    }
+                    setActiveCategory(val as LibraryCategoryId);
+                  }}
+                  data-tooltip="切換圖塊分類"
+                  data-tooltip-pos="left"
+                  aria-label="切換圖塊分類"
+                  className="w-full px-0.5 py-0.5 text-[10px] font-semibold border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-400"
+                >
+                  {visibleBuiltinCategories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.shortLabel}
+                    </option>
+                  ))}
+                  {customCategories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                  <option value={ADD_CATEGORY_SENTINEL}>＋ 新增類別...</option>
+                </select>
+              </div>
 
-        {/* 長按圖塊群後往左側橫向浮出的「列圖塊」（列出所有成員圖塊，點擊放上畫布即自動收合） */}
+              {/* 單欄 1:1 正方形純圖塊清單（支援拖入新增、上下排序、重疊合併成圖塊群與長按展開） */}
+              <div
+                ref={listRef}
+                onDragOver={handleListDragOver}
+                onDragLeave={handleListDragLeave}
+                onDrop={handleListDrop}
+                className="flex-1 overflow-y-auto p-1.5 flex flex-col gap-1.5 no-scrollbar"
+              >
+                {visibleEntries.length === 0 && activeDropIndex === null && (
+                  <div className="text-[9px] text-slate-400 text-center py-6 leading-relaxed flex flex-col items-center gap-2">
+                    <div>
+                      無圖塊
+                      <br />
+                      可拖入新增
+                    </div>
+                    {activeCategory !== 'FAVORITES' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const label = activeCategoryLabel || '此類別';
+                          setExpandedGroup(null);
+                          deleteCategory(activeCategory);
+                          showToast(`已刪除類別「${label}」`);
+                        }}
+                        data-tooltip={`刪除空的「${activeCategoryLabel}」類別`}
+                        data-tooltip-pos="left"
+                        aria-label="刪除空類別"
+                        className="w-8 h-8 rounded-lg border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-600 flex items-center justify-center transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {visibleEntries.map((entry, idx) => {
+                  const coverDef = entry.kind === 'group' ? entry.members[0] : entry.block;
+                  const isGroup = entry.kind === 'group';
+                  return (
+                    <Fragment key={entry.entryId}>
+                      {activeDropIndex === idx && (
+                        <div
+                          className={
+                            isReordering
+                              ? 'h-2 rounded-full bg-blue-500/80 shadow-xs transition-all shrink-0 my-0.5'
+                              : 'lib-drop-slot'
+                          }
+                          title={isReordering ? '放開以移動至此順序' : '放開以永久插入至此'}
+                        >
+                          {!isReordering && '＋'}
+                        </div>
+                      )}
+                      <LibraryBlockCard
+                        def={coverDef}
+                        entryId={entry.entryId}
+                        groupCount={isGroup ? entry.members.length : undefined}
+                        isMergeTarget={effectiveMergeTargetId === entry.entryId}
+                        isExpandedGroup={isGroup && expandedGroup?.groupId === entry.group.id}
+                        isFavorite={favorites.includes(coverDef.id)}
+                        isDragging={
+                          draggingState?.entryId === entry.entryId && !draggingState.sourceGroupId
+                        }
+                        onAddToCenter={(defId) => {
+                          setExpandedGroup(null);
+                          onAddBlockToCenter(defId);
+                        }}
+                        onToggleFavorite={(id) => toggleFavorite(id)}
+                        onOpenConnectionEditor={(id) => {
+                          setExpandedGroup(null);
+                          setConnectionEditorDefId(id);
+                        }}
+                        onDragStartBlock={(entryId, defId) => {
+                          setExpandedGroup(null);
+                          setDraggingState({ entryId, defId });
+                        }}
+                        onDragEndBlock={() => {
+                          setDraggingState(null);
+                          setReorderDropIndex(null);
+                          setMergeTargetEntryId(null);
+                          setRowDropIndex(null);
+                        }}
+                        onLongPressGroup={
+                          isGroup
+                            ? (groupId, rect) => openExpandedRowForGroup(groupId, rect.top)
+                            : undefined
+                        }
+                        onOpenContextMenu={(entryId, defId, x, y) => {
+                          if (isGroup) {
+                            const cardEl = listRef.current?.querySelector<HTMLElement>(
+                              `[data-lib-card-id="${entryId}"]`
+                            );
+                            setContextMenu({
+                              kind: 'group',
+                              groupId: entry.group.id,
+                              coverDefId: coverDef.id,
+                              coverName: coverDef.name,
+                              count: entry.members.length,
+                              cardTop: cardEl ? cardEl.getBoundingClientRect().top : y,
+                              x: Math.min(x, window.innerWidth - 188),
+                              y: Math.min(y, window.innerHeight - 160),
+                            });
+                          } else {
+                            setContextMenu({
+                              kind: 'single',
+                              entryId,
+                              defId,
+                              name: coverDef.name,
+                              x: Math.min(x, window.innerWidth - 196),
+                              y: Math.min(y, window.innerHeight - 190),
+                            });
+                          }
+                        }}
+                      />
+                    </Fragment>
+                  );
+                })}
+
+                {activeDropIndex !== null && activeDropIndex >= visibleEntries.length && (
+                  <div
+                    className={
+                      isReordering
+                        ? 'h-2 rounded-full bg-blue-500/80 shadow-xs transition-all shrink-0 my-0.5'
+                        : 'lib-drop-slot'
+                    }
+                  >
+                    {!isReordering && '＋'}
+                  </div>
+                )}
+              </div>
+
+              {/* 底部 .gisolib 匯出 / 匯入 / 雲端同步按鈕 */}
+              <div className="p-1 border-t border-slate-200 bg-slate-50 flex items-center justify-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={onExportLibrary}
+                  data-tooltip="匯出圖塊庫 (.gisolib)"
+                  data-tooltip-pos="top"
+                  aria-label="匯出圖塊庫"
+                  className="flex-1 h-6 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center transition"
+                >
+                  <Download className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onImportLibrary}
+                  data-tooltip="匯入圖塊庫 (.gisolib)"
+                  data-tooltip-pos="top"
+                  aria-label="匯入圖塊庫"
+                  className="flex-1 h-6 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center transition"
+                >
+                  <Upload className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={openCloudSyncModal}
+                  data-tooltip={
+                    cloudConfig
+                      ? cloudStatus === 'syncing'
+                        ? '圖塊庫雲端同步中...'
+                        : cloudStatus === 'error'
+                          ? '雲端同步異常（點擊查看）'
+                          : '跨裝置雲端同步中（點擊設定／立即同步）'
+                      : '跨裝置雲端同步（Windows ↔ iPhone）'
+                  }
+                  data-tooltip-pos="top"
+                  aria-label="跨裝置雲端同步"
+                  className={`relative flex-1 h-6 rounded-md border flex items-center justify-center transition ${
+                    cloudConfig
+                      ? cloudStatus === 'error'
+                        ? 'bg-rose-50 border-rose-200 text-rose-600'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-600 hover:bg-emerald-100'
+                      : 'bg-white hover:bg-blue-50 border-slate-200 text-slate-600 hover:text-blue-600'
+                  }`}
+                >
+                  {cloudStatus === 'syncing' ? (
+                    <RefreshCw className="w-3 h-3 animate-spin text-blue-600" />
+                  ) : (
+                    <Cloud className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
+            </aside>
+          </>
+        )}
+
+        {/* 長按圖塊群後浮出的「列圖塊」（電腦版往左側浮出；手機版於底部 Dock 正上方居中浮出） */}
         {activeExpandedEntry && expandedGroup && (
           <div
             ref={expandedRowRef}
             data-lib-expanded-row={activeExpandedEntry.group.id}
-            style={{
-              top: expandedGroup.top,
-              right: panelWidth + 10,
-            }}
+            style={
+              isMobileDock
+                ? {
+                    bottom: 118,
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                  }
+                : {
+                    top: expandedGroup.top,
+                    right: panelWidth + 10,
+                  }
+            }
             onDragOver={handleExpandedRowDragOver}
             onDragLeave={handleExpandedRowDragLeave}
             onDrop={handleExpandedRowDrop}
-            onPointerDown={(e) => e.stopPropagation()}
-            className={`fixed z-40 no-print flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/96 backdrop-blur-md border shadow-2xl shadow-slate-900/15 max-w-[min(78vw,640px)] overflow-x-auto no-scrollbar transition-all ${
+            onPointerDown={stopDockEvent}
+            onPointerMove={stopDockEvent}
+            onTouchStart={stopDockEvent}
+            onTouchMove={stopDockEvent}
+            onTouchEnd={stopDockEvent}
+            onWheel={stopDockEvent}
+            className={`fixed z-40 no-print flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/96 backdrop-blur-md border shadow-2xl shadow-slate-900/15 max-w-[min(92vw,640px)] overflow-x-auto toolbar-scroll-rail touch-pan-x transition-all ${
               canvasMergeTargetId === activeExpandedEntry.group.id
                 ? 'border-indigo-500 ring-2 ring-indigo-400 bg-indigo-50/90'
                 : 'border-indigo-200/90'
@@ -820,6 +1100,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   sourceGroupId={activeExpandedEntry.group.id}
                   isCoverInRow={mIdx === 0}
                   inExpandedRow
+                  inBottomDock={isMobileDock}
                   isFavorite={favorites.includes(memberDef.id)}
                   isDragging={
                     draggingState?.sourceGroupId === activeExpandedEntry.group.id &&

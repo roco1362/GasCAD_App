@@ -164,6 +164,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
   const recordSpecSuffixMapping = useLibraryStore((s) => s.recordSpecSuffixMapping);
   const showToast = useUiStore((s) => s.showToast);
+  const isCanvasDraggingElement = useUiStore((s) => s.isCanvasDraggingElement);
   const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
   const defaultStrokeDashArray = useEditorStore((s) => s.strokeDashArray);
 
@@ -764,7 +765,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     drawerSize,
   ]);
 
-  if (selectedElements.length === 0 || !positionStyle) return null;
+  if (selectedElements.length === 0 || !positionStyle || isCanvasDraggingElement) return null;
 
   const isMulti = selectedElements.length >= 2;
   const singleEl = selectedElements.length === 1 ? selectedElements[0] : null;

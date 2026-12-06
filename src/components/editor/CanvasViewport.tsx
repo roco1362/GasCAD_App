@@ -31,6 +31,16 @@ import {
 import { buildMarqueeRect, selectElementsByMarquee, type MarqueeRect } from '../../engine/marquee';
 import { resolveElementMaterialState } from '../../engine/materialCatalog';
 import {
+  createMultiFingerTapState,
+  disqualifyMultiFingerTap,
+  onMultiTouchCancel,
+  onMultiTouchEnd,
+  onMultiTouchMove,
+  onMultiTouchStart,
+  shouldActivatePinchTransform,
+  type TouchSample,
+} from '../../engine/multiTouchGesture';
+import {
   findClosestEndpointSnapPair,
   findNearbyAndSnapNode,
   findNearestNodeOnElement,
@@ -248,11 +258,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const inlineTextComposingRef = useRef(false);
   const inlineTextDoneRef = useRef(false);
   const justOpenedTextAtRef = useRef(0);
-  const lastTextTapRef = useRef<{ elId: string; time: number; pt: Point }>({
-    elId: '',
-    time: 0,
-    pt: { x: 0, y: 0 },
-  });
   inlineTextEditRef.current = inlineTextEdit;
 
   useEffect(() => {
@@ -299,7 +304,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 新建文字：有輸入內容才落地（預設黑色、不自動選取、不展開進階抽屜），維持停留在文字工具待點擊下一句
     if (trimmed !== '') {
-      drawExitTapRef.current.lastTime = 0;
       st.createAndAddElement(
         'draw_text',
         edit.worldPt.x,
@@ -397,15 +401,18 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
   }, [activeTool, workspaceMode]);
 
-  // 雙指觸控縮放追蹤狀態（2指外撥放大、2指往內縮小）
+  // 雙指觸控縮放追蹤狀態（2指外撥放大、2指往內縮小）與多指輕點復原／重做狀態機
   const activeTouchesRef = useRef<Map<number, Point>>(new Map());
   const pinchRef = useRef<{
     startDist: number;
     startZoom: number;
+    startMid: Point;
     anchorWorld: Point;
+    activated: boolean;
   } | null>(null);
+  const multiTouchTapRef = useRef(createMultiFingerTapState());
 
-  // 全域兜底清理殘留觸控點：防止 iOS 彈出鍵盤／切換焦點吞掉 pointerup 導致單指誤觸雙指縮放
+  // 全域兜底清理殘留觸控點與拖曳狀態：防止 iOS 彈出鍵盤／切換焦點吞掉 pointerup
   useEffect(() => {
     const onGlobalPointerEnd = (e: PointerEvent) => {
       if (e.pointerType !== 'touch') return;
@@ -423,6 +430,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const onWindowBlur = () => {
       activeTouchesRef.current.clear();
       pinchRef.current = null;
+      onMultiTouchCancel(multiTouchTapRef.current);
+      if (useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(false);
+      }
       const inter = interactionRef.current;
       if (inter.mode === 'PINCH' || inter.mode === 'PINCH_SETTLE') {
         inter.mode = null;
@@ -436,32 +447,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       window.removeEventListener('pointerup', onGlobalPointerEnd);
       window.removeEventListener('pointercancel', onGlobalPointerEnd);
       window.removeEventListener('blur', onWindowBlur);
+      if (useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(false);
+      }
     };
   }, []);
 
-  // 左鍵快點 2 下 Undo / 3 下 Redo 偵測狀態
-  const multiClickRef = useRef<{
-    count: number;
-    lastTime: number;
-    lastPt: Point;
-    timer: ReturnType<typeof setTimeout> | null;
-  }>({
-    count: 0,
-    lastTime: 0,
-    lastPt: { x: 0, y: 0 },
-    timer: null,
-  });
-
-  // 繪圖區手指／繪圖工具快點 2 下螢幕切換回選取模式偵測狀態
-  const drawExitTapRef = useRef<{
-    lastTime: number;
-    lastPt: Point;
-  }>({
-    lastTime: 0,
-    lastPt: { x: 0, y: 0 },
-  });
-
-  // 繪圖區滾輪中鍵快按 2 下切換回選取模式偵測狀態
+  // 繪圖區滾輪中鍵快按 2 下切換回選取模式偵測狀態（僅滑鼠中鍵）
   const middleClickRef = useRef<{
     lastTime: number;
     lastPt: Point;
@@ -487,7 +479,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     getContainerRect: () => containerRef.current?.getBoundingClientRect() ?? null,
   }));
 
-  // 滾輪事件（以游標中心無限縮放，Shift+滾輪旋轉畫布）與 iOS 雙指系統縮放阻擋
+  // 滾輪縮放、iOS 系統手勢阻擋，以及 iPhone Chrome 多指同時輕點手勢（2 指復原 Undo／3 指重做 Redo）
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
@@ -505,79 +497,72 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const preventNativeGesture = (e: Event) => {
       e.preventDefault();
     };
+    const toTouchSamples = (list: TouchList): TouchSample[] => {
+      const samples: TouchSample[] = [];
+      for (let i = 0; i < list.length; i += 1) {
+        const t = list.item(i);
+        if (t) samples.push({ id: t.identifier, x: t.clientX, y: t.clientY });
+      }
+      return samples;
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+      }
+      onMultiTouchStart(
+        multiTouchTapRef.current,
+        toTouchSamples(e.touches),
+        toTouchSamples(e.changedTouches),
+        Date.now()
+      );
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+      }
+      onMultiTouchMove(multiTouchTapRef.current, toTouchSamples(e.touches), Date.now());
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length >= 1 || multiTouchTapRef.current.maxTouchCount >= 2) {
+        e.preventDefault();
+      }
+      const action = onMultiTouchEnd(
+        multiTouchTapRef.current,
+        toTouchSamples(e.touches),
+        toTouchSamples(e.changedTouches),
+        Date.now()
+      );
+      if (action === 'UNDO') {
+        if (useEditorStore.getState().undo()) {
+          useUiStore.getState().showToast('↶ 雙指輕點：已復原 (Undo)');
+        }
+      } else if (action === 'REDO') {
+        if (useEditorStore.getState().redo()) {
+          useUiStore.getState().showToast('↷ 三指輕點：已重做 (Redo)');
+        }
+      }
+    };
+    const onTouchCancel = () => {
+      onMultiTouchCancel(multiTouchTapRef.current);
+    };
+
     svg.addEventListener('wheel', onWheel, { passive: false });
     svg.addEventListener('gesturestart', preventNativeGesture, { passive: false });
     svg.addEventListener('gesturechange', preventNativeGesture, { passive: false });
+    svg.addEventListener('touchstart', onTouchStart, { passive: false });
+    svg.addEventListener('touchmove', onTouchMove, { passive: false });
+    svg.addEventListener('touchend', onTouchEnd, { passive: false });
+    svg.addEventListener('touchcancel', onTouchCancel, { passive: true });
     return () => {
       svg.removeEventListener('wheel', onWheel);
       svg.removeEventListener('gesturestart', preventNativeGesture);
       svg.removeEventListener('gesturechange', preventNativeGesture);
+      svg.removeEventListener('touchstart', onTouchStart);
+      svg.removeEventListener('touchmove', onTouchMove);
+      svg.removeEventListener('touchend', onTouchEnd);
+      svg.removeEventListener('touchcancel', onTouchCancel);
     };
   }, []);
-
-  // 清除多擊計時器
-  useEffect(() => {
-    return () => {
-      if (multiClickRef.current.timer) clearTimeout(multiClickRef.current.timer);
-    };
-  }, []);
-
-  const registerLeftClickForUndoRedo = (clientX: number, clientY: number) => {
-    const mc = multiClickRef.current;
-    const now = Date.now();
-    const dist = Math.hypot(clientX - mc.lastPt.x, clientY - mc.lastPt.y);
-
-    if (now - mc.lastTime <= 380 && dist <= 16) {
-      mc.count += 1;
-    } else {
-      mc.count = 1;
-    }
-    mc.lastTime = now;
-    mc.lastPt = { x: clientX, y: clientY };
-
-    if (mc.timer) {
-      clearTimeout(mc.timer);
-      mc.timer = null;
-    }
-
-    if (mc.count === 2) {
-      mc.timer = setTimeout(() => {
-        if (mc.count === 2) {
-          const ok = useEditorStore.getState().undo();
-          if (ok) showToast('↶ 左鍵快點 2 下：已回上一步 (Undo)');
-          mc.count = 0;
-        }
-      }, 240);
-    } else if (mc.count >= 3) {
-      mc.count = 0;
-      const ok = useEditorStore.getState().redo();
-      if (ok) showToast('↷ 左鍵快點 3 下：已復原 (Redo)');
-    }
-  };
-
-  /** 繪圖區畫線／繪圖狀態下，快點 2 下螢幕即自動恢復為「選取」工具 */
-  const registerDrawToolDoubleTap = (clientX: number, clientY: number) => {
-    const st = useEditorStore.getState();
-    if (st.workspaceMode !== 'DRAW' || st.activeTool === 'SELECT') return;
-    const tap = drawExitTapRef.current;
-    const now = Date.now();
-    const dist = Math.hypot(clientX - tap.lastPt.x, clientY - tap.lastPt.y);
-
-    if (tap.lastTime > 0 && now - tap.lastTime <= 420 && dist <= 28) {
-      tap.lastTime = 0;
-      multiClickRef.current.count = 0;
-      if (multiClickRef.current.timer) {
-        clearTimeout(multiClickRef.current.timer);
-        multiClickRef.current.timer = null;
-      }
-      st.setActiveTool('SELECT');
-      showToast('↖ 快點 2 下：已恢復為選取狀態');
-      return;
-    }
-
-    tap.lastTime = now;
-    tap.lastPt = { x: clientX, y: clientY };
-  };
 
   /** 繪圖區滑鼠滾輪中鍵快按 2 下即自動恢復為「選取」工具 */
   const registerMiddleClickToSelect = (clientX: number, clientY: number) => {
@@ -760,7 +745,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       cBlocks,
       defaultExtra,
       true,
-      false,
+      true,
       bMeta
     );
     const connRes = st.reconcileElementConnections([added.id], cBlocks, bMeta);
@@ -794,7 +779,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     pinchRef.current = {
       startDist: dist,
       startZoom: st.zoom,
+      startMid: { x: midX, y: midY },
       anchorWorld,
+      activated: false,
     };
   };
 
@@ -821,6 +808,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         // ignore
       }
       if (activeTouchesRef.current.size >= 2) {
+        if (useUiStore.getState().isCanvasDraggingElement) {
+          useUiStore.getState().setCanvasDraggingElement(false);
+        }
         if (inlineTextEditRef.current) {
           commitInlineTextEdit(undefined, true);
         }
@@ -851,7 +841,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         setActiveSnapNode(null);
         setGridSnapPoint(null);
         beginPinchFromTouches();
-        setHudText(`縮放 ${Math.round(st.zoom * 100)}%`);
         return;
       }
       if (inter.mode === 'PINCH' || inter.mode === 'PINCH_SETTLE') {
@@ -879,14 +868,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     if (e.button !== 0) return;
 
-    // 若原地文字輸入框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框（保留觸控點供雙指縮放立即接管；空框快點 2 下恢復選取）
+    // 若原地文字輸入框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框（保留觸控點供雙指縮放立即接管）
     if (inlineTextEditRef.current) {
-      const wasEmptyNew =
-        !inlineTextEditRef.current.elId && inlineTextEditRef.current.value.trim() === '';
       commitInlineTextEdit(undefined, e.pointerType === 'touch');
-      if (wasEmptyNew) {
-        registerDrawToolDoubleTap(e.clientX, e.clientY);
-      }
       return;
     }
 
@@ -941,7 +925,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         if (didErase) {
           inter.historyPushed = true;
           inter.erasedInStroke = true;
-          drawExitTapRef.current.lastTime = 0;
         }
       }
 
@@ -1165,7 +1148,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // F. 無選取物件（或按住 Shift）時在空白處左鍵：準備 AutoCAD 雙向框選（純點擊則計入左鍵 2/3 下 Undo/Redo）
+    // F. 無選取物件（或按住 Shift）時在空白處左鍵：準備 AutoCAD 雙向框選
     if (!e.shiftKey) {
       st.clearSelection();
     }
@@ -1185,7 +1168,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // 0. 雙指手勢縮放（2 指外撥放大、2 指往內縮小，並同步跟隨雙指中點平移）
+    // 0. 雙指手勢縮放（2 指外撥放大、2 指往內縮小，並同步跟隨雙指中點平移；加上啟動死區以避開 2/3 指輕點復原重做）
     if (inter.mode === 'PINCH') {
       const svg = svgRef.current;
       const pinch = pinchRef.current;
@@ -1194,9 +1177,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const p1 = pts[0];
         const p2 = pts[1];
         const curDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        const curMid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+        if (!pinch.activated) {
+          if (!shouldActivatePinchTransform(pinch.startDist, curDist, pinch.startMid, curMid)) {
+            return;
+          }
+          pinch.activated = true;
+          disqualifyMultiFingerTap(multiTouchTapRef.current);
+        }
         const rect = svg.getBoundingClientRect();
-        const curLocalX = (p1.x + p2.x) / 2 - rect.left;
-        const curLocalY = (p1.y + p2.y) / 2 - rect.top;
+        const curLocalX = curMid.x - rect.left;
+        const curLocalY = curMid.y - rect.top;
         const next = computePinchViewport(
           pinch.startZoom,
           st.canvasAngle,
@@ -1330,7 +1321,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         if (didErase) {
           inter.historyPushed = true;
           inter.erasedInStroke = true;
-          drawExitTapRef.current.lastTime = 0;
         }
         inter.lastEraserWorld = worldPt;
       }
@@ -1371,6 +1361,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.dragMoved = true;
       }
       if (!inter.dragMoved) return;
+      if (!useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(true);
+      }
 
       // 僅在「繪圖區」開放將畫布物件拖入右側圖塊庫存成永久圖塊或表格
       const isOverLib = st.workspaceMode === 'DRAW' && onLibraryDragHover(e.clientX, e.clientY);
@@ -1689,6 +1682,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.historyPushed = true;
       }
       inter.dragMoved = true;
+      if (!useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(true);
+      }
 
       const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
       const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
@@ -1748,6 +1744,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.historyPushed = true;
       }
       inter.dragMoved = true;
+      if (!useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(true);
+      }
 
       const metrics = getDrawCurveMetrics(el);
       const snapRes = findNearbyAndSnapNode(
@@ -1843,6 +1842,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.historyPushed = true;
       }
       inter.dragMoved = true;
+      if (!useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(true);
+      }
 
       const res = st.resizePipeElementWithTopology(
         el.id,
@@ -1872,6 +1874,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     const inter = interactionRef.current;
+
+    if (useUiStore.getState().isCanvasDraggingElement) {
+      useUiStore.getState().setCanvasDraggingElement(false);
+    }
 
     if (e.pointerType === 'touch') {
       activeTouchesRef.current.delete(e.pointerId);
@@ -1918,16 +1924,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const bMeta = libState.blockMetadata;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
 
-    // 0. 平移結束：滾輪中鍵快按 2 下或抓手工具手指快點 2 下恢復為選取模式
+    // 0. 平移結束：僅保留滑鼠滾輪中鍵快按 2 下恢復選取模式（單指觸控連點不切換選取狀態）
     if (inter.mode === 'PAN') {
       setIsPanning(false);
       if (inter.dragMoved) {
         middleClickRef.current.lastTime = 0;
-        drawExitTapRef.current.lastTime = 0;
       } else if (inter.panButton === 1) {
         registerMiddleClickToSelect(e.clientX, e.clientY);
-      } else if (inter.panButton === 0 && st.activeTool === 'PAN') {
-        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
@@ -1943,9 +1946,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           st.clearSelection();
           st.setFloatDetailsOpen(false);
           inlineTextDoneRef.current = false;
-          const now = Date.now();
-          justOpenedTextAtRef.current = now;
-          drawExitTapRef.current.lastTime = 0;
+          justOpenedTextAtRef.current = Date.now();
           setInlineTextEdit({
             elId: existingText.id,
             worldPt: { x: existingText.x, y: existingText.y },
@@ -1960,12 +1961,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         st.clearSelection();
         st.setFloatDetailsOpen(false);
         inlineTextDoneRef.current = false;
-        const now = Date.now();
-        justOpenedTextAtRef.current = now;
-        drawExitTapRef.current = {
-          lastTime: now,
-          lastPt: { x: e.clientX, y: e.clientY },
-        };
+        justOpenedTextAtRef.current = Date.now();
         setInlineTextEdit({
           elId: null,
           worldPt: inter.startWorld,
@@ -1996,54 +1992,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       // 從空白處點一下未拖曳放開 → 取消選取
       if (inter.startedFromEmptySpace && !inter.dragMoved) {
         st.clearSelection();
-        lastTextTapRef.current.time = 0;
-      } else if (
-        inter.mode === 'DRAG_EL' &&
-        !inter.startedFromEmptySpace &&
-        !inter.dragMoved &&
-        st.selectedIds.length === 1
-      ) {
-        // 快點 2 下既有文字物件 → 原地開啟輸入框直接修改文字
-        const tappedEl = st.elements.find((item) => item.id === st.selectedIds[0]);
-        if (tappedEl && tappedEl.defId === 'draw_text' && !tappedEl.locked) {
-          const now = Date.now();
-          const prevTap = lastTextTapRef.current;
-          const dist = Math.hypot(e.clientX - prevTap.pt.x, e.clientY - prevTap.pt.y);
-          if (prevTap.elId === tappedEl.id && now - prevTap.time <= 420 && dist <= 22) {
-            lastTextTapRef.current.time = 0;
-            st.setFloatDetailsOpen(false);
-            inlineTextDoneRef.current = false;
-            justOpenedTextAtRef.current = now;
-            setInlineTextEdit({
-              elId: tappedEl.id,
-              worldPt: { x: tappedEl.x, y: tappedEl.y },
-              value: tappedEl.customText || '',
-              color: tappedEl.strokeColor || TEXT_DEFAULT_COLOR,
-              fontSize: tappedEl.fontSize || 14,
-              fontFamily: tappedEl.fontFamily || 'sans',
-              fontWeight: tappedEl.fontWeight || 600,
-            });
-          } else {
-            lastTextTapRef.current = {
-              elId: tappedEl.id,
-              time: now,
-              pt: { x: e.clientX, y: e.clientY },
-            };
-          }
-        } else {
-          lastTextTapRef.current.time = 0;
-        }
-      } else {
-        lastTextTapRef.current.time = 0;
-        if (inter.dragMoved && inter.origPositions.size > 0) {
-          st.reconcileElementConnections(Array.from(inter.origPositions.keys()), cBlocks, bMeta);
-        }
+      } else if (inter.dragMoved && inter.origPositions.size > 0) {
+        st.reconcileElementConnections(Array.from(inter.origPositions.keys()), cBlocks, bMeta);
       }
     } else if (inter.mode === 'RESIZE_PIPE' && inter.resizeElId && inter.dragMoved) {
       st.reconcileElementConnections([inter.resizeElId], cBlocks, bMeta);
     }
 
-    // B. AutoCAD 雙向框選結束
+    // B. AutoCAD 雙向框選結束（已移除空白處單指連點 2/3 下手勢）
     if (inter.mode === 'MARQUEE') {
       if (inter.dragMoved && marquee) {
         const hits = selectElementsByMarquee(st.elements, marquee, sc, cBlocks);
@@ -2052,20 +2008,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         } else {
           st.setSelectedIds(hits, true);
         }
-      } else if (!inter.dragMoved && e.button === 0) {
-        // 空白處左鍵未拖曳點擊 → 觸發快點 2 下 Undo / 3 下 Redo 偵測
-        registerLeftClickForUndoRedo(e.clientX, e.clientY);
       }
     }
 
-    // C. 完成繪製三向直線（獨立物件；未拖曳快點 2 下則恢復為選取模式）
+    // C. 完成繪製三向直線（獨立物件）
     if (inter.mode === 'DRAW_LINE') {
       const dist =
         draftShape?.type === 'LINE'
           ? Math.hypot(draftShape.x2 - draftShape.x1, draftShape.y2 - draftShape.y1)
           : 0;
       if (inter.dragMoved && draftShape?.type === 'LINE' && dist >= 6) {
-        drawExitTapRef.current.lastTime = 0;
         const cx = (draftShape.x1 + draftShape.x2) / 2;
         const cy = (draftShape.y1 + draftShape.y2) / 2;
         st.createAndAddElement('draw_line', cx, cy, cBlocks, {
@@ -2079,19 +2031,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeDash: st.strokeDash,
           strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
-      } else {
-        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
-    // C2. 繪製曲線第 1 階段完成：若已拖出有效長度，進入第 2 階段（設定彎度）；純點一下未拖曳則偵測快點 2 下恢復選取
+    // C2. 繪製曲線第 1 階段完成：若已拖出有效長度，進入第 2 階段（設定彎度）
     if (inter.mode === 'DRAW_CURVE_END') {
       const dist = Math.hypot(
         inter.curveP2.x - inter.curveP1.x,
         inter.curveP2.y - inter.curveP1.y
       );
       if (inter.dragMoved && dist >= 6) {
-        drawExitTapRef.current.lastTime = 0;
         const chordMid = {
           x: (inter.curveP1.x + inter.curveP2.x) / 2,
           y: (inter.curveP1.y + inter.curveP2.y) / 2,
@@ -2115,13 +2064,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         setHudText('移動或拖曳調整曲線彎度，點擊放開完成');
         return;
       }
-      registerDrawToolDoubleTap(e.clientX, e.clientY);
     }
 
     // C3. 繪製曲線第 2 階段完成：落地新增 draw_curve 物件
     if (inter.mode === 'DRAW_CURVE_CTRL') {
       if (!inter.curveStage2Pressed) return;
-      drawExitTapRef.current.lastTime = 0;
       const patch = computeCurvePatchFromWorldPoints(
         inter.curveP1,
         inter.curveP2,
@@ -2138,10 +2085,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       inter.curveStage2Pressed = false;
     }
 
-    // D. 完成手繪線條（未拖曳快點 2 下則恢復為選取模式）
+    // D. 完成手繪線條
     if (inter.mode === 'DRAW_FREEHAND') {
       if (inter.dragMoved && draftShape?.type === 'FREEHAND' && draftShape.points.length >= 2) {
-        drawExitTapRef.current.lastTime = 0;
         let minX = Infinity;
         let minY = Infinity;
         let maxX = -Infinity;
@@ -2161,16 +2107,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeDash: st.strokeDash,
           strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
-      } else {
-        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
-    // D2. 完成多邊形（依預設邊數產生三角形／四邊形／六邊形／圓形；未拖曳快點 2 下則恢復為選取模式）
+    // D2. 完成多邊形（依預設邊數產生三角形／四邊形／六邊形／圓形）
     if (inter.mode === 'DRAW_POLYGON') {
       const r = draftShape?.type === 'POLYGON' ? draftShape.r : 0;
       if (inter.dragMoved && draftShape?.type === 'POLYGON' && r >= 6) {
-        drawExitTapRef.current.lastTime = 0;
         const resolvedSides = draftShape.sides === 0 ? 0 : draftShape.sides || 3;
         st.createAndAddElement('draw_polygon', draftShape.cx, draftShape.cy, cBlocks, {
           sides: resolvedSides,
@@ -2180,17 +2123,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeDash: st.strokeDash,
           strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
-      } else {
-        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
-    // E. 完成矩形（未拖曳快點 2 下則恢復為選取模式）
+    // E. 完成矩形
     if (inter.mode === 'DRAW_RECT') {
       const w = draftShape?.type === 'RECT' ? Math.abs(draftShape.x2 - draftShape.x1) : 0;
       const h = draftShape?.type === 'RECT' ? Math.abs(draftShape.y2 - draftShape.y1) : 0;
       if (inter.dragMoved && draftShape?.type === 'RECT' && w >= 8 && h >= 8) {
-        drawExitTapRef.current.lastTime = 0;
         st.createAndAddElement(
           'draw_rect',
           (draftShape.x1 + draftShape.x2) / 2,
@@ -2205,19 +2145,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
           }
         );
-      } else {
-        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
-    // F. 完成圓形（未拖曳快點 2 下則恢復為選取模式）
+    // F. 完成圓形
     if (inter.mode === 'DRAW_CIRCLE') {
       const r =
         draftShape?.type === 'CIRCLE'
           ? Math.hypot(draftShape.x2 - draftShape.x1, draftShape.y2 - draftShape.y1)
           : 0;
       if (inter.dragMoved && draftShape?.type === 'CIRCLE' && r >= 6) {
-        drawExitTapRef.current.lastTime = 0;
         st.createAndAddElement('draw_circle', draftShape.x1, draftShape.y1, cBlocks, {
           r,
           strokeColor: st.drawColor,
@@ -2225,29 +2162,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeDash: st.strokeDash,
           strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
-      } else {
-        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
     }
 
-    // G. 完成局部圓圈橡皮擦筆畫（觸控單點放開直接擦除該圓範圍；未擦到任何線段且快點 2 下則切回選取模式）
+    // G. 完成局部圓圈橡皮擦筆畫（觸控單點放開直接擦除該圓範圍）
     if (inter.mode === 'ERASE_STROKE') {
-      let erased = inter.erasedInStroke;
       if (e.pointerType === 'touch' && !inter.dragMoved) {
         const worldRadius = st.eraserSize / 2 / Math.max(0.05, st.zoom);
-        const didErase = st.eraseDrawAtCapsule(
+        st.eraseDrawAtCapsule(
           inter.startWorld,
           inter.startWorld,
           worldRadius,
-          !inter.historyPushed,
+          !inter.historyPushed
         );
-        if (didErase) {
-          erased = true;
-          drawExitTapRef.current.lastTime = 0;
-        }
-      }
-      if (!inter.dragMoved && !erased) {
-        registerDrawToolDoubleTap(e.clientX, e.clientY);
       }
       setIsErasingActive(false);
     }
@@ -2275,6 +2202,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const handlePointerCancel = (e: React.PointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     const inter = interactionRef.current;
+    if (useUiStore.getState().isCanvasDraggingElement) {
+      useUiStore.getState().setCanvasDraggingElement(false);
+    }
     if (e.pointerType === 'touch') {
       activeTouchesRef.current.delete(e.pointerId);
     }
@@ -3167,18 +3097,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           }}
           onPointerDown={(e) => {
             e.stopPropagation();
-            if (!inlineTextEdit.elId && inlineTextEdit.value.trim() === '') {
-              const tap = drawExitTapRef.current;
-              const now = Date.now();
-              const dist = Math.hypot(e.clientX - tap.lastPt.x, e.clientY - tap.lastPt.y);
-              if (tap.lastTime > 0 && now - tap.lastTime <= 420 && dist <= 28) {
-                e.preventDefault();
-                tap.lastTime = 0;
-                cancelInlineTextEdit();
-                showToast('↖ 快點 2 下：已恢復為選取狀態');
-                return;
-              }
-            }
           }}
           onPointerUp={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
@@ -3204,9 +3122,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             }}
             onChange={(e) => {
               const nextVal = e.target.value;
-              if (nextVal.trim() !== '') {
-                drawExitTapRef.current.lastTime = 0;
-              }
               setInlineTextEdit((prev) => (prev ? { ...prev, value: nextVal } : null));
             }}
             onKeyDown={(e) => {

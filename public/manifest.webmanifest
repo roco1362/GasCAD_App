@@ -1,0 +1,26 @@
+{
+  "name": "瓦斯竣工圖三向圖庫貼圖軟體｜GasCAD",
+  "short_name": "GasCAD",
+  "description": "專為台灣瓦斯業界（欣中天然氣標準）設計之瓦斯竣工圖三向圖庫貼圖軟體",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#f1f5f9",
+  "theme_color": "#ffffff",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
