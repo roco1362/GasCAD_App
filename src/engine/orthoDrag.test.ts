@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { CANVAS_SIZES, PX_PER_CM, PX_PER_MM } from '../constants/canvas';
+import type { CanvasElement } from '../types/element';
 import {
   computeOrthoLockedDelta,
   formatOrthoDistance,
   formatOrthoDragBadgeText,
   getArrowKeyNudgeDelta,
+  getSelectionBoundsCenter,
 } from './orthoDrag';
 
 describe('鍵盤 1mm 定點微動與滑鼠 Shift 正交拖曳鎖定', () => {
@@ -67,4 +69,35 @@ describe('鍵盤 1mm 定點微動與滑鼠 Shift 正交拖曳鎖定', () => {
     const scale200 = { scaleCm: 0.5, scaleM: 1 };
     expect(formatOrthoDragBadgeText('Y', 1 * PX_PER_CM, scale200, 'm')).toBe('↕ 2.00 m');
   });
+
+  it('能精準計算單選與多選物件外框包圍盒（Bounding Box）的幾何中心點', () => {
+    const base: Omit<CanvasElement, 'id' | 'x' | 'y' | 'w' | 'h'> = {
+      defId: 'draw_rect',
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+    const r1: CanvasElement = { ...base, id: 'r1', x: 0, y: 0, w: 40, h: 20 }; // [-20, 20] x [-10, 10]
+    const r2: CanvasElement = { ...base, id: 'r2', x: 100, y: 60, w: 40, h: 20 }; // [80, 120] x [50, 70]
+
+    expect(getSelectionBoundsCenter([], { scaleCm: 1, scaleM: 1 })).toBeNull();
+    const singleCenter = getSelectionBoundsCenter([r1], { scaleCm: 1, scaleM: 1 });
+    expect(singleCenter?.x).toBeCloseTo(0, 2);
+    expect(singleCenter?.y).toBeCloseTo(0, 2);
+
+    // 聯集包圍盒 [-20, 120] x [-10, 70] → 幾何中心 (50, 30)
+    const multiCenter = getSelectionBoundsCenter([r1, r2], { scaleCm: 1, scaleM: 1 });
+    expect(multiCenter?.x).toBeCloseTo(50, 2);
+    expect(multiCenter?.y).toBeCloseTo(30, 2);
+  });
 });
+
