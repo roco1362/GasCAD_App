@@ -3,6 +3,8 @@ import type { CanvasSizeKey, OutputPaperSize, WorkspaceMode } from '../types/pro
 
 /** 標準 CSS 96 DPI 換算：1 cm = 37.79527559 px */
 export const PX_PER_CM = 96 / 2.54;
+/** 標準 CSS 96 DPI 換算：畫布紙張實體 1 mm = 3.779527559 px（固定為圖面 1mm，不隨比例尺與縮放改變） */
+export const PX_PER_MM = PX_PER_CM / 10;
 
 export interface CanvasSizeSpec {
   label: string;

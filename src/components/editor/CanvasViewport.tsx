@@ -59,6 +59,11 @@ import {
   findNearestNodeOnElement,
 } from '../../engine/nodes';
 import {
+  computeOrthoLockedDelta,
+  formatOrthoDragBadgeText,
+  type OrthoLockAxis,
+} from '../../engine/orthoDrag';
+import {
   getPolygonLocalBox,
   getPolygonLocalVertices,
   getPolygonShapeLabel,
@@ -147,7 +152,17 @@ interface PointerInteractionRef {
   startedFromEmptySpace: boolean;
   labelGrabOffsetPx: number;
   relativeStartScreen: Point;
+  dragPointerType: string;
+  lastDragWorld: Point;
+  lastDragScreen: Point;
   loopWarned?: boolean;
+}
+
+interface OrthoDragOverlayState {
+  axis: OrthoLockAxis;
+  anchorWorld: Point;
+  cursorScreen: Point;
+  distanceText: string;
 }
 
 interface InlineTextEditState {
@@ -280,6 +295,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const [cutStartWorld, setCutStartWorld] = useState<Point | null>(null);
   const cutStartWorldRef = useRef<Point | null>(null);
   const [isDraggingCutCursor, setIsDraggingCutCursor] = useState(false);
+  const [orthoDragGuide, setOrthoDragGuide] = useState<OrthoDragOverlayState | null>(null);
 
   const inlineTextInputRef = useRef<HTMLInputElement | null>(null);
   const inlineTextEditRef = useRef<InlineTextEditState | null>(null);
@@ -389,7 +405,90 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     startedFromEmptySpace: false,
     labelGrabOffsetPx: 0,
     relativeStartScreen: { x: 0, y: 0 },
+    dragPointerType: '',
+    lastDragWorld: { x: 0, y: 0 },
+    lastDragScreen: { x: 0, y: 0 },
   });
+
+  // 監聽滑鼠拖曳物件期間按住／放開 Shift 鍵（即使游標暫停移動也能即時切換正交鎖定與清除輔助導引線／距離標籤）
+  useEffect(() => {
+    const applyOrthoStateForActiveDrag = (shiftHeld: boolean) => {
+      const inter = interactionRef.current;
+      if (
+        (inter.mode !== 'DRAG_EL' && inter.mode !== 'DRAG_GROUP') ||
+        !inter.dragMoved ||
+        inter.overLibrary ||
+        inter.dragPointerType !== 'mouse' ||
+        inter.origPositions.size === 0
+      ) {
+        if (!shiftHeld) setOrthoDragGuide(null);
+        return;
+      }
+
+      const st = useEditorStore.getState();
+      const rawDx = inter.lastDragWorld.x - inter.startWorld.x;
+      const rawDy = inter.lastDragWorld.y - inter.startWorld.y;
+
+      if (shiftHeld) {
+        const ortho = computeOrthoLockedDelta(rawDx, rawDy);
+        setNearbyNodes([]);
+        setMovingSnapNodes([]);
+        setActiveSnapNode(null);
+        setGridSnapPoint(null);
+        setHudText(null);
+        setOrthoDragGuide({
+          axis: ortho.axis,
+          anchorWorld: inter.startWorld,
+          cursorScreen: inter.lastDragScreen,
+          distanceText: formatOrthoDragBadgeText(
+            ortho.axis,
+            ortho.distancePx,
+            { scaleCm: st.scaleCm, scaleM: st.scaleM },
+            st.defaultDimUnit
+          ),
+        });
+        st.replaceElements(
+          st.elements.map((el) => {
+            const orig = inter.origPositions.get(el.id);
+            if (!orig) return el;
+            return { ...el, x: orig.x + ortho.dx, y: orig.y + ortho.dy };
+          })
+        );
+      } else {
+        setOrthoDragGuide(null);
+        st.replaceElements(
+          st.elements.map((el) => {
+            const orig = inter.origPositions.get(el.id);
+            if (!orig) return el;
+            return { ...el, x: orig.x + rawDx, y: orig.y + rawDy };
+          })
+        );
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Shift' && !e.repeat) {
+        applyOrthoStateForActiveDrag(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        applyOrthoStateForActiveDrag(false);
+      }
+    };
+    const onBlur = () => {
+      setOrthoDragGuide(null);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
 
   useEffect(() => {
     const inter = interactionRef.current;
@@ -1361,6 +1460,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       inter.mode = 'DRAG_GROUP';
       inter.startWorld = worldPt;
       inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.dragPointerType = e.pointerType;
+      inter.lastDragWorld = worldPt;
+      inter.lastDragScreen = {
+        x: e.clientX - svg.getBoundingClientRect().left,
+        y: e.clientY - svg.getBoundingClientRect().top,
+      };
       inter.dragMoved = false;
       inter.historyPushed = false;
       inter.overLibrary = false;
@@ -1403,9 +1508,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const freshSt = useEditorStore.getState();
       const movable = freshSt.elements.filter((el) => freshSt.selectedIds.includes(el.id) && !el.locked);
       if (movable.length > 0) {
+        const rect = svg.getBoundingClientRect();
         inter.mode = movable.length >= 2 ? 'DRAG_GROUP' : 'DRAG_EL';
         inter.startWorld = worldPt;
         inter.startClient = { x: e.clientX, y: e.clientY };
+        inter.dragPointerType = e.pointerType;
+        inter.lastDragWorld = worldPt;
+        inter.lastDragScreen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
         inter.dragMoved = false;
         inter.historyPushed = false;
         inter.overLibrary = false;
@@ -1431,9 +1540,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     if (!e.shiftKey && st.selectedIds.length > 0) {
       const movable = st.elements.filter((el) => st.selectedIds.includes(el.id) && !el.locked);
       if (movable.length > 0) {
+        const rect = svg.getBoundingClientRect();
         inter.mode = movable.length >= 2 ? 'DRAG_GROUP' : 'DRAG_EL';
         inter.startWorld = worldPt;
         inter.startClient = { x: e.clientX, y: e.clientY };
+        inter.dragPointerType = e.pointerType;
+        inter.lastDragWorld = worldPt;
+        inter.lastDragScreen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
         inter.dragMoved = false;
         inter.historyPushed = false;
         inter.overLibrary = false;
@@ -1737,7 +1850,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 4. 拖曳單一物件或群組（含自製接續點即時亮起對接 & 拖入右側圖塊區讓位插入）
+    // 4. 拖曳單一物件或群組（含滑鼠按住 Shift 正交鎖定、自製接續點對接 & 拖入右側圖塊區讓位插入）
     if (inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') {
       if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 3) {
         inter.dragMoved = true;
@@ -1747,11 +1860,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         useUiStore.getState().setCanvasDraggingElement(true);
       }
 
+      const rect = svg.getBoundingClientRect();
+      inter.lastDragWorld = worldPt;
+      inter.lastDragScreen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+
       // 僅在「繪圖區」開放將畫布物件拖入右側圖塊庫存成永久圖塊或表格
       const isOverLib = st.workspaceMode === 'DRAW' && onLibraryDragHover(e.clientX, e.clientY);
       inter.overLibrary = isOverLib;
       if (isOverLib) {
         setHudText('放開以永久加入右側圖塊庫');
+        setOrthoDragGuide(null);
         setNearbyNodes([]);
         setMovingSnapNodes([]);
         setActiveSnapNode(null);
@@ -1765,6 +1883,39 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
       let dx = worldPt.x - inter.startWorld.x;
       let dy = worldPt.y - inter.startWorld.y;
+
+      // 滑鼠拖曳物件時按住 Shift 鍵：純淨正交軸向鎖定（暫停磁吸干擾，顯示通過拖曳基準點的細虛線導引線與游標旁距離標籤）
+      if (e.pointerType === 'mouse' && e.shiftKey) {
+        const ortho = computeOrthoLockedDelta(dx, dy);
+        setNearbyNodes([]);
+        setMovingSnapNodes([]);
+        setActiveSnapNode(null);
+        setGridSnapPoint(null);
+        setHudText(null);
+        setOrthoDragGuide({
+          axis: ortho.axis,
+          anchorWorld: inter.startWorld,
+          cursorScreen: inter.lastDragScreen,
+          distanceText: formatOrthoDragBadgeText(
+            ortho.axis,
+            ortho.distancePx,
+            sc,
+            st.defaultDimUnit
+          ),
+        });
+        st.replaceElements(
+          st.elements.map((el) => {
+            const orig = inter.origPositions.get(el.id);
+            if (!orig) return el;
+            return { ...el, x: orig.x + ortho.dx, y: orig.y + ortho.dy };
+          })
+        );
+        return;
+      }
+
+      if (orthoDragGuide) {
+        setOrthoDragGuide(null);
+      }
 
       // 單物件或框選群組移動時：掃描自製接續點（或手繪端點/中點）進行最近兩點完全重合吸附
       const tentativeMoving: CanvasElement[] = [];
@@ -2728,6 +2879,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 清理互動暫存狀態
     inter.mode = null;
+    inter.dragPointerType = '';
     inter.curveStage2Pressed = false;
     inter.tapTextElId = null;
     inter.lastEraserWorld = null;
@@ -2738,6 +2890,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.resizeElId = null;
     setIsErasingActive(false);
     setIsDraggingCutCursor(false);
+    setOrthoDragGuide(null);
     setMarquee(null);
     setDraftShape(null);
     setNearbyNodes([]);
@@ -2781,6 +2934,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       onLibraryDragEnd();
     }
     inter.mode = null;
+    inter.dragPointerType = '';
     inter.curveStage2Pressed = false;
     inter.tapTextElId = null;
     inter.lastEraserWorld = null;
@@ -2796,6 +2950,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setIsPanning(false);
     setIsErasingActive(false);
     setIsDraggingCutCursor(false);
+    setOrthoDragGuide(null);
     setMarquee(null);
     setDraftShape(null);
     setNearbyNodes([]);
@@ -3751,6 +3906,35 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 );
               })()}
 
+            {/* 滑鼠拖曳按住 Shift 正交鎖定：穿過拖曳基準點的細虛線輔助導引線（放開 Shift 或結束拖曳即移除） */}
+            {orthoDragGuide &&
+              (() => {
+                const inv = 1 / Math.max(0.15, zoom);
+                const span = 200000;
+                const { axis, anchorWorld } = orthoDragGuide;
+                return (
+                  <g className="no-print pointer-events-none">
+                    <line
+                      x1={axis === 'X' ? anchorWorld.x - span : anchorWorld.x}
+                      y1={axis === 'Y' ? anchorWorld.y - span : anchorWorld.y}
+                      x2={axis === 'X' ? anchorWorld.x + span : anchorWorld.x}
+                      y2={axis === 'Y' ? anchorWorld.y + span : anchorWorld.y}
+                      stroke="#2563eb"
+                      strokeOpacity={0.75}
+                      strokeWidth={1.25 * inv}
+                      strokeDasharray={`${5 * inv} ${4 * inv}`}
+                    />
+                    <circle
+                      cx={anchorWorld.x}
+                      cy={anchorWorld.y}
+                      r={3 * inv}
+                      fill="#2563eb"
+                      fillOpacity={0.85}
+                    />
+                  </g>
+                );
+              })()}
+
             {/* 懸停最近節點提示（端點圓圈 / 中點三角） */}
             {hoverNode && <NodeMarker node={hoverNode} color="#10b981" />}
 
@@ -3831,6 +4015,27 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           }`}
         />
       )}
+
+      {/* 滑鼠拖曳物件按住 Shift 正交鎖定：游標旁精簡浮動即時距離標籤（略微偏移避免遮擋導引線與物件） */}
+      {orthoDragGuide &&
+        (() => {
+          const cw = containerRef.current?.clientWidth || 800;
+          const ch = containerRef.current?.clientHeight || 600;
+          const left = Math.max(8, Math.min(cw - 120, orthoDragGuide.cursorScreen.x + 18));
+          const top = Math.max(8, Math.min(ch - 32, orthoDragGuide.cursorScreen.y - 34));
+          return (
+            <div
+              id="ortho-drag-distance-badge"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`,
+              }}
+              className="no-print pointer-events-none absolute left-0 top-0 z-30 px-2 py-0.5 rounded-md bg-slate-900/90 text-white text-[11px] font-mono font-semibold tracking-tight shadow-md border border-blue-400/50 whitespace-nowrap will-change-transform"
+            >
+              {orthoDragGuide.distanceText}
+            </div>
+          );
+        })()}
 
       {/* 相對位移「小紅點範圍橡皮擦」游標（獨立 GPU 合成 HTML 圖層，不跳到手指正下方、零遮擋） */}
       {workspaceMode === 'DRAW' &&
