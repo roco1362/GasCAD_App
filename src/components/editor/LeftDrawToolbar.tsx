@@ -63,7 +63,7 @@ const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ classN
   { id: 'POLYGON', tooltip: '多邊形 / 圓形產生器（預設三角形）(G)', icon: PolygonToolIcon },
   { id: 'TEXT', tooltip: '文字標註 (T)', icon: Type },
   { id: 'ERASER', tooltip: '相對位移小紅點橡皮擦 (E)', icon: Eraser },
-  { id: 'CUT', tooltip: '相對位移拉線切割工具（方式 B）', icon: Scissors },
+  { id: 'CUT', tooltip: '拉線切割工具（按住拖曳、放開即自動切割）', icon: Scissors },
 ];
 
 export function LeftDrawToolbar() {
