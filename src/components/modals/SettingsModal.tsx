@@ -1,8 +1,10 @@
-import { Cloud, HardDrive, X } from 'lucide-react';
+import { Cloud, HardDrive, RotateCcw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { SCALE_PRESETS } from '../../constants/canvas';
+import { SNAP_RADIUS_LIMITS } from '../../constants/deviceProfiles';
 import { getPxPerMeter, getScaleRatioText } from '../../engine/scale';
 import { useCloudSyncStore } from '../../store/useCloudSyncStore';
+import { useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
 import { FullBackupModal } from './FullBackupModal';
@@ -19,6 +21,9 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
   const storageStatus = useUiStore((s) => s.storageStatus);
   const showToast = useUiStore((s) => s.showToast);
   const cloudConfig = useCloudSyncStore((s) => s.config);
+  const deviceProfile = useDeviceStore((s) => s.profile);
+  const updateSnapSettings = useDeviceStore((s) => s.updateSnapSettings);
+  const resetSnapSettings = useDeviceStore((s) => s.resetSnapSettings);
 
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
@@ -40,6 +45,9 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
   const previewCtx = { scaleCm: Math.max(0.05, cmInput || 1), scaleM: Math.max(0.05, mInput || 1) };
   const ratioText = getScaleRatioText(previewCtx);
   const pxPerM = getPxPerMeter(previewCtx);
+  const deviceMode = deviceProfile.mode;
+  const snapLimits = SNAP_RADIUS_LIMITS[deviceMode];
+  const activeSnap = deviceProfile.snap;
 
   const handleApply = () => {
     setScale(previewCtx.scaleCm, previewCtx.scaleM);
@@ -56,7 +64,7 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-5">
+      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md max-h-[90dvh] overflow-y-auto p-5">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-bold text-slate-800">⚙️ 畫布與實際比例設定</h3>
           <button type="button" onClick={close} className="text-slate-400 hover:text-slate-700">
@@ -115,6 +123,95 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
           實際 <strong>1.00 m</strong> 管線於畫布上繪製長度為{' '}
           <strong className="font-mono">{(previewCtx.scaleCm / previewCtx.scaleM).toFixed(2)} cm</strong>（約{' '}
           <span className="font-mono">{pxPerM.toFixed(1)} px</span>）
+        </div>
+
+        {/* 雙端獨立磁吸靈敏度微調（僅調整目前自動偵測之裝置參數，與另一端完全獨立） */}
+        <div className="border-t border-slate-200 pt-3 mb-4">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-bold text-slate-700">
+              🧲 磁吸捕捉靈敏度（{deviceMode === 'mobile' ? '觸控裝置獨立設定' : '電腦滑鼠獨立設定'}）
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                resetSnapSettings(deviceMode);
+                showToast(
+                  deviceMode === 'mobile'
+                    ? '已恢復行動觸控磁吸預設值'
+                    : '已恢復電腦滑鼠磁吸預設值'
+                );
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 transition"
+            >
+              <RotateCcw className="w-2.5 h-2.5" />
+              <span>恢復預設</span>
+            </button>
+          </div>
+          <div className="space-y-2 bg-slate-50/90 border border-slate-200/80 rounded-xl p-2.5 text-[11px]">
+            <label className="flex items-center gap-2">
+              <span className="w-24 shrink-0 font-semibold text-slate-600">線段／節點半徑</span>
+              <input
+                type="range"
+                min={snapLimits.min}
+                max={snapLimits.max}
+                step={1}
+                value={activeSnap.nodeSnapRadiusPx}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  updateSnapSettings(deviceMode, {
+                    nodeSnapRadiusPx: v,
+                    objectPairSnapRadiusPx: Math.min(snapLimits.max + 4, v + (deviceMode === 'mobile' ? 2 : 1)),
+                  });
+                }}
+                className="flex-1 accent-blue-600 h-1.5"
+              />
+              <span className="w-9 text-right font-mono font-bold text-slate-700">
+                {activeSnap.nodeSnapRadiusPx}px
+              </span>
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="w-24 shrink-0 font-semibold text-slate-600">背景網點半徑</span>
+              <input
+                type="range"
+                min={snapLimits.min}
+                max={snapLimits.max}
+                step={1}
+                value={activeSnap.gridSnapRadiusPx}
+                onChange={(e) =>
+                  updateSnapSettings(deviceMode, { gridSnapRadiusPx: Number(e.target.value) })
+                }
+                className="flex-1 accent-blue-600 h-1.5"
+              />
+              <span className="w-9 text-right font-mono font-bold text-slate-700">
+                {activeSnap.gridSnapRadiusPx}px
+              </span>
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="w-24 shrink-0 font-semibold text-slate-600">切割游標半徑</span>
+              <input
+                type="range"
+                min={snapLimits.min}
+                max={snapLimits.max}
+                step={1}
+                value={activeSnap.cutNodeSnapRadiusPx}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  updateSnapSettings(deviceMode, {
+                    cutNodeSnapRadiusPx: v,
+                    cutIntersectionSnapRadiusPx: v,
+                    cutNearestSnapRadiusPx: Math.max(4, Math.round(v * 0.75)),
+                  });
+                }}
+                className="flex-1 accent-emerald-600 h-1.5"
+              />
+              <span className="w-9 text-right font-mono font-bold text-slate-700">
+                {activeSnap.cutNodeSnapRadiusPx}px
+              </span>
+            </label>
+          </div>
+          <p className="mt-1.5 text-[10px] text-slate-400 leading-relaxed">
+            數值依目前裝置自動分開存放，調整此端靈敏度絕不影響另一端手感（依畫布縮放自動換算）。
+          </p>
         </div>
 
         {/* 永久範本圖庫保存與備份 */}

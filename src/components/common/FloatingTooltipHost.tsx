@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDeviceStore } from '../../store/useDeviceStore';
 
 type TooltipPos = 'top' | 'bottom' | 'left' | 'right';
 
@@ -69,6 +70,7 @@ function resolveTooltipPlacement(
  * - 移開游標、點擊或捲動時立即消失
  */
 export function FloatingTooltipHost() {
+  const enableHoverTooltips = useDeviceStore((s) => s.profile.layout.enableHoverTooltips);
   const [tip, setTip] = useState<TooltipState | null>(null);
   const activeElRef = useRef<HTMLElement | null>(null);
   const seqRef = useRef(0);
@@ -76,6 +78,16 @@ export function FloatingTooltipHost() {
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (!enableHoverTooltips) {
+      if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+      fadeTimerRef.current = null;
+      hideTimerRef.current = null;
+      activeElRef.current = null;
+      setTip(null);
+      return;
+    }
+
     const clearTimers = () => {
       if (fadeTimerRef.current) {
         clearTimeout(fadeTimerRef.current);
@@ -164,9 +176,9 @@ export function FloatingTooltipHost() {
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, []);
+  }, [enableHoverTooltips]);
 
-  if (!tip) return null;
+  if (!enableHoverTooltips || !tip) return null;
 
   const transformByPos: Record<TooltipPos, string> = {
     top: 'translate(-50%, -100%)',

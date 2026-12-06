@@ -1,9 +1,16 @@
 import { create } from 'zustand';
+import {
+  DEFAULT_DESKTOP_LAYOUT_PROFILE,
+  DEFAULT_MOBILE_LAYOUT_PROFILE,
+  detectDeviceMode,
+  type DeviceMode,
+} from '../constants/deviceProfiles';
 import type { StorageStatusInfo } from '../services/storage/persistence';
 
 export type ActiveView = 'gallery' | 'editor';
 
-const PANEL_PREFS_KEY = 'giso_panel_prefs_v1';
+const LEGACY_PANEL_PREFS_KEY = 'giso_panel_prefs_v1';
+const DUAL_PANEL_PREFS_KEY = 'giso_panel_prefs_v2';
 
 interface PanelPrefs {
   drawToolbarOpen: boolean;
@@ -11,44 +18,92 @@ interface PanelPrefs {
   libraryPanelOpen: boolean;
 }
 
-function loadInitialPanelPrefs(): PanelPrefs {
-  const defaultLibOpen = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
+type DualPanelPrefs = Record<DeviceMode, PanelPrefs>;
+
+function getDefaultPanelPrefsForMode(mode: DeviceMode): PanelPrefs {
+  const layout = mode === 'mobile' ? DEFAULT_MOBILE_LAYOUT_PROFILE : DEFAULT_DESKTOP_LAYOUT_PROFILE;
+  return {
+    drawToolbarPinned: layout.defaultDrawToolbarPinned,
+    drawToolbarOpen: layout.defaultDrawToolbarPinned,
+    libraryPanelOpen: layout.defaultLibraryOpen,
+  };
+}
+
+function loadDualPanelPrefs(): DualPanelPrefs {
+  const fallback: DualPanelPrefs = {
+    mobile: getDefaultPanelPrefsForMode('mobile'),
+    desktop: getDefaultPanelPrefsForMode('desktop'),
+  };
+  if (typeof localStorage === 'undefined') return fallback;
+
   try {
-    const raw = localStorage.getItem(PANEL_PREFS_KEY);
-    if (!raw) {
+    const rawV2 = localStorage.getItem(DUAL_PANEL_PREFS_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<Record<DeviceMode, Partial<PanelPrefs>>>;
+      const normalize = (mode: DeviceMode): PanelPrefs => {
+        const def = getDefaultPanelPrefsForMode(mode);
+        const item = parsed[mode];
+        if (!item) return def;
+        const pinned =
+          typeof item.drawToolbarPinned === 'boolean'
+            ? item.drawToolbarPinned
+            : def.drawToolbarPinned;
+        return {
+          drawToolbarPinned: pinned,
+          drawToolbarOpen: pinned,
+          libraryPanelOpen:
+            typeof item.libraryPanelOpen === 'boolean'
+              ? item.libraryPanelOpen
+              : def.libraryPanelOpen,
+        };
+      };
       return {
-        drawToolbarOpen: false,
-        drawToolbarPinned: false,
-        libraryPanelOpen: defaultLibOpen,
+        mobile: normalize('mobile'),
+        desktop: normalize('desktop'),
       };
     }
-    const parsed = JSON.parse(raw) as Partial<PanelPrefs>;
-    const pinned = typeof parsed.drawToolbarPinned === 'boolean' ? parsed.drawToolbarPinned : false;
-    return {
-      // 預設為自動隱藏模式（未釘選時初次進入收合至邊緣；釘選時固定展開）
-      drawToolbarPinned: pinned,
-      drawToolbarOpen: pinned,
-      libraryPanelOpen:
-        typeof parsed.libraryPanelOpen === 'boolean' ? parsed.libraryPanelOpen : defaultLibOpen,
-    };
+
+    // 向下相容舊版偏好：僅遷移至對應當前偵測裝置的槽位，另一端仍維持乾淨預設
+    const rawLegacy = localStorage.getItem(LEGACY_PANEL_PREFS_KEY);
+    if (rawLegacy) {
+      const legacy = JSON.parse(rawLegacy) as Partial<PanelPrefs>;
+      const curMode = detectDeviceMode();
+      const def = getDefaultPanelPrefsForMode(curMode);
+      const pinned =
+        curMode === 'desktop'
+          ? def.drawToolbarPinned
+          : typeof legacy.drawToolbarPinned === 'boolean'
+            ? legacy.drawToolbarPinned
+            : def.drawToolbarPinned;
+      fallback[curMode] = {
+        drawToolbarPinned: pinned,
+        drawToolbarOpen: pinned,
+        libraryPanelOpen:
+          typeof legacy.libraryPanelOpen === 'boolean'
+            ? legacy.libraryPanelOpen
+            : def.libraryPanelOpen,
+      };
+    }
+    return fallback;
   } catch {
-    return {
-      drawToolbarOpen: false,
-      drawToolbarPinned: false,
-      libraryPanelOpen: defaultLibOpen,
-    };
+    return fallback;
   }
 }
 
-function savePanelPrefs(prefs: PanelPrefs): void {
+function savePanelPrefsForMode(mode: DeviceMode, prefs: PanelPrefs): void {
+  if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(PANEL_PREFS_KEY, JSON.stringify(prefs));
+    const current = loadDualPanelPrefs();
+    current[mode] = prefs;
+    localStorage.setItem(DUAL_PANEL_PREFS_KEY, JSON.stringify(current));
   } catch {
     // ignore
   }
 }
 
-const initialPanelPrefs = loadInitialPanelPrefs();
+const initialDetectedMode = detectDeviceMode();
+const initialDualPanelPrefs = loadDualPanelPrefs();
+const initialPanelPrefs = initialDualPanelPrefs[initialDetectedMode];
 
 interface UiState {
   activeView: ActiveView;
@@ -63,8 +118,10 @@ interface UiState {
   outputPanelOpen: boolean;
   outputDragTarget: 'artwork' | 'view';
   outputViewZoom: number;
+  /** 目前生效面板偏好的裝置端（由自動偵測同步，無手動切換按鈕） */
+  panelPrefsDeviceMode: DeviceMode;
   drawToolbarOpen: boolean;
-  /** 繪圖工具欄是否已釘選常駐（false = 自動隱藏模式［預設］；true = 常駐固定顯示） */
+  /** 繪圖工具欄是否已釘選常駐（iPhone 預設自動隱藏 false；電腦版預設固定顯示 true） */
   drawToolbarPinned: boolean;
   libraryPanelOpen: boolean;
   /** 沉浸式全螢幕作業模式（收合頂部工具列與底部狀態列，撐滿 100dvh） */
@@ -89,6 +146,7 @@ interface UiState {
   toggleOutputPanel: () => void;
   setOutputDragTarget: (target: 'artwork' | 'view') => void;
   setOutputViewZoom: (zoom: number) => void;
+  applyDeviceModePanelPrefs: (mode: DeviceMode) => void;
   setDrawToolbarOpen: (open: boolean) => void;
   toggleDrawToolbar: () => void;
   setDrawToolbarPinned: (pinned: boolean) => void;
@@ -115,6 +173,7 @@ export const useUiStore = create<UiState>((set) => ({
   outputPanelOpen: false,
   outputDragTarget: 'artwork',
   outputViewZoom: 0.62,
+  panelPrefsDeviceMode: initialDetectedMode,
   drawToolbarOpen: initialPanelPrefs.drawToolbarOpen,
   drawToolbarPinned: initialPanelPrefs.drawToolbarPinned,
   libraryPanelOpen: initialPanelPrefs.libraryPanelOpen,
@@ -147,9 +206,22 @@ export const useUiStore = create<UiState>((set) => ({
   setOutputDragTarget: (target) => set({ outputDragTarget: target }),
   setOutputViewZoom: (zoom) => set({ outputViewZoom: zoom }),
 
+  applyDeviceModePanelPrefs: (mode) =>
+    set((s) => {
+      if (s.panelPrefsDeviceMode === mode) return s;
+      const dual = loadDualPanelPrefs();
+      const target = dual[mode];
+      return {
+        panelPrefsDeviceMode: mode,
+        drawToolbarPinned: target.drawToolbarPinned,
+        drawToolbarOpen: target.drawToolbarOpen,
+        libraryPanelOpen: target.libraryPanelOpen,
+      };
+    }),
+
   setDrawToolbarOpen: (open) =>
     set((s) => {
-      savePanelPrefs({
+      savePanelPrefsForMode(s.panelPrefsDeviceMode, {
         drawToolbarOpen: open,
         drawToolbarPinned: s.drawToolbarPinned,
         libraryPanelOpen: s.libraryPanelOpen,
@@ -159,7 +231,7 @@ export const useUiStore = create<UiState>((set) => ({
   toggleDrawToolbar: () =>
     set((s) => {
       const next = !s.drawToolbarOpen;
-      savePanelPrefs({
+      savePanelPrefsForMode(s.panelPrefsDeviceMode, {
         drawToolbarOpen: next,
         drawToolbarPinned: s.drawToolbarPinned,
         libraryPanelOpen: s.libraryPanelOpen,
@@ -169,7 +241,7 @@ export const useUiStore = create<UiState>((set) => ({
   setDrawToolbarPinned: (pinned) =>
     set((s) => {
       const nextOpen = pinned ? true : s.drawToolbarOpen;
-      savePanelPrefs({
+      savePanelPrefsForMode(s.panelPrefsDeviceMode, {
         drawToolbarOpen: nextOpen,
         drawToolbarPinned: pinned,
         libraryPanelOpen: s.libraryPanelOpen,
@@ -180,7 +252,7 @@ export const useUiStore = create<UiState>((set) => ({
     set((s) => {
       const nextPinned = !s.drawToolbarPinned;
       const nextOpen = nextPinned ? true : s.drawToolbarOpen;
-      savePanelPrefs({
+      savePanelPrefsForMode(s.panelPrefsDeviceMode, {
         drawToolbarOpen: nextOpen,
         drawToolbarPinned: nextPinned,
         libraryPanelOpen: s.libraryPanelOpen,
@@ -189,7 +261,7 @@ export const useUiStore = create<UiState>((set) => ({
     }),
   setLibraryPanelOpen: (open) =>
     set((s) => {
-      savePanelPrefs({
+      savePanelPrefsForMode(s.panelPrefsDeviceMode, {
         drawToolbarOpen: s.drawToolbarOpen,
         drawToolbarPinned: s.drawToolbarPinned,
         libraryPanelOpen: open,
@@ -199,7 +271,7 @@ export const useUiStore = create<UiState>((set) => ({
   toggleLibraryPanel: () =>
     set((s) => {
       const next = !s.libraryPanelOpen;
-      savePanelPrefs({
+      savePanelPrefsForMode(s.panelPrefsDeviceMode, {
         drawToolbarOpen: s.drawToolbarOpen,
         drawToolbarPinned: s.drawToolbarPinned,
         libraryPanelOpen: next,

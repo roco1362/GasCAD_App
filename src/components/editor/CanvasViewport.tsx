@@ -71,6 +71,7 @@ import {
   getViewportSvgTransform,
   worldToContainerPoint,
 } from '../../engine/viewport';
+import { getActiveDeviceProfile, useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
@@ -254,6 +255,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const customCategories = useLibraryStore((s) => s.customCategories);
   const showToast = useUiStore((s) => s.showToast);
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
+  const deviceSnap = useDeviceStore((s) => s.profile.snap);
 
   // 即時互動疊層狀態（懸停節點、懸停物件／端點醒目提示、鄰近靜止/移動節點、吸附目標、網格吸附點、框選矩形、繪圖草稿、HUD）
   const [hoverNode, setHoverNode] = useState<SnapNode | null>(null);
@@ -470,6 +472,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       zoom: st.zoom,
       canvasAngle: st.canvasAngle,
     };
+    const liveSnap = getActiveDeviceProfile().snap;
     const rawWorld = clientToWorldPoint(rect.left + rawScreen.x, rect.top + rawScreen.y, rect, vp);
     const snap = resolveCutCursorSnap(rawWorld, st.elements, {
       zoom: st.zoom,
@@ -480,9 +483,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         gridStyle: st.gridStyle,
         gridSpacingCm: st.gridSpacingCm,
         zoom: st.zoom,
+        snapRadiusPx: liveSnap.gridSnapRadiusPx,
       },
       customBlocks: lib.customBlocks,
       blockMetadata: lib.blockMetadata,
+      snapProfile: liveSnap,
     });
     const snappedScreen = snap.snapped ? worldToContainerPoint(snap.point.x, snap.point.y, vp) : rawScreen;
     return {
@@ -513,9 +518,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         gridStyle,
         gridSpacingCm,
         zoom,
+        snapRadiusPx: deviceSnap.gridSnapRadiusPx,
       },
       customBlocks,
       blockMetadata,
+      snapProfile: deviceSnap,
     });
     const snappedScreen = snap.snapped ? worldToContainerPoint(snap.point.x, snap.point.y, vp) : cutCursor;
     return {
@@ -542,6 +549,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     gridSpacingCm,
     customBlocks,
     blockMetadata,
+    deviceSnap,
   ]);
 
   const cutPreview = useMemo(() => {
@@ -832,6 +840,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta);
     if (!previewEl) return;
 
+    const liveSnap = getActiveDeviceProfile().snap;
     const pairRes = findClosestEndpointSnapPair(
       [previewEl],
       st.elements,
@@ -839,7 +848,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       st.snapEnabled,
       sc,
       cBlocks,
-      bMeta
+      bMeta,
+      {
+        snapRadiusPx: liveSnap.objectPairSnapRadiusPx,
+        showRadiusPx: liveSnap.nearbyShowRadiusPx,
+        midpointTiePenaltyPx: liveSnap.midpointTiePenaltyPx,
+      }
     );
     setNearbyNodes(pairRes.nearby);
     setMovingSnapNodes(pairRes.nearbyMoving);
@@ -881,11 +895,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const st = useEditorStore.getState();
     const pt = getWorldFromClient(e.clientX, e.clientY);
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+    const liveSnap = getActiveDeviceProfile().snap;
     const gridCfg = {
       showGrid: st.showGrid,
       gridStyle: st.gridStyle,
       gridSpacingCm: st.gridSpacingCm,
       zoom: st.zoom,
+      snapRadiusPx: liveSnap.gridSnapRadiusPx,
     };
 
     // 以新置入圖塊自身的自製接續點（connectionPoints）與畫布既有圖塊接續點進行點對點重合對接（不自動改角度／翻轉）
@@ -898,7 +914,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       st.snapEnabled,
       sc,
       cBlocks,
-      bMeta
+      bMeta,
+      {
+        snapRadiusPx: liveSnap.objectPairSnapRadiusPx,
+        showRadiusPx: liveSnap.nearbyShowRadiusPx,
+        midpointTiePenaltyPx: liveSnap.midpointTiePenaltyPx,
+      }
     );
 
     let finalPos: Point = pt;
@@ -976,7 +997,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const svg = svgRef.current;
     if (!svg) return;
     const st = useEditorStore.getState();
-    const cBlocks = useLibraryStore.getState().customBlocks;
+    const libState = useLibraryStore.getState();
+    const cBlocks = libState.customBlocks;
+    const bMeta = libState.blockMetadata;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
     const worldPt = getWorldFromClient(e.clientX, e.clientY);
     const target = e.target as Element | null;
@@ -1063,13 +1086,25 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 曲線繪製第 2 階段（已定起終點，點擊或拖曳決定彎度並於放開時完成）
     if (inter.mode === 'DRAW_CURVE_CTRL') {
+      const liveSnap = getActiveDeviceProfile().snap;
       const gridCfg = {
         showGrid: st.showGrid,
         gridStyle: st.gridStyle,
         gridSpacingCm: st.gridSpacingCm,
         zoom: st.zoom,
+        snapRadiusPx: liveSnap.gridSnapRadiusPx,
       };
-      const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
+      const snapRes = findNearbyAndSnapNode(
+        worldPt,
+        st.elements,
+        st.zoom,
+        st.snapEnabled,
+        sc,
+        cBlocks,
+        new Set(),
+        bMeta,
+        { snapRadiusPx: liveSnap.nodeSnapRadiusPx, showRadiusPx: liveSnap.nearbyShowRadiusPx }
+      );
       const gridSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
       const targetMid = snapRes.snap || gridSnap || worldPt;
       const ctrl = ctrlPointFromCurveMid(inter.curveP1, inter.curveP2, targetMid);
@@ -1142,11 +1177,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const elNode = target?.closest?.('[data-el-id]');
       const hitId = elNode?.getAttribute('data-el-id') ?? null;
       const hitEl = hitId ? st.elements.find((item) => item.id === hitId) : undefined;
+      const liveSnap = getActiveDeviceProfile().snap;
       const gSnap = findGridSnapPoint(worldPt, {
         showGrid: st.showGrid,
         gridStyle: st.gridStyle,
         gridSpacingCm: st.gridSpacingCm,
         zoom: st.zoom,
+        snapRadiusPx: liveSnap.gridSnapRadiusPx,
       });
       inter.mode = 'TAP_TEXT';
       inter.tapTextElId = hitEl && hitEl.defId === 'draw_text' ? hitEl.id : null;
@@ -1159,13 +1196,25 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 基礎繪圖工具：三向直線 / 曲線 / 手繪 / 多邊形(預設三角形) / 矩形 / 圓形
     if (['LINE', 'CURVE', 'FREEHAND', 'POLYGON', 'RECT', 'CIRCLE'].includes(st.activeTool)) {
+      const liveSnap = getActiveDeviceProfile().snap;
       const gridCfg = {
         showGrid: st.showGrid,
         gridStyle: st.gridStyle,
         gridSpacingCm: st.gridSpacingCm,
         zoom: st.zoom,
+        snapRadiusPx: liveSnap.gridSnapRadiusPx,
       };
-      const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
+      const snapRes = findNearbyAndSnapNode(
+        worldPt,
+        st.elements,
+        st.zoom,
+        st.snapEnabled,
+        sc,
+        cBlocks,
+        new Set(),
+        bMeta,
+        { snapRadiusPx: liveSnap.nodeSnapRadiusPx, showRadiusPx: liveSnap.nearbyShowRadiusPx }
+      );
       const gridSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
       const start = snapRes.snap || gridSnap || worldPt;
       inter.startWorld = start;
@@ -1463,11 +1512,22 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const cBlocks = libState.customBlocks;
     const bMeta = libState.blockMetadata;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+    const liveSnap = getActiveDeviceProfile().snap;
+    const nodeSnapOpts = {
+      snapRadiusPx: liveSnap.nodeSnapRadiusPx,
+      showRadiusPx: liveSnap.nearbyShowRadiusPx,
+    };
+    const pairSnapOpts = {
+      snapRadiusPx: liveSnap.objectPairSnapRadiusPx,
+      showRadiusPx: liveSnap.nearbyShowRadiusPx,
+      midpointTiePenaltyPx: liveSnap.midpointTiePenaltyPx,
+    };
     const gridCfg = {
       showGrid: st.showGrid,
       gridStyle: st.gridStyle,
       gridSpacingCm: st.gridSpacingCm,
       zoom: st.zoom,
+      snapRadiusPx: liveSnap.gridSnapRadiusPx,
     };
     const worldPt = getWorldFromClient(e.clientX, e.clientY);
 
@@ -1707,7 +1767,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         st.snapEnabled,
         sc,
         cBlocks,
-        bMeta
+        bMeta,
+        pairSnapOpts
       );
       setNearbyNodes(pairRes.nearby);
       setMovingSnapNodes(pairRes.nearbyMoving);
@@ -1765,7 +1826,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         }
         inter.dragMoved = true;
       }
-      const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
+      const snapRes = findNearbyAndSnapNode(
+        worldPt,
+        st.elements,
+        st.zoom,
+        st.snapEnabled,
+        sc,
+        cBlocks,
+        new Set(),
+        bMeta,
+        nodeSnapOpts
+      );
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
 
@@ -1815,7 +1886,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         }
         inter.dragMoved = true;
       }
-      const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
+      const snapRes = findNearbyAndSnapNode(
+        worldPt,
+        st.elements,
+        st.zoom,
+        st.snapEnabled,
+        sc,
+        cBlocks,
+        new Set(),
+        bMeta,
+        nodeSnapOpts
+      );
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
 
@@ -1868,7 +1949,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 5c. 繪製曲線第 2 階段：移動游標或拖曳手指即時拉出曲線彎度（曲線精準經過指標位置）
     if (inter.mode === 'DRAW_CURVE_CTRL') {
-      const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
+      const snapRes = findNearbyAndSnapNode(
+        worldPt,
+        st.elements,
+        st.zoom,
+        st.snapEnabled,
+        sc,
+        cBlocks,
+        new Set(),
+        bMeta,
+        nodeSnapOpts
+      );
       const gridSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
       const targetMid = snapRes.snap || gridSnap || worldPt;
       setNearbyNodes(snapRes.nearby);
@@ -1922,7 +2013,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         }
         inter.dragMoved = true;
       }
-      const snapRes = findNearbyAndSnapNode(worldPt, st.elements, st.zoom, st.snapEnabled, sc, cBlocks);
+      const snapRes = findNearbyAndSnapNode(
+        worldPt,
+        st.elements,
+        st.zoom,
+        st.snapEnabled,
+        sc,
+        cBlocks,
+        new Set(),
+        bMeta,
+        nodeSnapOpts
+      );
       const gSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
       const endPt = snapRes.snap || gSnap || worldPt;
       setNearbyNodes(snapRes.nearby);
@@ -2005,7 +2106,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         st.snapEnabled,
         sc,
         cBlocks,
-        new Set([el.id])
+        new Set([el.id]),
+        bMeta,
+        nodeSnapOpts
       );
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
@@ -2064,7 +2167,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         st.snapEnabled,
         sc,
         cBlocks,
-        new Set([el.id])
+        new Set([el.id]),
+        bMeta,
+        nodeSnapOpts
       );
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
@@ -2132,7 +2237,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         sc,
         cBlocks,
         new Set([el.id]),
-        bMeta
+        bMeta,
+        nodeSnapOpts
       );
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);

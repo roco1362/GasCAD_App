@@ -4,6 +4,7 @@ import { PX_PER_CM, WORKSPACE_MODE_MAP } from '../../constants/canvas';
 import { generateBomSummary } from '../../engine/bom';
 import { filterElementsInOutputMask } from '../../engine/outputComposer';
 import { getScaleCompactLabel } from '../../engine/scale';
+import { useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
@@ -27,6 +28,7 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
   const customCategories = useLibraryStore((s) => s.customCategories);
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const openBomModal = useUiStore((s) => s.openBomModal);
+  const useSafeAreaBottom = useDeviceStore((s) => s.profile.layout.useSafeAreaBottom);
 
   const activeElements = workspaceMode === 'OUTPUT' ? stampElements : elements;
 
@@ -70,7 +72,11 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
         : 'text-emerald-600';
 
   return (
-    <footer className="shrink-0 h-7 bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-3 flex items-center justify-between text-[11px] text-slate-500 z-20 gap-2 no-print">
+    <footer
+      className={`shrink-0 min-h-7 bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-3 flex items-center justify-between text-[11px] text-slate-500 z-20 gap-2 no-print ${
+        useSafeAreaBottom ? 'safe-area-bottom' : 'h-7'
+      }`}
+    >
       <div className="flex items-center gap-3 overflow-hidden whitespace-nowrap">
         <span
           data-tooltip={`${modeMeta.label} · ${modeMeta.desc}`}

@@ -20,6 +20,7 @@ import {
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { useCloudSyncStore } from '../../store/useCloudSyncStore';
+import { useDeviceStore } from '../../store/useDeviceStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { LibraryCategoryId, LibraryDisplayEntry } from '../../types/block';
@@ -95,22 +96,10 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const expandedRowRef = useRef<HTMLDivElement>(null);
     const dockSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
-    const [isMobileDock, setIsMobileDock] = useState<boolean>(() =>
-      typeof window !== 'undefined' ? window.innerWidth < 768 : false
+    // 依系統純自動偵測之裝置模式分流：iPhone／行動觸控強制底部單列 Dock；電腦版固定右側展開面板（互不干擾）
+    const isMobileDock = useDeviceStore(
+      (s) => s.profile.layout.libraryPlacement === 'bottom-dock'
     );
-
-    useEffect(() => {
-      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-      const mq = window.matchMedia('(max-width: 767px)');
-      const sync = () => setIsMobileDock(mq.matches);
-      sync();
-      if (typeof mq.addEventListener === 'function') {
-        mq.addEventListener('change', sync);
-        return () => mq.removeEventListener('change', sync);
-      }
-      mq.addListener(sync);
-      return () => mq.removeListener(sync);
-    }, []);
 
     // 明確訂閱所有影響圖塊清單、排序與圖塊群的狀態
     const activeCategory = useLibraryStore((s) => s.activeCategory);

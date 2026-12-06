@@ -1,3 +1,4 @@
+import type { DeviceSnapProfile } from '../constants/deviceProfiles';
 import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
 import {
@@ -252,6 +253,8 @@ export function resolveCutCursorSnap(
     gridCfg: GridSnapConfig;
     customBlocks?: CustomBlockRecord[];
     blockMetadata?: Record<string, BlockAttributesConfig>;
+    /** 依目前偵測裝置（mobile / desktop）注入對應磁吸半徑設定 */
+    snapProfile?: Partial<DeviceSnapProfile>;
   }
 ): CutCursorSnapResult {
   const {
@@ -261,12 +264,19 @@ export function resolveCutCursorSnap(
     gridCfg,
     customBlocks = [],
     blockMetadata = {},
+    snapProfile,
   } = options;
   const safeZoom = Math.max(0.2, zoom);
-  const nodeSnapRadius = 18 / safeZoom;
-  const intersectionSnapRadius = 18 / safeZoom;
-  const nearestSnapRadius = 12 / safeZoom;
-  const midpointTiePenalty = 2.5 / safeZoom;
+  const nodeSnapPx = snapProfile?.cutNodeSnapRadiusPx ?? 18;
+  const intersectionSnapPx = snapProfile?.cutIntersectionSnapRadiusPx ?? 18;
+  const nearestSnapPx = snapProfile?.cutNearestSnapRadiusPx ?? 12;
+  const showRadiusPx = snapProfile?.nearbyShowRadiusPx ?? 96;
+  const midpointPenaltyPx = snapProfile?.midpointTiePenaltyPx ?? 2.5;
+
+  const nodeSnapRadius = nodeSnapPx / safeZoom;
+  const intersectionSnapRadius = intersectionSnapPx / safeZoom;
+  const nearestSnapRadius = nearestSnapPx / safeZoom;
+  const midpointTiePenalty = midpointPenaltyPx / safeZoom;
 
   // 1. 呼叫畫布既有節點磁吸引擎（端點／頂點／中點／接續點）
   const nodeRes = findNearbyAndSnapNode(
@@ -277,7 +287,8 @@ export function resolveCutCursorSnap(
     scaleCtx,
     customBlocks,
     new Set(),
-    blockMetadata
+    blockMetadata,
+    { snapRadiusPx: nodeSnapPx, showRadiusPx }
   );
 
   if (snapEnabled) {
@@ -412,7 +423,11 @@ export function resolveCutCursorSnap(
   }
 
   // 4. 背景網點磁吸（復用畫布既有 findGridSnapPoint，尊重 showGrid 與目前網格樣式）
-  const gridSnap = findGridSnapPoint(rawWorld, gridCfg);
+  const effectiveGridCfg: GridSnapConfig =
+    gridCfg.snapRadiusPx !== undefined || snapProfile?.gridSnapRadiusPx === undefined
+      ? gridCfg
+      : { ...gridCfg, snapRadiusPx: snapProfile.gridSnapRadiusPx };
+  const gridSnap = findGridSnapPoint(rawWorld, effectiveGridCfg);
   if (gridSnap) {
     return {
       point: { x: gridSnap.x, y: gridSnap.y },

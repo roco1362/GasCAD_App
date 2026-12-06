@@ -8,6 +8,8 @@ export interface GridSnapConfig {
   gridStyle: GridStyle;
   gridSpacingCm: number;
   zoom: number;
+  /** 裝置端獨立網格吸附半徑（螢幕 px；未傳入時維持預設 14px） */
+  snapRadiusPx?: number;
 }
 
 export interface GridSnapResult {
@@ -99,7 +101,7 @@ export function findGridSnapPoint(
   if (!cfg.showGrid) return null;
   const s = getGridStepPx(cfg.gridSpacingCm);
   const safeZoom = Math.max(0.2, cfg.zoom);
-  const radius = Math.min(14 / safeZoom, s * 0.45);
+  const radius = Math.min((cfg.snapRadiusPx ?? 14) / safeZoom, s * 0.45);
   const nearest = getNearestGridPoint(worldPt, cfg.gridStyle, cfg.gridSpacingCm);
   return nearest.dist <= radius ? nearest : null;
 }
