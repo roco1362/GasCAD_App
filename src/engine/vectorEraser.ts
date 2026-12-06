@@ -1,6 +1,13 @@
-import type { ScaleContext } from '../types/block';
+import { getDefById } from '../data/blocks';
+import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
-import { evalQuadBezier, getDrawCurveMetrics, getDrawLineMetrics, localToWorld } from './geometry';
+import {
+  evalQuadBezier,
+  getDrawCurveMetrics,
+  getDrawLineMetrics,
+  getElementWorldBounds,
+  localToWorld,
+} from './geometry';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 import { pxToMeters } from './scale';
 
@@ -365,10 +372,50 @@ export interface EraseCapsuleResult {
   removedIds: string[];
 }
 
+export interface EraseCapsuleOptions {
+  customBlocks?: CustomBlockRecord[];
+  blockMetadata?: Record<string, BlockAttributesConfig>;
+  /** 碰觸未鎖定非圖框圖塊物件時一併擦除（保護 draw_text、鎖定物件與圖框） */
+  eraseBlocks?: boolean;
+}
+
+function capsuleHitsWorldBounds(
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  capA: Point,
+  capB: Point,
+  radius: number
+): boolean {
+  const expMinX = bounds.minX - radius;
+  const expMaxX = bounds.maxX + radius;
+  const expMinY = bounds.minY - radius;
+  const expMaxY = bounds.maxY + radius;
+  // 任一端點直接落入展開包圍盒內
+  if (
+    (capA.x >= expMinX && capA.x <= expMaxX && capA.y >= expMinY && capA.y <= expMaxY) ||
+    (capB.x >= expMinX && capB.x <= expMaxX && capB.y >= expMinY && capB.y <= expMaxY)
+  ) {
+    return true;
+  }
+  // 或掃掠線段切過包圍盒四條邊
+  const corners: Point[] = [
+    { x: bounds.minX, y: bounds.minY },
+    { x: bounds.maxX, y: bounds.minY },
+    { x: bounds.maxX, y: bounds.maxY },
+    { x: bounds.minX, y: bounds.maxY },
+  ];
+  for (let i = 0; i < 4; i += 1) {
+    if (findSegmentCapsuleOverlap(corners[i], corners[(i + 1) % 4], capA, capB, radius)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * 以掃掠圓形橡皮擦（從 capA 移動至 capB，世界座標半徑 radius）對畫布物件列表進行局部向量裁剪：
- * - 圓圈內的線段消失、圓圈外的線段精準保留
- * - draw_text（文字物件）、locked 物件、圖框與非線段圖塊完全不受影響
+ * - 圓圈內的幾何線段／多邊形局部消失、圓圈外精準保留
+ * - 啟用 eraseBlocks 時，碰觸未鎖定非圖框圖塊整件擦除
+ * - draw_text（文字物件）、locked 物件與圖框（isFrame）永遠受保護不受影響
  */
 export function eraseElementsWithCapsule(
   elements: CanvasElement[],
@@ -377,6 +424,7 @@ export function eraseElementsWithCapsule(
   worldRadius: number,
   scaleCtx: ScaleContext,
   allocId: () => string,
+  options: EraseCapsuleOptions = {},
 ): EraseCapsuleResult {
   if (worldRadius <= 0 || elements.length === 0) {
     return { changed: false, elements, removedIds: [] };
@@ -387,6 +435,9 @@ export function eraseElementsWithCapsule(
   const capMaxX = Math.max(capA.x, capB.x) + pad;
   const capMinY = Math.min(capA.y, capB.y) - pad;
   const capMaxY = Math.max(capA.y, capB.y) + pad;
+  const eraseBlocks = Boolean(options.eraseBlocks);
+  const customBlocks = options.customBlocks ?? [];
+  const blockMetadata = options.blockMetadata ?? {};
 
   let changed = false;
   const nextElements: CanvasElement[] = [];
@@ -394,6 +445,17 @@ export function eraseElementsWithCapsule(
 
   for (const el of elements) {
     if (!isErasableDrawElement(el)) {
+      if (eraseBlocks && !el.locked && el.defId !== 'draw_text') {
+        const def = getDefById(el.defId, customBlocks);
+        if (def && !def.isFrame && !def.isDrawShape) {
+          const bounds = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
+          if (capsuleHitsWorldBounds(bounds, capA, capB, worldRadius)) {
+            changed = true;
+            removedIds.push(el.id);
+            continue;
+          }
+        }
+      }
       nextElements.push(el);
       continue;
     }

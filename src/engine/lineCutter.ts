@@ -1,0 +1,609 @@
+import type { ScaleContext } from '../types/block';
+import type { CanvasElement, Point } from '../types/element';
+import { evalQuadBezier, getDrawCurveMetrics, getDrawLineMetrics, localToWorld } from './geometry';
+import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
+import { pxToMeters } from './scale';
+
+const EPS = 1e-8;
+const MIN_FRAGMENT_LENGTH_PX = 1.5;
+const DEDUP_DIST_PX = 0.75;
+
+/** 僅允許切割幾何線段與多邊形，嚴禁誤切文字標示（draw_text）、圖框與標準零件圖塊 */
+const CUTTABLE_GEOMETRY_DEF_IDS = new Set([
+  'draw_line',
+  'draw_curve',
+  'draw_freehand',
+  'draw_polygon',
+  'draw_rect',
+  'draw_circle',
+]);
+
+export function isCuttableGeometryElement(el: CanvasElement): boolean {
+  if (el.locked) return false;
+  return CUTTABLE_GEOMETRY_DEF_IDS.has(el.defId);
+}
+
+export interface CutIntersectionPoint {
+  x: number;
+  y: number;
+  elId: string;
+}
+
+export interface SegmentIntersection {
+  point: Point;
+  /** 切割線參數 u ∈ [0, 1] */
+  u: number;
+  /** 目標線段參數 t ∈ [0, 1] */
+  t: number;
+}
+
+/** 2D 參數式線段交點計算：切割線 (cutA → cutB) 與目標線段 (segA → segB) */
+export function intersectSegmentWithCutLine(
+  cutA: Point,
+  cutB: Point,
+  segA: Point,
+  segB: Point
+): SegmentIntersection | null {
+  const dx = cutB.x - cutA.x;
+  const dy = cutB.y - cutA.y;
+  const ex = segB.x - segA.x;
+  const ey = segB.y - segA.y;
+  const denom = dx * ey - dy * ex;
+  if (Math.abs(denom) <= EPS) return null;
+
+  const rx = segA.x - cutA.x;
+  const ry = segA.y - cutA.y;
+  const u = (rx * ey - ry * ex) / denom;
+  const t = (rx * dy - ry * dx) / denom;
+
+  if (u < -1e-6 || u > 1 + 1e-6 || t < -1e-6 || t > 1 + 1e-6) {
+    return null;
+  }
+
+  const clampedT = Math.max(0, Math.min(1, t));
+  const clampedU = Math.max(0, Math.min(1, u));
+  return {
+    point: {
+      x: segA.x + clampedT * ex,
+      y: segA.y + clampedT * ey,
+    },
+    u: clampedU,
+    t: clampedT,
+  };
+}
+
+/** 解析直線段 (cutA → cutB) 與圓 (center, radius) 的精準交點 */
+export function intersectCircleWithCutLine(
+  cutA: Point,
+  cutB: Point,
+  center: Point,
+  radius: number
+): Array<{ point: Point; u: number; angleRad: number }> {
+  if (radius <= EPS) return [];
+  const dx = cutB.x - cutA.x;
+  const dy = cutB.y - cutA.y;
+  const a = dx * dx + dy * dy;
+  if (a <= EPS) return [];
+
+  const fx = cutA.x - center.x;
+  const fy = cutA.y - center.y;
+  const b = 2 * (fx * dx + fy * dy);
+  const c = fx * fx + fy * fy - radius * radius;
+  const disc = b * b - 4 * a * c;
+  // 相切（disc ≈ 0）不切開圓周
+  if (disc <= 1e-4) return [];
+
+  const sqrtDisc = Math.sqrt(disc);
+  const roots = [(-b - sqrtDisc) / (2 * a), (-b + sqrtDisc) / (2 * a)];
+  const hits: Array<{ point: Point; u: number; angleRad: number }> = [];
+  for (const u of roots) {
+    if (u < -1e-6 || u > 1 + 1e-6) continue;
+    const cu = Math.max(0, Math.min(1, u));
+    const px = cutA.x + cu * dx;
+    const py = cutA.y + cu * dy;
+    let angleRad = Math.atan2(py - center.y, px - center.x);
+    if (angleRad < 0) angleRad += Math.PI * 2;
+    hits.push({ point: { x: px, y: py }, u: cu, angleRad });
+  }
+  return hits;
+}
+
+function polylineLength(pts: Point[]): number {
+  let total = 0;
+  for (let i = 1; i < pts.length; i += 1) {
+    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  }
+  return total;
+}
+
+function deduplicatePoints(pts: Point[]): Point[] {
+  const out: Point[] = [];
+  for (const p of pts) {
+    if (!out.some((q) => Math.hypot(q.x - p.x, q.y - p.y) <= DEDUP_DIST_PX)) {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function makeLineFragment(
+  template: CanvasElement,
+  id: string,
+  p1: Point,
+  p2: Point,
+  scaleCtx: ScaleContext
+): CanvasElement {
+  const cx = (p1.x + p2.x) / 2;
+  const cy = (p1.y + p2.y) / 2;
+  const lenPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  return {
+    ...template,
+    id,
+    defId: 'draw_line',
+    x: cx,
+    y: cy,
+    angle: 0,
+    flipX: false,
+    flipY: false,
+    x1: p1.x - cx,
+    y1: p1.y - cy,
+    x2: p2.x - cx,
+    y2: p2.y - cy,
+    cx: undefined,
+    cy: undefined,
+    w: undefined,
+    h: undefined,
+    r: undefined,
+    sides: undefined,
+    points: undefined,
+    lengthM: Math.max(0.01, Number(pxToMeters(lenPx, scaleCtx).toFixed(2))),
+  };
+}
+
+function makePolylineFragment(
+  template: CanvasElement,
+  id: string,
+  worldPts: Point[],
+  scaleCtx: ScaleContext
+): CanvasElement {
+  if (worldPts.length === 2) {
+    return makeLineFragment(template, id, worldPts[0], worldPts[1], scaleCtx);
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of worldPts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  return {
+    ...template,
+    id,
+    defId: 'draw_freehand',
+    x: cx,
+    y: cy,
+    angle: 0,
+    flipX: false,
+    flipY: false,
+    x1: undefined,
+    y1: undefined,
+    x2: undefined,
+    y2: undefined,
+    cx: undefined,
+    cy: undefined,
+    w: undefined,
+    h: undefined,
+    r: undefined,
+    sides: undefined,
+    points: worldPts.map((p) => ({ x: p.x - cx, y: p.y - cy })),
+  };
+}
+
+/** 將開放折線（手繪／曲線取樣）於與切割線相交之所有精確交點處切開為多段獨立折線 */
+function splitOpenPolyline(
+  pts: Point[],
+  cutA: Point,
+  cutB: Point
+): { hits: Point[]; segments: Point[][] } {
+  if (pts.length < 2) return { hits: [], segments: [] };
+  const hits: Point[] = [];
+  const segments: Point[][] = [];
+  let current: Point[] = [pts[0]];
+
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const hit = intersectSegmentWithCutLine(cutA, cutB, a, b);
+    if (hit) {
+      const distFromStart = Math.hypot(hit.point.x - a.x, hit.point.y - a.y);
+      const distFromEnd = Math.hypot(hit.point.x - b.x, hit.point.y - b.y);
+      // 略過僅觸及整條折線極端起點或終點的退化點
+      const isGlobalStart = i === 0 && distFromStart < MIN_FRAGMENT_LENGTH_PX;
+      const isGlobalEnd = i === pts.length - 2 && distFromEnd < MIN_FRAGMENT_LENGTH_PX;
+      if (!isGlobalStart && !isGlobalEnd) {
+        hits.push(hit.point);
+        if (Math.hypot(hit.point.x - current[current.length - 1].x, hit.point.y - current[current.length - 1].y) > 0.2) {
+          current.push(hit.point);
+        }
+        if (current.length >= 2 && polylineLength(current) >= MIN_FRAGMENT_LENGTH_PX) {
+          segments.push(current);
+        }
+        current = [hit.point];
+      }
+    }
+    if (Math.hypot(b.x - current[current.length - 1].x, b.y - current[current.length - 1].y) > 0.2) {
+      current.push(b);
+    }
+  }
+
+  if (current.length >= 2 && polylineLength(current) >= MIN_FRAGMENT_LENGTH_PX) {
+    segments.push(current);
+  }
+
+  const dedupHits = deduplicatePoints(hits);
+  if (dedupHits.length === 0) {
+    return { hits: [], segments: [] };
+  }
+  return { hits: dedupHits, segments };
+}
+
+/**
+ * 將封閉多邊形／矩形在所有紅色交點處切開為連續獨立區段（方式 B，方案 A）：
+ * - 例：一刀橫切矩形（左、右共 2 處交點）→ 切出「上 U 型獨立區段」與「下 U 型獨立區段」
+ * - 僅切到 1 條邊（1 處交點）→ 於該交點切開為 1 條開放折線
+ */
+function splitClosedPolygon(
+  worldVerts: Point[],
+  cutA: Point,
+  cutB: Point
+): { hits: Point[]; segments: Point[][] } {
+  const n = worldVerts.length;
+  if (n < 3) return { hits: [], segments: [] };
+
+  const ring: Array<{ pt: Point; isCut: boolean }> = [];
+  const rawHits: Point[] = [];
+
+  for (let i = 0; i < n; i += 1) {
+    const v1 = worldVerts[i];
+    const v2 = worldVerts[(i + 1) % n];
+
+    // 加入起點頂點（若前一條邊末尾已在該頂點打過切割標記則不重複加入）
+    if (
+      ring.length === 0 ||
+      Math.hypot(ring[ring.length - 1].pt.x - v1.x, ring[ring.length - 1].pt.y - v1.y) > 0.25
+    ) {
+      ring.push({ pt: v1, isCut: false });
+    }
+
+    const hit = intersectSegmentWithCutLine(cutA, cutB, v1, v2);
+    if (hit) {
+      rawHits.push(hit.point);
+      const d1 = Math.hypot(hit.point.x - v1.x, hit.point.y - v1.y);
+      const d2 = Math.hypot(hit.point.x - v2.x, hit.point.y - v2.y);
+      if (d1 <= 0.5) {
+        ring[ring.length - 1].isCut = true;
+      } else if (d2 <= 0.5) {
+        // 將於下一邊開頭或首點標記
+        if (i === n - 1 && ring.length > 0) {
+          ring[0].isCut = true;
+        } else {
+          ring.push({ pt: v2, isCut: true });
+        }
+      } else {
+        ring.push({ pt: hit.point, isCut: true });
+      }
+    }
+  }
+
+  // 若末尾點與首點重合（因交點恰落於 V0），合併標記
+  if (
+    ring.length > 1 &&
+    Math.hypot(ring[ring.length - 1].pt.x - ring[0].pt.x, ring[ring.length - 1].pt.y - ring[0].pt.y) <= 0.5
+  ) {
+    ring[0].isCut = ring[0].isCut || ring[ring.length - 1].isCut;
+    ring.pop();
+  }
+
+  const cutIndices: number[] = [];
+  for (let i = 0; i < ring.length; i += 1) {
+    if (ring[i].isCut) cutIndices.push(i);
+  }
+
+  const dedupHits = deduplicatePoints(rawHits);
+  if (cutIndices.length === 0 || dedupHits.length === 0) {
+    return { hits: [], segments: [] };
+  }
+
+  const segments: Point[][] = [];
+  const m = ring.length;
+
+  if (cutIndices.length === 1) {
+    // 單一交點：自交點繞一圈回到交點成為單一開放折線
+    const startIdx = cutIndices[0];
+    const pts: Point[] = [];
+    for (let step = 0; step <= m; step += 1) {
+      pts.push(ring[(startIdx + step) % m].pt);
+    }
+    if (polylineLength(pts) >= MIN_FRAGMENT_LENGTH_PX) {
+      segments.push(pts);
+    }
+    return { hits: dedupHits, segments };
+  }
+
+  // 2 處以上交點：每對相鄰交點間切成 1 個連續獨立區段
+  for (let k = 0; k < cutIndices.length; k += 1) {
+    const startIdx = cutIndices[k];
+    const endIdx = cutIndices[(k + 1) % cutIndices.length];
+    const pts: Point[] = [ring[startIdx].pt];
+    let idx = startIdx;
+    let guard = 0;
+    while (idx !== endIdx && guard <= m) {
+      idx = (idx + 1) % m;
+      pts.push(ring[idx].pt);
+      guard += 1;
+    }
+    if (pts.length >= 2 && polylineLength(pts) >= MIN_FRAGMENT_LENGTH_PX) {
+      segments.push(pts);
+    }
+  }
+
+  return { hits: dedupHits, segments };
+}
+
+/** 將圓形於交點角度處切開為獨立平滑弧段折線 */
+function splitCircleAtAngles(center: Point, radius: number, anglesRad: number[]): Point[][] {
+  if (anglesRad.length === 0) return [];
+  const sorted = [...anglesRad].sort((a, b) => a - b);
+  const arcs: Point[][] = [];
+
+  const buildArc = (startRad: number, endRad: number): Point[] => {
+    let sweep = endRad - startRad;
+    if (sweep <= 0) sweep += Math.PI * 2;
+    const arcLen = sweep * radius;
+    const steps = Math.max(8, Math.min(96, Math.ceil(arcLen / 4)));
+    const pts: Point[] = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const a = startRad + (sweep * i) / steps;
+      pts.push({ x: center.x + Math.cos(a) * radius, y: center.y + Math.sin(a) * radius });
+    }
+    return pts;
+  };
+
+  if (sorted.length === 1) {
+    const pts = buildArc(sorted[0], sorted[0] + Math.PI * 2);
+    if (polylineLength(pts) >= MIN_FRAGMENT_LENGTH_PX) arcs.push(pts);
+    return arcs;
+  }
+
+  for (let i = 0; i < sorted.length; i += 1) {
+    const a0 = sorted[i];
+    const a1 = sorted[(i + 1) % sorted.length];
+    const pts = buildArc(a0, a1);
+    if (polylineLength(pts) >= MIN_FRAGMENT_LENGTH_PX) arcs.push(pts);
+  }
+  return arcs;
+}
+
+/** 計算切割線 (cutA → cutB) 與畫布上所有可切割幾何線段／多邊形之即時交點預覽（紅點） */
+export function computeCutIntersections(
+  elements: CanvasElement[],
+  cutA: Point,
+  cutB: Point
+): CutIntersectionPoint[] {
+  if (Math.hypot(cutB.x - cutA.x, cutB.y - cutA.y) < 2) return [];
+  const allHits: CutIntersectionPoint[] = [];
+
+  for (const el of elements) {
+    if (!isCuttableGeometryElement(el)) continue;
+
+    if (el.defId === 'draw_line') {
+      const m = getDrawLineMetrics(el);
+      const hit = intersectSegmentWithCutLine(cutA, cutB, m.p1, m.p2);
+      if (
+        hit &&
+        Math.hypot(hit.point.x - m.p1.x, hit.point.y - m.p1.y) >= MIN_FRAGMENT_LENGTH_PX &&
+        Math.hypot(hit.point.x - m.p2.x, hit.point.y - m.p2.y) >= MIN_FRAGMENT_LENGTH_PX
+      ) {
+        allHits.push({ x: hit.point.x, y: hit.point.y, elId: el.id });
+      }
+      continue;
+    }
+
+    if (el.defId === 'draw_freehand' && Array.isArray(el.points) && el.points.length >= 2) {
+      const worldPts = el.points.map((p) => localToWorld(el, p.x, p.y));
+      const res = splitOpenPolyline(worldPts, cutA, cutB);
+      for (const h of res.hits) {
+        allHits.push({ x: h.x, y: h.y, elId: el.id });
+      }
+      continue;
+    }
+
+    if (el.defId === 'draw_curve') {
+      const m = getDrawCurveMetrics(el);
+      const steps = Math.max(28, Math.min(120, Math.ceil(m.arcLengthPx / 3)));
+      const sampled: Point[] = [];
+      for (let i = 0; i <= steps; i += 1) {
+        sampled.push(evalQuadBezier(m.p1, m.ctrl, m.p2, i / steps));
+      }
+      const res = splitOpenPolyline(sampled, cutA, cutB);
+      for (const h of res.hits) {
+        allHits.push({ x: h.x, y: h.y, elId: el.id });
+      }
+      continue;
+    }
+
+    if (el.defId === 'draw_polygon' || el.defId === 'draw_rect' || el.defId === 'draw_circle') {
+      const dims = getPolygonElementDimensions(el);
+      if (dims.sides === 0) {
+        const hits = intersectCircleWithCutLine(cutA, cutB, { x: el.x, y: el.y }, dims.r);
+        for (const h of hits) {
+          allHits.push({ x: h.point.x, y: h.point.y, elId: el.id });
+        }
+      } else {
+        const worldVerts = getPolygonLocalVertices(el).map((p) => localToWorld(el, p.x, p.y));
+        const res = splitClosedPolygon(worldVerts, cutA, cutB);
+        for (const h of res.hits) {
+          allHits.push({ x: h.x, y: h.y, elId: el.id });
+        }
+      }
+    }
+  }
+
+  return allHits;
+}
+
+export interface CutLineResult {
+  changed: boolean;
+  elements: CanvasElement[];
+  cutCount: number;
+  splitElementCount: number;
+}
+
+/**
+ * 以拉線切割線 (cutA → cutB) 精準切開所有相交之幾何線段與多邊形：
+ * - 完整保留原本的線寬、顏色、虛線與群組屬性
+ * - 嚴格跳過文字標示（draw_text）、鎖定物件、圖框與標準零件圖塊
+ */
+export function cutElementsWithLine(
+  elements: CanvasElement[],
+  cutA: Point,
+  cutB: Point,
+  scaleCtx: ScaleContext,
+  allocId: () => string
+): CutLineResult {
+  if (Math.hypot(cutB.x - cutA.x, cutB.y - cutA.y) < 2 || elements.length === 0) {
+    return { changed: false, elements, cutCount: 0, splitElementCount: 0 };
+  }
+
+  let changed = false;
+  let cutCount = 0;
+  let splitElementCount = 0;
+  const nextElements: CanvasElement[] = [];
+
+  for (const el of elements) {
+    if (!isCuttableGeometryElement(el)) {
+      nextElements.push(el);
+      continue;
+    }
+
+    // 1. 直線（draw_line）→ 精準切為 2 條獨立 draw_line
+    if (el.defId === 'draw_line') {
+      const m = getDrawLineMetrics(el);
+      const hit = intersectSegmentWithCutLine(cutA, cutB, m.p1, m.p2);
+      if (
+        !hit ||
+        Math.hypot(hit.point.x - m.p1.x, hit.point.y - m.p1.y) < MIN_FRAGMENT_LENGTH_PX ||
+        Math.hypot(hit.point.x - m.p2.x, hit.point.y - m.p2.y) < MIN_FRAGMENT_LENGTH_PX
+      ) {
+        nextElements.push(el);
+        continue;
+      }
+      changed = true;
+      cutCount += 1;
+      splitElementCount += 1;
+      nextElements.push(makeLineFragment(el, el.id, m.p1, hit.point, scaleCtx));
+      nextElements.push(makeLineFragment(el, allocId(), hit.point, m.p2, scaleCtx));
+      continue;
+    }
+
+    // 2. 手繪折線（draw_freehand）→ 於交點處切為獨立折線段
+    if (el.defId === 'draw_freehand' && Array.isArray(el.points) && el.points.length >= 2) {
+      const worldPts = el.points.map((p) => localToWorld(el, p.x, p.y));
+      const res = splitOpenPolyline(worldPts, cutA, cutB);
+      if (res.hits.length === 0 || res.segments.length === 0) {
+        nextElements.push(el);
+        continue;
+      }
+      changed = true;
+      cutCount += res.hits.length;
+      splitElementCount += 1;
+      res.segments.forEach((seg, idx) => {
+        const fragId = idx === 0 ? el.id : allocId();
+        nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx));
+      });
+      continue;
+    }
+
+    // 3. 二次曲線（draw_curve）→ 於交點處切為獨立平滑曲線段
+    if (el.defId === 'draw_curve') {
+      const m = getDrawCurveMetrics(el);
+      const steps = Math.max(28, Math.min(120, Math.ceil(m.arcLengthPx / 3)));
+      const sampled: Point[] = [];
+      for (let i = 0; i <= steps; i += 1) {
+        sampled.push(evalQuadBezier(m.p1, m.ctrl, m.p2, i / steps));
+      }
+      const res = splitOpenPolyline(sampled, cutA, cutB);
+      if (res.hits.length === 0 || res.segments.length === 0) {
+        nextElements.push(el);
+        continue;
+      }
+      changed = true;
+      cutCount += res.hits.length;
+      splitElementCount += 1;
+      res.segments.forEach((seg, idx) => {
+        const fragId = idx === 0 ? el.id : allocId();
+        nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx));
+      });
+      continue;
+    }
+
+    // 4. 多邊形／矩形／圓形（draw_polygon / draw_rect / draw_circle）
+    if (el.defId === 'draw_polygon' || el.defId === 'draw_rect' || el.defId === 'draw_circle') {
+      const dims = getPolygonElementDimensions(el);
+
+      if (dims.sides === 0) {
+        const hits = intersectCircleWithCutLine(cutA, cutB, { x: el.x, y: el.y }, dims.r);
+        if (hits.length === 0) {
+          nextElements.push(el);
+          continue;
+        }
+        const arcs = splitCircleAtAngles(
+          { x: el.x, y: el.y },
+          dims.r,
+          hits.map((h) => h.angleRad)
+        );
+        if (arcs.length === 0) {
+          nextElements.push(el);
+          continue;
+        }
+        changed = true;
+        cutCount += hits.length;
+        splitElementCount += 1;
+        arcs.forEach((arc, idx) => {
+          const fragId = idx === 0 ? el.id : allocId();
+          nextElements.push(makePolylineFragment(el, fragId, arc, scaleCtx));
+        });
+        continue;
+      }
+
+      const worldVerts = getPolygonLocalVertices(el).map((p) => localToWorld(el, p.x, p.y));
+      const res = splitClosedPolygon(worldVerts, cutA, cutB);
+      if (res.hits.length === 0 || res.segments.length === 0) {
+        nextElements.push(el);
+        continue;
+      }
+      changed = true;
+      cutCount += res.hits.length;
+      splitElementCount += 1;
+      res.segments.forEach((seg, idx) => {
+        const fragId = idx === 0 ? el.id : allocId();
+        nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx));
+      });
+      continue;
+    }
+
+    nextElements.push(el);
+  }
+
+  return {
+    changed,
+    elements: changed ? nextElements : elements,
+    cutCount,
+    splitElementCount,
+  };
+}

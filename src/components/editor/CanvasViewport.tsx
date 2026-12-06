@@ -37,6 +37,7 @@ import {
   updateLeaderElbowFromPointer,
   updateLeaderTextFromPointer,
 } from '../../engine/labelLayout';
+import { computeCutIntersections } from '../../engine/lineCutter';
 import { buildMarqueeRect, selectElementsByMarquee, type MarqueeRect } from '../../engine/marquee';
 import { resolveElementMaterialState } from '../../engine/materialCatalog';
 import {
@@ -115,7 +116,8 @@ type InteractionMode =
   | 'DRAW_RECT'
   | 'DRAW_CIRCLE'
   | 'TAP_TEXT'
-  | 'ERASE_STROKE';
+  | 'ERASE_STROKE'
+  | 'CUT_MOVE';
 
 interface PointerInteractionRef {
   mode: InteractionMode;
@@ -140,6 +142,7 @@ interface PointerInteractionRef {
   overLibrary: boolean;
   startedFromEmptySpace: boolean;
   labelGrabOffsetPx: number;
+  relativeStartScreen: Point;
   loopWarned?: boolean;
 }
 
@@ -263,8 +266,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const [hudText, setHudText] = useState<string | null>(null);
   const [inlineTextEdit, setInlineTextEdit] = useState<InlineTextEditState | null>(null);
   const [eraserCursor, setEraserCursor] = useState<Point | null>(null);
+  const eraserCursorRef = useRef<Point | null>(null);
   const [isErasingActive, setIsErasingActive] = useState(false);
   const [isAdjustingEraserSize, setIsAdjustingEraserSize] = useState(false);
+  const [cutCursor, setCutCursor] = useState<Point | null>(null);
+  const cutCursorRef = useRef<Point | null>(null);
+  const [cutStartWorld, setCutStartWorld] = useState<Point | null>(null);
+  const cutStartWorldRef = useRef<Point | null>(null);
+  const [isDraggingCutCursor, setIsDraggingCutCursor] = useState(false);
 
   const inlineTextInputRef = useRef<HTMLInputElement | null>(null);
   const inlineTextEditRef = useRef<InlineTextEditState | null>(null);
@@ -373,6 +382,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     overLibrary: false,
     startedFromEmptySpace: false,
     labelGrabOffsetPx: 0,
+    relativeStartScreen: { x: 0, y: 0 },
   });
 
   useEffect(() => {
@@ -401,7 +411,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setGridSnapPoint(null);
       const c = containerRef.current;
       if (c) {
-        setEraserCursor((prev) => prev ?? { x: c.clientWidth / 2, y: c.clientHeight / 2 });
+        setEraserCursor((prev) => {
+          const next = prev ?? { x: c.clientWidth / 2, y: c.clientHeight / 2 };
+          eraserCursorRef.current = next;
+          return next;
+        });
       }
     } else {
       if (inter.mode === 'ERASE_STROKE') {
@@ -409,11 +423,98 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.lastEraserWorld = null;
         inter.erasedInStroke = false;
       }
+      eraserCursorRef.current = null;
       setEraserCursor(null);
       setIsErasingActive(false);
       setIsAdjustingEraserSize(false);
     }
+
+    if (activeTool === 'CUT' && workspaceMode === 'DRAW') {
+      setHoveredElId(null);
+      setHoveredHandleKey(null);
+      setHoverNode(null);
+      setGridSnapPoint(null);
+      const c = containerRef.current;
+      if (c) {
+        setCutCursor((prev) => {
+          const next = prev ?? { x: c.clientWidth / 2, y: c.clientHeight / 2 };
+          cutCursorRef.current = next;
+          return next;
+        });
+      }
+    } else {
+      if (inter.mode === 'CUT_MOVE') {
+        inter.mode = null;
+      }
+      cutCursorRef.current = null;
+      cutStartWorldRef.current = null;
+      setCutCursor(null);
+      setCutStartWorld(null);
+      setIsDraggingCutCursor(false);
+    }
   }, [activeTool, workspaceMode]);
+
+  const resolveCutCursorWorld = (): Point | null => {
+    const svg = svgRef.current;
+    const pt = cutCursorRef.current || cutCursor;
+    if (!svg || !pt) return null;
+    const rect = svg.getBoundingClientRect();
+    const st = useEditorStore.getState();
+    return clientToWorldPoint(rect.left + pt.x, rect.top + pt.y, rect, {
+      panX: st.panX,
+      panY: st.panY,
+      zoom: st.zoom,
+      canvasAngle: st.canvasAngle,
+    });
+  };
+
+  const cutPreview = useMemo(() => {
+    if (workspaceMode !== 'DRAW' || activeTool !== 'CUT' || !cutStartWorld || !cutCursor) {
+      return null;
+    }
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    const endWorld = clientToWorldPoint(rect.left + cutCursor.x, rect.top + cutCursor.y, rect, {
+      panX,
+      panY,
+      zoom,
+      canvasAngle,
+    });
+    const intersections = computeCutIntersections(elements, cutStartWorld, endWorld);
+    return {
+      startWorld: cutStartWorld,
+      endWorld,
+      intersections,
+    };
+  }, [workspaceMode, activeTool, cutStartWorld, cutCursor, elements, panX, panY, zoom, canvasAngle]);
+
+  const confirmCutStart = () => {
+    const pt = resolveCutCursorWorld();
+    if (!pt) return;
+    cutStartWorldRef.current = pt;
+    setCutStartWorld(pt);
+    showToast('已定切割起點，滑動畫布任意處拉出切割線');
+  };
+
+  const resetCutLine = () => {
+    cutStartWorldRef.current = null;
+    setCutStartWorld(null);
+  };
+
+  const executeCutLine = () => {
+    const startPt = cutStartWorldRef.current;
+    const endPt = resolveCutCursorWorld();
+    if (!startPt || !endPt) return;
+    const res = useEditorStore.getState().cutDrawElementsByLine(startPt, endPt);
+    if (res.changed) {
+      showToast(`✂ 已於 ${res.cutCount} 處交點切開 ${res.splitElementCount} 個物件（2 指輕點可復原）`);
+      cutStartWorldRef.current = null;
+      setCutStartWorld(null);
+    } else {
+      showToast('切割線未與可切割之線段或多邊形相交（文字與圖塊受保護）');
+    }
+  };
 
   // 雙指觸控縮放追蹤狀態（2指外撥放大、2指往內縮小）與多指輕點復原／重做狀態機
   const activeTouchesRef = useRef<Map<number, Point>>(new Map());
@@ -919,29 +1020,42 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 局部圓圈橡皮擦：按住並移動圓圈時僅裁除圓內線段、圓外完整保留，文字物件與鎖定物件不受影響
+    // 相對位移「小紅點範圍橡皮擦」：於畫布任意處按住滑動，紅點依相對位移量 (Δx, Δy) 移動，絕不跳至手指下方
     if (st.activeTool === 'ERASER') {
       const rect = svg.getBoundingClientRect();
-      setEraserCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+      const curScreen = eraserCursorRef.current ?? { x: rect.width / 2, y: rect.height / 2 };
+      eraserCursorRef.current = curScreen;
+      setEraserCursor(curScreen);
+      const curWorld = getWorldFromClient(rect.left + curScreen.x, rect.top + curScreen.y);
       setIsErasingActive(true);
       inter.mode = 'ERASE_STROKE';
       inter.startClient = { x: e.clientX, y: e.clientY };
-      inter.startWorld = worldPt;
-      inter.lastEraserWorld = worldPt;
+      inter.relativeStartScreen = { x: curScreen.x, y: curScreen.y };
+      inter.startWorld = curWorld;
+      inter.lastEraserWorld = curWorld;
       inter.dragMoved = false;
       inter.historyPushed = false;
       inter.erasedInStroke = false;
 
-      // 滑鼠／觸控筆按下即刻擦除；手指觸控留待滑動或單指放開才擦除，避免雙指捏合縮放誤咬線段
-      if (e.pointerType !== 'touch') {
-        const worldRadius = st.eraserSize / 2 / Math.max(0.05, st.zoom);
-        const didErase = st.eraseDrawAtCapsule(worldPt, worldPt, worldRadius, true);
-        if (didErase) {
-          inter.historyPushed = true;
-          inter.erasedInStroke = true;
-        }
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
       }
+      return;
+    }
 
+    // 相對位移「拉線切割工具（方式 B）」：於畫布任意處按住滑動控制紅點十字準心，輕點或按鈕依序定起點與確認切割
+    if (st.activeTool === 'CUT') {
+      const rect = svg.getBoundingClientRect();
+      const curScreen = cutCursorRef.current ?? { x: rect.width / 2, y: rect.height / 2 };
+      cutCursorRef.current = curScreen;
+      setCutCursor(curScreen);
+      setIsDraggingCutCursor(true);
+      inter.mode = 'CUT_MOVE';
+      inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.relativeStartScreen = { x: curScreen.x, y: curScreen.y };
+      inter.dragMoved = false;
       try {
         svg.setPointerCapture(e.pointerId);
       } catch {
@@ -1285,14 +1399,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     };
     const worldPt = getWorldFromClient(e.clientX, e.clientY);
 
-    // 1. 游標未按住時：平時圖塊保持純淨不顯示接續點；僅基礎繪圖線段／端點手把顯示懸停提示
+    // 1. 游標未按住時：相對位移工具（橡皮擦／拉線切割）維持紅點原地不動，避免游標跳移
     if (!inter.mode) {
-      if (st.activeTool === 'ERASER' && st.workspaceMode === 'DRAW') {
-        const svg = svgRef.current;
-        if (svg) {
-          const rect = svg.getBoundingClientRect();
-          setEraserCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top });
-        }
+      if ((st.activeTool === 'ERASER' || st.activeTool === 'CUT') && st.workspaceMode === 'DRAW') {
         if (hoveredHandleKey !== null) setHoveredHandleKey(null);
         if (hoveredElId !== null) setHoveredElId(null);
         if (hoverNode) setHoverNode(null);
@@ -1393,26 +1502,61 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     onCursorWorldChange(worldPt);
 
-    // 1a. 局部圓圈橡皮擦拖曳：掃掠膠囊精準裁掉圓內線段，圈外完整保留（文字不受影響）
+    // 1a. 相對位移小紅點橡皮擦拖曳：依指標相對位移 (Δx, Δy) 移動紅點游標，掃掠碰觸線段／多邊形／非圖框圖塊即時擦除
     if (inter.mode === 'ERASE_STROKE') {
       const svg = svgRef.current;
-      if (svg) {
-        const rect = svg.getBoundingClientRect();
-        setEraserCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top });
-      }
-      if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 2) {
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      const dx = e.clientX - inter.startClient.x;
+      const dy = e.clientY - inter.startClient.y;
+      if (Math.hypot(dx, dy) > 2) {
         inter.dragMoved = true;
       }
-      if (e.pointerType !== 'touch' || inter.dragMoved) {
+      const nextScreen: Point = {
+        x: Math.max(8, Math.min(rect.width - 8, inter.relativeStartScreen.x + dx)),
+        y: Math.max(8, Math.min(rect.height - 8, inter.relativeStartScreen.y + dy)),
+      };
+      eraserCursorRef.current = nextScreen;
+      setEraserCursor(nextScreen);
+      const curEraserWorld = getWorldFromClient(rect.left + nextScreen.x, rect.top + nextScreen.y);
+      onCursorWorldChange(curEraserWorld);
+      if (inter.dragMoved) {
         const worldRadius = st.eraserSize / 2 / Math.max(0.05, st.zoom);
         const fromPt = inter.lastEraserWorld || inter.startWorld;
-        const didErase = st.eraseDrawAtCapsule(fromPt, worldPt, worldRadius, !inter.historyPushed);
+        const didErase = st.eraseDrawAtCapsule(
+          fromPt,
+          curEraserWorld,
+          worldRadius,
+          !inter.historyPushed,
+          cBlocks,
+          bMeta
+        );
         if (didErase) {
           inter.historyPushed = true;
           inter.erasedInStroke = true;
         }
-        inter.lastEraserWorld = worldPt;
+        inter.lastEraserWorld = curEraserWorld;
       }
+      return;
+    }
+
+    // 1a2. 相對位移拉線切割工具：依指標相對位移 (Δx, Δy) 移動紅點十字準心（零手指遮擋）
+    if (inter.mode === 'CUT_MOVE') {
+      const svg = svgRef.current;
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      const dx = e.clientX - inter.startClient.x;
+      const dy = e.clientY - inter.startClient.y;
+      if (Math.hypot(dx, dy) > 4) {
+        inter.dragMoved = true;
+      }
+      const nextScreen: Point = {
+        x: Math.max(8, Math.min(rect.width - 8, inter.relativeStartScreen.x + dx)),
+        y: Math.max(8, Math.min(rect.height - 8, inter.relativeStartScreen.y + dy)),
+      };
+      cutCursorRef.current = nextScreen;
+      setCutCursor(nextScreen);
+      onCursorWorldChange(getWorldFromClient(rect.left + nextScreen.x, rect.top + nextScreen.y));
       return;
     }
 
@@ -2334,18 +2478,34 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // G. 完成局部圓圈橡皮擦筆畫（觸控單點放開直接擦除該圓範圍）
+    // G. 完成相對位移小紅點橡皮擦筆畫（未滑動之輕點直接擦除目前小紅點所在範圍）
     if (inter.mode === 'ERASE_STROKE') {
-      if (e.pointerType === 'touch' && !inter.dragMoved) {
+      if (!inter.dragMoved) {
         const worldRadius = st.eraserSize / 2 / Math.max(0.05, st.zoom);
         st.eraseDrawAtCapsule(
           inter.startWorld,
           inter.startWorld,
           worldRadius,
-          !inter.historyPushed
+          !inter.historyPushed,
+          cBlocks,
+          bMeta
         );
       }
       setIsErasingActive(false);
+    }
+
+    // H. 相對位移拉線切割工具（輕點未拖曳：步驟 1 定起點、步驟 2 確認切割）
+    if (inter.mode === 'CUT_MOVE') {
+      setIsDraggingCutCursor(false);
+      if (!inter.dragMoved) {
+        if (!cutStartWorldRef.current) {
+          confirmCutStart();
+        } else if (cutPreview && cutPreview.intersections.length > 0) {
+          executeCutLine();
+        } else {
+          showToast('請滑動畫布將切割線拉過欲切割的線段或多邊形');
+        }
+      }
     }
 
     // 清理互動暫存狀態
@@ -2359,6 +2519,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.anchorOffset = null;
     inter.resizeElId = null;
     setIsErasingActive(false);
+    setIsDraggingCutCursor(false);
     setMarquee(null);
     setDraftShape(null);
     setNearbyNodes([]);
@@ -2412,6 +2573,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.resizeElId = null;
     setIsPanning(false);
     setIsErasingActive(false);
+    setIsDraggingCutCursor(false);
     setMarquee(null);
     setDraftShape(null);
     setNearbyNodes([]);
@@ -3225,6 +3387,52 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               />
             )}
 
+            {/* 拉線切割即時虛線輔助線與紅色交點圓點預覽 */}
+            {cutPreview && (() => {
+              const inv = 1 / Math.sqrt(Math.max(0.25, zoom));
+              return (
+                <g className="pointer-events-none">
+                  <line
+                    x1={cutPreview.startWorld.x}
+                    y1={cutPreview.startWorld.y}
+                    x2={cutPreview.endWorld.x}
+                    y2={cutPreview.endWorld.y}
+                    stroke="#dc2626"
+                    strokeWidth={1.8 * inv}
+                    strokeDasharray={`${6 * inv} ${4 * inv}`}
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={cutPreview.startWorld.x}
+                    cy={cutPreview.startWorld.y}
+                    r={4.2 * inv}
+                    fill="#dc2626"
+                    stroke="#ffffff"
+                    strokeWidth={1.5 * inv}
+                  />
+                  {cutPreview.intersections.map((hit, idx) => (
+                    <g key={`cut_hit_${hit.elId}_${idx}`}>
+                      <circle
+                        cx={hit.x}
+                        cy={hit.y}
+                        r={9.5 * inv}
+                        fill="#dc2626"
+                        fillOpacity={0.26}
+                      />
+                      <circle
+                        cx={hit.x}
+                        cy={hit.y}
+                        r={4.5 * inv}
+                        fill="#dc2626"
+                        stroke="#ffffff"
+                        strokeWidth={1.5 * inv}
+                      />
+                    </g>
+                  ))}
+                </g>
+              );
+            })()}
+
             {/* 懸停最近節點提示（端點圓圈 / 中點三角） */}
             {hoverNode && <NodeMarker node={hoverNode} color="#10b981" />}
 
@@ -3306,7 +3514,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         />
       )}
 
-      {/* 局部圓圈橡皮擦即時範圍圓圈（獨立 GPU 合成 HTML 圖層，點工具即出現、移動／調大小即時同步） */}
+      {/* 相對位移「小紅點範圍橡皮擦」游標（獨立 GPU 合成 HTML 圖層，不跳到手指正下方、零遮擋） */}
       {workspaceMode === 'DRAW' &&
         activeTool === 'ERASER' &&
         (() => {
@@ -3329,16 +3537,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               }}
               className={`no-print pointer-events-none absolute left-0 top-0 z-20 rounded-full will-change-transform flex items-center justify-center ${
                 isErasingActive
-                  ? 'border-2 border-solid border-rose-600 bg-rose-500/15 shadow-[0_0_0_1px_rgba(255,255,255,0.9)]'
-                  : 'border-[1.8px] border-dashed border-rose-500/90 bg-rose-500/[0.07] shadow-[0_0_0_1px_rgba(255,255,255,0.85)]'
+                  ? 'border-2 border-solid border-rose-600 bg-rose-500/18 shadow-[0_0_0_1.5px_rgba(255,255,255,0.95)]'
+                  : 'border-[1.8px] border-dashed border-rose-500 bg-rose-500/[0.08] shadow-[0_0_0_1.5px_rgba(255,255,255,0.9)]'
               }`}
             >
-              <span className="w-1 h-1 rounded-full bg-rose-600/80" />
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 ring-2 ring-white shadow-sm" />
             </div>
           );
         })()}
 
-      {/* 橡皮擦範圍大小浮動調整列（選取橡皮擦時自動浮出，切換他工具自動隱藏） */}
+      {/* 橡皮擦範圍大小與相對位移提示列（選取橡皮擦時自動浮出，切換他工具自動隱藏） */}
       {workspaceMode === 'DRAW' && activeTool === 'ERASER' && (
         <div
           id="eraser-size-bar"
@@ -3346,19 +3554,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           onPointerUp={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
-          className="no-print absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-lg shadow-slate-900/10 px-2.5 py-1.5 text-xs max-w-[92vw]"
+          className="no-print absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-lg shadow-slate-900/10 px-2.5 py-1.5 text-xs max-w-[94vw]"
         >
           <span className="flex items-center gap-1.5 shrink-0 font-semibold text-slate-700">
             <span className="w-5 h-5 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center">
-              <span
-                className="rounded-full border-[1.5px] border-rose-500 bg-rose-500/15"
-                style={{
-                  width: `${Math.max(6, Math.min(16, Math.round((eraserSize / ERASER_MAX_SIZE) * 16)))}px`,
-                  height: `${Math.max(6, Math.min(16, Math.round((eraserSize / ERASER_MAX_SIZE) * 16)))}px`,
-                }}
-              />
+              <span className="w-2 h-2 rounded-full bg-rose-600" />
             </span>
-            <span className="hidden sm:inline text-[11px]">橡皮擦</span>
+            <span className="hidden sm:inline text-[11px]">滑動畫布任意處移紅點</span>
           </span>
 
           <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg shrink-0">
@@ -3393,12 +3595,90 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             onPointerCancel={() => setIsAdjustingEraserSize(false)}
             onBlur={() => setIsAdjustingEraserSize(false)}
             onChange={(e) => setEraserSize(Number(e.target.value))}
-            className="w-24 sm:w-32 accent-rose-600 h-1.5"
+            className="w-20 sm:w-28 accent-rose-600 h-1.5"
           />
 
           <span className="w-9 text-right font-mono font-bold text-[11px] text-slate-700 shrink-0">
             {eraserSize}px
           </span>
+        </div>
+      )}
+
+      {/* 相對位移「拉線切割工具」十字紅點游標（獨立 GPU 合成 HTML 圖層） */}
+      {workspaceMode === 'DRAW' &&
+        activeTool === 'CUT' &&
+        (() => {
+          const c = containerRef.current;
+          const fallbackPt = c ? { x: c.clientWidth / 2, y: c.clientHeight / 2 } : null;
+          const pt = cutCursor || fallbackPt;
+          if (!pt) return null;
+          return (
+            <div
+              id="cut-cursor-overlay"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${(pt.x - 16).toFixed(1)}px, ${(pt.y - 16).toFixed(1)}px, 0)`,
+              }}
+              className={`no-print pointer-events-none absolute left-0 top-0 z-20 w-8 h-8 flex items-center justify-center will-change-transform ${
+                isDraggingCutCursor ? 'scale-105' : ''
+              }`}
+            >
+              <span className="absolute w-7 h-[1.5px] bg-rose-600/85 shadow-[0_0_2px_#fff]" />
+              <span className="absolute h-7 w-[1.5px] bg-rose-600/85 shadow-[0_0_2px_#fff]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 ring-2 ring-white shadow-sm" />
+            </div>
+          );
+        })()}
+
+      {/* 拉線切割工具浮動操作列（兩步驟相對位移控制＋即時交點數＋一鍵確認切割） */}
+      {workspaceMode === 'DRAW' && activeTool === 'CUT' && (
+        <div
+          id="cut-tool-bar"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="no-print absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-white/95 backdrop-blur-md border border-rose-200/90 rounded-2xl shadow-lg shadow-slate-900/10 px-3 py-1.5 text-xs max-w-[94vw]"
+        >
+          <span className="w-2.5 h-2.5 rounded-full bg-rose-600 shrink-0 animate-pulse" />
+          {!cutStartWorld ? (
+            <>
+              <span className="font-semibold text-slate-700 truncate">
+                步驟 1：滑動畫布移紅點，輕點或按鈕定起點
+              </span>
+              <button
+                type="button"
+                onClick={confirmCutStart}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 transition"
+              >
+                設定起點
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-slate-700 truncate">
+                步驟 2：滑動拉切割線
+                <span className="ml-1.5 font-mono text-rose-600 font-bold">
+                  ({cutPreview?.intersections.length ?? 0} 處交點)
+                </span>
+              </span>
+              <button
+                type="button"
+                disabled={!cutPreview || cutPreview.intersections.length === 0}
+                onClick={executeCutLine}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white font-semibold shrink-0 transition"
+              >
+                確認切割
+              </button>
+              <button
+                type="button"
+                onClick={resetCutLine}
+                className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 font-semibold shrink-0 transition"
+              >
+                重設
+              </button>
+            </>
+          )}
         </div>
       )}
 

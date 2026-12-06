@@ -36,6 +36,7 @@ import {
   getUnionBounds,
   type LineResizeAnchor,
 } from '../engine/geometry';
+import { cutElementsWithLine } from '../engine/lineCutter';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
   computeAutoFitArtworkTransform,
@@ -323,8 +324,14 @@ export interface EditorState {
     capA: Point,
     capB: Point,
     worldRadius: number,
-    pushHistoryBefore?: boolean
+    pushHistoryBefore?: boolean,
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
   ) => boolean;
+  cutDrawElementsByLine: (
+    cutA: Point,
+    cutB: Point
+  ) => { changed: boolean; cutCount: number; splitElementCount: number };
   mirrorSelected: (
     axis: 'X' | 'Y',
     customBlocks?: CustomBlockRecord[],
@@ -1617,7 +1624,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
-  eraseDrawAtCapsule: (capA, capB, worldRadius, pushHistoryBefore = true) => {
+  eraseDrawAtCapsule: (
+    capA,
+    capB,
+    worldRadius,
+    pushHistoryBefore = true,
+    customBlocks = [],
+    blockMetadata = {}
+  ) => {
     const s = get();
     if (s.workspaceMode !== 'DRAW' || s.elements.length === 0) return false;
     let nextId = s.nextId;
@@ -1629,6 +1643,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       worldRadius,
       { scaleCm: s.scaleCm, scaleM: s.scaleM },
       allocId,
+      {
+        customBlocks,
+        blockMetadata,
+        eraseBlocks: true,
+      }
     );
     if (!res.changed) return false;
     if (pushHistoryBefore) s.pushHistory();
@@ -1648,6 +1667,37 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ...(nextSelectedIds.length === 0 ? { floatDetailsOpen: false } : {}),
     });
     return true;
+  },
+
+  cutDrawElementsByLine: (cutA, cutB) => {
+    const s = get();
+    if (s.workspaceMode !== 'DRAW' || s.elements.length === 0) {
+      return { changed: false, cutCount: 0, splitElementCount: 0 };
+    }
+    let nextId = s.nextId;
+    const allocId = () => `el_${nextId++}`;
+    const res = cutElementsWithLine(
+      s.elements,
+      cutA,
+      cutB,
+      { scaleCm: s.scaleCm, scaleM: s.scaleM },
+      allocId
+    );
+    if (!res.changed) {
+      return { changed: false, cutCount: 0, splitElementCount: 0 };
+    }
+    s.pushHistory();
+    set({
+      elements: res.elements,
+      nextId,
+      selectedIds: [],
+      floatDetailsOpen: false,
+    });
+    return {
+      changed: true,
+      cutCount: res.cutCount,
+      splitElementCount: res.splitElementCount,
+    };
   },
 
   mirrorSelected: (axis, customBlocks = [], blockMetadata = {}) => {

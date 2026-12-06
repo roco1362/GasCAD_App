@@ -10,7 +10,8 @@ export type DrawTool =
   | 'RECT'
   | 'CIRCLE'
   | 'TEXT'
-  | 'ERASER';
+  | 'ERASER'
+  | 'CUT';
 
 export type MarqueeMode = 'WINDOW' | 'CROSSING';
 

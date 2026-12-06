@@ -25,6 +25,29 @@ export interface OutputMapPhotoConfig {
   scale: number;
 }
 
+/** 出圖區位置略圖遮罩內單組紅色定位標記與住／支距（OF/DP）標註 */
+export interface OutputMapAnnotationPin {
+  id: string;
+  /** 紅色圓圈水滴定位點（略圖本地座標，相對於遮罩中心 px） */
+  x: number;
+  y: number;
+  /** 紅色引線末端位置（略圖本地座標 px） */
+  leaderEndX: number;
+  leaderEndY: number;
+  /** 藍色基準線端點（略圖本地座標 px） */
+  refLineP1: { x: number; y: number };
+  refLineP2: { x: number; y: number };
+  /** 是否顯示藍色基準線（預設 true） */
+  showRefLine?: boolean;
+  /** 紅色 OF/DP 支距文字位置（略圖本地座標 px） */
+  labelX: number;
+  labelY: number;
+  /** OF 支距數值文字（例：'1.1'） */
+  ofValue: string;
+  /** DP 深度數值文字（例：'0.2'） */
+  dpValue: string;
+}
+
 export interface OutputTableConfig {
   /** 選用的表格遮罩 ID（內建表格 ID 或自訂圖塊 ID） */
   templateId: string;
@@ -51,6 +74,10 @@ export interface OutputTableConfig {
   showMapMask?: boolean;
   /** 左上角地圖相片小遮罩資料（A4：10×10cm、A3：15×15cm） */
   mapPhoto?: OutputMapPhotoConfig | null;
+  /** 位置略圖遮罩 360° 連動指北針旋轉角度（度，0 = 正北朝上，順時針為正） */
+  mapCompassAngle?: number;
+  /** 位置略圖遮罩內之多組紅色定位標記與 OF/DP 支距標註 */
+  mapAnnotations?: OutputMapAnnotationPin[];
 }
 
 export type ProjectStatus = 'PENDING' | 'DONE';
