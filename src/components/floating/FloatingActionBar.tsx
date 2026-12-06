@@ -55,9 +55,13 @@ import {
   type ScreenBox,
 } from '../../engine/floatingDodge';
 import {
+  extractPipeLengthTokenFromLabel,
+  formatPipeLabelPrefix,
+  formatPipeLabelText,
   getDrawCurveMetrics,
   getDrawLineMetrics,
   getUnionBounds,
+  resolvePipeMaterialCode,
   type LineResizeAnchor,
 } from '../../engine/geometry';
 import {
@@ -71,6 +75,7 @@ import {
   resolveElementMaterialState,
 } from '../../engine/materialCatalog';
 import {
+  computePolygonSideLengthPatch,
   computePolygonSidesPatch,
   getPolygonElementDimensions,
   getPolygonShapeLabel,
@@ -88,6 +93,7 @@ import type { Point } from '../../types/element';
 import type { DrawTool } from '../../types/interaction';
 
 const OTHER_COLOR_SWATCHES = ELEMENT_COLOR_PRESETS.filter((p) => p.role === 'OTHER');
+const BLOCK_FONT_SIZE_OPTIONS = [10, 12.5, 16, 20];
 
 function isDrawingTool(tool: DrawTool): boolean {
   return (
@@ -182,11 +188,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [curveChordDraft, setCurveChordDraft] = useState('');
   const [curveBendDraft, setCurveBendDraft] = useState('');
   const [polygonSidesDraft, setPolygonSidesDraft] = useState('');
+  const [polygonSideDraft, setPolygonSideDraft] = useState('');
   const [rectWDraft, setRectWDraft] = useState('');
   const [rectHDraft, setRectHDraft] = useState('');
   const [circleRDraft, setCircleRDraft] = useState('');
   const [pipeLenDraft, setPipeLenDraft] = useState('');
   const [textSizeDraft, setTextSizeDraft] = useState('');
+  const [customStrokeWidthDraft, setCustomStrokeWidthDraft] = useState('');
+  const [blockFontSizeDraft, setBlockFontSizeDraft] = useState('');
+  const [pipeLabelLenDraft, setPipeLabelLenDraft] = useState('');
 
   const barRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
@@ -209,11 +219,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const curveChordFocusedRef = useRef(false);
   const curveBendFocusedRef = useRef(false);
   const polygonSidesFocusedRef = useRef(false);
+  const polygonSideFocusedRef = useRef(false);
   const rectWFocusedRef = useRef(false);
   const rectHFocusedRef = useRef(false);
   const circleRFocusedRef = useRef(false);
   const pipeLenFocusedRef = useRef(false);
   const textSizeFocusedRef = useRef(false);
+  const customStrokeWidthFocusedRef = useRef(false);
+  const blockFontSizeFocusedRef = useRef(false);
+  const pipeLabelLenFocusedRef = useRef(false);
   const lineDimPushedRef = useRef(false);
   dodgeSideRef.current = dodgeSide;
 
@@ -224,11 +238,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     curveChordFocusedRef.current = false;
     curveBendFocusedRef.current = false;
     polygonSidesFocusedRef.current = false;
+    polygonSideFocusedRef.current = false;
     rectWFocusedRef.current = false;
     rectHFocusedRef.current = false;
     circleRFocusedRef.current = false;
     pipeLenFocusedRef.current = false;
     textSizeFocusedRef.current = false;
+    customStrokeWidthFocusedRef.current = false;
+    blockFontSizeFocusedRef.current = false;
+    pipeLabelLenFocusedRef.current = false;
     lineDimPushedRef.current = false;
     setManualDrawerPos(null);
     setIsDraggingDrawer(false);
@@ -302,6 +320,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     return metersToPx(val, { scaleCm, scaleM });
   };
 
+  const getPolygonSideDisplayValue = (
+    dims: { sides: number; r: number; w: number; h: number },
+    unit: 'm' | 'cm' | 'mm'
+  ): string => {
+    if (dims.sides === 0) return '';
+    if (dims.sides === 4) return formatLineLengthValue(dims.w, unit);
+    return formatLineLengthValue(getPolygonSideLengthPx(dims.sides, dims.r), unit);
+  };
+
   useEffect(() => {
     if (drawLineMetrics) {
       if (!lineLengthFocusedRef.current) {
@@ -323,6 +350,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       if (!polygonSidesFocusedRef.current) {
         setPolygonSidesDraft(String(polygonDims.sides));
       }
+      if (!polygonSideFocusedRef.current) {
+        setPolygonSideDraft(getPolygonSideDisplayValue(polygonDims, lineUnit));
+      }
       if (!rectWFocusedRef.current) {
         setRectWDraft(formatLineLengthValue(polygonDims.w, lineUnit));
       }
@@ -336,8 +366,34 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     if (singleTextEl && !textSizeFocusedRef.current) {
       setTextSizeDraft(String(singleTextEl.fontSize || 14));
     }
-    if (leadElementForLength && !pipeLenFocusedRef.current) {
-      setPipeLenDraft(Number(leadElementForLength.lengthM || 1).toFixed(2));
+    if (leadElementForLength) {
+      if (!pipeLenFocusedRef.current) {
+        setPipeLenDraft(Number(leadElementForLength.lengthM || 1).toFixed(2));
+      }
+      if (!customStrokeWidthFocusedRef.current) {
+        if (leadElementForLength.strokeWidth !== undefined) {
+          setCustomStrokeWidthDraft(String(leadElementForLength.strokeWidth));
+        } else if (workspaceMode === 'DRAW') {
+          const fallbackSw = ['draw_polygon', 'draw_rect', 'draw_circle'].includes(
+            leadElementForLength.defId
+          )
+            ? 2.0
+            : 2.2;
+          setCustomStrokeWidthDraft(String(fallbackSw));
+        } else {
+          setCustomStrokeWidthDraft('');
+        }
+      }
+      if (!blockFontSizeFocusedRef.current) {
+        setBlockFontSizeDraft(String(leadElementForLength.fontSize ?? 12.5));
+      }
+      if (!pipeLabelLenFocusedRef.current) {
+        const declaredLen =
+          leadElementForLength.pipeLabelLength !== undefined
+            ? leadElementForLength.pipeLabelLength
+            : extractPipeLengthTokenFromLabel(leadElementForLength.customText) || '';
+        setPipeLabelLenDraft(declaredLen);
+      }
     }
   }, [
     singleDrawLineEl?.id,
@@ -354,7 +410,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     singleTextEl?.id,
     singleTextEl?.fontSize,
     leadElementForLength?.id,
+    leadElementForLength?.defId,
     leadElementForLength?.lengthM,
+    leadElementForLength?.strokeWidth,
+    leadElementForLength?.fontSize,
+    leadElementForLength?.pipeLabelLength,
+    leadElementForLength?.customText,
+    workspaceMode,
     lineUnit,
     scaleCm,
     scaleM,
@@ -785,6 +847,30 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     return list;
   })();
 
+  const isLeadPipeBlock = Boolean(
+    backingDef &&
+      !backingDef.isDrawShape &&
+      !backingDef.isFrame &&
+      (effectiveMeasureMode === 'METER' ||
+        backingDef.isScalablePipe ||
+        isBlockResizablePipe(backingDef, blockMetadata))
+  );
+
+  const resolvedPipeMaterial = isLeadPipeBlock
+    ? resolvePipeMaterialCode(leadEl, backingDef, { blockMetadata, blockGroups })
+    : '';
+  const resolvedPipeSpec = effectiveSpec || leadEl.diameter || '';
+  const pipeLabelPrefix = isLeadPipeBlock
+    ? formatPipeLabelPrefix(resolvedPipeMaterial, resolvedPipeSpec)
+    : '';
+
+  const getCurrentPipeLenToken = (): string => {
+    if (leadEl.pipeLabelLength !== undefined && leadEl.pipeLabelLength.trim() !== '') {
+      return leadEl.pipeLabelLength.trim();
+    }
+    return extractPipeLengthTokenFromLabel(leadEl.customText) || '';
+  };
+
   const handleStage1PrefixChange = (rawPrefix: string) => {
     const cleanPrefix = normalizePartCodeSegment(rawPrefix);
     updateSelectedProps({
@@ -809,12 +895,21 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       (fromQuickPick || !effectivePartCodeSuffix || curSuffixMatchesCatalog);
     const nextSuffix = shouldAutoFillSuffix && matchedSuffix ? matchedSuffix : effectivePartCodeSuffix;
 
+    const curLenToken = isLeadPipeBlock ? getCurrentPipeLenToken() : '';
+    const recomposedLabel =
+      isLeadPipeBlock && curLenToken
+        ? formatPipeLabelText(resolvedPipeMaterial, nextRawSpec, curLenToken)
+        : undefined;
+
     updateSelectedProps(
       {
         diameter: nextRawSpec,
         partCodePrefix: effectivePartCodePrefix,
         partCodeSuffix: nextSuffix,
         partCode: combinePartCode(effectivePartCodePrefix, nextSuffix),
+        ...(recomposedLabel !== undefined
+          ? { customText: recomposedLabel, pipeLabelLength: curLenToken }
+          : {}),
       },
       fromQuickPick
     );
@@ -837,11 +932,20 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       Boolean(matchedSpec) && (!effectiveSpec || curSpecMatchesCatalog);
     const nextSpec = shouldAutoFillSpec && matchedSpec ? matchedSpec : effectiveSpec;
 
+    const curLenToken = isLeadPipeBlock ? getCurrentPipeLenToken() : '';
+    const recomposedLabel =
+      isLeadPipeBlock && nextSpec !== effectiveSpec && curLenToken
+        ? formatPipeLabelText(resolvedPipeMaterial, nextSpec, curLenToken)
+        : undefined;
+
     updateSelectedProps({
       partCodePrefix: effectivePartCodePrefix,
       partCodeSuffix: cleanSuffix,
       partCode: combinePartCode(effectivePartCodePrefix, cleanSuffix),
       ...(nextSpec !== effectiveSpec ? { diameter: nextSpec } : {}),
+      ...(recomposedLabel !== undefined
+        ? { customText: recomposedLabel, pipeLabelLength: curLenToken }
+        : {}),
     });
   };
 
@@ -1058,6 +1162,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     lineLengthFocusedRef.current = false;
     curveChordFocusedRef.current = false;
     curveBendFocusedRef.current = false;
+    polygonSideFocusedRef.current = false;
     rectWFocusedRef.current = false;
     rectHFocusedRef.current = false;
     circleRFocusedRef.current = false;
@@ -1070,6 +1175,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       setCurveBendDraft(formatLineLengthValue(drawCurveMetrics.bendPx, nextUnit));
     }
     if (polygonDims) {
+      setPolygonSideDraft(getPolygonSideDisplayValue(polygonDims, nextUnit));
       setRectWDraft(formatLineLengthValue(polygonDims.w, nextUnit));
       setRectHDraft(formatLineLengthValue(polygonDims.h, nextUnit));
       setCircleRDraft(formatLineLengthValue(polygonDims.r, nextUnit));
@@ -1134,9 +1240,23 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     updateSelectedProps(computePolygonSidesPatch(singlePolygonEl, clamped), record);
   };
 
+  const handlePolygonSideChange = (raw: string) => {
+    setPolygonSideDraft(raw);
+    if (!singlePolygonEl) return;
+    const val = parseFloat(raw);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const sidePx = lineLengthValueToPx(val, lineUnit);
+    const patch = computePolygonSideLengthPatch(singlePolygonEl, sidePx);
+    if (!patch) return;
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    updateSelectedProps(patch, record);
+  };
+
   const applyPolygonSidesPreset = (sides: number) => {
     if (!singlePolygonEl || allLocked) return;
     polygonSidesFocusedRef.current = false;
+    polygonSideFocusedRef.current = false;
     lineDimPushedRef.current = false;
     updateSelectedProps(computePolygonSidesPatch(singlePolygonEl, sides), true);
     setPolygonSidesDraft(String(sides));
@@ -1167,6 +1287,45 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const record = !lineDimPushedRef.current;
     lineDimPushedRef.current = true;
     updateSelectedProps({ r: px }, record);
+  };
+
+  const handleCustomStrokeWidthChange = (raw: string) => {
+    setCustomStrokeWidthDraft(raw);
+    const val = parseFloat(raw);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    updateSelectedProps({ strokeWidth: val }, record);
+  };
+
+  const handleBlockFontSizeChange = (raw: string) => {
+    setBlockFontSizeDraft(raw);
+    const val = parseFloat(raw);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    updateSelectedProps({ fontSize: val }, record);
+  };
+
+  const handlePipeLabelLenChange = (raw: string) => {
+    setPipeLabelLenDraft(raw);
+    if (!singleEl || !isLeadPipeBlock) return;
+    const cleaned = raw.trim();
+    const record = !lineDimPushedRef.current;
+    lineDimPushedRef.current = true;
+    if (!cleaned) {
+      updateSelectedProps({ pipeLabelLength: '', customText: '' }, record);
+      return;
+    }
+    const composed = formatPipeLabelText(resolvedPipeMaterial, resolvedPipeSpec, cleaned);
+    updateSelectedProps(
+      {
+        pipeLabelLength: cleaned,
+        customText: composed,
+        showLabel: true,
+      },
+      record
+    );
   };
 
   const singleResizablePipeInfo = (() => {
@@ -2466,8 +2625,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     </span>
                   </div>
 
-                  {/* 邊數輸入與常用形狀快選（0＝圓形，3～64＝多邊形） */}
-                  <div className="flex items-center gap-1">
+                  {/* 邊數與單邊長雙向輸入（0＝圓形，3～64＝多邊形） */}
+                  <div className="flex items-center gap-1.5">
                     <span className="text-[10px] text-slate-500 shrink-0">邊數</span>
                     <input
                       type="number"
@@ -2495,33 +2654,63 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       aria-label="輸入多邊形邊數"
                       className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-bold text-indigo-700 text-center focus:outline-none focus:border-blue-500"
                     />
-                    <div className="flex items-center gap-0.5 ml-auto flex-wrap">
-                      {[
-                        { sides: 0, label: '○圓' },
-                        { sides: 3, label: '3△' },
-                        { sides: 4, label: '4□' },
-                        { sides: 5, label: '5' },
-                        { sides: 6, label: '6' },
-                        { sides: 8, label: '8' },
-                      ].map((preset) => {
-                        const active = polygonDims.sides === preset.sides;
-                        return (
-                          <button
-                            key={preset.sides}
-                            type="button"
-                            disabled={allLocked}
-                            onClick={() => applyPolygonSidesPreset(preset.sides)}
-                            className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold transition disabled:opacity-35 ${
-                              active
-                                ? 'bg-blue-600 text-white border-blue-600'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-blue-50 hover:border-blue-300'
-                            }`}
-                          >
-                            {preset.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <span className="text-[10px] text-slate-500 shrink-0 ml-1">單邊長</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step={lineUnit === 'mm' ? 1 : 0.1}
+                      min={lineUnit === 'mm' ? 0.1 : 0.01}
+                      disabled={allLocked || polygonDims.sides === 0}
+                      value={polygonDims.sides === 0 ? '' : polygonSideDraft}
+                      placeholder={polygonDims.sides === 0 ? '—' : '邊長'}
+                      onFocus={(e) => {
+                        polygonSideFocusedRef.current = true;
+                        lineDimPushedRef.current = false;
+                        e.currentTarget.select();
+                      }}
+                      onBlur={() => {
+                        polygonSideFocusedRef.current = false;
+                        lineDimPushedRef.current = false;
+                        setPolygonSideDraft(getPolygonSideDisplayValue(polygonDims, lineUnit));
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                      }}
+                      onChange={(e) => handlePolygonSideChange(e.target.value)}
+                      aria-label="輸入正多邊形單邊長"
+                      className="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                    <span className="text-[10px] font-mono text-slate-400 shrink-0">{lineUnit}</span>
+                  </div>
+
+                  {/* 常用形狀快選（0＝圓形，3～64＝多邊形） */}
+                  <div className="flex items-center gap-0.5 flex-wrap">
+                    {[
+                      { sides: 0, label: '○圓' },
+                      { sides: 3, label: '3△' },
+                      { sides: 4, label: '4□' },
+                      { sides: 5, label: '5' },
+                      { sides: 6, label: '6' },
+                      { sides: 8, label: '8' },
+                    ].map((preset) => {
+                      const active = polygonDims.sides === preset.sides;
+                      return (
+                        <button
+                          key={preset.sides}
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => applyPolygonSidesPreset(preset.sides)}
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold transition disabled:opacity-35 ${
+                            active
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-blue-50 hover:border-blue-300'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {/* 尺寸調整：4 邊支援寬 × 高獨立調整（矩形／正方形），其餘邊數與圓形調半徑 */}
@@ -2660,13 +2849,17 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
                   <span className="text-[10px] font-semibold text-slate-500">線寬</span>
                   {STROKE_WIDTH_OPTIONS.map((wOpt) => {
-                    const active = Math.abs((leadEl.strokeWidth || 2.2) - wOpt) < 0.1;
+                    const active = Math.abs((leadEl.strokeWidth || 2.2) - wOpt) < 0.05;
                     return (
                       <button
                         key={wOpt}
                         type="button"
                         disabled={allLocked}
-                        onClick={() => updateSelectedProps({ strokeWidth: wOpt }, true)}
+                        onClick={() => {
+                          customStrokeWidthFocusedRef.current = false;
+                          updateSelectedProps({ strokeWidth: wOpt }, true);
+                          setCustomStrokeWidthDraft(String(wOpt));
+                        }}
                         className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition ${
                           active
                             ? 'bg-blue-600 text-white border-blue-600'
@@ -2677,6 +2870,40 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       </button>
                     );
                   })}
+                  <div className="flex items-center gap-0.5">
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step={0.1}
+                      min={0.1}
+                      disabled={allLocked}
+                      value={customStrokeWidthDraft}
+                      placeholder="自訂"
+                      onFocus={(e) => {
+                        customStrokeWidthFocusedRef.current = true;
+                        lineDimPushedRef.current = false;
+                        e.currentTarget.select();
+                      }}
+                      onBlur={() => {
+                        customStrokeWidthFocusedRef.current = false;
+                        lineDimPushedRef.current = false;
+                        const fallbackSw = ['draw_polygon', 'draw_rect', 'draw_circle'].includes(
+                          leadEl.defId
+                        )
+                          ? 2.0
+                          : 2.2;
+                        setCustomStrokeWidthDraft(String(leadEl.strokeWidth ?? fallbackSw));
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                      }}
+                      onChange={(e) => handleCustomStrokeWidthChange(e.target.value)}
+                      aria-label="自訂線寬"
+                      className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
+                    />
+                    <span className="text-[10px] text-slate-400 font-mono">px</span>
+                  </div>
                   <div className="w-px h-4 bg-slate-200 mx-0.5" />
                   <button
                     type="button"
@@ -3275,7 +3502,29 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                         <select
                           disabled={allLocked}
                           value={effectiveCategory}
-                          onChange={(e) => updateSelectedProps({ blockCategory: e.target.value })}
+                          onChange={(e) => {
+                            const nextCat = e.target.value;
+                            const curLenToken = isLeadPipeBlock ? getCurrentPipeLenToken() : '';
+                            if (isLeadPipeBlock && curLenToken) {
+                              const nextMat = resolvePipeMaterialCode(
+                                { ...leadEl, blockCategory: nextCat },
+                                backingDef,
+                                { blockMetadata, blockGroups }
+                              );
+                              const recomposed = formatPipeLabelText(
+                                nextMat,
+                                resolvedPipeSpec,
+                                curLenToken
+                              );
+                              updateSelectedProps({
+                                blockCategory: nextCat,
+                                customText: recomposed,
+                                pipeLabelLength: curLenToken,
+                              });
+                              return;
+                            }
+                            updateSelectedProps({ blockCategory: nextCat });
+                          }}
                           className="w-full px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs"
                         >
                           {categoryOptions.map((opt) => (
@@ -3320,6 +3569,210 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     </div>
                   </div>
                 </>
+              )}
+
+              {/* 圖塊外觀：線粗（線寬）與文字大小（字級）調整，完整寫入圖塊資料結構隨專案存讀 */}
+              <div className="bg-slate-50/85 rounded-xl p-2 border border-slate-200/80 space-y-1.5">
+                <div className="text-[10px] font-semibold text-slate-500">線粗與文字大小</div>
+
+                {/* 線粗（線寬）快捷 + 自訂數值 */}
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[10px] text-slate-500 shrink-0 w-7">線粗</span>
+                  {STROKE_WIDTH_OPTIONS.map((wOpt) => {
+                    const active =
+                      leadEl.strokeWidth !== undefined && Math.abs(leadEl.strokeWidth - wOpt) < 0.05;
+                    return (
+                      <button
+                        key={wOpt}
+                        type="button"
+                        disabled={allLocked}
+                        onClick={() => {
+                          customStrokeWidthFocusedRef.current = false;
+                          updateSelectedProps({ strokeWidth: wOpt }, true);
+                          setCustomStrokeWidthDraft(String(wOpt));
+                        }}
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition disabled:opacity-35 ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {wOpt.toFixed(1)}
+                      </button>
+                    );
+                  })}
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step={0.1}
+                    min={0.1}
+                    disabled={allLocked}
+                    value={customStrokeWidthDraft}
+                    placeholder="預設"
+                    onFocus={(e) => {
+                      customStrokeWidthFocusedRef.current = true;
+                      lineDimPushedRef.current = false;
+                      e.currentTarget.select();
+                    }}
+                    onBlur={() => {
+                      customStrokeWidthFocusedRef.current = false;
+                      lineDimPushedRef.current = false;
+                      setCustomStrokeWidthDraft(
+                        leadEl.strokeWidth !== undefined ? String(leadEl.strokeWidth) : ''
+                      );
+                    }}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                    }}
+                    onChange={(e) => handleCustomStrokeWidthChange(e.target.value)}
+                    aria-label="圖塊線粗數值"
+                    className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
+                  />
+                  {leadEl.strokeWidth !== undefined && (
+                    <button
+                      type="button"
+                      disabled={allLocked}
+                      onClick={() => {
+                        customStrokeWidthFocusedRef.current = false;
+                        updateSelectedProps({ strokeWidth: undefined }, true);
+                        setCustomStrokeWidthDraft('');
+                      }}
+                      title="還原圖塊原始線粗"
+                      className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-35"
+                    >
+                      還原
+                    </button>
+                  )}
+                </div>
+
+                {/* 文字大小（字級）快捷 + 自訂數值 */}
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[10px] text-slate-500 shrink-0 w-7">字級</span>
+                  {BLOCK_FONT_SIZE_OPTIONS.map((fsOpt) => {
+                    const active = Math.abs((leadEl.fontSize ?? 12.5) - fsOpt) < 0.05;
+                    return (
+                      <button
+                        key={fsOpt}
+                        type="button"
+                        disabled={allLocked}
+                        onClick={() => {
+                          blockFontSizeFocusedRef.current = false;
+                          updateSelectedProps({ fontSize: fsOpt }, true);
+                          setBlockFontSizeDraft(String(fsOpt));
+                        }}
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition disabled:opacity-35 ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {fsOpt}
+                      </button>
+                    );
+                  })}
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step={0.5}
+                    min={1}
+                    disabled={allLocked}
+                    value={blockFontSizeDraft}
+                    placeholder="12.5"
+                    onFocus={(e) => {
+                      blockFontSizeFocusedRef.current = true;
+                      lineDimPushedRef.current = false;
+                      e.currentTarget.select();
+                    }}
+                    onBlur={() => {
+                      blockFontSizeFocusedRef.current = false;
+                      lineDimPushedRef.current = false;
+                      setBlockFontSizeDraft(String(leadEl.fontSize ?? 12.5));
+                    }}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                    }}
+                    onChange={(e) => handleBlockFontSizeChange(e.target.value)}
+                    aria-label="圖塊文字大小"
+                    className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
+                  />
+                  <span className="text-[10px] text-slate-400 font-mono">px</span>
+                  {leadEl.fontSize !== undefined && (
+                    <button
+                      type="button"
+                      disabled={allLocked}
+                      onClick={() => {
+                        blockFontSizeFocusedRef.current = false;
+                        updateSelectedProps({ fontSize: undefined }, true);
+                        setBlockFontSizeDraft('12.5');
+                      }}
+                      title="還原預設字級 (12.5px)"
+                      className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-35"
+                    >
+                      還原
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 線型圖塊（管線）精確標示文字簡化輸入：僅需輸入長度數值，自動組合 `[材質] Ø[尺寸]-[長度]` 並作為 BOM 唯一計量依據 */}
+              {singleEl && isLeadPipeBlock && (
+                <div className="rounded-xl bg-blue-50/60 border border-blue-200/80 p-2 space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[10px] font-bold text-blue-800">
+                      管線標示長度（BOM 計量依據）
+                    </span>
+                    {pipeLabelLenDraft.trim() ? (
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-mono font-bold text-blue-700 truncate max-w-[140px]">
+                        {formatPipeLabelText(
+                          resolvedPipeMaterial,
+                          resolvedPipeSpec,
+                          pipeLabelLenDraft.trim()
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-amber-700 font-semibold">未填（BOM 計 0M）</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span
+                      className="px-2 py-1 rounded-lg border border-blue-200/90 bg-white text-xs font-mono font-bold text-slate-700 shrink-0"
+                      title="由圖塊既有屬性自動抓取之材質與尺寸前綴"
+                    >
+                      {pipeLabelPrefix ? `${pipeLabelPrefix}-` : 'Ø-'}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      disabled={allLocked}
+                      value={pipeLabelLenDraft}
+                      placeholder="例：3.0"
+                      onFocus={(e) => {
+                        pipeLabelLenFocusedRef.current = true;
+                        lineDimPushedRef.current = false;
+                        e.currentTarget.select();
+                      }}
+                      onBlur={() => {
+                        pipeLabelLenFocusedRef.current = false;
+                        lineDimPushedRef.current = false;
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                      }}
+                      onChange={(e) => handlePipeLabelLenChange(e.target.value)}
+                      aria-label="管線標示長度數值"
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-blue-300 bg-white text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                    />
+                    <span className="text-[10px] font-mono font-bold text-blue-700 shrink-0">M</span>
+                  </div>
+                  {!resolvedPipeSpec.trim() && (
+                    <p className="text-[10px] text-amber-700">
+                      提示：尚未填入規格尺寸，請於上方選取規格（如 Ø25）以自動組合完整標示。
+                    </p>
+                  )}
+                </div>
               )}
 
               {/* 管段圖塊變更長度（僅勾選 isResizablePipe 的管子顯示，連動推移下游管線） */}
@@ -3372,10 +3825,26 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   <input
                     type="text"
                     value={singleEl.customText || ''}
-                    placeholder="自動 / 自訂"
+                    placeholder={isLeadPipeBlock ? '例：PE Ø25-3.0' : '自動 / 自訂'}
                     onChange={(e) => {
-                      updateSelectedProp('customText', e.target.value);
-                      if (e.target.value.trim() !== '' && singleEl.showLabel === false) {
+                      const nextText = e.target.value;
+                      if (isLeadPipeBlock) {
+                        const extracted = extractPipeLengthTokenFromLabel(nextText) || '';
+                        setPipeLabelLenDraft(extracted);
+                        updateSelectedProps(
+                          {
+                            customText: nextText,
+                            pipeLabelLength: extracted,
+                            ...(nextText.trim() !== '' && singleEl.showLabel === false
+                              ? { showLabel: true }
+                              : {}),
+                          },
+                          false
+                        );
+                        return;
+                      }
+                      updateSelectedProp('customText', nextText);
+                      if (nextText.trim() !== '' && singleEl.showLabel === false) {
                         updateSelectedProp('showLabel', true);
                       }
                     }}

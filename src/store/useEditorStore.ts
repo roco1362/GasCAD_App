@@ -1311,6 +1311,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       // 圖塊區貼上圖塊後文字屬性預設隱藏（僅獨立文字工具 draw_text 預設顯示）
       showLabel: extra.showLabel !== undefined ? extra.showLabel : defId === 'draw_text',
       labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
+      pipeLabelLength: extra.pipeLabelLength,
       x1: extra.x1,
       y1: extra.y1,
       x2: extra.x2,

@@ -107,10 +107,41 @@ export function getPolygonShapeLabel(sides: number): string {
   return `${n} 邊形`;
 }
 
-/** 依邊數與外接半徑計算正多邊形單邊長 (px) */
+/** 依邊數與外接半徑計算正多邊形單邊長 (px)：s = 2 * R * sin(π / n) */
 export function getPolygonSideLengthPx(sides: number, radiusPx: number): number {
   if (sides < MIN_POLYGON_SIDES) return 0;
   return 2 * Math.max(6, radiusPx) * Math.sin(Math.PI / sides);
+}
+
+/** 依邊數與單邊長 (px) 反算正多邊形外接半徑 (px)：R = s / (2 * sin(π / n)) */
+export function getPolygonRadiusFromSideLengthPx(sides: number, sideLengthPx: number): number {
+  if (sides < MIN_POLYGON_SIDES || !Number.isFinite(sideLengthPx) || sideLengthPx <= 0) return 0;
+  const denom = 2 * Math.sin(Math.PI / sides);
+  if (denom <= 1e-9) return 0;
+  const rawR = sideLengthPx / denom;
+  return Math.min(25000, Math.max(6, rawR));
+}
+
+/** 依單邊長 (px) 計算多邊形元素更新欄位（4 邊同步更新為等邊正方形，其餘正多邊形反算外接半徑） */
+export function computePolygonSideLengthPatch(
+  el: Pick<CanvasElement, 'defId' | 'sides' | 'r' | 'w' | 'h'>,
+  sideLengthPx: number
+): Partial<CanvasElement> | null {
+  const dims = getPolygonElementDimensions(el);
+  if (dims.sides < MIN_POLYGON_SIDES || !Number.isFinite(sideLengthPx) || sideLengthPx <= 0) {
+    return null;
+  }
+  if (dims.sides === 4) {
+    const side = Math.min(50000, Math.max(8, sideLengthPx));
+    return {
+      w: side,
+      h: side,
+      r: Math.max(6, Math.hypot(side / 2, side / 2)),
+    };
+  }
+  const r = getPolygonRadiusFromSideLengthPx(dims.sides, sideLengthPx);
+  if (r <= 0) return null;
+  return { r };
 }
 
 /** 切換物件邊數（含舊有 draw_rect / draw_circle 無縫轉換為 draw_polygon），保持視覺尺寸連貫 */

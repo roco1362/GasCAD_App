@@ -83,11 +83,13 @@ describe('圖塊物料屬性與新設/既設狀態引擎 (materialCatalog)', () 
     expect(stateHalf.showIncompleteHint).toBe(true);
     expect(stateHalf.missingFields).toEqual(['物料編號-後5碼']);
 
-    // 階段 2 補齊後 2 項（規格 Ø25 + 後5碼 00025）-> 6 項齊全，解除未完成提示並計入新設領料
+    // 階段 2 補齊後 2 項（規格 Ø25 + 後5碼 00025）與管線標示長度 3.0 -> 6 項齊全，解除未完成提示並計入新設領料
     const completeEl: CanvasElement = {
       ...halfEl,
       partCodeSuffix: '00025',
       partCode: combinePartCode('A010', '00025'),
+      customText: 'PE Ø25-3.0',
+      pipeLabelLength: '3.0',
     };
     const stateDone = resolveElementMaterialState(completeEl, def, { blockGroups: [group] });
     expect(stateDone.isCompletePart).toBe(true);
@@ -97,6 +99,7 @@ describe('圖塊物料屬性與新設/既設狀態引擎 (materialCatalog)', () 
 
     const bom = generateBomSummary([incompleteEl, completeEl], [], { blockGroups: [group] });
     expect(bom.unnumberedRedCount).toBe(1);
+    expect(bom.unlabeledPipeCount).toBe(0);
     expect(bom.totalNewPipeM).toBeCloseTo(3.0, 2);
     expect(bom.pipes[0]?.partCode).toBe('A010-00025');
     expect(bom.pipes[0]?.diameter).toBe('Ø25');

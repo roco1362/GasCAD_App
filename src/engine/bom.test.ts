@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { LibraryBlockGroup } from '../types/block';
 import type { CanvasElement } from '../types/element';
-import { formatBomAsCsv, formatBomAsText, generateBomSummary } from './bom';
+import { formatBomAsCsv, formatBomAsText, generateBomSummary, resolveBomPipeLengthM } from './bom';
 import { buildCustomBlockFromElements } from './customBlockBuilder';
+import {
+  extractPipeLengthTokenFromLabel,
+  formatPipeLabelText,
+  getElementLabelText,
+  parsePipeLengthFromLabel,
+} from './geometry';
 import {
   createDefaultOutputConfig,
   filterElementsInOutputMask,
@@ -31,16 +37,33 @@ function makeEl(defId: string, patch: Partial<CanvasElement> = {}): CanvasElemen
 }
 
 describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
-  it('BOM 只計算全紅且已填寫編號的圖塊；藍／其他／多色與未填編號皆不計入', () => {
+  it('BOM 只計算全紅且已填寫編號的圖塊；管線強制以標示文字長度計量（排除畫布繪製長度）', () => {
     const els: CanvasElement[] = [
-      // 全紅且有編號的管線（M數）-> 計入 3.5M
-      makeEl('pe_pipe_iso', { id: 'p1', partCode: 'P-PE25', lengthM: 3.5 }),
-      // 藍色既設管線即使有編號也不計入 BOM
-      makeEl('pe_existing_pipe', { id: 'p2', partCode: 'P-EX100', lengthM: 5.0 }),
-      // 改成綠色的管線即使有編號也不計入 BOM
-      makeEl('pe_pipe_iso', { id: 'p3', partCode: 'P-PE25', lengthM: 2.0, strokeColor: '#16a34a' }),
+      // 全紅且有編號的管線（畫布長 9.5M，但標示文字為 PE Ø25-3.5 -> 強制計入 3.5M）
+      makeEl('pe_pipe_iso', {
+        id: 'p1',
+        partCode: 'P-PE25',
+        lengthM: 9.5,
+        customText: 'PE Ø25-3.5',
+        pipeLabelLength: '3.5',
+      }),
+      // 藍色既設管線即使有編號與標示文字也不計入 BOM
+      makeEl('pe_existing_pipe', {
+        id: 'p2',
+        partCode: 'P-EX100',
+        lengthM: 5.0,
+        customText: 'PE Ø100-5.0',
+      }),
+      // 改成綠色的管線即使有編號與標示文字也不計入 BOM
+      makeEl('pe_pipe_iso', {
+        id: 'p3',
+        partCode: 'P-PE25',
+        lengthM: 2.0,
+        customText: 'PE Ø25-2.0',
+        strokeColor: '#16a34a',
+      }),
       // 全紅但沒有編號的管線 -> 不記錄 BOM（僅計入 unnumberedRedCount）
-      makeEl('pe_pipe_iso', { id: 'p4', partCode: '', lengthM: 4.0 }),
+      makeEl('pe_pipe_iso', { id: 'p4', partCode: '', lengthM: 4.0, customText: 'PE Ø25-4.0' }),
 
       // 全紅且有編號的零件（個體）-> 計入 1 只
       makeEl('pe_ball_valve', { id: 'f1', partCode: 'F-BV25' }),
@@ -60,6 +83,7 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
     expect(summary.totalExistingPipeM).toBe(0);
     expect(summary.totalFittingCount).toBe(2); // F-BV25 (1) + F-VB01 (1)
     expect(summary.unnumberedRedCount).toBe(2); // p4 + f5
+    expect(summary.unlabeledPipeCount).toBe(0);
     expect(summary.fittings.map((f) => `${f.partCode}:${f.count}`)).toEqual([
       'F-BV25:1',
       'F-VB01:1',
@@ -199,5 +223,79 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
     expect(masked.map((e) => e.id)).toEqual(['in_1']);
     expect(summary.totalFittingCount).toBe(1);
     expect(summary.fittings[0]?.partCode).toBe('F-IN');
+  });
+
+  it('線型圖塊標示文字嚴格組合為 `[材質] Ø[尺寸]-[長度]`，BOM 強制抓取 `-` 後數值並排除畫布線長', () => {
+    // 1. 精確格式組合（自動避免 ØØ 重複）
+    expect(formatPipeLabelText('PE', 'Ø25', '3.0')).toBe('PE Ø25-3.0');
+    expect(formatPipeLabelText('PE', '25', '3.0')).toBe('PE Ø25-3.0');
+    expect(formatPipeLabelText('GIP', 'Ø50', '12.5')).toBe('GIP Ø50-12.5');
+
+    // 2. 連字號後方長度解析（含材質內建連字號與尾端單位容錯）
+    expect(parsePipeLengthFromLabel('PE Ø25-3.0')).toBeCloseTo(3.0, 4);
+    expect(extractPipeLengthTokenFromLabel('PE Ø25-3.0')).toBe('3.0');
+    expect(parsePipeLengthFromLabel('PE-HD Ø25-4.25')).toBeCloseTo(4.25, 4);
+    expect(parsePipeLengthFromLabel('PE Ø25-6.5M')).toBeCloseTo(6.5, 4);
+    expect(parsePipeLengthFromLabel('PE Ø25')).toBeNull();
+    expect(parsePipeLengthFromLabel('')).toBeNull();
+
+    // 3. getElementLabelText 自動依 pipeLabelLength 組合，絕不帶出畫布繪製長度 lengthM
+    const pipeWithLen = makeEl('pe_pipe_iso', {
+      material: 'PE',
+      diameter: 'Ø25',
+      lengthM: 8.8,
+      pipeLabelLength: '3.0',
+      customText: '',
+    });
+    expect(
+      getElementLabelText(pipeWithLen, {
+        id: 'pe_pipe_iso',
+        name: 'PE 斜向直管',
+        category: 'PE',
+        material: 'PE',
+        diameter: 'Ø25',
+        isScalablePipe: true,
+      })
+    ).toBe('PE Ø25-3.0');
+
+    // 4. BOM 強制鎖定文字計量：畫布 lengthM 設為 99.0 也不得計入
+    const els: CanvasElement[] = [
+      // 有標示文字 `PE Ø25-3.0`（畫布長 99.0 必須被忽略 -> 計 3.0M）
+      makeEl('pe_pipe_iso', {
+        id: 'pipe_a',
+        partCode: 'A010-00025',
+        diameter: 'Ø25',
+        lengthM: 99.0,
+        customText: 'PE Ø25-3.0',
+        pipeLabelLength: '3.0',
+      }),
+      // 僅填屬性面板長度欄位 `pipeLabelLength: '4.5'`（畫布長 12.0 被忽略 -> 計 4.5M）
+      makeEl('pe_pipe_vert', {
+        id: 'pipe_b',
+        partCode: 'A010-00025',
+        diameter: 'Ø25',
+        lengthM: 12.0,
+        customText: '',
+        pipeLabelLength: '4.5',
+      }),
+      // 未填標示文字且未填長度欄位（畫布長 7.5 強制排除 -> 計 0M，且計入 unlabeledPipeCount）
+      makeEl('pe_pipe_iso', {
+        id: 'pipe_c',
+        partCode: 'A010-00025',
+        diameter: 'Ø25',
+        lengthM: 7.5,
+        customText: '',
+      }),
+    ];
+
+    expect(resolveBomPipeLengthM(els[0])).toEqual({ lengthM: 3.0, hasDeclaredLength: true });
+    expect(resolveBomPipeLengthM(els[1])).toEqual({ lengthM: 4.5, hasDeclaredLength: true });
+    expect(resolveBomPipeLengthM(els[2])).toEqual({ lengthM: 0, hasDeclaredLength: false });
+
+    const summary = generateBomSummary(els);
+    expect(summary.totalNewPipeM).toBeCloseTo(7.5, 2); // 3.0 + 4.5 + 0.0
+    expect(summary.unlabeledPipeCount).toBe(1);
+    expect(summary.pipes[0]?.segmentCount).toBe(3);
+    expect(formatBomAsText('測試', summary)).toContain('尚未填入標示長度');
   });
 });

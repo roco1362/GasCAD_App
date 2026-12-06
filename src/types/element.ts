@@ -38,8 +38,10 @@ export interface CanvasElement {
   customText: string;
   showLabel: boolean;
   labelAngle: number;
+  /** 線型圖塊（管線）於屬性面板輸入之標示長度字串（例：'3.0'），用於組合 `PE Ø25-3.0` 與 BOM 強制計量（與畫布繪製長度 lengthM 解耦） */
+  pipeLabelLength?: string;
 
-  // 基礎繪圖幾何欄位
+  // 基礎繪圖幾何與外觀欄位（strokeWidth / fontSize 亦供貼圖區圖塊覆寫線粗與標示字級並隨專案保存）
   x1?: number;
   y1?: number;
   x2?: number;

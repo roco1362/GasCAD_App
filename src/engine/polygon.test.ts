@@ -7,10 +7,12 @@ import { getElementWorldBounds } from './geometry';
 import { buildMarqueeRect, selectElementsByMarquee } from './marquee';
 import { getElementNodes } from './nodes';
 import {
+  computePolygonSideLengthPatch,
   computePolygonSidesPatch,
   getPolygonElementDimensions,
   getPolygonLocalBox,
   getPolygonLocalVertices,
+  getPolygonRadiusFromSideLengthPx,
   getPolygonShapeLabel,
   getPolygonSideLengthPx,
   normalizePolygonSides,
@@ -173,5 +175,35 @@ describe('多邊形／圓形產生器（draw_polygon）幾何、渲染、吸附�
     expect(useEditorStore.getState().undo()).toBe(true);
     cur = useEditorStore.getState().elements.find((item) => item.id === el.id)!;
     expect(cur.sides).toBe(3);
+  });
+
+  it('多邊產生器單邊長 ↔ 半徑雙向公式精準換算（支援小數點、正四邊形與圓形保護）', () => {
+    // 正六邊形：半徑 === 單邊長（2 * R * sin(π/6) = R）
+    expect(getPolygonRadiusFromSideLengthPx(6, 52.5)).toBeCloseTo(52.5, 4);
+    expect(getPolygonSideLengthPx(6, getPolygonRadiusFromSideLengthPx(6, 52.5))).toBeCloseTo(52.5, 4);
+
+    // 正三角形：s = R * √3 => R = s / √3
+    const tri = makePolygon({ sides: 3, r: 40 });
+    const triPatch = computePolygonSideLengthPatch(tri, 60.5);
+    expect(triPatch?.r).toBeCloseTo(60.5 / Math.sqrt(3), 4);
+    expect(getPolygonSideLengthPx(3, triPatch!.r!)).toBeCloseTo(60.5, 4);
+
+    // 正五邊形與正八邊形來回反算誤差 < 1e-4
+    for (const sides of [5, 7, 8, 12]) {
+      const targetSide = 37.25;
+      const r = getPolygonRadiusFromSideLengthPx(sides, targetSide);
+      expect(getPolygonSideLengthPx(sides, r)).toBeCloseTo(targetSide, 4);
+    }
+
+    // 四邊形輸入單邊長 -> 轉為等邊正方形並更新外接半徑
+    const quad = makePolygon({ sides: 4, w: 100, h: 40 });
+    const quadPatch = computePolygonSideLengthPatch(quad, 48.4);
+    expect(quadPatch?.w).toBeCloseTo(48.4, 4);
+    expect(quadPatch?.h).toBeCloseTo(48.4, 4);
+    expect(quadPatch?.r).toBeCloseTo(48.4 / Math.SQRT2, 4);
+
+    // 圓形 (sides=0) 不支援單邊長反算
+    const circle = makePolygon({ sides: 0, r: 30 });
+    expect(computePolygonSideLengthPatch(circle, 50)).toBeNull();
   });
 });
