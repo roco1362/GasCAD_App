@@ -115,13 +115,13 @@ function extractElementPrimitives(
     return { segments, circles, points };
   }
 
-  if (def.isPipe) {
+  if (def.isScalablePipe) {
     const half = getPipeHalfPx(el, false, scaleCtx);
     const p1 = localToWorld(el, -half, 0);
     const p2 = localToWorld(el, half, 0);
     segments.push({ a: p1, b: p2 });
     points.push(p1, p2);
-    for (const cp of getElementConnectionWorldPoints(el, scaleCtx, customBlocks, blockMetadata)) {
+    for (const cp of getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata)) {
       points.push({ x: cp.x, y: cp.y });
     }
     return { segments, circles, points };
@@ -134,7 +134,7 @@ function extractElementPrimitives(
   const c2: Point = { x: b.maxX, y: b.maxY };
   const c3: Point = { x: b.minX, y: b.maxY };
   segments.push({ a: c0, b: c1 }, { a: c1, b: c2 }, { a: c2, b: c3 }, { a: c3, b: c0 });
-  for (const cp of getElementConnectionWorldPoints(el, scaleCtx, customBlocks, blockMetadata)) {
+  for (const cp of getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata)) {
     points.push({ x: cp.x, y: cp.y });
   }
   return { segments, circles, points };
