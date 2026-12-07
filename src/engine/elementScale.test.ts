@@ -122,11 +122,11 @@ describe('非「紅・新設」物件等比例放大縮小', () => {
     expect(union?.minX).toBeCloseTo(30, 3);
     expect(union?.maxX).toBeCloseTo(270, 3);
 
-    // 超出上下限會自動夾限在 20%～500%
-    const maxClamp = computeScaledElements([elA], new Set(['a']), 'percent', 999, scaleCtx);
-    expect(maxClamp.leadScalePercent).toBe(500);
-    const minClamp = computeScaledElements([elA], new Set(['a']), 'percent', 5, scaleCtx);
-    expect(minClamp.leadScalePercent).toBe(20);
+    // 超出上下限會自動夾限在 10%～1000%
+    const maxClamp = computeScaledElements([elA], new Set(['a']), 'percent', 1500, scaleCtx);
+    expect(maxClamp.leadScalePercent).toBe(1000);
+    const minClamp = computeScaledElements([elA], new Set(['a']), 'percent', 2, scaleCtx);
+    expect(minClamp.leadScalePercent).toBe(10);
   });
 
   it('藍（既設）與其他顏色物件縮放後仍不計入新設 BOM 統計', () => {

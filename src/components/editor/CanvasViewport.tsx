@@ -30,7 +30,10 @@ import {
   localToWorld,
   normalizeReadableLineAngle,
 } from '../../engine/geometry';
-import { areSelectedElementsScalableNonRed } from '../../engine/elementScale';
+import {
+  areSelectedElementsScalableNonRed,
+  OBJECT_WHEEL_ZOOM_STEP,
+} from '../../engine/elementScale';
 import { applyCutTouchScreenOffset, resolveCutCursorSnap } from '../../engine/cutCursorSnap';
 import {
   computeLeaderLabelLayout,
@@ -813,59 +816,82 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     getContainerRect: () => containerRef.current?.getBoundingClientRect() ?? null,
   }));
 
-  const lastWheelScaleHistoryAtRef = useRef(0);
+  const lastWheelScaleTickAtRef = useRef(0);
+  const wheelScaleTimerRef = useRef<number | null>(null);
+  const [wheelScaleHud, setWheelScaleHud] = useState<{ percent: number } | null>(null);
 
-  // 滾輪縮放（懸停在非「紅・新設」選取物件時優先對該物件等比例放大縮小，否則縮放畫布）、iOS 系統手勢阻擋，以及多指輕點復原
+  useEffect(() => {
+    if (selectedIds.length === 0) {
+      setWheelScaleHud(null);
+      if (wheelScaleTimerRef.current !== null) {
+        window.clearTimeout(wheelScaleTimerRef.current);
+        wheelScaleTimerRef.current = null;
+      }
+    }
+  }, [selectedIds.length]);
+
+  // 滾輪縮放（選取工具下有選取物件時優先處理物件縮放，無選取時縮放畫布）、iOS 系統手勢阻擋，以及多指輕點復原
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const st = useEditorStore.getState();
+
+      if (st.workspaceMode !== 'OUTPUT' && st.activeTool === 'SELECT' && st.selectedIds.length > 0) {
+        e.stopPropagation();
+        const selectedEls = st.elements.filter((el) => st.selectedIds.includes(el.id));
+        const libSt = useLibraryStore.getState();
+        const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+
+        // 紅・新設或不可縮放群組：完全鎖定，不縮放物件、不縮放畫布、不產生 Undo
+        if (!areSelectedElementsScalableNonRed(selectedEls, sc, libSt.customBlocks)) {
+          return;
+        }
+        if (e.deltaY === 0) return;
+
+        const now = Date.now();
+        if (now - lastWheelScaleTickAtRef.current < 50) {
+          return;
+        }
+        lastWheelScaleTickAtRef.current = now;
+
+        const step = e.shiftKey ? 1 : OBJECT_WHEEL_ZOOM_STEP;
+        const currentPercent = Math.round(getElementScale(selectedEls[0]) * 100);
+        const nextPercent = Math.max(
+          10,
+          Math.min(1000, currentPercent + (e.deltaY < 0 ? step : -step))
+        );
+
+        if (!st.pendingScaleSnapshot) {
+          st.beginWheelScaleSnapshot();
+        }
+        const res = st.scaleSelectedElements(
+          'percent',
+          nextPercent,
+          libSt.customBlocks,
+          libSt.blockMetadata,
+          false
+        );
+
+        setWheelScaleHud({ percent: res.leadScalePercent });
+        if (wheelScaleTimerRef.current !== null) {
+          window.clearTimeout(wheelScaleTimerRef.current);
+        }
+        wheelScaleTimerRef.current = window.setTimeout(() => {
+          wheelScaleTimerRef.current = null;
+          useEditorStore.getState().commitWheelScaleSnapshot();
+          setWheelScaleHud(null);
+        }, 800);
+        return;
+      }
+
       if (e.shiftKey) {
         st.adjustCanvasAngle(e.deltaY > 0 ? 5 : -5);
         return;
       }
 
       const rect = svg.getBoundingClientRect();
-      if (st.selectedIds.length > 0 && st.workspaceMode !== 'OUTPUT') {
-        const selectedEls = st.elements.filter((el) => st.selectedIds.includes(el.id));
-        const libSt = useLibraryStore.getState();
-        const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
-        const worldPt = clientToWorldPoint(e.clientX, e.clientY, rect, {
-          panX: st.panX,
-          panY: st.panY,
-          zoom: st.zoom,
-          canvasAngle: st.canvasAngle,
-        });
-        if (
-          areSelectedElementsScalableNonRed(selectedEls, sc, libSt.customBlocks) &&
-          isPointInsideSelectionBounds(
-            worldPt,
-            selectedEls,
-            sc,
-            st.zoom,
-            libSt.customBlocks,
-            libSt.blockMetadata
-          )
-        ) {
-          const now = Date.now();
-          const shouldPushHistory = now - lastWheelScaleHistoryAtRef.current > 600;
-          const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
-          const res = st.scaleSelectedElements(
-            'factor',
-            factor,
-            libSt.customBlocks,
-            libSt.blockMetadata,
-            shouldPushHistory
-          );
-          if (res.changed) {
-            lastWheelScaleHistoryAtRef.current = now;
-          }
-          return;
-        }
-      }
-
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
       st.setZoomAt(factor, e.clientX - rect.left, e.clientY - rect.top);
     };
@@ -4369,6 +4395,41 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               className="no-print pointer-events-none absolute left-0 top-0 z-30 px-2 py-0.5 rounded-md bg-slate-900/90 text-white text-[11px] font-mono font-semibold tracking-tight shadow-md border border-blue-400/50 whitespace-nowrap will-change-transform"
             >
               {orthoDragGuide.distanceText}
+            </div>
+          );
+        })()}
+
+      {/* 滑鼠滾輪縮放非「紅・新設」物件時，於選取外框右上角外側顯示即時整數百分比 HUD（停止 0.8s 自動隱藏） */}
+      {wheelScaleHud &&
+        selectedIds.length > 0 &&
+        (() => {
+          const selectedEls = elements.filter((el) => selectedIds.includes(el.id));
+          const bounds = getUnionBounds(selectedEls, scaleCtx, customBlocks, blockMetadata);
+          if (!bounds) return null;
+          const vp = { panX, panY, zoom, canvasAngle };
+          const corners = [
+            worldToContainerPoint(bounds.minX, bounds.minY, vp),
+            worldToContainerPoint(bounds.maxX, bounds.minY, vp),
+            worldToContainerPoint(bounds.maxX, bounds.maxY, vp),
+            worldToContainerPoint(bounds.minX, bounds.maxY, vp),
+          ];
+          const maxScreenX = Math.max(...corners.map((c) => c.x));
+          const minScreenY = Math.min(...corners.map((c) => c.y));
+          const cw = containerRef.current?.clientWidth || 800;
+          const ch = containerRef.current?.clientHeight || 600;
+          const left = Math.max(8, Math.min(cw - 60, maxScreenX + 8));
+          const top = Math.max(8, Math.min(ch - 28, minScreenY - 26));
+          return (
+            <div
+              id="wheel-scale-hud-badge"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`,
+                pointerEvents: 'none',
+              }}
+              className="no-print pointer-events-none absolute left-0 top-0 z-30 px-2 py-0.5 rounded-full bg-slate-900/80 text-white text-[12px] font-mono font-semibold shadow-sm whitespace-nowrap will-change-transform"
+            >
+              {wheelScaleHud.percent}%
             </div>
           );
         })()}
