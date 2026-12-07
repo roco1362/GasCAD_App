@@ -8,8 +8,9 @@ import {
 } from './elementColor';
 import { getElementScale, getUnionBounds } from './geometry';
 
-export const MIN_ELEMENT_SCALE = 0.2;
-export const MAX_ELEMENT_SCALE = 5.0;
+export const MIN_ELEMENT_SCALE = 0.1;
+export const MAX_ELEMENT_SCALE = 10.0;
+export const OBJECT_WHEEL_ZOOM_STEP = 5;
 
 export function clampElementScale(rawScale: number): number {
   if (!Number.isFinite(rawScale) || rawScale <= 0) return 1;

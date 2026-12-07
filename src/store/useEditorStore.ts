@@ -276,6 +276,9 @@ export interface EditorState {
   resetDrawDefaults: () => void;
 
   // 歷史控制
+  pendingScaleSnapshot: HistorySnapshot | null;
+  beginWheelScaleSnapshot: () => void;
+  commitWheelScaleSnapshot: () => void;
   pushHistory: () => void;
   undo: () => boolean;
   redo: () => boolean;
@@ -445,6 +448,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   drawViewport: null,
   stampViewport: null,
 
+  pendingScaleSnapshot: null,
   past: [],
   future: [],
   lastLibraryCategory: undefined,
@@ -1146,6 +1150,45 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set(fresh);
   },
 
+  beginWheelScaleSnapshot: () => {
+    const s = get();
+    if (s.pendingScaleSnapshot) return;
+    set({
+      pendingScaleSnapshot: {
+        elements: cloneElements(s.elements),
+        connections: cloneConnections(s.connections),
+        selectedIds: [...s.selectedIds],
+        nextId: s.nextId,
+        nextGroupId: s.nextGroupId,
+      },
+    });
+  },
+
+  commitWheelScaleSnapshot: () => {
+    const s = get();
+    const snap = s.pendingScaleSnapshot;
+    if (!snap) return;
+    const changed =
+      snap.elements.length !== s.elements.length ||
+      snap.elements.some((prevEl, idx) => {
+        const curEl = s.elements[idx];
+        return (
+          !curEl ||
+          curEl.id !== prevEl.id ||
+          curEl.scale !== prevEl.scale ||
+          curEl.x !== prevEl.x ||
+          curEl.y !== prevEl.y
+        );
+      });
+    if (changed) {
+      const nextPast = [...s.past, snap];
+      if (nextPast.length > MAX_HISTORY) nextPast.shift();
+      set({ past: nextPast, future: [], pendingScaleSnapshot: null });
+    } else {
+      set({ pendingScaleSnapshot: null });
+    }
+  },
+
   pushHistory: () => {
     const s = get();
     const snap: HistorySnapshot = {
@@ -1157,10 +1200,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     };
     const nextPast = [...s.past, snap];
     if (nextPast.length > MAX_HISTORY) nextPast.shift();
-    set({ past: nextPast, future: [] });
+    set({ past: nextPast, future: [], pendingScaleSnapshot: null });
   },
 
   undo: () => {
+    get().commitWheelScaleSnapshot();
     const s = get();
     if (s.past.length === 0) return false;
     const prev = s.past[s.past.length - 1];
@@ -1185,6 +1229,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   redo: () => {
+    get().commitWheelScaleSnapshot();
     const s = get();
     if (s.future.length === 0) return false;
     const next = s.future[0];
@@ -1209,12 +1254,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setSelectedIds: (ids, expandGroups = true) => {
+    get().commitWheelScaleSnapshot();
     const elements = get().elements;
     const finalIds = expandGroups ? expandIdsWithGroups(elements, ids) : ids;
     set({ selectedIds: finalIds });
   },
 
-  clearSelection: () => set({ selectedIds: [], floatDetailsOpen: false }),
+  clearSelection: () => {
+    get().commitWheelScaleSnapshot();
+    set({ selectedIds: [], floatDetailsOpen: false });
+  },
   setFloatDetailsOpen: (open) => set({ floatDetailsOpen: open }),
   toggleFloatDetails: () => set((s) => ({ floatDetailsOpen: !s.floatDetailsOpen })),
 
@@ -2003,7 +2052,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!res.changed) {
       return { changed: false, leadScalePercent: res.leadScalePercent };
     }
-    if (recordHistory) s.pushHistory();
+    if (recordHistory) {
+      s.commitWheelScaleSnapshot();
+      s.pushHistory();
+    }
     set({ elements: res.elements });
     return { changed: true, leadScalePercent: res.leadScalePercent };
   },

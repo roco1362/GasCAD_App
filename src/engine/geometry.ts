@@ -5,11 +5,11 @@ import type { ProjectPayload } from '../types/project';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 import { getPipeHalfPx, metersToPx, pxToMeters } from './scale';
 
-/** 取得單一物件之等比例縮放倍率（預設 1，安全夾限 0.2～5.0） */
+/** 取得單一物件之等比例縮放倍率（預設 1，安全夾限 0.1～10.0） */
 export function getElementScale(el: Pick<CanvasElement, 'scale'> | null | undefined): number {
   const s = el?.scale;
   if (typeof s !== 'number' || !Number.isFinite(s) || s <= 0) return 1;
-  return Math.max(0.2, Math.min(5.0, s));
+  return Math.max(0.1, Math.min(10.0, s));
 }
 
 export function localToWorld(el: CanvasElement, lx: number, ly: number): Point {

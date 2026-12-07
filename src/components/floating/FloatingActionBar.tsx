@@ -1008,26 +1008,23 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     if (!canScaleNonRed) return null;
     return (
       <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
-        <span className="text-[10px] font-semibold text-slate-600">物件縮放</span>
-        <div className="flex items-center gap-1">
-          <input
-            type="number"
-            min={20}
-            max={500}
-            step={5}
-            value={scalePercentDraft}
-            onChange={(e) => setScalePercentDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleApplyElementScale();
-              }
-            }}
-            className="w-14 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center"
-            title="等比例縮放百分比（20%～500%）"
-          />
-          <span className="text-[10px] text-slate-500">%</span>
-        </div>
+        <span className="text-[10px] font-semibold text-slate-600">縮放(%)</span>
+        <input
+          type="number"
+          min={10}
+          max={1000}
+          step={5}
+          value={scalePercentDraft}
+          onChange={(e) => setScalePercentDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleApplyElementScale();
+            }
+          }}
+          className="w-16 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center"
+          title="等比例縮放百分比（10%～1000%）"
+        />
         <button
           type="button"
           onClick={() => handleApplyElementScale()}
