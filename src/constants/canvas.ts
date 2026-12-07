@@ -379,3 +379,23 @@ export function normalizeDrawDefaults(raw?: Partial<DrawDefaultPrefs> | null): D
   };
 }
 
+export type EndpointSizePreset = 'SMALL' | 'MEDIUM' | 'LARGE' | 'XLARGE';
+
+export const ENDPOINT_SIZE_OPTIONS: Array<{
+  id: EndpointSizePreset;
+  label: string;
+  scale: number;
+}> = [
+  { id: 'SMALL', label: '小 (1x)', scale: 1.0 },
+  { id: 'MEDIUM', label: '中 (1.5x)', scale: 1.5 },
+  { id: 'LARGE', label: '大 (2x)', scale: 2.0 },
+  { id: 'XLARGE', label: '特大 (2.5x)', scale: 2.5 },
+];
+
+export const DEFAULT_ENDPOINT_SIZE_SCALE = 1.5;
+
+export function clampEndpointSizeScale(raw: number): number {
+  if (!Number.isFinite(raw)) return DEFAULT_ENDPOINT_SIZE_SCALE;
+  return Math.max(1.0, Math.min(2.5, Number(raw.toFixed(2))));
+}
+

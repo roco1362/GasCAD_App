@@ -139,7 +139,8 @@ type InteractionMode =
   | 'DRAW_CIRCLE'
   | 'TAP_TEXT'
   | 'ERASE_STROKE'
-  | 'CUT_MOVE';
+  | 'CUT_MOVE'
+  | 'MEASURE_TEMP';
 
 interface PointerInteractionRef {
   mode: InteractionMode;
@@ -191,55 +192,96 @@ interface InlineTextEditState {
   fontWeight?: number;
 }
 
-function NodeMarker({ node, color, strong }: { node: SnapNode; color: string; strong?: boolean }) {
+function NodeMarker({
+  node,
+  color,
+  strong,
+  sizeScale = 1,
+}: {
+  node: SnapNode;
+  color: string;
+  strong?: boolean;
+  sizeScale?: number;
+}) {
   // 自製接續點：拖曳對接命中時顯示醒目綠色高亮圓圈提示
   if (node.kind === 'connection') {
     if (strong) {
       return (
         <g className="pointer-events-none">
-          <circle cx={node.x} cy={node.y} r={9.5} fill="#10b981" fillOpacity={0.22} />
-          <circle cx={node.x} cy={node.y} r={6.2} fill="none" stroke="#10b981" strokeWidth={1.8} />
-          <circle cx={node.x} cy={node.y} r={2.8} fill="#10b981" stroke="#ffffff" strokeWidth={1.1} />
+          <circle cx={node.x} cy={node.y} r={9.5 * sizeScale} fill="#10b981" fillOpacity={0.22} />
+          <circle cx={node.x} cy={node.y} r={6.2 * sizeScale} fill="none" stroke="#10b981" strokeWidth={1.8 * sizeScale} />
+          <circle cx={node.x} cy={node.y} r={2.8 * sizeScale} fill="#10b981" stroke="#ffffff" strokeWidth={1.1 * sizeScale} />
         </g>
       );
     }
     return (
       <g className="pointer-events-none">
-        <circle cx={node.x} cy={node.y} r={4.2} fill={color} fillOpacity={0.18} />
-        <circle cx={node.x} cy={node.y} r={2.4} fill="#ffffff" stroke={color} strokeWidth={1.2} />
+        <circle cx={node.x} cy={node.y} r={4.2 * sizeScale} fill={color} fillOpacity={0.18} />
+        <circle cx={node.x} cy={node.y} r={2.4 * sizeScale} fill="#ffffff" stroke={color} strokeWidth={1.2 * sizeScale} />
       </g>
     );
   }
 
-  // 與端點手把保持一致的精緻比例（外徑約為 2.2px 標準線粗的 2 倍）
-  const r = strong ? 2.4 : 1.85;
-  const sw = strong ? 0.95 : 0.75;
+  // 與端點手把保持一致的精緻比例（可隨全域端點大小設定等比例縮放）
+  const r = (strong ? 2.4 : 1.85) * sizeScale;
+  const sw = (strong ? 0.95 : 0.75) * sizeScale;
   if (node.kind === 'midpoint') {
-    const s = strong ? 3.2 : 2.5;
+    const s = (strong ? 3.2 : 2.5) * sizeScale;
     const pts = `${node.x},${node.y - s} ${node.x - s * 0.9},${node.y + s * 0.72} ${node.x + s * 0.9},${node.y + s * 0.72}`;
     return (
       <g className="pointer-events-none">
-        {strong && <circle cx={node.x} cy={node.y} r={5.5} fill={color} fillOpacity={0.22} />}
+        {strong && <circle cx={node.x} cy={node.y} r={5.5 * sizeScale} fill={color} fillOpacity={0.22} />}
         <polygon points={pts} fill="#ffffff" stroke={color} strokeWidth={sw} />
       </g>
     );
   }
   return (
     <g className="pointer-events-none">
-      {strong && <circle cx={node.x} cy={node.y} r={5.5} fill={color} fillOpacity={0.22} />}
+      {strong && <circle cx={node.x} cy={node.y} r={5.5 * sizeScale} fill={color} fillOpacity={0.22} />}
       <circle cx={node.x} cy={node.y} r={r} fill="#ffffff" stroke={color} strokeWidth={sw} />
     </g>
   );
 }
 
-function GridSnapMarker({ pt, zoom, strong }: { pt: Point; zoom: number; strong?: boolean }) {
-  const s = 1 / Math.sqrt(Math.max(0.25, zoom));
-  const arm = (strong ? 8.5 : 6.5) * s;
-  const r = (strong ? 4.2 : 3.2) * s;
-  const sw = (strong ? 2 : 1.5) * s;
+function IntersectionSnapMarker({
+  pt,
+  zoom,
+  sizeScale = 1,
+}: {
+  pt: Point;
+  zoom: number;
+  sizeScale?: number;
+}) {
+  const s = (1 / Math.sqrt(Math.max(0.25, zoom))) * sizeScale;
+  const arm = 5.2 * s;
+  const sw = 1.9 * s;
   return (
     <g className="pointer-events-none">
-      {strong && <circle cx={pt.x} cy={pt.y} r={10 * s} fill="#0284c7" fillOpacity={0.18} />}
+      <circle cx={pt.x} cy={pt.y} r={7.5 * s} fill="#f97316" fillOpacity={0.18} />
+      <line x1={pt.x - arm} y1={pt.y - arm} x2={pt.x + arm} y2={pt.y + arm} stroke="#ea580c" strokeWidth={sw} strokeLinecap="round" />
+      <line x1={pt.x + arm} y1={pt.y - arm} x2={pt.x - arm} y2={pt.y + arm} stroke="#ea580c" strokeWidth={sw} strokeLinecap="round" />
+    </g>
+  );
+}
+
+function GridSnapMarker({
+  pt,
+  zoom,
+  strong,
+  sizeScale = 1,
+}: {
+  pt: Point;
+  zoom: number;
+  strong?: boolean;
+  sizeScale?: number;
+}) {
+  const s = (1 / Math.sqrt(Math.max(0.25, zoom))) * sizeScale;
+  const arm = (strong ? 6.5 : 5.0) * s;
+  const r = (strong ? 3.2 : 2.5) * s;
+  const sw = (strong ? 1.6 : 1.25) * s;
+  return (
+    <g className="pointer-events-none">
+      {strong && <circle cx={pt.x} cy={pt.y} r={8 * s} fill="#0284c7" fillOpacity={0.18} />}
       <line x1={pt.x - arm} y1={pt.y} x2={pt.x + arm} y2={pt.y} stroke="#0284c7" strokeWidth={sw} />
       <line x1={pt.x} y1={pt.y - arm} x2={pt.x} y2={pt.y + arm} stroke="#0284c7" strokeWidth={sw} />
       <circle cx={pt.x} cy={pt.y} r={r} fill="#ffffff" stroke="#0284c7" strokeWidth={sw} />
@@ -273,6 +315,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const canvasAngle = useEditorStore((s) => s.canvasAngle);
   const showGrid = useEditorStore((s) => s.showGrid);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
+  const endpointSizeScale = useEditorStore((s) => s.endpointSizeScale);
   const gridStyle = useEditorStore((s) => s.gridStyle);
   const gridSpacingCm = useEditorStore((s) => s.gridSpacingCm);
   const gridOpacity = useEditorStore((s) => s.gridOpacity);
@@ -320,6 +363,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     clientX: number;
     clientY: number;
   } | null>(null);
+  const [measureDraft, setMeasureDraft] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+  const [activeIntersectionSnap, setActiveIntersectionSnap] = useState<Point | null>(null);
 
   const updatePolygonDraftAndHud = (
     startWorld: Point,
@@ -643,12 +695,28 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setIsShiftDown(false);
       applyOrthoStateForActiveDrag(false);
       updatePolygonPreviewForShift(false);
+      if (interactionRef.current.mode === 'MEASURE_TEMP') {
+        interactionRef.current.mode = null;
+        setMeasureDraft(null);
+        setActiveSnapNode(null);
+        setActiveIntersectionSnap(null);
+        setGridSnapPoint(null);
+        setNearbyNodes([]);
+      }
     };
     const onBlur = () => {
       isShiftDownRef.current = false;
       setIsShiftDown(false);
       setOrthoDragGuide(null);
       setDragIntersections([]);
+      if (interactionRef.current.mode === 'MEASURE_TEMP') {
+        interactionRef.current.mode = null;
+        setMeasureDraft(null);
+        setActiveSnapNode(null);
+        setActiveIntersectionSnap(null);
+        setGridSnapPoint(null);
+        setNearbyNodes([]);
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -671,6 +739,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       inter.curveStage2Pressed = false;
       setDraftShape(null);
     setPolyDrawHud(null);
+    setMeasureDraft(null);
+    setActiveIntersectionSnap(null);
       setNearbyNodes([]);
       setActiveSnapNode(null);
       setGridSnapPoint(null);
@@ -1379,6 +1449,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         setMarquee(null);
         setDraftShape(null);
     setPolyDrawHud(null);
+    setMeasureDraft(null);
+    setActiveIntersectionSnap(null);
         setNearbyNodes([]);
         setMovingSnapNodes([]);
         setActiveSnapNode(null);
@@ -1398,6 +1470,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.curveStage2Pressed = false;
         setDraftShape(null);
     setPolyDrawHud(null);
+    setMeasureDraft(null);
+    setActiveIntersectionSnap(null);
         setHudText(null);
       }
       inter.mode = 'PAN';
@@ -1545,19 +1619,47 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         zoom: st.zoom,
         snapRadiusPx: liveSnap.gridSnapRadiusPx,
       };
-      const snapRes = findNearbyAndSnapNode(
-        worldPt,
-        st.elements,
-        st.zoom,
-        st.snapEnabled,
-        sc,
-        cBlocks,
-        new Set(),
-        bMeta,
-        { snapRadiusPx: liveSnap.nodeSnapRadiusPx, showRadiusPx: liveSnap.nearbyShowRadiusPx }
-      );
-      const gridSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
-      const start = snapRes.snap || gridSnap || worldPt;
+      let start: Point;
+      let snapNearby: SnapNode[] = [];
+      let snapNodeRes: SnapNode | null = null;
+      let snapInterPt: Point | null = null;
+      let snapGridPt: { x: number; y: number; strong: boolean } | null = null;
+
+      if (st.activeTool === 'LINE') {
+        const threeRes = resolveCutCursorSnap(worldPt, st.elements, {
+          zoom: st.zoom,
+          snapEnabled: st.snapEnabled,
+          scaleCtx: sc,
+          gridCfg,
+          customBlocks: cBlocks,
+          blockMetadata: bMeta,
+          snapProfile: liveSnap,
+          skipNearest: true,
+        });
+        start = threeRes.point;
+        snapNearby = threeRes.nearbyNodes;
+        snapNodeRes = threeRes.snapNode;
+        if (threeRes.kind === 'intersection') snapInterPt = threeRes.point;
+        if (threeRes.kind === 'grid') snapGridPt = { x: threeRes.point.x, y: threeRes.point.y, strong: true };
+      } else {
+        const snapRes = findNearbyAndSnapNode(
+          worldPt,
+          st.elements,
+          st.zoom,
+          st.snapEnabled,
+          sc,
+          cBlocks,
+          new Set(),
+          bMeta,
+          { snapRadiusPx: liveSnap.nodeSnapRadiusPx, showRadiusPx: liveSnap.nearbyShowRadiusPx }
+        );
+        const gridSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
+        start = snapRes.snap || gridSnap || worldPt;
+        snapNearby = snapRes.nearby;
+        snapNodeRes = snapRes.snap;
+        snapGridPt = gridSnap ? { x: gridSnap.x, y: gridSnap.y, strong: true } : null;
+      }
+
       inter.startWorld = start;
       inter.startClient = { x: e.clientX, y: e.clientY };
       inter.dragMoved = false;
@@ -1601,16 +1703,62 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.mode = 'DRAW_CIRCLE';
         setDraftShape({ type: 'CIRCLE', x1: start.x, y1: start.y, x2: start.x, y2: start.y });
       }
-      setNearbyNodes(snapRes.nearby);
-      setActiveSnapNode(snapRes.snap);
-      setGridSnapPoint(gridSnap ? { x: gridSnap.x, y: gridSnap.y, strong: true } : null);
+      setNearbyNodes(snapNearby);
+      setActiveSnapNode(snapNodeRes);
+      setActiveIntersectionSnap(snapInterPt);
+      setGridSnapPoint(snapGridPt);
       svg.setPointerCapture(e.pointerId);
       return;
     }
 
-    // 0-Shift. 選取狀態下按住 Shift 鍵並按下滑鼠左鍵：無條件直接進入正交拖曳移動（DRAG_EL / DRAG_GROUP）
-    // 絕不觸發框選（MARQUEE）、平移（PAN）、取消選取或改選其他物件，並阻斷瀏覽器原生 Shift 拖選行為
+    // 0-Shift. 選取工具下按住 Shift 鍵並按下滑鼠左鍵：
+    // - 狀態 A（selectedIds.length === 0）：進入「點拉臨時測量工具」（三層級吸附、無痕清除）
+    // - 狀態 B（selectedIds.length > 0）：無條件直接進入正交拖曳移動（DRAG_EL / DRAG_GROUP）
     const shiftHeldOnDown = e.shiftKey || isShiftDownRef.current;
+    if (shiftHeldOnDown && e.pointerType !== 'touch' && st.selectedIds.length === 0 && st.activeTool === 'SELECT' && st.workspaceMode !== 'OUTPUT') {
+      e.preventDefault();
+      const liveSnap = getActiveDeviceProfile().snap;
+      const gridCfg = {
+        showGrid: st.showGrid,
+        gridStyle: st.gridStyle,
+        gridSpacingCm: st.gridSpacingCm,
+        zoom: st.zoom,
+        snapRadiusPx: liveSnap.gridSnapRadiusPx,
+      };
+      const threeRes = resolveCutCursorSnap(worldPt, st.elements, {
+        zoom: st.zoom,
+        snapEnabled: st.snapEnabled,
+        scaleCtx: sc,
+        gridCfg,
+        customBlocks: cBlocks,
+        blockMetadata: bMeta,
+        snapProfile: liveSnap,
+        skipNearest: true,
+      });
+      inter.mode = 'MEASURE_TEMP';
+      inter.startWorld = threeRes.point;
+      inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.dragMoved = false;
+      setMeasureDraft({
+        x1: threeRes.point.x,
+        y1: threeRes.point.y,
+        x2: threeRes.point.x,
+        y2: threeRes.point.y,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+      setNearbyNodes(threeRes.nearbyNodes);
+      setActiveSnapNode(threeRes.snapNode);
+      setActiveIntersectionSnap(threeRes.kind === 'intersection' ? threeRes.point : null);
+      setGridSnapPoint(threeRes.kind === 'grid' ? { x: threeRes.point.x, y: threeRes.point.y, strong: true } : null);
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     if (shiftHeldOnDown && e.pointerType !== 'touch' && st.selectedIds.length > 0) {
       e.preventDefault();
       const selectedEls = st.elements.filter((el) => st.selectedIds.includes(el.id));
@@ -2032,6 +2180,34 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
       if (hoveredHandleKey !== null) setHoveredHandleKey(null);
 
+      if (
+        st.workspaceMode !== 'OUTPUT' &&
+        e.pointerType !== 'touch' &&
+        (st.activeTool === 'LINE' ||
+          (st.activeTool === 'SELECT' && (e.shiftKey || isShiftDownRef.current) && st.selectedIds.length === 0))
+      ) {
+        if (hoveredElId !== null) setHoveredElId(null);
+        const threeRes = resolveCutCursorSnap(worldPt, st.elements, {
+          zoom: st.zoom,
+          snapEnabled: st.snapEnabled,
+          scaleCtx: sc,
+          gridCfg,
+          customBlocks: cBlocks,
+          blockMetadata: bMeta,
+          snapProfile: liveSnap,
+          skipNearest: true,
+        });
+        setHoverNode(threeRes.snapNode);
+        setActiveIntersectionSnap(threeRes.kind === 'intersection' ? threeRes.point : null);
+        setGridSnapPoint(
+          threeRes.kind === 'grid' ? { x: threeRes.point.x, y: threeRes.point.y, strong: false } : null
+        );
+        onCursorWorldChange(threeRes.point);
+        return;
+      }
+
+      if (activeIntersectionSnap) setActiveIntersectionSnap(null);
+
       const elNode = target?.closest?.('[data-el-id]');
       if (elNode) {
         const elId = elNode.getAttribute('data-el-id');
@@ -2064,6 +2240,47 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     onCursorWorldChange(worldPt);
+
+    // 1z. Shift 點拉臨時測量工具拖曳（三層級精準吸附：物件端點 ＞ 兩物件交點 ＞ 網格交點）
+    if (inter.mode === 'MEASURE_TEMP') {
+      if (!(e.shiftKey || isShiftDownRef.current)) {
+        inter.mode = null;
+        setMeasureDraft(null);
+        setActiveSnapNode(null);
+        setActiveIntersectionSnap(null);
+        setGridSnapPoint(null);
+        setNearbyNodes([]);
+        return;
+      }
+      if (!inter.dragMoved && Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 3) {
+        inter.dragMoved = true;
+      }
+      const threeRes = resolveCutCursorSnap(worldPt, st.elements, {
+        zoom: st.zoom,
+        snapEnabled: st.snapEnabled,
+        scaleCtx: sc,
+        gridCfg,
+        customBlocks: cBlocks,
+        blockMetadata: bMeta,
+        snapProfile: liveSnap,
+        skipNearest: true,
+      });
+      setMeasureDraft({
+        x1: inter.startWorld.x,
+        y1: inter.startWorld.y,
+        x2: threeRes.point.x,
+        y2: threeRes.point.y,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+      setNearbyNodes(threeRes.nearbyNodes);
+      setActiveSnapNode(threeRes.snapNode);
+      setActiveIntersectionSnap(threeRes.kind === 'intersection' ? threeRes.point : null);
+      setGridSnapPoint(
+        threeRes.kind === 'grid' ? { x: threeRes.point.x, y: threeRes.point.y, strong: true } : null
+      );
+      return;
+    }
 
     // 1a. 相對位移小紅點橡皮擦拖曳：依指標相對位移 (Δx, Δy) 移動紅點游標，掃掠碰觸線段／多邊形／非圖框圖塊即時擦除
     if (inter.mode === 'ERASE_STROKE') {
@@ -2303,7 +2520,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 5. 三向畫線草稿（優先吸附物件節點，其次在開啟網格時吸附網格點）
+    // 5. 三向畫線草稿（三層級精準吸附：物件端點 ＞ 兩物件交點 ＞ 三向／背景網格交點）
     if (inter.mode === 'DRAW_LINE') {
       if (!inter.dragMoved) {
         if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) <= 6) {
@@ -2311,27 +2528,35 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         }
         inter.dragMoved = true;
       }
-      const snapRes = findNearbyAndSnapNode(
-        worldPt,
-        st.elements,
-        st.zoom,
-        st.snapEnabled,
-        sc,
-        cBlocks,
-        new Set(),
-        bMeta,
-        nodeSnapOpts
-      );
-      setNearbyNodes(snapRes.nearby);
-      setActiveSnapNode(snapRes.snap);
+      const threeRes = resolveCutCursorSnap(worldPt, st.elements, {
+        zoom: st.zoom,
+        snapEnabled: st.snapEnabled,
+        scaleCtx: sc,
+        gridCfg,
+        customBlocks: cBlocks,
+        blockMetadata: bMeta,
+        snapProfile: liveSnap,
+        skipNearest: true,
+      });
+      setNearbyNodes(threeRes.nearbyNodes);
 
       let targetEnd: Point;
       let angleInfo = '';
-      if (snapRes.snap) {
-        targetEnd = { x: snapRes.snap.x, y: snapRes.snap.y };
+      if (threeRes.snapNode) {
+        targetEnd = { x: threeRes.snapNode.x, y: threeRes.snapNode.y };
+        setActiveSnapNode(threeRes.snapNode);
+        setActiveIntersectionSnap(null);
         setGridSnapPoint(null);
-        angleInfo = snapRes.snap.kind === 'midpoint' ? ' · 吸附中點' : ' · 吸附端點';
+        angleInfo = threeRes.snapNode.kind === 'midpoint' ? ' · 吸附中點' : ' · 吸附端點';
+      } else if (threeRes.kind === 'intersection') {
+        targetEnd = threeRes.point;
+        setActiveSnapNode(null);
+        setActiveIntersectionSnap(threeRes.point);
+        setGridSnapPoint(null);
+        angleInfo = ' · 吸附交點';
       } else {
+        setActiveSnapNode(null);
+        setActiveIntersectionSnap(null);
         const resolved = resolveConstrainedGridPoint(
           inter.startWorld,
           worldPt,
@@ -3255,6 +3480,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setMarquee(null);
     setDraftShape(null);
     setPolyDrawHud(null);
+    setMeasureDraft(null);
+    setActiveIntersectionSnap(null);
     setNearbyNodes([]);
     setMovingSnapNodes([]);
     setActiveSnapNode(null);
@@ -3318,6 +3545,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setMarquee(null);
     setDraftShape(null);
     setPolyDrawHud(null);
+    setMeasureDraft(null);
+    setActiveIntersectionSnap(null);
     setNearbyNodes([]);
     setMovingSnapNodes([]);
     setActiveSnapNode(null);
@@ -3536,10 +3765,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const vpTransform = getViewportSvgTransform({ panX, panY, zoom, canvasAngle });
 
-  const toolCursor = useMemo(
-    () => getToolCursor(activeTool, isPanning),
-    [activeTool, isPanning]
-  );
+  const toolCursor = useMemo(() => {
+    if (workspaceMode !== 'OUTPUT' && activeTool === 'SELECT' && isShiftDown && selectedIds.length === 0) {
+      return 'crosshair';
+    }
+    return getToolCursor(activeTool, isPanning);
+  }, [activeTool, isPanning, workspaceMode, isShiftDown, selectedIds.length]);
 
   const renderLineDimTag = (p1: Point, p2: Point) => {
     const distPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
@@ -3733,6 +3964,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       customBlocks={customBlocks}
                       blockMetadata={blockMetadata}
                       connections={connections}
+                      endpointSizeScale={endpointSizeScale}
                     />
                   )}
                 </g>
@@ -3956,6 +4188,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       customBlocks={customBlocks}
                       blockMetadata={blockMetadata}
                       connections={connections}
+                      endpointSizeScale={endpointSizeScale}
                     />
                   )}
                 </g>
@@ -4493,16 +4726,26 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             })}
 
             {/* 懸停最近節點提示（端點圓圈 / 中點三角） */}
-            {hoverNode && <NodeMarker node={hoverNode} color="#10b981" />}
+            {hoverNode && <NodeMarker node={hoverNode} color="#10b981" sizeScale={endpointSizeScale} />}
 
             {/* 拖曳時周圍亮起的靜止節點（端點圓圈 / 中點三角） */}
             {nearbyNodes.map((n, idx) => (
-              <NodeMarker key={`t_${n.elId}_${n.kind}_${idx}`} node={n} color="#10b981" />
+              <NodeMarker
+                key={`t_${n.elId}_${n.kind}_${idx}`}
+                node={n}
+                color="#10b981"
+                sizeScale={endpointSizeScale}
+              />
             ))}
 
             {/* 框選／移動物件自身靠近他物時亮起的端點與中點 */}
             {movingSnapNodes.map((n, idx) => (
-              <NodeMarker key={`m_${n.elId}_${n.kind}_${idx}`} node={n} color="#f59e0b" />
+              <NodeMarker
+                key={`m_${n.elId}_${n.kind}_${idx}`}
+                node={n}
+                color="#f59e0b"
+                sizeScale={endpointSizeScale}
+              />
             ))}
 
             {/* 網格點磁性吸附標記（僅於開啟網格且進入吸附半徑時顯示） */}
@@ -4511,6 +4754,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 pt={gridSnapPoint}
                 zoom={zoom}
                 strong={gridSnapPoint.strong}
+                sizeScale={endpointSizeScale}
+              />
+            )}
+
+            {/* 兩物件線段交點吸附標記（優先級 2：亮橘叉號） */}
+            {activeIntersectionSnap && (
+              <IntersectionSnapMarker
+                pt={activeIntersectionSnap}
+                zoom={zoom}
+                sizeScale={endpointSizeScale}
               />
             )}
 
@@ -4520,8 +4773,55 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 node={activeSnapNode}
                 color={activeSnapNode.kind === 'connection' ? '#10b981' : '#2563eb'}
                 strong
+                sizeScale={endpointSizeScale}
               />
             )}
+
+            {/* Shift 點拉臨時測量工具高對比虛線與端點標記（放開即清除、無 Undo） */}
+            {measureDraft && (() => {
+              const inv = 1 / Math.max(0.25, zoom);
+              const rEp = 3.6 * inv * endpointSizeScale;
+              return (
+                <g className="no-print pointer-events-none">
+                  <line
+                    x1={measureDraft.x1}
+                    y1={measureDraft.y1}
+                    x2={measureDraft.x2}
+                    y2={measureDraft.y2}
+                    stroke="#ffffff"
+                    strokeWidth={3.8 * inv}
+                    strokeOpacity={0.85}
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={measureDraft.x1}
+                    y1={measureDraft.y1}
+                    x2={measureDraft.x2}
+                    y2={measureDraft.y2}
+                    stroke="#ea580c"
+                    strokeWidth={2 * inv}
+                    strokeDasharray={`${6 * inv} ${4 * inv}`}
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={measureDraft.x1}
+                    cy={measureDraft.y1}
+                    r={rEp}
+                    fill="#ffffff"
+                    stroke="#ea580c"
+                    strokeWidth={1.6 * inv}
+                  />
+                  <circle
+                    cx={measureDraft.x2}
+                    cy={measureDraft.y2}
+                    r={rEp}
+                    fill="#ffffff"
+                    stroke="#ea580c"
+                    strokeWidth={1.6 * inv}
+                  />
+                </g>
+              );
+            })()}
           </g>
         </g>
       </svg>
@@ -4657,6 +4957,40 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               className="no-print pointer-events-none fixed left-0 top-0 px-2.5 py-0.5 rounded-full bg-slate-900/80 text-white text-[12px] font-mono font-semibold shadow-sm whitespace-nowrap will-change-transform"
             >
               {polyDrawHud.text}
+            </div>
+          );
+        })()}
+
+      {/* Shift 點拉臨時測量工具：於游標右下方 +16px 即時顯示實際距離（放開滑鼠或 Shift 立即消失） */}
+      {measureDraft &&
+        (() => {
+          const distPx = Math.hypot(measureDraft.x2 - measureDraft.x1, measureDraft.y2 - measureDraft.y1);
+          const distM = pxToMeters(distPx, scaleCtx);
+          const text = `${distM.toFixed(2)} m (${Math.round(distM * 100)} cm)`;
+          const badgeW = 148;
+          const badgeH = 26;
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+          const left =
+            measureDraft.clientX + 16 + badgeW > vw - 8
+              ? Math.max(8, measureDraft.clientX - badgeW - 12)
+              : Math.max(8, measureDraft.clientX + 16);
+          const top =
+            measureDraft.clientY + 16 + badgeH > vh - 8
+              ? Math.max(8, measureDraft.clientY - badgeH - 12)
+              : Math.max(8, measureDraft.clientY + 16);
+          return (
+            <div
+              id="shift-measure-hud-badge"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`,
+                zIndex: 9999,
+                pointerEvents: 'none',
+              }}
+              className="no-print pointer-events-none fixed left-0 top-0 px-2.5 py-0.5 rounded-full bg-orange-600/95 text-white text-[12px] font-mono font-semibold shadow-md whitespace-nowrap will-change-transform"
+            >
+              {text}
             </div>
           );
         })()}
@@ -4929,14 +5263,16 @@ interface SingleOverlayProps {
   customBlocks: ReturnType<typeof useLibraryStore.getState>['customBlocks'];
   blockMetadata: Record<string, BlockAttributesConfig>;
   connections: BlockConnectionEdge[];
+  endpointSizeScale?: number;
 }
 
-function getEndpointVisualMetrics(lineWidth: number) {
-  // 視覺端點外徑精準為線粗的 2 倍（outerDiameter = 2 * lineWidth → outerRadius = lineWidth）
+function getEndpointVisualMetrics(lineWidth: number, endpointScale = 1) {
+  // 視覺端點外徑依線粗與全域「端點顯示大小」設定等比例放大，且點擊熱區不小於顯示半徑
   const safeW = Math.max(1.2, lineWidth);
-  const strokeWidth = Math.max(0.6, Number((safeW * 0.36).toFixed(2)));
-  const radius = Math.max(0.8, Number((safeW - strokeWidth / 2).toFixed(2)));
-  const hitRadius = Math.max(9, safeW * 3);
+  const scale = Math.max(1.0, Math.min(2.5, endpointScale));
+  const strokeWidth = Math.max(0.6, Number((safeW * 0.36 * scale).toFixed(2)));
+  const radius = Math.max(0.8, Number(((safeW - (safeW * 0.36) / 2) * scale).toFixed(2)));
+  const hitRadius = Math.max(9, safeW * 3, radius + 6);
   return { radius, strokeWidth, hitRadius };
 }
 
@@ -4956,6 +5292,7 @@ function SingleElementOverlay({
   customBlocks,
   blockMetadata,
   connections,
+  endpointSizeScale = 1.5,
 }: SingleOverlayProps) {
   const def = getDefById(el.defId, customBlocks);
   if (!def) return null;
@@ -4965,7 +5302,7 @@ function SingleElementOverlay({
     const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
     const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
     const lineW = el.strokeWidth || 2.2;
-    const ep = getEndpointVisualMetrics(lineW);
+    const ep = getEndpointVisualMetrics(lineW, endpointSizeScale);
     const h1 = hoveredHandleKey === 'line-1';
     const h2 = hoveredHandleKey === 'line-2';
     return (
@@ -5045,7 +5382,7 @@ function SingleElementOverlay({
   if (el.defId === 'draw_curve') {
     const { p1, p2, ctrl, mid } = getDrawCurveMetrics(el);
     const lineW = el.strokeWidth || 2.2;
-    const ep = getEndpointVisualMetrics(lineW);
+    const ep = getEndpointVisualMetrics(lineW, endpointSizeScale);
     const midR = Math.max(ep.radius + 0.6, 2.8);
     const h1 = hoveredHandleKey === 'curve-1';
     const h2 = hoveredHandleKey === 'curve-2';
@@ -5172,7 +5509,7 @@ function SingleElementOverlay({
     const p2 = worldCps[1];
     const anchorInfo = resolvePipeFixedEndIndex(el, connections, p1.id, p2.id);
     const lineW = getPipeLineWidth(el.defId, el.strokeWidth);
-    const ep = getEndpointVisualMetrics(lineW);
+    const ep = getEndpointVisualMetrics(lineW, endpointSizeScale);
     const h1 = hoveredHandleKey === 'pipe-1';
     const h2 = hoveredHandleKey === 'pipe-2';
     const midX = (p1.x + p2.x) / 2;

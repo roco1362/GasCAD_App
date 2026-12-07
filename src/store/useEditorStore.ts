@@ -3,7 +3,9 @@ import {
   CANVAS_SIZES,
   clampDrawStrokeWidth,
   clampDrawTextSize,
+  clampEndpointSizeScale,
   clampEraserSize,
+  DEFAULT_ENDPOINT_SIZE_SCALE,
   ELEMENT_COLOR_EXISTING,
   ELEMENT_COLOR_NEW,
   FACTORY_DRAW_DEFAULTS,
@@ -109,6 +111,27 @@ function saveGridPrefs(prefs: GridPrefs): void {
   }
 }
 
+const ENDPOINT_SIZE_KEY = 'gascad_endpoint_size_scale_v1';
+
+function loadEndpointSizeScale(): number {
+  try {
+    const raw = localStorage.getItem(ENDPOINT_SIZE_KEY);
+    if (!raw) return DEFAULT_ENDPOINT_SIZE_SCALE;
+    const parsed = Number(raw);
+    return clampEndpointSizeScale(parsed);
+  } catch {
+    return DEFAULT_ENDPOINT_SIZE_SCALE;
+  }
+}
+
+function saveEndpointSizeScale(scale: number): void {
+  try {
+    localStorage.setItem(ENDPOINT_SIZE_KEY, String(scale));
+  } catch {
+    // ignore
+  }
+}
+
 function loadDrawDefaults(): DrawDefaultPrefs {
   try {
     const raw = localStorage.getItem(DRAW_DEFAULTS_KEY);
@@ -187,6 +210,7 @@ export interface EditorState {
   gridOpacity: number;
   snapEnabled: boolean;
   triAxisLock: boolean;
+  endpointSizeScale: number;
 
   // 左側繪圖工具與樣式（支援本機持久化繪圖預設設定）
   activeTool: DrawTool;
@@ -258,6 +282,7 @@ export interface EditorState {
   setGridOpacity: (opacity: number) => void;
   toggleSnap: () => void;
   toggleTriAxisLock: () => void;
+  setEndpointSizeScale: (scale: number) => void;
 
   // 繪圖工具與預設設定控制
   setActiveTool: (tool: DrawTool) => void;
@@ -419,6 +444,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   gridOpacity: initialGridPrefs.gridOpacity,
   snapEnabled: initialDrawDefaults.snapEnabled,
   triAxisLock: initialDrawDefaults.triAxisLock,
+  endpointSizeScale: loadEndpointSizeScale(),
 
   activeTool: 'SELECT',
   drawColor: initialDrawDefaults.drawColor,
@@ -817,6 +843,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       return { gridStyle, showGrid: true };
     }),
+  setEndpointSizeScale: (scale) => {
+    const clamped = clampEndpointSizeScale(scale);
+    saveEndpointSizeScale(clamped);
+    set({ endpointSizeScale: clamped });
+  },
   setGridSpacingCm: (cm) =>
     set((s) => {
       const gridSpacingCm = Math.round(Math.min(10, Math.max(0.2, Number(cm) || 1)) * 100) / 100;

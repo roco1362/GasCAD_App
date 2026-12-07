@@ -289,10 +289,13 @@ export function resolveCutCursorSnap(
     blockMetadata?: Record<string, BlockAttributesConfig>;
     /** 依目前偵測裝置（mobile / desktop）注入對應磁吸半徑設定 */
     snapProfile?: Partial<DeviceSnapProfile>;
+    /** 略過線上最近點（供畫線／測量工具使用嚴格三層級：端點 ＞ 交點 ＞ 網格交點） */
+    skipNearest?: boolean;
   }
 ): CutCursorSnapResult {
   const {
     zoom,
+    skipNearest = false,
     snapEnabled,
     scaleCtx,
     gridCfg,
@@ -425,34 +428,36 @@ export function resolveCutCursorSnap(
     }
 
     // 3. 線上最近點（線段／多邊形邊／曲線／折線／圓周）
-    let bestNearest: Point | null = null;
-    let bestNearestDist = nearestSnapRadius;
+    if (!skipNearest) {
+      let bestNearest: Point | null = null;
+      let bestNearestDist = nearestSnapRadius;
 
-    for (const seg of segments) {
-      const res = closestPointOnSegment(rawWorld, seg.a, seg.b);
-      if (res.dist < bestNearestDist) {
-        bestNearestDist = res.dist;
-        bestNearest = res.point;
+      for (const seg of segments) {
+        const res = closestPointOnSegment(rawWorld, seg.a, seg.b);
+        if (res.dist < bestNearestDist) {
+          bestNearestDist = res.dist;
+          bestNearest = res.point;
+        }
       }
-    }
 
-    for (const cir of circles) {
-      const res = closestPointOnCircle(rawWorld, cir.center, cir.radius);
-      if (res && res.dist < bestNearestDist) {
-        bestNearestDist = res.dist;
-        bestNearest = res.point;
+      for (const cir of circles) {
+        const res = closestPointOnCircle(rawWorld, cir.center, cir.radius);
+        if (res && res.dist < bestNearestDist) {
+          bestNearestDist = res.dist;
+          bestNearest = res.point;
+        }
       }
-    }
 
-    if (bestNearest) {
-      return {
-        point: bestNearest,
-        snapped: true,
-        kind: 'nearest',
-        label: SNAP_KIND_LABELS.nearest,
-        nearbyNodes: nodeRes.nearby,
-        snapNode: null,
-      };
+      if (bestNearest) {
+        return {
+          point: bestNearest,
+          snapped: true,
+          kind: 'nearest',
+          label: SNAP_KIND_LABELS.nearest,
+          nearbyNodes: nodeRes.nearby,
+          snapNode: null,
+        };
+      }
     }
   }
 

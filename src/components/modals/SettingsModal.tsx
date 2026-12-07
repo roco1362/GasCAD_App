@@ -1,6 +1,6 @@
 import { Cloud, HardDrive, RotateCcw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { SCALE_PRESETS } from '../../constants/canvas';
+import { ENDPOINT_SIZE_OPTIONS, SCALE_PRESETS } from '../../constants/canvas';
 import { SNAP_RADIUS_LIMITS } from '../../constants/deviceProfiles';
 import { getPxPerMeter, getScaleRatioText } from '../../engine/scale';
 import { useCloudSyncStore } from '../../store/useCloudSyncStore';
@@ -28,6 +28,8 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
   const setScale = useEditorStore((s) => s.setScale);
+  const endpointSizeScale = useEditorStore((s) => s.endpointSizeScale);
+  const setEndpointSizeScale = useEditorStore((s) => s.setEndpointSizeScale);
 
   const [cmInput, setCmInput] = useState(scaleCm);
   const [mInput, setMInput] = useState(scaleM);
@@ -212,6 +214,49 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
           <p className="mt-1.5 text-[10px] text-slate-400 leading-relaxed">
             數值依目前裝置自動分開存放，調整此端靈敏度絕不影響另一端手感（依畫布縮放自動換算）。
           </p>
+        </div>
+
+        {/* 端點與吸附標記顯示大小（全域套用並自動記住） */}
+        <div className="border-t border-slate-200 pt-3 mb-4">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-bold text-slate-700">🔵 端點顯示大小</span>
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+              <span>預覽</span>
+              <svg className="w-6 h-6 bg-slate-100 rounded-md border border-slate-200" viewBox="0 0 24 24">
+                <line x1="2" y1="12" x2="22" y2="12" stroke="#94a3b8" strokeWidth="1.8" />
+                <circle
+                  cx="12"
+                  cy="12"
+                  r={2.5 * endpointSizeScale}
+                  fill="#ffffff"
+                  stroke="#2563eb"
+                  strokeWidth={Math.max(1, 0.95 * endpointSizeScale)}
+                />
+              </svg>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {ENDPOINT_SIZE_OPTIONS.map((opt) => {
+              const active = Math.abs(endpointSizeScale - opt.scale) < 0.05;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setEndpointSizeScale(opt.scale);
+                    showToast(`已調整端點顯示大小為「${opt.label}」`);
+                  }}
+                  className={`px-2 py-1.5 rounded-lg border text-[11px] transition ${
+                    active
+                      ? 'border-blue-500 bg-blue-50 text-blue-700 font-bold ring-1 ring-blue-300'
+                      : 'border-slate-200 text-slate-700 font-semibold hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* 永久範本圖庫保存與備份 */}
