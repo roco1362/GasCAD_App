@@ -75,6 +75,7 @@ import {
   type OrthoLockAxis,
 } from '../../engine/orthoDrag';
 import {
+  computeQuadDragRect,
   getPolygonLocalBox,
   getPolygonLocalVertices,
   getPolygonShapeLabel,
@@ -517,6 +518,37 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     };
 
+    const updateQuadPreviewForShift = (shiftHeld: boolean) => {
+      const inter = interactionRef.current;
+      const st = useEditorStore.getState();
+      if (inter.mode !== 'DRAW_POLYGON' || !inter.dragMoved || st.defaultPolygonSides !== 4) {
+        return;
+      }
+      const q = computeQuadDragRect(
+        inter.startWorld.x,
+        inter.startWorld.y,
+        inter.lastDragWorld.x,
+        inter.lastDragWorld.y,
+        shiftHeld
+      );
+      const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+      setDraftShape({
+        type: 'POLYGON',
+        cx: q.cx,
+        cy: q.cy,
+        r: Math.hypot(q.w / 2, q.h / 2),
+        sides: 4,
+        w: q.w,
+        h: q.h,
+        shiftRect: shiftHeld,
+      });
+      setHudText(
+        shiftHeld
+          ? `長方形 · 寬 ${pxToMeters(q.w, sc).toFixed(2)} × 高 ${pxToMeters(q.h, sc).toFixed(2)} m`
+          : `正方形 · 邊長 ${pxToMeters(q.w, sc).toFixed(2)} m（按住 Shift 可畫長方形）`
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Shift') return;
       if (isTypingFocus(e.target)) return;
@@ -524,6 +556,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setIsShiftDown(true);
       if (!e.repeat) {
         applyOrthoStateForActiveDrag(true);
+        updateQuadPreviewForShift(true);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -531,6 +564,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       isShiftDownRef.current = false;
       setIsShiftDown(false);
       applyOrthoStateForActiveDrag(false);
+      updateQuadPreviewForShift(false);
     };
     const onBlur = () => {
       isShiftDownRef.current = false;
@@ -2396,11 +2430,59 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       );
       const gSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
       const endPt = snapRes.snap || gSnap || worldPt;
+      inter.lastDragWorld = endPt;
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
       setGridSnapPoint(gSnap ? { x: gSnap.x, y: gSnap.y, strong: true } : null);
-      const r = Math.hypot(endPt.x - inter.startWorld.x, endPt.y - inter.startWorld.y);
       const polySides = st.defaultPolygonSides;
+
+      if (polySides === 0 && st.defaultCircleMode === 'ELLIPSE') {
+        const rx = Math.max(2, Math.abs(endPt.x - inter.startWorld.x));
+        const ry = Math.max(2, Math.abs(endPt.y - inter.startWorld.y));
+        const r = Math.max(rx, ry);
+        setDraftShape({
+          type: 'POLYGON',
+          cx: inter.startWorld.x,
+          cy: inter.startWorld.y,
+          r,
+          sides: 0,
+          rx,
+          ry,
+        });
+        setHudText(
+          `橢圓 · 寬 ${pxToMeters(rx * 2, sc).toFixed(2)} × 高 ${pxToMeters(ry * 2, sc).toFixed(2)} m`
+        );
+        return;
+      }
+
+      if (polySides === 4) {
+        const shiftHeld = e.shiftKey || isShiftDownRef.current;
+        const q = computeQuadDragRect(
+          inter.startWorld.x,
+          inter.startWorld.y,
+          endPt.x,
+          endPt.y,
+          shiftHeld
+        );
+        setDraftShape({
+          type: 'POLYGON',
+          cx: q.cx,
+          cy: q.cy,
+          r: Math.hypot(q.w / 2, q.h / 2),
+          sides: 4,
+          w: q.w,
+          h: q.h,
+          shiftRect: shiftHeld,
+        });
+        setHudText(
+          shiftHeld
+            ? `長方形 · 寬 ${pxToMeters(q.w, sc).toFixed(2)} × 高 ${pxToMeters(q.h, sc).toFixed(2)} m`
+            : `正方形 · 邊長 ${pxToMeters(q.w, sc).toFixed(2)} m（按住 Shift 可畫長方形）`
+        );
+        return;
+      }
+
+      const r = Math.hypot(endPt.x - inter.startWorld.x, endPt.y - inter.startWorld.y);
       setDraftShape({
         type: 'POLYGON',
         cx: inter.startWorld.x,
@@ -2979,19 +3061,54 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // D2. 完成多邊形（依預設邊數產生三角形／四邊形／六邊形／圓形）
+    // D2. 完成多邊形（依預設邊數產生三角形／正方形／長方形／多邊形／正圓／橢圓）
     if (inter.mode === 'DRAW_POLYGON') {
-      const r = draftShape?.type === 'POLYGON' ? draftShape.r : 0;
-      if (inter.dragMoved && draftShape?.type === 'POLYGON' && r >= 6) {
+      if (inter.dragMoved && draftShape?.type === 'POLYGON') {
         const resolvedSides = draftShape.sides === 0 ? 0 : draftShape.sides || 3;
-        st.createAndAddElement('draw_polygon', draftShape.cx, draftShape.cy, cBlocks, {
-          sides: resolvedSides,
-          r,
-          strokeColor: st.drawColor,
-          strokeWidth: st.strokeWidth,
-          strokeDash: st.strokeDash,
-          strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
-        });
+        if (
+          resolvedSides === 0 &&
+          typeof draftShape.rx === 'number' &&
+          typeof draftShape.ry === 'number'
+        ) {
+          if (draftShape.rx >= 6 && draftShape.ry >= 6) {
+            st.createAndAddElement('draw_polygon', draftShape.cx, draftShape.cy, cBlocks, {
+              sides: 0,
+              r: Math.max(draftShape.rx, draftShape.ry),
+              w: draftShape.rx * 2,
+              h: draftShape.ry * 2,
+              strokeColor: st.drawColor,
+              strokeWidth: st.strokeWidth,
+              strokeDash: st.strokeDash,
+              strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
+            });
+          }
+        } else if (
+          resolvedSides === 4 &&
+          typeof draftShape.w === 'number' &&
+          typeof draftShape.h === 'number'
+        ) {
+          if (draftShape.w >= 8 && draftShape.h >= 8) {
+            st.createAndAddElement('draw_polygon', draftShape.cx, draftShape.cy, cBlocks, {
+              sides: 4,
+              w: draftShape.w,
+              h: draftShape.h,
+              r: Math.hypot(draftShape.w / 2, draftShape.h / 2),
+              strokeColor: st.drawColor,
+              strokeWidth: st.strokeWidth,
+              strokeDash: st.strokeDash,
+              strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
+            });
+          }
+        } else if (draftShape.r >= 6) {
+          st.createAndAddElement('draw_polygon', draftShape.cx, draftShape.cy, cBlocks, {
+            sides: resolvedSides,
+            r: draftShape.r,
+            strokeColor: st.drawColor,
+            strokeWidth: st.strokeWidth,
+            strokeDash: st.strokeDash,
+            strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
+          });
+        }
       }
     }
 
@@ -3946,12 +4063,52 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             {draftShape?.type === 'POLYGON' && draftShape.r >= 2 && (() => {
               const sides = draftShape.sides === 0 ? 0 : draftShape.sides || 3;
               if (sides === 0) {
+                if (typeof draftShape.rx === 'number' && typeof draftShape.ry === 'number') {
+                  return (
+                    <g className="pointer-events-none">
+                      <ellipse
+                        cx={draftShape.cx}
+                        cy={draftShape.cy}
+                        rx={draftShape.rx}
+                        ry={draftShape.ry}
+                        fill="#2563eb"
+                        fillOpacity={0.08}
+                        stroke="#2563eb"
+                        strokeWidth={2}
+                        strokeDasharray="5 3"
+                      />
+                      <circle cx={draftShape.cx} cy={draftShape.cy} r={2.6} fill="#2563eb" />
+                    </g>
+                  );
+                }
                 return (
                   <g className="pointer-events-none">
                     <circle
                       cx={draftShape.cx}
                       cy={draftShape.cy}
                       r={draftShape.r}
+                      fill="#2563eb"
+                      fillOpacity={0.08}
+                      stroke="#2563eb"
+                      strokeWidth={2}
+                      strokeDasharray="5 3"
+                    />
+                    <circle cx={draftShape.cx} cy={draftShape.cy} r={2.6} fill="#2563eb" />
+                  </g>
+                );
+              }
+              if (
+                sides === 4 &&
+                typeof draftShape.w === 'number' &&
+                typeof draftShape.h === 'number'
+              ) {
+                return (
+                  <g className="pointer-events-none">
+                    <rect
+                      x={draftShape.cx - draftShape.w / 2}
+                      y={draftShape.cy - draftShape.h / 2}
+                      width={draftShape.w}
+                      height={draftShape.h}
                       fill="#2563eb"
                       fillOpacity={0.08}
                       stroke="#2563eb"

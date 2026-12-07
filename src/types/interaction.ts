@@ -28,7 +28,18 @@ export type DraftShape =
       stage: 'END' | 'CTRL';
     }
   | { type: 'FREEHAND'; points: Point[] }
-  | { type: 'POLYGON'; cx: number; cy: number; r: number; sides: number }
+  | {
+      type: 'POLYGON';
+      cx: number;
+      cy: number;
+      r: number;
+      sides: number;
+      rx?: number;
+      ry?: number;
+      w?: number;
+      h?: number;
+      shiftRect?: boolean;
+    }
   | { type: 'RECT'; x1: number; y1: number; x2: number; y2: number }
   | { type: 'CIRCLE'; x1: number; y1: number; x2: number; y2: number };
 

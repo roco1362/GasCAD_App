@@ -34,24 +34,42 @@ export function getPolygonElementSides(el: Pick<CanvasElement, 'defId' | 'sides'
   return normalizePolygonSides(el.sides);
 }
 
-/** 取得多邊形／矩形／圓形的統一幾何尺寸（含外接半徑 r 與四邊形寬高 w/h） */
+/** 取得多邊形／矩形／圓形（含橢圓）的統一幾何尺寸（含外接半徑 r 與寬高 w/h） */
 export function getPolygonElementDimensions(
   el: Pick<CanvasElement, 'defId' | 'sides' | 'r' | 'w' | 'h'>
-): { sides: number; r: number; w: number; h: number } {
+): { sides: number; r: number; w: number; h: number; isEllipse: boolean } {
   const sides = getPolygonElementSides(el);
+  if (sides === 0) {
+    if (
+      el.defId === 'draw_polygon' &&
+      typeof el.w === 'number' &&
+      typeof el.h === 'number' &&
+      Number.isFinite(el.w) &&
+      Number.isFinite(el.h) &&
+      el.w > 0 &&
+      el.h > 0
+    ) {
+      const w = Math.max(12, el.w);
+      const h = Math.max(12, el.h);
+      const r = Math.max(6, Math.max(w, h) / 2);
+      return { sides: 0, r, w, h, isEllipse: Math.abs(w - h) > 0.5 };
+    }
+    const r = Math.max(6, el.r ?? (el.defId === 'draw_circle' ? 24 : 28));
+    return { sides: 0, r, w: r * 2, h: r * 2, isEllipse: false };
+  }
   if (sides === 4) {
     const fallbackSide = Math.max(8, (el.r || 28) * Math.SQRT2);
     const w = Math.max(8, el.w ?? (el.defId === 'draw_rect' ? 60 : fallbackSide));
     const h = Math.max(8, el.h ?? (el.defId === 'draw_rect' ? 40 : fallbackSide));
     const r = Math.max(6, Math.hypot(w / 2, h / 2));
-    return { sides: 4, r, w, h };
+    return { sides: 4, r, w, h, isEllipse: false };
   }
   const r = Math.max(
     6,
-    el.r ?? (el.w && el.h ? Math.hypot(el.w / 2, el.h / 2) : el.defId === 'draw_circle' ? 24 : 28)
+    el.r ?? (el.w && el.h ? Math.hypot(el.w / 2, el.h / 2) : 28)
   );
   const side4 = Math.max(8, r * Math.SQRT2);
-  return { sides, r, w: side4, h: side4 };
+  return { sides, r, w: side4, h: side4, isEllipse: false };
 }
 
 /** 取得多邊形局部頂點（0＝圓形回傳空陣列；4＝正交矩形四角；其餘＝正多邊形頂點） */
@@ -73,13 +91,13 @@ export function getPolygonLocalVertices(
   return getRegularPolygonVertices(sides, r);
 }
 
-/** 取得多邊形／圓形局部包圍盒（相對於物件原點 0,0） */
+/** 取得多邊形／圓形／橢圓局部包圍盒（相對於物件原點 0,0） */
 export function getPolygonLocalBox(
   el: Pick<CanvasElement, 'defId' | 'sides' | 'r' | 'w' | 'h'>
 ): { minX: number; minY: number; maxX: number; maxY: number } {
-  const { sides, r } = getPolygonElementDimensions(el);
+  const { sides, w, h } = getPolygonElementDimensions(el);
   if (sides === 0) {
-    return { minX: -r, minY: -r, maxX: r, maxY: r };
+    return { minX: -w / 2, minY: -h / 2, maxX: w / 2, maxY: h / 2 };
   }
   const verts = getPolygonLocalVertices(el);
   let minX = Infinity;
@@ -105,6 +123,43 @@ export function getPolygonShapeLabel(sides: number): string {
   if (n === 6) return '六邊形';
   if (n === 8) return '八邊形';
   return `${n} 邊形`;
+}
+
+/** 依拖曳起終點與 Shift 狀態計算四邊形幾何：預設 1:1 正方形，按住 Shift 為自由長方形 */
+export function computeQuadDragRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  shiftHeld: boolean
+): { cx: number; cy: number; w: number; h: number; x2: number; y2: number } {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  if (shiftHeld) {
+    const w = Math.abs(dx);
+    const h = Math.abs(dy);
+    return {
+      cx: (x1 + x2) / 2,
+      cy: (y1 + y2) / 2,
+      w,
+      h,
+      x2,
+      y2,
+    };
+  }
+  const side = Math.max(Math.abs(dx), Math.abs(dy));
+  const sx = dx >= 0 ? 1 : -1;
+  const sy = dy >= 0 ? 1 : -1;
+  const sqX2 = x1 + sx * side;
+  const sqY2 = y1 + sy * side;
+  return {
+    cx: (x1 + sqX2) / 2,
+    cy: (y1 + sqY2) / 2,
+    w: side,
+    h: side,
+    x2: sqX2,
+    y2: sqY2,
+  };
 }
 
 /** 依邊數與外接半徑計算正多邊形單邊長 (px)：s = 2 * R * sin(π / n) */
@@ -161,6 +216,15 @@ export function computePolygonSidesPatch(
       w,
       h,
       r: Math.max(6, Math.hypot(w / 2, h / 2)),
+    };
+  }
+  if (nextSides === 0) {
+    return {
+      defId: 'draw_polygon',
+      sides: 0,
+      r: cur.r,
+      w: undefined,
+      h: undefined,
     };
   }
   return {

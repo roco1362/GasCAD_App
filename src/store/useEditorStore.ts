@@ -195,6 +195,7 @@ export interface EditorState {
   strokeDash: boolean;
   strokeDashArray: string;
   defaultPolygonSides: number;
+  defaultCircleMode: 'CIRCLE' | 'ELLIPSE';
   defaultTextColor: string;
   defaultTextSize: number;
   defaultTextFont: string;
@@ -267,6 +268,7 @@ export interface EditorState {
   toggleStrokeDash: () => void;
   setStrokeDashArray: (pattern: string) => void;
   setDefaultPolygonSides: (sides: number) => void;
+  setDefaultCircleMode: (mode: 'CIRCLE' | 'ELLIPSE') => void;
   setDefaultTextColor: (hex: string) => void;
   setDefaultTextSize: (size: number) => void;
   setDefaultTextFont: (font: string) => void;
@@ -424,6 +426,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   strokeDash: initialDrawDefaults.strokeDash,
   strokeDashArray: initialDrawDefaults.strokeDashArray,
   defaultPolygonSides: initialDrawDefaults.defaultPolygonSides,
+  defaultCircleMode: 'CIRCLE',
   defaultTextColor: initialDrawDefaults.defaultTextColor,
   defaultTextSize: initialDrawDefaults.defaultTextSize,
   defaultTextFont: initialDrawDefaults.defaultTextFont,
@@ -1025,6 +1028,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       return { defaultPolygonSides };
     }),
+  setDefaultCircleMode: (mode) => set({ defaultCircleMode: mode }),
   setDefaultTextColor: (hex) =>
     set((s) => {
       const merged = normalizeDrawDefaults({
