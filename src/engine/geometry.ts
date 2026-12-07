@@ -5,11 +5,19 @@ import type { ProjectPayload } from '../types/project';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 import { getPipeHalfPx, metersToPx, pxToMeters } from './scale';
 
+/** 取得單一物件之等比例縮放倍率（預設 1，安全夾限 0.2～5.0） */
+export function getElementScale(el: Pick<CanvasElement, 'scale'> | null | undefined): number {
+  const s = el?.scale;
+  if (typeof s !== 'number' || !Number.isFinite(s) || s <= 0) return 1;
+  return Math.max(0.2, Math.min(5.0, s));
+}
+
 export function localToWorld(el: CanvasElement, lx: number, ly: number): Point {
   const sx = el.flipX ? -1 : 1;
   const sy = el.flipY ? -1 : 1;
-  const px = lx * sx;
-  const py = ly * sy;
+  const elScale = getElementScale(el);
+  const px = lx * sx * elScale;
+  const py = ly * sy * elScale;
   const rad = ((el.angle || 0) * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -22,7 +30,8 @@ export function localToWorld(el: CanvasElement, lx: number, ly: number): Point {
 export function getElementTransformAttr(el: CanvasElement): string {
   const sx = el.flipX ? -1 : 1;
   const sy = el.flipY ? -1 : 1;
-  return `translate(${el.x.toFixed(2)}, ${el.y.toFixed(2)}) rotate(${(el.angle || 0).toFixed(2)}) scale(${sx}, ${sy})`;
+  const elScale = getElementScale(el);
+  return `translate(${el.x.toFixed(2)}, ${el.y.toFixed(2)}) rotate(${(el.angle || 0).toFixed(2)}) scale(${(sx * elScale).toFixed(4)}, ${(sy * elScale).toFixed(4)})`;
 }
 
 /** 取得折線／切割弧段必要之半線寬緩衝（世界 px），避免選取框留下過多空白 */
@@ -84,7 +93,7 @@ export function getElementWorldBounds(
       if (wp.y > maxY) maxY = wp.y;
     }
     if (Number.isFinite(minX) && Number.isFinite(minY)) {
-      const pad = getFreehandStrokeHalfWidth(el);
+      const pad = getFreehandStrokeHalfWidth(el) * getElementScale(el);
       return {
         minX: minX - pad,
         minY: minY - pad,
@@ -127,7 +136,8 @@ export function getElementWorldBounds(
   } else if (el.defId === 'draw_polygon') {
     const dims = getPolygonElementDimensions(el);
     if (dims.sides === 0) {
-      return { minX: el.x - dims.r, minY: el.y - dims.r, maxX: el.x + dims.r, maxY: el.y + dims.r };
+      const scaledR = dims.r * getElementScale(el);
+      return { minX: el.x - scaledR, minY: el.y - scaledR, maxX: el.x + scaledR, maxY: el.y + scaledR };
     }
     localCorners = getPolygonLocalVertices(el);
   } else if (el.defId === 'draw_rect') {
@@ -140,7 +150,7 @@ export function getElementWorldBounds(
       { x: -hw, y: hh },
     ];
   } else if (el.defId === 'draw_circle') {
-    const r = el.r || 24;
+    const r = (el.r || 24) * getElementScale(el);
     return { minX: el.x - r, minY: el.y - r, maxX: el.x + r, maxY: el.y + r };
   } else if (el.defId === 'draw_text') {
     const approxW = Math.max(40, (el.customText?.length || 4) * (el.fontSize || 14) * 0.7);

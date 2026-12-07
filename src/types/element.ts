@@ -25,6 +25,8 @@ export interface CanvasElement {
   angle: number;
   flipX: boolean;
   flipY: boolean;
+  /** 非「紅・新設」物件之等比例縮放倍率（預設 1，範圍 0.2～5.0，即 20%～500%） */
+  scale?: number;
   locked: boolean;
   groupId: string | null;
 

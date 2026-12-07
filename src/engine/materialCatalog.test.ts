@@ -6,10 +6,12 @@ import { generateBomSummary } from './bom';
 import {
   combinePartCode,
   getCatalogEntriesForPrefix,
+  isValidPartCodePrefix,
   lookupSpecBySuffix,
   lookupSuffixBySpec,
   mergeSpecSuffixCatalogs,
   resolveElementMaterialState,
+  sanitizePartCodePrefixInput,
   splitLegacyPartCode,
   upsertSpecSuffixMemory,
 } from './materialCatalog';
@@ -211,5 +213,23 @@ describe('圖塊物料屬性與新設/既設狀態引擎 (materialCatalog)', () 
     expect(splitLegacyPartCode('A010-00025')).toEqual({ prefix: 'A010', suffix: '00025' });
     expect(splitLegacyPartCode('A01000025')).toEqual({ prefix: 'A010', suffix: '00025' });
     expect(splitLegacyPartCode('A010')).toEqual({ prefix: 'A010', suffix: '' });
+  });
+
+  it('物料編號前 4 碼即時過濾與儲存前嚴格格式驗證（1 碼大寫英文 + 3 碼數字）', () => {
+    // 小寫自動轉大寫、忽略非英文開頭、後 3 碼只留數字且截斷為 4 碼
+    expect(sanitizePartCodePrefixInput('a')).toBe('A');
+    expect(sanitizePartCodePrefixInput('1a234')).toBe('A234');
+    expect(sanitizePartCodePrefixInput('a10099')).toBe('A100');
+    expect(sanitizePartCodePrefixInput('a1b2c3d4')).toBe('A123');
+    expect(sanitizePartCodePrefixInput('  b 0 2 0 ')).toBe('B020');
+    expect(sanitizePartCodePrefixInput('1234')).toBe('');
+
+    // 儲存前必須完全符合 ^[A-Z][0-9]{3}$
+    expect(isValidPartCodePrefix('A100')).toBe(true);
+    expect(isValidPartCodePrefix('Z009')).toBe(true);
+    expect(isValidPartCodePrefix('a100')).toBe(false);
+    expect(isValidPartCodePrefix('A10')).toBe(false);
+    expect(isValidPartCodePrefix('')).toBe(false);
+    expect(isValidPartCodePrefix('AB12')).toBe(false);
   });
 });
