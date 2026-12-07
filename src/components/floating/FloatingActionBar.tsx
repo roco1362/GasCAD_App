@@ -47,6 +47,7 @@ import {
   getColorRoleMeta,
   getUniformHexFromColors,
 } from '../../engine/elementColor';
+import { areSelectedElementsScalableNonRed } from '../../engine/elementScale';
 import {
   chooseFloatingBarPlacement,
   chooseFloatingDrawerPlacement,
@@ -60,6 +61,7 @@ import {
   formatPipeLabelText,
   getDrawCurveMetrics,
   getDrawLineMetrics,
+  getElementScale,
   getUnionBounds,
   resolvePipeMaterialCode,
   type LineResizeAnchor,
@@ -154,6 +156,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
   const toggleSelectedLabelVisibility = useEditorStore((s) => s.toggleSelectedLabelVisibility);
   const nudgeSelected = useEditorStore((s) => s.nudgeSelected);
+  const scaleSelectedElements = useEditorStore((s) => s.scaleSelectedElements);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
@@ -170,6 +173,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const [dxCm, setDxCm] = useState(0);
   const [dyCm, setDyCm] = useState(0);
+  const [scalePercentDraft, setScalePercentDraft] = useState('100');
   const [dodgeSide, setDodgeSide] = useState<FloatingBarSide | null>(null);
   const [isHoldingDraw, setIsHoldingDraw] = useState(false);
   const [drawerSize, setDrawerSize] = useState<{ width: number; height: number }>({
@@ -461,6 +465,20 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       hasRestorableOverride,
     };
   }, [selectedElements, scaleCm, scaleM, customBlocks]);
+
+  const canScaleNonRed = useMemo(
+    () => areSelectedElementsScalableNonRed(selectedElements, { scaleCm, scaleM }, customBlocks),
+    [selectedElements, scaleCm, scaleM, customBlocks]
+  );
+
+  const leadScalePercent = useMemo(() => {
+    if (selectedElements.length === 0) return 100;
+    return Math.round(getElementScale(selectedElements[0]) * 100);
+  }, [selectedElements]);
+
+  useEffect(() => {
+    setScalePercentDraft(String(leadScalePercent));
+  }, [leadScalePercent, selectedElements[0]?.id, selectedElements.length]);
 
   const selectionBox = useMemo<ScreenBox | null>(() => {
     if (selectedElements.length === 0) return null;
@@ -973,6 +991,62 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const applyColorChoice = (hex: string | undefined, toastText?: string) => {
     setSelectedColor(hex, true);
     if (toastText) showToast(toastText);
+  };
+
+  const handleApplyElementScale = (targetPercent?: number) => {
+    if (!canScaleNonRed) return;
+    const raw = targetPercent ?? parseFloat(scalePercentDraft);
+    if (!Number.isFinite(raw) || raw <= 0) {
+      setScalePercentDraft(String(leadScalePercent));
+      return;
+    }
+    const res = scaleSelectedElements('percent', raw, customBlocks, blockMetadata, true);
+    setScalePercentDraft(String(res.leadScalePercent));
+  };
+
+  const renderNonRedScaleControls = () => {
+    if (!canScaleNonRed) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
+        <span className="text-[10px] font-semibold text-slate-600">物件縮放</span>
+        <div className="flex items-center gap-1">
+          <input
+            type="number"
+            min={20}
+            max={500}
+            step={5}
+            value={scalePercentDraft}
+            onChange={(e) => setScalePercentDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleApplyElementScale();
+              }
+            }}
+            className="w-14 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center"
+            title="等比例縮放百分比（20%～500%）"
+          />
+          <span className="text-[10px] text-slate-500">%</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => handleApplyElementScale()}
+          className="px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700"
+        >
+          套用
+        </button>
+        {leadScalePercent !== 100 && (
+          <button
+            type="button"
+            onClick={() => handleApplyElementScale(100)}
+            className="ml-auto px-1.5 py-0.5 rounded-lg border border-slate-300 bg-white text-slate-600 text-[10px] font-medium hover:bg-slate-100"
+            title="重設為 100%"
+          >
+            100%
+          </button>
+        )}
+      </div>
+    );
   };
 
   const renderColorControls = (compact = false) => {
@@ -3190,6 +3264,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   </button>
                 </div>
               )}
+
+              {renderNonRedScaleControls()}
             </div>
           ) : (
             /* ==================== 貼圖區：進階屬性面板（階段 2 補齊與新設/既設切換） ==================== */
@@ -3908,6 +3984,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   </button>
                 </div>
               )}
+
+              {renderNonRedScaleControls()}
             </div>
           )}
             </div>

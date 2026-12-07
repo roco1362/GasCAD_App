@@ -29,6 +29,7 @@ import {
 } from '../engine/connectionTopology';
 import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
 import { classifyHexColor } from '../engine/elementColor';
+import { computeScaledElements } from '../engine/elementScale';
 import {
   computeResizedDrawCurvePatch,
   computeResizedDrawLinePatch,
@@ -365,6 +366,13 @@ export interface EditorState {
   ) => PipeResizeTopologyResult;
   togglePipeFixedEnd: (elId: string) => void;
   nudgeSelected: (dxPx: number, dyPx: number, recordHistory?: boolean) => void;
+  scaleSelectedElements: (
+    mode: 'factor' | 'percent',
+    value: number,
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>,
+    recordHistory?: boolean
+  ) => { changed: boolean; leadScalePercent: number };
   clearAllElements: () => void;
 }
 
@@ -1973,6 +1981,31 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         selSet.has(el.id) && !el.locked ? { ...el, x: el.x + dxPx, y: el.y + dyPx } : el
       ),
     });
+  },
+
+  scaleSelectedElements: (
+    mode,
+    value,
+    customBlocks = [],
+    blockMetadata = {},
+    recordHistory = true
+  ) => {
+    const s = get();
+    const res = computeScaledElements(
+      s.elements,
+      s.selectedIds,
+      mode,
+      value,
+      { scaleCm: s.scaleCm, scaleM: s.scaleM },
+      customBlocks,
+      blockMetadata
+    );
+    if (!res.changed) {
+      return { changed: false, leadScalePercent: res.leadScalePercent };
+    }
+    if (recordHistory) s.pushHistory();
+    set({ elements: res.elements });
+    return { changed: true, leadScalePercent: res.leadScalePercent };
   },
 
   clearAllElements: () => {

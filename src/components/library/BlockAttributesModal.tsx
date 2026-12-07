@@ -9,8 +9,10 @@ import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { getDefById } from '../../data/blocks';
 import { classifyHexColor } from '../../engine/elementColor';
 import {
+  isValidPartCodePrefix,
   normalizePartCodeSegment,
   resolveBlockHasMaterialAttrs,
+  sanitizePartCodePrefixInput,
   splitLegacyPartCode,
 } from '../../engine/materialCatalog';
 import { resolveEffectiveBlockDef, useLibraryStore } from '../../store/useLibraryStore';
@@ -73,6 +75,7 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
   const [hasMaterialAttrs, setHasMaterialAttrs] = useState(true);
   const [name, setName] = useState('');
   const [partCodePrefix, setPartCodePrefix] = useState('');
+  const [prefixError, setPrefixError] = useState<string | null>(null);
   const [defaultColor, setDefaultColor] = useState<string>(ELEMENT_COLOR_NEW);
   const [category, setCategory] = useState<Exclude<LibraryCategoryId, 'FAVORITES'>>('PE');
   const [measureMode, setMeasureMode] = useState<BlockMeasureMode>('UNIT');
@@ -91,12 +94,15 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
             : true;
       setHasMaterialAttrs(inferredHasAttrs);
       setName(ownerGroup.name?.trim() || resolvedBlock?.name || '');
-      const prefix = normalizePartCodeSegment(
-        ownerGroup.partCodePrefix ||
-          resolvedBlock?.partCodePrefix ||
-          splitLegacyPartCode(resolvedBlock?.partCode).prefix
+      const prefix = sanitizePartCodePrefixInput(
+        normalizePartCodeSegment(
+          ownerGroup.partCodePrefix ||
+            resolvedBlock?.partCodePrefix ||
+            splitLegacyPartCode(resolvedBlock?.partCode).prefix
+        )
       );
       setPartCodePrefix(prefix);
+      setPrefixError(null);
       const validCat =
         ownerGroup.baseCategory ||
         (ownerGroup.category && ownerGroup.category !== 'FAVORITES'
@@ -127,10 +133,13 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
       );
       setHasMaterialAttrs(inferredHasAttrs);
       setName(resolvedBlock.name || '');
-      const prefix = normalizePartCodeSegment(
-        resolvedBlock.partCodePrefix || splitLegacyPartCode(resolvedBlock.partCode).prefix
+      const prefix = sanitizePartCodePrefixInput(
+        normalizePartCodeSegment(
+          resolvedBlock.partCodePrefix || splitLegacyPartCode(resolvedBlock.partCode).prefix
+        )
       );
       setPartCodePrefix(prefix);
+      setPrefixError(null);
       const rawCat = meta?.category || ownerGroup?.baseCategory || resolvedBlock.category;
       const validCat =
         rawCat && rawCat !== '_DRAW_' && rawCat !== 'FAVORITES'
@@ -159,6 +168,9 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
 
   const handleToggleHasAttrs = (nextVal: boolean) => {
     setHasMaterialAttrs(nextVal);
+    if (!nextVal) {
+      setPrefixError(null);
+    }
     if (nextVal) {
       const role = classifyHexColor(defaultColor);
       if (role !== 'NEW' && role !== 'EXISTING') {
@@ -175,7 +187,14 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = name.trim();
-    const normalizedPrefix = hasMaterialAttrs ? normalizePartCodeSegment(partCodePrefix) : '';
+    const normalizedPrefix = hasMaterialAttrs
+      ? sanitizePartCodePrefixInput(normalizePartCodeSegment(partCodePrefix))
+      : '';
+    if (hasMaterialAttrs && !isValidPartCodePrefix(normalizedPrefix)) {
+      setPrefixError('格式錯誤：請輸入 1 碼大寫英文 + 3 碼數字（例：A100）');
+      return;
+    }
+    setPrefixError(null);
     const resolvedColor = hasMaterialAttrs
       ? classifyHexColor(defaultColor) === 'EXISTING'
         ? ELEMENT_COLOR_EXISTING
@@ -329,13 +348,30 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
                     </label>
                     <input
                       type="text"
+                      maxLength={4}
                       value={partCodePrefix}
-                      onChange={(e) => setPartCodePrefix(e.target.value.toUpperCase())}
-                      placeholder="例：A010"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
+                      onChange={(e) => {
+                        const next = sanitizePartCodePrefixInput(e.target.value);
+                        setPartCodePrefix(next);
+                        if (prefixError && isValidPartCodePrefix(next)) {
+                          setPrefixError(null);
+                        }
+                      }}
+                      placeholder="例：A100"
+                      aria-invalid={Boolean(prefixError)}
+                      className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 ${
+                        prefixError
+                          ? 'border-rose-500 ring-2 ring-rose-500/20 focus:border-rose-500 focus:ring-rose-500/25'
+                          : 'border-slate-300 focus:ring-blue-500/25 focus:border-blue-500'
+                      }`}
                     />
                   </div>
                 </div>
+                {prefixError && (
+                  <p className="text-[11px] font-semibold text-rose-600 -mt-1">
+                    {prefixError}
+                  </p>
+                )}
 
                 {/* 3. 分類 + 4. 單位（固定 只 / M） */}
                 <div className="grid grid-cols-5 gap-2">

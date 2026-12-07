@@ -47,6 +47,35 @@ export function normalizePartCodeSegment(raw: string | undefined | null): string
   return (raw || '').replace(/\s+/g, '').toUpperCase();
 }
 
+/** 階段 1 物料編號-前4碼嚴格格式：1 碼大寫英文 + 3 碼數字（例：A100） */
+export const PART_CODE_PREFIX_REGEX = /^[A-Z][0-9]{3}$/;
+
+/**
+ * 即時過濾「物料編號-前4碼」輸入與貼上字串：
+ * - 第 1 碼僅允許英文字母 A-Z（小寫自動轉大寫），阻擋數字、空白與符號
+ * - 第 2～4 碼僅允許數字 0-9，阻擋英文字母、空白與符號
+ * - 最多保留 4 碼，嚴格符合 ^[A-Z][0-9]{0,3}$
+ */
+export function sanitizePartCodePrefixInput(raw: string | undefined | null): string {
+  const src = raw || '';
+  let out = '';
+  for (let i = 0; i < src.length && out.length < 4; i += 1) {
+    const ch = src[i];
+    if (out.length === 0) {
+      if (/^[A-Za-z]$/.test(ch)) {
+        out += ch.toUpperCase();
+      }
+    } else if (/^[0-9]$/.test(ch)) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function isValidPartCodePrefix(raw: string | undefined | null): boolean {
+  return PART_CODE_PREFIX_REGEX.test((raw || '').trim());
+}
+
 /** 組合前4碼與後5碼為完整物料編號（例：A010 + 00025 → A010-00025） */
 export function combinePartCode(prefix: string | undefined, suffix: string | undefined): string {
   const p = normalizePartCodeSegment(prefix);
