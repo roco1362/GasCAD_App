@@ -79,6 +79,7 @@ import {
   getPolygonLocalBox,
   getPolygonLocalVertices,
   getPolygonShapeLabel,
+  getPolygonSideLengthPx,
 } from '../../engine/polygon';
 import { escXml, pxToMeters } from '../../engine/scale';
 import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
@@ -314,6 +315,100 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const isShiftDownRef = useRef(false);
   const [orthoDragGuide, setOrthoDragGuide] = useState<OrthoDragOverlayState | null>(null);
   const [dragIntersections, setDragIntersections] = useState<DragIntersectionPoint[]>([]);
+  const [polyDrawHud, setPolyDrawHud] = useState<{
+    text: string;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+
+  const updatePolygonDraftAndHud = (
+    startWorld: Point,
+    endPt: Point,
+    shiftHeld: boolean,
+    clientX: number,
+    clientY: number
+  ) => {
+    const st = useEditorStore.getState();
+    const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+    const polySides = st.defaultPolygonSides;
+
+    if (polySides === 0) {
+      if (shiftHeld) {
+        const rx = Math.max(2, Math.abs(endPt.x - startWorld.x));
+        const ry = Math.max(2, Math.abs(endPt.y - startWorld.y));
+        const r = Math.max(rx, ry);
+        const wM = pxToMeters(rx * 2, sc);
+        const hM = pxToMeters(ry * 2, sc);
+        const dimText = `${wM.toFixed(2)} m × ${hM.toFixed(2)} m`;
+        setDraftShape({
+          type: 'POLYGON',
+          cx: startWorld.x,
+          cy: startWorld.y,
+          r,
+          sides: 0,
+          rx,
+          ry,
+        });
+        setHudText(`橢圓 · ${dimText}`);
+        setPolyDrawHud({ text: dimText, clientX, clientY });
+      } else {
+        const r = Math.hypot(endPt.x - startWorld.x, endPt.y - startWorld.y);
+        const dM = pxToMeters(r * 2, sc);
+        const dimText = `Ø ${dM.toFixed(2)} m (${Math.round(dM * 100)} cm)`;
+        setDraftShape({
+          type: 'POLYGON',
+          cx: startWorld.x,
+          cy: startWorld.y,
+          r,
+          sides: 0,
+        });
+        setHudText(`正圓 · ${dimText}`);
+        setPolyDrawHud({ text: dimText, clientX, clientY });
+      }
+      return;
+    }
+
+    if (polySides === 4) {
+      const q = computeQuadDragRect(startWorld.x, startWorld.y, endPt.x, endPt.y, shiftHeld);
+      setDraftShape({
+        type: 'POLYGON',
+        cx: q.cx,
+        cy: q.cy,
+        r: Math.hypot(q.w / 2, q.h / 2),
+        sides: 4,
+        w: q.w,
+        h: q.h,
+        shiftRect: shiftHeld,
+      });
+      if (shiftHeld) {
+        const wM = pxToMeters(q.w, sc);
+        const hM = pxToMeters(q.h, sc);
+        const dimText = `${wM.toFixed(2)} m × ${hM.toFixed(2)} m`;
+        setHudText(`長方形 · ${dimText}`);
+        setPolyDrawHud({ text: dimText, clientX, clientY });
+      } else {
+        const sideM = pxToMeters(q.w, sc);
+        const dimText = `邊長 ${sideM.toFixed(2)} m (${Math.round(sideM * 100)} cm)`;
+        setHudText(`正方形 · ${dimText}`);
+        setPolyDrawHud({ text: dimText, clientX, clientY });
+      }
+      return;
+    }
+
+    const r = Math.hypot(endPt.x - startWorld.x, endPt.y - startWorld.y);
+    const sidePx = getPolygonSideLengthPx(polySides, r);
+    const sideM = pxToMeters(sidePx, sc);
+    const dimText = `邊長 ${sideM.toFixed(2)} m (${Math.round(sideM * 100)} cm)`;
+    setDraftShape({
+      type: 'POLYGON',
+      cx: startWorld.x,
+      cy: startWorld.y,
+      r,
+      sides: polySides,
+    });
+    setHudText(`${getPolygonShapeLabel(polySides)} · ${dimText}`);
+    setPolyDrawHud({ text: dimText, clientX, clientY });
+  };
 
   const inlineTextInputRef = useRef<HTMLInputElement | null>(null);
   const inlineTextEditRef = useRef<InlineTextEditState | null>(null);
@@ -518,34 +613,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     };
 
-    const updateQuadPreviewForShift = (shiftHeld: boolean) => {
+    const updatePolygonPreviewForShift = (shiftHeld: boolean) => {
       const inter = interactionRef.current;
-      const st = useEditorStore.getState();
-      if (inter.mode !== 'DRAW_POLYGON' || !inter.dragMoved || st.defaultPolygonSides !== 4) {
+      if (inter.mode !== 'DRAW_POLYGON' || !inter.dragMoved) {
         return;
       }
-      const q = computeQuadDragRect(
-        inter.startWorld.x,
-        inter.startWorld.y,
-        inter.lastDragWorld.x,
-        inter.lastDragWorld.y,
-        shiftHeld
-      );
-      const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
-      setDraftShape({
-        type: 'POLYGON',
-        cx: q.cx,
-        cy: q.cy,
-        r: Math.hypot(q.w / 2, q.h / 2),
-        sides: 4,
-        w: q.w,
-        h: q.h,
-        shiftRect: shiftHeld,
-      });
-      setHudText(
-        shiftHeld
-          ? `長方形 · 寬 ${pxToMeters(q.w, sc).toFixed(2)} × 高 ${pxToMeters(q.h, sc).toFixed(2)} m`
-          : `正方形 · 邊長 ${pxToMeters(q.w, sc).toFixed(2)} m（按住 Shift 可畫長方形）`
+      updatePolygonDraftAndHud(
+        inter.startWorld,
+        inter.lastDragWorld,
+        shiftHeld,
+        inter.lastDragScreen.x,
+        inter.lastDragScreen.y
       );
     };
 
@@ -556,7 +634,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setIsShiftDown(true);
       if (!e.repeat) {
         applyOrthoStateForActiveDrag(true);
-        updateQuadPreviewForShift(true);
+        updatePolygonPreviewForShift(true);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -564,7 +642,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       isShiftDownRef.current = false;
       setIsShiftDown(false);
       applyOrthoStateForActiveDrag(false);
-      updateQuadPreviewForShift(false);
+      updatePolygonPreviewForShift(false);
     };
     const onBlur = () => {
       isShiftDownRef.current = false;
@@ -592,6 +670,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       inter.mode = null;
       inter.curveStage2Pressed = false;
       setDraftShape(null);
+    setPolyDrawHud(null);
       setNearbyNodes([]);
       setActiveSnapNode(null);
       setGridSnapPoint(null);
@@ -1299,6 +1378,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         setIsDraggingCutCursor(false);
         setMarquee(null);
         setDraftShape(null);
+    setPolyDrawHud(null);
         setNearbyNodes([]);
         setMovingSnapNodes([]);
         setActiveSnapNode(null);
@@ -1317,6 +1397,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (inter.mode === 'DRAW_CURVE_CTRL' || inter.mode === 'DRAW_CURVE_END') {
         inter.curveStage2Pressed = false;
         setDraftShape(null);
+    setPolyDrawHud(null);
         setHudText(null);
       }
       inter.mode = 'PAN';
@@ -2431,66 +2512,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const gSnap = snapRes.snap ? null : findGridSnapPoint(worldPt, gridCfg);
       const endPt = snapRes.snap || gSnap || worldPt;
       inter.lastDragWorld = endPt;
+      inter.lastDragScreen = { x: e.clientX, y: e.clientY };
       setNearbyNodes(snapRes.nearby);
       setActiveSnapNode(snapRes.snap);
       setGridSnapPoint(gSnap ? { x: gSnap.x, y: gSnap.y, strong: true } : null);
-      const polySides = st.defaultPolygonSides;
-
-      if (polySides === 0 && st.defaultCircleMode === 'ELLIPSE') {
-        const rx = Math.max(2, Math.abs(endPt.x - inter.startWorld.x));
-        const ry = Math.max(2, Math.abs(endPt.y - inter.startWorld.y));
-        const r = Math.max(rx, ry);
-        setDraftShape({
-          type: 'POLYGON',
-          cx: inter.startWorld.x,
-          cy: inter.startWorld.y,
-          r,
-          sides: 0,
-          rx,
-          ry,
-        });
-        setHudText(
-          `橢圓 · 寬 ${pxToMeters(rx * 2, sc).toFixed(2)} × 高 ${pxToMeters(ry * 2, sc).toFixed(2)} m`
-        );
-        return;
-      }
-
-      if (polySides === 4) {
-        const shiftHeld = e.shiftKey || isShiftDownRef.current;
-        const q = computeQuadDragRect(
-          inter.startWorld.x,
-          inter.startWorld.y,
-          endPt.x,
-          endPt.y,
-          shiftHeld
-        );
-        setDraftShape({
-          type: 'POLYGON',
-          cx: q.cx,
-          cy: q.cy,
-          r: Math.hypot(q.w / 2, q.h / 2),
-          sides: 4,
-          w: q.w,
-          h: q.h,
-          shiftRect: shiftHeld,
-        });
-        setHudText(
-          shiftHeld
-            ? `長方形 · 寬 ${pxToMeters(q.w, sc).toFixed(2)} × 高 ${pxToMeters(q.h, sc).toFixed(2)} m`
-            : `正方形 · 邊長 ${pxToMeters(q.w, sc).toFixed(2)} m（按住 Shift 可畫長方形）`
-        );
-        return;
-      }
-
-      const r = Math.hypot(endPt.x - inter.startWorld.x, endPt.y - inter.startWorld.y);
-      setDraftShape({
-        type: 'POLYGON',
-        cx: inter.startWorld.x,
-        cy: inter.startWorld.y,
-        r,
-        sides: polySides,
-      });
-      setHudText(`${getPolygonShapeLabel(polySides)} · 半徑 ${pxToMeters(r, sc).toFixed(2)} m`);
+      updatePolygonDraftAndHud(
+        inter.startWorld,
+        endPt,
+        e.shiftKey || isShiftDownRef.current,
+        e.clientX,
+        e.clientY
+      );
       return;
     }
 
@@ -3222,6 +3254,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setDragIntersections([]);
     setMarquee(null);
     setDraftShape(null);
+    setPolyDrawHud(null);
     setNearbyNodes([]);
     setMovingSnapNodes([]);
     setActiveSnapNode(null);
@@ -3284,6 +3317,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setDragIntersections([]);
     setMarquee(null);
     setDraftShape(null);
+    setPolyDrawHud(null);
     setNearbyNodes([]);
     setMovingSnapNodes([]);
     setActiveSnapNode(null);
@@ -4592,6 +4626,37 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               className="no-print pointer-events-none fixed left-0 top-0 px-2 py-0.5 rounded-full bg-slate-900/80 text-white text-[12px] font-mono font-semibold shadow-sm whitespace-nowrap will-change-transform"
             >
               {wheelScaleHud.percent}%
+            </div>
+          );
+        })()}
+
+      {/* 拖曳繪製圓形／橢圓／三角形／正方形／長方形時，於游標右下方 +16px 顯示即時尺寸 HUD（視窗邊緣自動翻轉、放開或 Esc 消失） */}
+      {polyDrawHud &&
+        (() => {
+          const badgeW = 156;
+          const badgeH = 26;
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+          const left =
+            polyDrawHud.clientX + 16 + badgeW > vw - 8
+              ? Math.max(8, polyDrawHud.clientX - badgeW - 12)
+              : Math.max(8, polyDrawHud.clientX + 16);
+          const top =
+            polyDrawHud.clientY + 16 + badgeH > vh - 8
+              ? Math.max(8, polyDrawHud.clientY - badgeH - 12)
+              : Math.max(8, polyDrawHud.clientY + 16);
+          return (
+            <div
+              id="poly-draw-dim-hud-badge"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`,
+                zIndex: 9999,
+                pointerEvents: 'none',
+              }}
+              className="no-print pointer-events-none fixed left-0 top-0 px-2.5 py-0.5 rounded-full bg-slate-900/80 text-white text-[12px] font-mono font-semibold shadow-sm whitespace-nowrap will-change-transform"
+            >
+              {polyDrawHud.text}
             </div>
           );
         })()}

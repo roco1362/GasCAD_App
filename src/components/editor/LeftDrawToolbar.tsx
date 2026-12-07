@@ -12,13 +12,9 @@ import {
   Settings,
   Type,
 } from 'lucide-react';
-import { DRAW_COLOR_SWATCHES, STROKE_WIDTH_OPTIONS } from '../../constants/canvas';
-import { getPolygonRadiusFromSideLengthPx, MAX_POLYGON_SIDES, MIN_POLYGON_SIDES } from '../../engine/polygon';
-import { metersToPx } from '../../engine/scale';
-import { clientToWorldPoint } from '../../engine/viewport';
+import { DRAW_COLOR_SWATCHES } from '../../constants/canvas';
 import { useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
-import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { DrawTool } from '../../types/interaction';
 import { DrawDefaultsPanel } from './DrawDefaultsPanel';
@@ -42,7 +38,21 @@ function CurveToolIcon({ className }: { className?: string }) {
   );
 }
 
-function PolygonToolIcon({ className }: { className?: string }) {
+function renderPolygonShapeIcon(sides: number, className?: string) {
+  if (sides === 0) {
+    return (
+      <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+        <circle cx="12" cy="12" r="7.5" />
+      </svg>
+    );
+  }
+  if (sides === 4) {
+    return (
+      <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round">
+        <rect x="5" y="5" width="14" height="14" rx="1" />
+      </svg>
+    );
+  }
   return (
     <svg
       className={className}
@@ -56,6 +66,10 @@ function PolygonToolIcon({ className }: { className?: string }) {
       <polygon points="12,4 20.5,19 3.5,19" />
     </svg>
   );
+}
+
+function PolygonToolIcon({ className }: { className?: string }) {
+  return renderPolygonShapeIcon(3, className);
 }
 
 const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ className?: string }> }> = [
@@ -75,29 +89,16 @@ export function LeftDrawToolbar() {
     activeTool,
     triAxisLock,
     strokeDash,
-    strokeDashArray,
     strokeWidth,
     drawColor,
     defaultPolygonSides,
-    defaultCircleMode,
-    defaultDimUnit,
-    scaleCm,
-    scaleM,
-    panX,
-    panY,
-    zoom,
-    canvasAngle,
     setActiveTool,
     toggleTriAxisLock,
     toggleStrokeDash,
     cycleStrokeWidth,
-    setStrokeWidth,
     setDrawColor,
     setDefaultPolygonSides,
-    setDefaultCircleMode,
-    createAndAddElement,
   } = useEditorStore();
-  const customBlocks = useLibraryStore((s) => s.customBlocks);
 
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
   const drawToolbarPinned = useUiStore((s) => s.drawToolbarPinned);
@@ -109,10 +110,6 @@ export function LeftDrawToolbar() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [polyQuickOpen, setPolyQuickOpen] = useState(false);
-  const [polySideInput, setPolySideInput] = useState('1');
-  const [circleRadiusInput, setCircleRadiusInput] = useState('1');
-  const [ellipseRxInput, setEllipseRxInput] = useState('1.5');
-  const [ellipseRyInput, setEllipseRyInput] = useState('1');
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const edgeSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const asideRef = useRef<HTMLElement>(null);
@@ -136,73 +133,6 @@ export function LeftDrawToolbar() {
       setPolyQuickOpen(false);
     }
   }, [activeTool]);
-
-  const unitToMeters = (raw: string, fallbackMeters: number): number => {
-    const val = parseFloat(raw);
-    if (!Number.isFinite(val) || val <= 0) return fallbackMeters;
-    if (defaultDimUnit === 'cm') return val / 100;
-    if (defaultDimUnit === 'mm') return val / 1000;
-    return val;
-  };
-
-  const handleSpawnPolygonShape = () => {
-    const cont = document.getElementById('canvas-container');
-    const rect = cont?.getBoundingClientRect() ?? new DOMRect(0, 0, 800, 600);
-    const center = clientToWorldPoint(
-      rect.left + rect.width / 2,
-      rect.top + rect.height / 2,
-      rect,
-      { panX, panY, zoom, canvasAngle }
-    );
-    const sc = { scaleCm, scaleM };
-    const commonStyle = {
-      strokeColor: drawColor,
-      strokeWidth,
-      strokeDash,
-      strokeDashArray: strokeDash ? strokeDashArray : undefined,
-    };
-
-    if (defaultPolygonSides === 0) {
-      if (defaultCircleMode === 'ELLIPSE') {
-        const rxPx = Math.max(6, metersToPx(unitToMeters(ellipseRxInput, 1.5), sc));
-        const ryPx = Math.max(6, metersToPx(unitToMeters(ellipseRyInput, 1), sc));
-        createAndAddElement('draw_polygon', center.x, center.y, customBlocks, {
-          sides: 0,
-          r: Math.max(rxPx, ryPx),
-          w: rxPx * 2,
-          h: ryPx * 2,
-          ...commonStyle,
-        });
-        return;
-      }
-      const rPx = Math.max(6, metersToPx(unitToMeters(circleRadiusInput, 1), sc));
-      createAndAddElement('draw_polygon', center.x, center.y, customBlocks, {
-        sides: 0,
-        r: rPx,
-        ...commonStyle,
-      });
-      return;
-    }
-
-    const sidePx = Math.max(8, metersToPx(unitToMeters(polySideInput, 1), sc));
-    if (defaultPolygonSides === 4) {
-      createAndAddElement('draw_polygon', center.x, center.y, customBlocks, {
-        sides: 4,
-        w: sidePx,
-        h: sidePx,
-        r: Math.max(6, Math.hypot(sidePx / 2, sidePx / 2)),
-        ...commonStyle,
-      });
-      return;
-    }
-
-    const rPx = Math.max(6, getPolygonRadiusFromSideLengthPx(defaultPolygonSides, sidePx));
-    createAndAddElement('draw_polygon', center.x, center.y, customBlocks, {
-      sides: defaultPolygonSides,
-      r: rPx,
-      ...commonStyle,
-    });
-  };
 
   useEffect(() => {
     return () => clearLeaveTimer();
@@ -393,7 +323,11 @@ export function LeftDrawToolbar() {
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              {tool.id === 'POLYGON' ? (
+                renderPolygonShapeIcon(defaultPolygonSides, 'w-4 h-4')
+              ) : (
+                <Icon className="w-4 h-4" />
+              )}
             </button>
           );
         })}
@@ -519,246 +453,48 @@ export function LeftDrawToolbar() {
         onPointerUp={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
-        className="no-print absolute top-[210px] left-12 z-30 w-[264px] bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 p-2.5 space-y-2 text-xs"
+        className="no-print absolute top-[210px] left-12 z-30 flex items-center gap-1 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 p-1.5"
       >
-        {/* 一、單列橫向三幾何快選圖示：圓形 / 三角形 / 四邊形 */}
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1">
-            {[
-              {
-                id: 'CIRCLE',
-                sides: 0,
-                label: '圓形',
-                active: defaultPolygonSides === 0,
-                icon: (
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
-                    <circle cx="12" cy="12" r="7.5" />
-                  </svg>
-                ),
-              },
-              {
-                id: 'TRIANGLE',
-                sides: 3,
-                label: '三角形',
-                active: defaultPolygonSides === 3,
-                icon: (
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round">
-                    <polygon points="12,4.5 19.5,18.5 4.5,18.5" />
-                  </svg>
-                ),
-              },
-              {
-                id: 'QUAD',
-                sides: 4,
-                label: '四邊形',
-                active: defaultPolygonSides === 4,
-                icon: (
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round">
-                    <rect x="5" y="5" width="14" height="14" rx="1" />
-                  </svg>
-                ),
-              },
-            ].map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                title={item.label}
-                aria-label={item.label}
-                aria-pressed={item.active}
-                onClick={() => setDefaultPolygonSides(item.sides)}
-                className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
-                  item.active
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {item.icon}
-              </button>
-            ))}
-          </div>
-
+        {[
+          {
+            id: 'CIRCLE',
+            sides: 0,
+            label: '圓形（拖曳正圓／按住 Shift 橢圓）',
+            active: defaultPolygonSides === 0,
+          },
+          {
+            id: 'TRIANGLE',
+            sides: 3,
+            label: '正三角形',
+            active: defaultPolygonSides === 3,
+          },
+          {
+            id: 'QUAD',
+            sides: 4,
+            label: '四邊形（拖曳正方形／按住 Shift 長方形）',
+            active: defaultPolygonSides === 4,
+          },
+        ].map((item) => (
           <button
+            key={item.id}
             type="button"
-            onClick={() => setPolyQuickOpen(false)}
-            aria-label="收合多邊形快選列"
-            className="px-1.5 py-0.5 rounded-md text-[11px] text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-          >
-            收合
-          </button>
-        </div>
-
-        {/* 二、依形狀模式顯示參數：圓形(正圓/橢圓) vs 三角/四邊/多邊形 */}
-        {defaultPolygonSides === 0 ? (
-          <div className="space-y-1.5 pt-1.5 border-t border-slate-100">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setDefaultCircleMode('CIRCLE')}
-                className={`flex-1 py-1 rounded-lg border text-[11px] font-semibold transition ${
-                  defaultCircleMode === 'CIRCLE'
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                正圓
-              </button>
-              <button
-                type="button"
-                onClick={() => setDefaultCircleMode('ELLIPSE')}
-                className={`flex-1 py-1 rounded-lg border text-[11px] font-semibold transition ${
-                  defaultCircleMode === 'ELLIPSE'
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                橢圓
-              </button>
-            </div>
-
-            {defaultCircleMode === 'CIRCLE' ? (
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-500 shrink-0">半徑</span>
-                <input
-                  type="number"
-                  min={0.01}
-                  step={defaultDimUnit === 'mm' ? 10 : 0.1}
-                  value={circleRadiusInput}
-                  onChange={(e) => setCircleRadiusInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') handleSpawnPolygonShape();
-                  }}
-                  className="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center"
-                />
-                <span className="text-[10px] text-slate-400">{defaultDimUnit}</span>
-                <button
-                  type="button"
-                  onClick={handleSpawnPolygonShape}
-                  className="ml-auto px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700"
-                >
-                  產生
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1 flex-wrap">
-                <span className="text-[10px] text-slate-500">長軸X</span>
-                <input
-                  type="number"
-                  min={0.01}
-                  step={defaultDimUnit === 'mm' ? 10 : 0.1}
-                  value={ellipseRxInput}
-                  onChange={(e) => setEllipseRxInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') handleSpawnPolygonShape();
-                  }}
-                  className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center"
-                />
-                <span className="text-[10px] text-slate-500">短軸Y</span>
-                <input
-                  type="number"
-                  min={0.01}
-                  step={defaultDimUnit === 'mm' ? 10 : 0.1}
-                  value={ellipseRyInput}
-                  onChange={(e) => setEllipseRyInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') handleSpawnPolygonShape();
-                  }}
-                  className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center"
-                />
-                <button
-                  type="button"
-                  onClick={handleSpawnPolygonShape}
-                  className="ml-auto px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700"
-                >
-                  產生
-                </button>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-1.5 pt-1.5 border-t border-slate-100">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-slate-500 shrink-0">邊數</span>
-              <input
-                type="number"
-                min={MIN_POLYGON_SIDES}
-                max={MAX_POLYGON_SIDES}
-                step={1}
-                value={defaultPolygonSides}
-                onChange={(e) => {
-                  const n = parseInt(e.target.value, 10);
-                  if (Number.isFinite(n)) setDefaultPolygonSides(n);
-                }}
-                onKeyDown={(e) => e.stopPropagation()}
-                className="w-11 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-bold text-center text-indigo-700"
-              />
-              <span className="text-[11px] text-slate-500 shrink-0">邊長</span>
-              <input
-                type="number"
-                min={0.01}
-                step={defaultDimUnit === 'mm' ? 10 : 0.1}
-                value={polySideInput}
-                onChange={(e) => setPolySideInput(e.target.value)}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === 'Enter') handleSpawnPolygonShape();
-                }}
-                className="w-14 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center"
-              />
-              <span className="text-[10px] text-slate-400">{defaultDimUnit}</span>
-              <button
-                type="button"
-                onClick={handleSpawnPolygonShape}
-                className="ml-auto px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700"
-              >
-                產生
-              </button>
-            </div>
-            {defaultPolygonSides === 4 && (
-              <p className="text-[10px] text-slate-500">
-                拖曳預設 1:1 正方形，按住 <kbd className="px-1 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono">Shift</kbd> 畫長方形
-              </p>
-            )}
-          </div>
-        )}
-
-        {/* 三、沿用線寬設定（1.5 / 2.2 / 3.0 / 4.2 + 自訂） */}
-        <div className="flex items-center gap-1 pt-1.5 border-t border-slate-100">
-          <span className="text-[10px] text-slate-500 shrink-0">線寬</span>
-          {STROKE_WIDTH_OPTIONS.map((w) => {
-            const active = Math.abs(strokeWidth - w) < 0.05;
-            return (
-              <button
-                key={w}
-                type="button"
-                onClick={() => setStrokeWidth(w)}
-                className={`px-1.5 py-0.5 rounded-md border text-[10px] font-mono transition ${
-                  active
-                    ? 'bg-blue-600 text-white border-blue-600 font-bold'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {w}
-              </button>
-            );
-          })}
-          <input
-            type="number"
-            min={0.5}
-            max={30}
-            step={0.1}
-            value={strokeWidth}
-            onChange={(e) => {
-              const v = parseFloat(e.target.value);
-              if (Number.isFinite(v) && v >= 0.5) setStrokeWidth(Math.min(30, v));
+            title={item.label}
+            aria-label={item.label}
+            aria-pressed={item.active}
+            onClick={() => {
+              setDefaultPolygonSides(item.sides);
+              setActiveTool('POLYGON');
+              setPolyQuickOpen(false);
             }}
-            onKeyDown={(e) => e.stopPropagation()}
-            aria-label="自訂線寬"
-            className="ml-auto w-11 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[10px] font-mono text-center"
-          />
-        </div>
+            className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
+              item.active
+                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {renderPolygonShapeIcon(item.sides, 'w-4 h-4')}
+          </button>
+        ))}
       </div>
     )}
 
