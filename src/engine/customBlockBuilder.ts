@@ -34,7 +34,13 @@ export function buildCustomBlockFromElements(
   const width = Math.max(24, union.maxX - union.minX);
   const height = Math.max(24, union.maxY - union.minY);
 
-  const svgParts = elements
+  const orderedElements = [...elements].sort((a, b) => {
+    const ra = a.defId === 'draw_fill_region' ? 0 : 1;
+    const rb = b.defId === 'draw_fill_region' ? 0 : 1;
+    return ra - rb;
+  });
+
+  const svgParts = orderedElements
     .map((el) => {
       const def = getDefById(el.defId, existingCustomBlocks);
       if (!def) return '';
@@ -59,7 +65,7 @@ export function buildCustomBlockFromElements(
 
   // 保存原始組成物件（平移至相對於中心 0,0），以便日後解除群組完整還原
   const sourceElements: CanvasElement[] = [];
-  for (const el of elements) {
+  for (const el of orderedElements) {
     const cloned = JSON.parse(JSON.stringify(el)) as CanvasElement;
     cloned.x -= cx;
     cloned.y -= cy;
@@ -78,6 +84,8 @@ export function buildCustomBlockFromElements(
   const resolvedCat: Exclude<LibraryCategoryId, 'FAVORITES'> =
     targetCategory === 'FAVORITES' ? 'PE' : targetCategory;
 
+  const isFillOnly = elements.every((el) => el.defId === 'draw_fill_region');
+
   return {
     id: createUniqueId('custom'),
     name: baseName,
@@ -86,6 +94,7 @@ export function buildCustomBlockFromElements(
     ports: [],
     connectionPoints: [],
     isResizablePipe: false,
+    ...(isFillOnly ? { hasMaterialAttrs: false } : {}),
     customBounds: { width, height },
     sourceElements,
     createdAt: new Date().toISOString(),

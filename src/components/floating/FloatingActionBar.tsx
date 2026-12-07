@@ -21,11 +21,21 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  clampFillOpacity,
+  clampFillSpacing,
   DASH_PATTERN_PRESETS,
   ELEMENT_COLOR_EXISTING,
   ELEMENT_COLOR_NEW,
   ELEMENT_COLOR_PRESETS,
+  FILL_HATCH_STROKE_WIDTH,
+  FILL_OPACITY_DEFAULT,
+  FILL_PATTERN_OPTIONS,
+  FILL_SPACING_DEFAULT,
+  FILL_SPACING_MAX,
+  FILL_SPACING_MIN,
+  FILL_SPACING_PRESETS,
   formatDashLengthGap,
+  normalizeFillPattern,
   parseDashLengthGap,
   PX_PER_CM,
   resolveTextFontFamily,
@@ -36,6 +46,7 @@ import {
 } from '../../constants/canvas';
 import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
+import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
   getEffectiveConnectionPoints,
   isBlockResizablePipe,
@@ -105,6 +116,7 @@ function isDrawingTool(tool: DrawTool): boolean {
     tool === 'POLYGON' ||
     tool === 'RECT' ||
     tool === 'CIRCLE' ||
+    tool === 'FILL' ||
     tool === 'TEXT'
   );
 }
@@ -149,6 +161,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const setFloatDetailsOpen = useEditorStore((s) => s.setFloatDetailsOpen);
   const updateSelectedProp = useEditorStore((s) => s.updateSelectedProp);
   const updateSelectedProps = useEditorStore((s) => s.updateSelectedProps);
+  const pushHistory = useEditorStore((s) => s.pushHistory);
   const resizeSelectedDrawLine = useEditorStore((s) => s.resizeSelectedDrawLine);
   const resizeSelectedDrawCurve = useEditorStore((s) => s.resizeSelectedDrawCurve);
   const setSelectedColor = useEditorStore((s) => s.setSelectedColor);
@@ -202,6 +215,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [customStrokeWidthDraft, setCustomStrokeWidthDraft] = useState('');
   const [blockFontSizeDraft, setBlockFontSizeDraft] = useState('');
   const [pipeLabelLenDraft, setPipeLabelLenDraft] = useState('');
+  const [fillSpacingDraft, setFillSpacingDraft] = useState('');
 
   const barRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
@@ -233,6 +247,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const customStrokeWidthFocusedRef = useRef(false);
   const blockFontSizeFocusedRef = useRef(false);
   const pipeLabelLenFocusedRef = useRef(false);
+  const fillSpacingFocusedRef = useRef(false);
+  const fillSpacingPushedRef = useRef(false);
+  const fillOpacityPushedRef = useRef(false);
   const lineDimPushedRef = useRef(false);
   dodgeSideRef.current = dodgeSide;
 
@@ -252,6 +269,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     customStrokeWidthFocusedRef.current = false;
     blockFontSizeFocusedRef.current = false;
     pipeLabelLenFocusedRef.current = false;
+    fillSpacingFocusedRef.current = false;
+    fillSpacingPushedRef.current = false;
+    fillOpacityPushedRef.current = false;
     lineDimPushedRef.current = false;
     setManualDrawerPos(null);
     setIsDraggingDrawer(false);
@@ -406,6 +426,11 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             : extractPipeLengthTokenFromLabel(leadElementForLength.customText) || '';
         setPipeLabelLenDraft(declaredLen);
       }
+      if (!fillSpacingFocusedRef.current) {
+        setFillSpacingDraft(
+          String(clampFillSpacing(leadElementForLength.fillSpacing ?? FILL_SPACING_DEFAULT))
+        );
+      }
     }
   }, [
     singleDrawLineEl?.id,
@@ -428,6 +453,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     leadElementForLength?.fontSize,
     leadElementForLength?.pipeLabelLength,
     leadElementForLength?.customText,
+    leadElementForLength?.fillSpacing,
     workspaceMode,
     lineUnit,
     scaleCm,
@@ -994,6 +1020,57 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     )
   );
   const isSingleDrawText = singleEl?.defId === 'draw_text';
+  const hasFillRegion = selectedElements.some((el) => el.defId === 'draw_fill_region');
+  const allFillRegions =
+    selectedElements.length > 0 && selectedElements.every((el) => el.defId === 'draw_fill_region');
+  const leadFillEl = selectedElements.find((el) => el.defId === 'draw_fill_region') ?? null;
+  const leadFillPattern = normalizeFillPattern(leadFillEl?.fillPattern);
+  const leadFillSpacing = clampFillSpacing(leadFillEl?.fillSpacing ?? FILL_SPACING_DEFAULT);
+  const leadFillOpacity = clampFillOpacity(leadFillEl?.fillOpacity ?? FILL_OPACITY_DEFAULT);
+  const leadFillColor = leadFillEl?.strokeColor || '#dc2626';
+
+  const handleApplyFillPattern = (nextPattern: 'solid' | 'diagonal' | 'crosshatch') => {
+    if (allLocked) return;
+    updateSelectedProps(
+      {
+        fillPattern: nextPattern,
+        ...(nextPattern !== 'solid' && leadFillEl?.fillSpacing === undefined
+          ? { fillSpacing: FILL_SPACING_DEFAULT }
+          : {}),
+      },
+      true
+    );
+  };
+
+  const handleApplyFillSpacingPreset = (spacing: number) => {
+    if (allLocked) return;
+    const clamped = clampFillSpacing(spacing);
+    fillSpacingFocusedRef.current = false;
+    fillSpacingPushedRef.current = false;
+    updateSelectedProps({ fillSpacing: clamped }, true);
+    setFillSpacingDraft(String(clamped));
+  };
+
+  const handleFillSpacingDraftChange = (raw: string) => {
+    setFillSpacingDraft(raw);
+    if (allLocked) return;
+    const parsed = parseFloat(raw);
+    if (!Number.isFinite(parsed) || parsed < FILL_SPACING_MIN) return;
+    const clamped = clampFillSpacing(parsed);
+    const shouldPush = !fillSpacingPushedRef.current;
+    if (shouldPush) fillSpacingPushedRef.current = true;
+    updateSelectedProps({ fillSpacing: clamped }, shouldPush);
+  };
+
+  const handleFillOpacitySlide = (percentVal: number) => {
+    if (allLocked) return;
+    const nextOpacity = clampFillOpacity(percentVal / 100);
+    if (!fillOpacityPushedRef.current) {
+      pushHistory();
+      fillOpacityPushedRef.current = true;
+    }
+    updateSelectedProps({ fillOpacity: nextOpacity }, false);
+  };
 
   const applyColorChoice = (hex: string | undefined, toastText?: string) => {
     setSelectedColor(hex, true);
@@ -1799,13 +1876,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 applyColorChoice(nextHex);
               }}
               data-tooltip={
-                workspaceMode === 'STAMP' && materialState.hasMaterialAttrs
-                  ? materialState.installStatus === 'NEW'
-                    ? '目前：新設（紅・計入領料）— 點擊切換為既設（藍・保留 6 項屬性）'
-                    : '目前：既設（藍・僅供標示）— 點擊切換為新設（紅・保留 6 項屬性）'
-                  : selectionColorSummary.role === 'NEW'
-                    ? '目前：紅・新設（點擊切換為藍・既設）'
-                    : '目前：藍・既設（點擊切換為紅・新設）'
+                allFillRegions
+                  ? '快速切換填色顏色（紅 ⇄ 藍）'
+                  : workspaceMode === 'STAMP' && materialState.hasMaterialAttrs
+                    ? materialState.installStatus === 'NEW'
+                      ? '目前：新設（紅・計入領料）— 點擊切換為既設（藍・保留 6 項屬性）'
+                      : '目前：既設（藍・僅供標示）— 點擊切換為新設（紅・保留 6 項屬性）'
+                    : selectionColorSummary.role === 'NEW'
+                      ? '目前：紅・新設（點擊切換為藍・既設）'
+                      : '目前：藍・既設（點擊切換為紅・新設）'
               }
               data-tooltip-pos="top"
               aria-label="新設既設紅藍切換"
@@ -2147,6 +2226,41 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           </div>
         )}
 
+        {allFillRegions && leadFillEl && (
+          <div
+            role="group"
+            aria-label="快速切換填充樣式"
+            className="flex items-center h-[34px] rounded-lg border border-slate-200 bg-slate-50/90 p-0.5 gap-0.5 shrink-0"
+          >
+            {FILL_PATTERN_OPTIONS.map((opt) => {
+              const active = leadFillPattern === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={allLocked}
+                  onClick={() => handleApplyFillPattern(opt.id)}
+                  data-tooltip={`填充樣式：${opt.label}`}
+                  data-tooltip-pos="top"
+                  aria-label={`切換為${opt.label}`}
+                  aria-pressed={active}
+                  className={`w-7 h-7 rounded-md flex items-center justify-center transition disabled:opacity-40 ${
+                    active
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                  }`}
+                >
+                  <FillPatternIcon
+                    pattern={opt.id}
+                    color={active ? '#ffffff' : leadFillColor}
+                    className="w-4 h-4"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {canQuickEditPipeLength && singleResizablePipeInfo && (
           <div className="flex items-center gap-1 shrink-0">
             <div
@@ -2395,16 +2509,150 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 </div>
                 <span
                   className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${
-                    selectionColorSummary.role === 'NEW'
-                      ? 'bg-red-50 text-red-700 border-red-200'
-                      : selectionColorSummary.role === 'EXISTING'
-                        ? 'bg-blue-50 text-blue-700 border-blue-200'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                    allFillRegions
+                      ? 'bg-slate-100 text-slate-600 border-slate-200'
+                      : selectionColorSummary.role === 'NEW'
+                        ? 'bg-red-50 text-red-700 border-red-200'
+                        : selectionColorSummary.role === 'EXISTING'
+                          ? 'bg-blue-50 text-blue-700 border-blue-200'
+                          : 'bg-slate-100 text-slate-600 border-slate-200'
                   }`}
                 >
-                  {selectionColorSummary.meta.label}
+                  {allFillRegions ? '填色面・不計BOM' : selectionColorSummary.meta.label}
                 </span>
               </div>
+
+              {/* 封閉區域填色面：填充樣式（純色 / 45°斜線 / 交叉網格）、排線間距與透明度 */}
+              {hasFillRegion && leadFillEl && (
+                <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-slate-500">填充樣式</span>
+                    {leadFillPattern !== 'solid' && (
+                      <span className="text-[10px] font-mono text-slate-400">
+                        細線 {FILL_HATCH_STROKE_WIDTH.toFixed(1)}px
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 三選一按鈕：純色 / 45°斜線 / 交叉網格 */}
+                  <div className="grid grid-cols-3 gap-1" role="group" aria-label="填充樣式切換">
+                    {FILL_PATTERN_OPTIONS.map((opt) => {
+                      const active = leadFillPattern === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => handleApplyFillPattern(opt.id)}
+                          aria-pressed={active}
+                          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold transition disabled:opacity-40 ${
+                            active
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          <FillPatternIcon
+                            pattern={opt.id}
+                            color={active ? '#ffffff' : leadFillColor}
+                            className="w-3.5 h-3.5 shrink-0"
+                          />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* 排線間距（僅在 45°斜線 或 交叉網格 時顯示） */}
+                  {leadFillPattern !== 'solid' && (
+                    <div className="pt-1.5 border-t border-slate-200/70 space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-semibold text-slate-500 shrink-0">排線間距</span>
+                        <div className="flex items-center gap-1 flex-1">
+                          {FILL_SPACING_PRESETS.map((preset) => {
+                            const active = Math.abs(leadFillSpacing - preset.spacing) < 0.5;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                disabled={allLocked}
+                                onClick={() => handleApplyFillSpacingPreset(preset.spacing)}
+                                aria-pressed={active}
+                                className={`flex-1 py-0.5 rounded-md border text-[10px] font-semibold transition disabled:opacity-40 ${
+                                  active
+                                    ? 'bg-blue-600 text-white border-blue-600'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min={FILL_SPACING_MIN}
+                            max={FILL_SPACING_MAX}
+                            step={1}
+                            disabled={allLocked}
+                            value={fillSpacingDraft}
+                            onFocus={(e) => {
+                              fillSpacingFocusedRef.current = true;
+                              fillSpacingPushedRef.current = false;
+                              e.currentTarget.select();
+                            }}
+                            onBlur={() => {
+                              fillSpacingFocusedRef.current = false;
+                              fillSpacingPushedRef.current = false;
+                              setFillSpacingDraft(String(leadFillSpacing));
+                            }}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                            }}
+                            onChange={(e) => handleFillSpacingDraftChange(e.target.value)}
+                            aria-label="排線間距 (px)"
+                            className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
+                          />
+                          <span className="text-[10px] font-mono text-slate-400">px</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 透明度滑桿（整段拖曳合併為單一筆 Undo 歷史） */}
+                  <div className="pt-1.5 border-t border-slate-200/70 flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-slate-500 shrink-0">透明度</span>
+                    <input
+                      type="range"
+                      min={5}
+                      max={100}
+                      step={5}
+                      disabled={allLocked}
+                      value={Math.round(leadFillOpacity * 100)}
+                      aria-label="調整填色透明度"
+                      onPointerDown={() => {
+                        fillOpacityPushedRef.current = false;
+                      }}
+                      onPointerUp={() => {
+                        fillOpacityPushedRef.current = false;
+                      }}
+                      onPointerCancel={() => {
+                        fillOpacityPushedRef.current = false;
+                      }}
+                      onBlur={() => {
+                        fillOpacityPushedRef.current = false;
+                      }}
+                      onChange={(e) => handleFillOpacitySlide(Number(e.target.value))}
+                      className="flex-1 accent-blue-600 h-1.5 disabled:opacity-40"
+                    />
+                    <span className="w-9 text-right text-[11px] font-mono font-semibold text-slate-700 shrink-0">
+                      {Math.round(leadFillOpacity * 100)}%
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* 三向直線尺寸（長度 / 單位 / 伸縮基準 / 角度） */}
               {drawLineMetrics && (

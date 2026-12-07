@@ -9,6 +9,7 @@ export type DrawTool =
   | 'POLYGON'
   | 'RECT'
   | 'CIRCLE'
+  | 'FILL'
   | 'TEXT'
   | 'ERASER'
   | 'CUT';

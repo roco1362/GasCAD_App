@@ -55,11 +55,14 @@ export function buildStandaloneSvgString(
     height = Math.max(400, (union ? union.maxY - union.minY : 1040) + pad * 2);
   }
 
-  const sorted = [...elements].sort((a, b) => {
-    const da = getDefById(a.defId, customBlocks);
-    const db = getDefById(b.defId, customBlocks);
-    return (da?.isFrame ? 0 : 1) - (db?.isFrame ? 0 : 1);
-  });
+  const layerRank = (el: CanvasElement) => {
+    const def = getDefById(el.defId, customBlocks);
+    if (def?.isFrame) return 0;
+    if (el.defId === 'draw_fill_region') return 1;
+    return 2;
+  };
+
+  const sorted = [...elements].sort((a, b) => layerRank(a) - layerRank(b));
 
   const body = sorted
     .map((el) => {
