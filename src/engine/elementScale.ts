@@ -25,7 +25,7 @@ export function getElementColorRole(
   customBlocks: CustomBlockRecord[] = []
 ): ElementColorRole {
   const def = getDefById(el.defId, customBlocks);
-  if (!def) return 'OTHER';
+  if (!def || el.defId === 'draw_fill_region') return 'OTHER';
   const svg = getBlockSvgContent(def, el, false, scaleCtx);
   const colors = extractVisibleSvgColors(svg);
   return getColorRoleFromColors(colors);

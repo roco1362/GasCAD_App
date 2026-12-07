@@ -4,6 +4,7 @@ import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { MarqueeMode } from '../types/interaction';
 import { evalQuadBezier, getElementWorldBounds, localToWorld } from './geometry';
 import { getPolygonLocalVertices } from './polygon';
+import { pointInPolygon } from './regionFiller';
 import { getPipeHalfPx } from './scale';
 
 export interface MarqueeRect {
@@ -116,6 +117,28 @@ export function selectElementsByMarquee(
         } else {
           hits.push(el.id);
         }
+      } else if (el.defId === 'draw_fill_region' && Array.isArray(el.fillContours) && el.fillContours.length > 0) {
+        const outer = el.fillContours[0].map((v) => localToWorld(el, v.x, v.y));
+        const holes = el.fillContours.slice(1).map((ring) => ring.map((v) => localToWorld(el, v.x, v.y)));
+        let touched = false;
+        // 1. 任一輪廓邊段與選框相交或落於選框內
+        for (const ring of [outer, ...holes]) {
+          for (let i = 0; i < ring.length; i += 1) {
+            if (segmentIntersectsBox(ring[i], ring[(i + 1) % ring.length], box)) {
+              touched = true;
+              break;
+            }
+          }
+          if (touched) break;
+        }
+        // 2. 選框中心落在填色區域內（且不在洞口內）
+        if (!touched) {
+          const boxCenter = { x: (box.minX + box.maxX) * 0.5, y: (box.minY + box.maxY) * 0.5 };
+          if (pointInPolygon(boxCenter, outer) && !holes.some((h) => pointInPolygon(boxCenter, h))) {
+            touched = true;
+          }
+        }
+        if (touched) hits.push(el.id);
       } else if (def?.isScalablePipe) {
         const half = getPipeHalfPx(el, false, scaleCtx);
         const p1 = localToWorld(el, -half, 0);

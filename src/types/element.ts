@@ -5,6 +5,8 @@ export interface Point {
 
 export type PipeMaterial = 'PE' | 'BPE' | 'GIP' | 'VI' | 'CIP' | 'PVC' | '';
 
+export type FillPatternType = 'solid' | 'diagonal' | 'crosshatch';
+
 export interface FrameData {
   zone: string;
   date: string;
@@ -70,6 +72,16 @@ export interface CanvasElement {
   fontSize?: number;
   fontFamily?: string;
   fontWeight?: number;
+
+  // 封閉區域填色面（draw_fill_region）幾何與填充樣式
+  /** 封閉區域輪廓頂點列（相對物件中心 el.x, el.y 的局部座標；第 0 筆為外輪廓，其餘為內洞，搭配 evenodd 裁切） */
+  fillContours?: Point[][];
+  /** 填充樣式：solid（半透明純色，預設） / diagonal（45°斜線） / crosshatch（45°與-45°交叉網格） */
+  fillPattern?: FillPatternType;
+  /** 排線間距（世界座標 px，預設 10，範圍 4～40，僅 diagonal / crosshatch 使用） */
+  fillSpacing?: number;
+  /** 填充不透明度（0.05～1，預設 0.4） */
+  fillOpacity?: number;
 
   // 欣中竣工圖框表頭資料
   frameData?: FrameData;

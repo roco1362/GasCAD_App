@@ -5,11 +5,14 @@ import {
   clampDrawTextSize,
   clampEndpointSizeScale,
   clampEraserSize,
+  clampFillOpacity,
+  clampFillSpacing,
   DEFAULT_ENDPOINT_SIZE_SCALE,
   ELEMENT_COLOR_EXISTING,
   ELEMENT_COLOR_NEW,
   FACTORY_DRAW_DEFAULTS,
   normalizeDrawDefaults,
+  normalizeFillPattern,
   sanitizeStrokeDashArray,
   STROKE_WIDTH_OPTIONS,
   type DimensionUnit,
@@ -47,6 +50,7 @@ import {
   DEFAULT_FRAME_DATA,
   resolveProjectLayers,
 } from '../engine/outputComposer';
+import { findEnclosedRegionAtPoint, isSameFillRegionGeometry } from '../engine/regionFiller';
 import { pxToMeters } from '../engine/scale';
 import { eraseElementsWithCapsule } from '../engine/vectorEraser';
 import { computeZoomAtPoint } from '../engine/viewport';
@@ -56,7 +60,7 @@ import type {
   LibraryCategoryId,
   ScaleContext,
 } from '../types/block';
-import type { CanvasElement, FrameData, Point } from '../types/element';
+import type { CanvasElement, FillPatternType, FrameData, Point } from '../types/element';
 import type { DrawTool, GridStyle } from '../types/interaction';
 import type {
   BlockConnectionEdge,
@@ -226,6 +230,9 @@ export interface EditorState {
   defaultTextWeight: number;
   eraserSize: number;
   defaultDimUnit: DimensionUnit;
+  defaultFillPattern: FillPatternType;
+  defaultFillSpacing: number;
+  defaultFillOpacity: number;
 
   // 畫布物件與選取（elements / connections 為目前作用中分區之即時資料）
   elements: CanvasElement[];
@@ -300,7 +307,13 @@ export interface EditorState {
   setDefaultTextWeight: (weight: number) => void;
   setEraserSize: (size: number) => void;
   setDefaultDimUnit: (unit: DimensionUnit) => void;
+  setDefaultFillPattern: (pattern: FillPatternType) => void;
+  setDefaultFillSpacing: (spacing: number) => void;
+  setDefaultFillOpacity: (opacity: number) => void;
   resetDrawDefaults: () => void;
+  fillRegionAtPoint: (
+    worldPt: Point
+  ) => { ok: boolean; action: 'created' | 'updated' | 'not_found'; elementId?: string };
 
   // 歷史控制
   pendingScaleSnapshot: HistorySnapshot | null;
@@ -428,6 +441,49 @@ function expandIdsWithGroups(elements: CanvasElement[], ids: string[]): string[]
   return Array.from(idSet);
 }
 
+function extractDrawDefaults(
+  s: Pick<
+    EditorState,
+    | 'drawColor'
+    | 'strokeWidth'
+    | 'strokeDash'
+    | 'strokeDashArray'
+    | 'defaultPolygonSides'
+    | 'defaultTextColor'
+    | 'defaultTextSize'
+    | 'defaultTextFont'
+    | 'defaultTextWeight'
+    | 'triAxisLock'
+    | 'snapEnabled'
+    | 'eraserSize'
+    | 'defaultDimUnit'
+    | 'defaultFillPattern'
+    | 'defaultFillSpacing'
+    | 'defaultFillOpacity'
+  >,
+  overrides: Partial<DrawDefaultPrefs> = {}
+): DrawDefaultPrefs {
+  return {
+    drawColor: s.drawColor,
+    strokeWidth: s.strokeWidth,
+    strokeDash: s.strokeDash,
+    strokeDashArray: s.strokeDashArray,
+    defaultPolygonSides: s.defaultPolygonSides,
+    defaultTextColor: s.defaultTextColor,
+    defaultTextSize: s.defaultTextSize,
+    defaultTextFont: s.defaultTextFont,
+    defaultTextWeight: s.defaultTextWeight,
+    triAxisLock: s.triAxisLock,
+    snapEnabled: s.snapEnabled,
+    eraserSize: s.eraserSize,
+    defaultDimUnit: s.defaultDimUnit,
+    defaultFillPattern: s.defaultFillPattern,
+    defaultFillSpacing: s.defaultFillSpacing,
+    defaultFillOpacity: s.defaultFillOpacity,
+    ...overrides,
+  };
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   projectId: null,
   projectName: '未命名竣工圖',
@@ -463,6 +519,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   defaultTextWeight: initialDrawDefaults.defaultTextWeight,
   eraserSize: initialDrawDefaults.eraserSize,
   defaultDimUnit: initialDrawDefaults.defaultDimUnit,
+  defaultFillPattern: initialDrawDefaults.defaultFillPattern,
+  defaultFillSpacing: initialDrawDefaults.defaultFillSpacing,
+  defaultFillOpacity: initialDrawDefaults.defaultFillOpacity,
 
   elements: [],
   drawElements: [],
@@ -877,41 +936,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   toggleSnap: () =>
     set((s) => {
       const snapEnabled = !s.snapEnabled;
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { snapEnabled }));
       return { snapEnabled };
     }),
   toggleTriAxisLock: () =>
     set((s) => {
       const triAxisLock = !s.triAxisLock;
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { triAxisLock }));
       return { triAxisLock };
     }),
 
@@ -920,273 +951,161 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const nextTool = s.workspaceMode === 'STAMP' ? 'SELECT' : tool;
       return {
         activeTool: nextTool,
-        ...(nextTool === 'ERASER' ? { selectedIds: [], floatDetailsOpen: false } : {}),
+        ...(nextTool === 'ERASER' || nextTool === 'FILL'
+          ? { selectedIds: [], floatDetailsOpen: false }
+          : {}),
       };
     }),
   setDrawColor: (hex) =>
     set((s) => {
-      const merged = normalizeDrawDefaults({
-        drawColor: hex,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      const merged = normalizeDrawDefaults(extractDrawDefaults(s, { drawColor: hex }));
       saveDrawDefaults(merged);
       return { drawColor: merged.drawColor };
     }),
   setStrokeWidth: (width) =>
     set((s) => {
       const strokeWidth = clampDrawStrokeWidth(width);
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { strokeWidth }));
       return { strokeWidth };
     }),
   cycleStrokeWidth: () =>
     set((s) => {
       const idx = STROKE_WIDTH_OPTIONS.findIndex((w) => Math.abs(w - s.strokeWidth) < 0.05);
       const next = STROKE_WIDTH_OPTIONS[(idx + 1) % STROKE_WIDTH_OPTIONS.length];
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: next,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { strokeWidth: next }));
       return { strokeWidth: next };
     }),
   setStrokeDash: (dash) =>
     set((s) => {
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: dash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { strokeDash: dash }));
       return { strokeDash: dash };
     }),
   toggleStrokeDash: () =>
     set((s) => {
       const strokeDash = !s.strokeDash;
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { strokeDash }));
       return { strokeDash };
     }),
   setStrokeDashArray: (pattern) =>
     set((s) => {
       const strokeDashArray = sanitizeStrokeDashArray(pattern);
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { strokeDashArray }));
       return { strokeDashArray };
     }),
   setDefaultPolygonSides: (sides) =>
     set((s) => {
       const defaultPolygonSides = sides === 0 ? 0 : Math.max(3, Math.min(64, Math.round(sides)));
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { defaultPolygonSides }));
       return { defaultPolygonSides };
     }),
   setDefaultCircleMode: (mode) => set({ defaultCircleMode: mode }),
   setDefaultTextColor: (hex) =>
     set((s) => {
-      const merged = normalizeDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: hex,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      const merged = normalizeDrawDefaults(extractDrawDefaults(s, { defaultTextColor: hex }));
       saveDrawDefaults(merged);
       return { defaultTextColor: merged.defaultTextColor };
     }),
   setDefaultTextSize: (size) =>
     set((s) => {
       const defaultTextSize = clampDrawTextSize(size);
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { defaultTextSize }));
       return { defaultTextSize };
     }),
   setDefaultTextFont: (font) =>
     set((s) => {
-      const merged = normalizeDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: font,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      const merged = normalizeDrawDefaults(extractDrawDefaults(s, { defaultTextFont: font }));
       saveDrawDefaults(merged);
       return { defaultTextFont: merged.defaultTextFont };
     }),
   setDefaultTextWeight: (weight) =>
     set((s) => {
-      const merged = normalizeDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: weight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      const merged = normalizeDrawDefaults(extractDrawDefaults(s, { defaultTextWeight: weight }));
       saveDrawDefaults(merged);
       return { defaultTextWeight: merged.defaultTextWeight };
     }),
   setEraserSize: (size) =>
     set((s) => {
       const eraserSize = clampEraserSize(size);
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize,
-        defaultDimUnit: s.defaultDimUnit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { eraserSize }));
       return { eraserSize };
     }),
   setDefaultDimUnit: (unit) =>
     set((s) => {
-      saveDrawDefaults({
-        drawColor: s.drawColor,
-        strokeWidth: s.strokeWidth,
-        strokeDash: s.strokeDash,
-        strokeDashArray: s.strokeDashArray,
-        defaultPolygonSides: s.defaultPolygonSides,
-        defaultTextColor: s.defaultTextColor,
-        defaultTextSize: s.defaultTextSize,
-        defaultTextFont: s.defaultTextFont,
-        defaultTextWeight: s.defaultTextWeight,
-        triAxisLock: s.triAxisLock,
-        snapEnabled: s.snapEnabled,
-        eraserSize: s.eraserSize,
-        defaultDimUnit: unit,
-      });
+      saveDrawDefaults(extractDrawDefaults(s, { defaultDimUnit: unit }));
       return { defaultDimUnit: unit };
+    }),
+  setDefaultFillPattern: (pattern) =>
+    set((s) => {
+      const defaultFillPattern = normalizeFillPattern(pattern);
+      saveDrawDefaults(extractDrawDefaults(s, { defaultFillPattern }));
+      return { defaultFillPattern };
+    }),
+  setDefaultFillSpacing: (spacing) =>
+    set((s) => {
+      const defaultFillSpacing = clampFillSpacing(spacing);
+      saveDrawDefaults(extractDrawDefaults(s, { defaultFillSpacing }));
+      return { defaultFillSpacing };
+    }),
+  setDefaultFillOpacity: (opacity) =>
+    set((s) => {
+      const defaultFillOpacity = clampFillOpacity(opacity);
+      saveDrawDefaults(extractDrawDefaults(s, { defaultFillOpacity }));
+      return { defaultFillOpacity };
     }),
   resetDrawDefaults: () => {
     const fresh = { ...FACTORY_DRAW_DEFAULTS };
     saveDrawDefaults(fresh);
     set(fresh);
+  },
+  fillRegionAtPoint: (worldPt) => {
+    const s = get();
+    const detected = findEnclosedRegionAtPoint(worldPt, s.elements);
+    if (!detected) {
+      return { ok: false, action: 'not_found' };
+    }
+
+    const existing = s.elements.find((el) => isSameFillRegionGeometry(el, detected));
+    if (existing) {
+      s.pushHistory();
+      set({
+        elements: s.elements.map((el) =>
+          el.id === existing.id
+            ? {
+                ...el,
+                x: detected.x,
+                y: detected.y,
+                fillContours: detected.contours,
+                strokeColor: s.drawColor,
+                fillPattern: s.defaultFillPattern,
+                fillSpacing: s.defaultFillSpacing,
+                fillOpacity: s.defaultFillOpacity,
+                hasMaterialAttrs: false,
+                installStatus: undefined,
+              }
+            : el
+        ),
+      });
+      return { ok: true, action: 'updated', elementId: existing.id };
+    }
+
+    const created = s.createAndAddElement(
+      'draw_fill_region',
+      detected.x,
+      detected.y,
+      [],
+      {
+        strokeColor: s.drawColor,
+        fillContours: detected.contours,
+        fillPattern: s.defaultFillPattern,
+        fillSpacing: s.defaultFillSpacing,
+        fillOpacity: s.defaultFillOpacity,
+        hasMaterialAttrs: false,
+        installStatus: undefined,
+      },
+      true,
+      false
+    );
+    return { ok: true, action: 'created', elementId: created.id };
   },
 
   beginWheelScaleSnapshot: () => {
@@ -1571,6 +1490,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: s.elements.map((el) => {
         if (!selSet.has(el.id) || el.locked) return el;
         if (getDefById(el.defId)?.isFrame) return el;
+        if (el.defId === 'draw_fill_region') {
+          return {
+            ...el,
+            strokeColor: color,
+            hasMaterialAttrs: false,
+            installStatus: undefined,
+          };
+        }
         // 紅藍切換時同步更新 installStatus，並完整保留已填寫的全部 6 項物料屬性
         const nextStatus =
           role === 'NEW' ? 'NEW' : role === 'EXISTING' ? 'EXISTING' : el.installStatus;

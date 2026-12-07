@@ -195,7 +195,7 @@ export function generateBomSummary(
 
   for (const el of elements) {
     const def = getDefById(el.defId, customBlocks);
-    if (!def || def.isFrame) continue;
+    if (!def || def.isFrame || el.defId === 'draw_fill_region') continue;
 
     // 收集由自訂圖塊展開置入的畫布群組／單件實例，於下方統一檢驗該圖塊內所有物件是否「全紅」
     if (el.sourceBlockId) {

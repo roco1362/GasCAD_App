@@ -1,13 +1,18 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ELEMENT_COLOR_PRESETS,
   ERASER_MAX_SIZE,
   ERASER_MIN_SIZE,
   ERASER_SIZE_PRESETS,
+  FILL_PATTERN_OPTIONS,
+  FILL_SPACING_PRESETS,
   PX_PER_CM,
   resolveTextFontFamily,
   TEXT_DEFAULT_COLOR,
 } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
+import { buildFillContoursPathD, getFillPatternLabel } from '../../engine/regionFiller';
+import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
   getElementConnectionWorldPoints,
   getInitialPipeLengthM,
@@ -138,6 +143,7 @@ type InteractionMode =
   | 'DRAW_RECT'
   | 'DRAW_CIRCLE'
   | 'TAP_TEXT'
+  | 'TAP_FILL'
   | 'ERASE_STROKE'
   | 'CUT_MOVE'
   | 'MEASURE_TEMP';
@@ -320,6 +326,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const gridSpacingCm = useEditorStore((s) => s.gridSpacingCm);
   const gridOpacity = useEditorStore((s) => s.gridOpacity);
   const activeTool = useEditorStore((s) => s.activeTool);
+  const drawColor = useEditorStore((s) => s.drawColor);
+  const setDrawColor = useEditorStore((s) => s.setDrawColor);
+  const defaultFillPattern = useEditorStore((s) => s.defaultFillPattern);
+  const setDefaultFillPattern = useEditorStore((s) => s.setDefaultFillPattern);
+  const defaultFillSpacing = useEditorStore((s) => s.defaultFillSpacing);
+  const setDefaultFillSpacing = useEditorStore((s) => s.setDefaultFillSpacing);
+  const defaultFillOpacity = useEditorStore((s) => s.defaultFillOpacity);
   const eraserSize = useEditorStore((s) => s.eraserSize);
   const setEraserSize = useEditorStore((s) => s.setEraserSize);
 
@@ -1586,6 +1599,20 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
+    // 封閉區域填色工具：先進入 TAP_FILL，於單指放開（pointerUp 且未拖曳／未雙指縮放）時偵測並填入目前選定樣式與顏色
+    if (st.activeTool === 'FILL') {
+      inter.mode = 'TAP_FILL';
+      inter.startWorld = worldPt;
+      inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.dragMoved = false;
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     // 文字標註工具：先進入 TAP_TEXT，於單指放開（pointerUp 且未拖曳／未雙指縮放）時才彈出原地輸入框，完整相容雙指捏合縮放
     // 若點中既有 draw_text 則記錄 ID 改為原地修改；點空白處或非文字物件則新建文字
     if (st.activeTool === 'TEXT') {
@@ -2340,8 +2367,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 1b. 文字工具點擊偵測：若拖曳超過 10px 則視為滑動，不彈出文字框
-    if (inter.mode === 'TAP_TEXT') {
+    // 1b. 文字／填色工具點擊偵測：若拖曳超過 10px 則視為滑動，不觸發點擊動作
+    if (inter.mode === 'TAP_TEXT' || inter.mode === 'TAP_FILL') {
       if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 10) {
         inter.dragMoved = true;
       }
@@ -3137,6 +3164,21 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
+    // 0a. 封閉區域填色工具單指點擊放開（未拖曳、未雙指縮放）：偵測封閉區域並套用目前樣式與顏色
+    if (inter.mode === 'TAP_FILL' && !inter.dragMoved) {
+      const res = st.fillRegionAtPoint(inter.startWorld);
+      if (!res.ok) {
+        showToast('找不到封閉區域，請確認線條已圍成封閉輪廓');
+      } else {
+        const patLabel = getFillPatternLabel(st.defaultFillPattern);
+        showToast(
+          res.action === 'updated'
+            ? `已更新區域填充樣式（${patLabel}）`
+            : `已填入封閉區域（${patLabel}）`
+        );
+      }
+    }
+
     // 0b. 文字工具單指點擊放開（未拖曳、未雙指縮放）：點中既有文字則原地修改，點空白處或他物則新建文字
     if (inter.mode === 'TAP_TEXT' && !inter.dragMoved) {
       const existingText = inter.tapTextElId
@@ -3566,16 +3608,18 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setHudText(null);
   };
 
-  // 圖框排在底層，其餘管件在格線之上，確保 A4 紙張與圖框內皆能清楚看見格線
-  const { frameElements, contentElements } = useMemo(() => {
+  // 圖框在最底層、填色區域（draw_fill_region）在管線與文字之下、其餘管線與標註元件在最上層
+  const { frameElements, fillRegionElements, contentElements } = useMemo(() => {
     const frames: CanvasElement[] = [];
+    const fills: CanvasElement[] = [];
     const contents: CanvasElement[] = [];
     for (const el of elements) {
       const def = getDefById(el.defId, customBlocks);
       if (def?.isFrame) frames.push(el);
+      else if (el.defId === 'draw_fill_region') fills.push(el);
       else contents.push(el);
     }
-    return { frameElements: frames, contentElements: contents };
+    return { frameElements: frames, fillRegionElements: fills, contentElements: contents };
   }, [elements, customBlocks]);
 
   const gridStepPx = Math.max(6, gridSpacingCm * PX_PER_CM);
@@ -3995,6 +4039,44 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               fill="url(#canvas-grid-pattern)"
             />
           )}
+
+          {/* 封閉區域填色面底層（一律位於所有管線、線條與文字標註之下） */}
+          <g id="layer-fill-regions">
+            {fillRegionElements.map((el) => {
+              const def = getDefById(el.defId, customBlocks);
+              if (!def) return null;
+              const isSelected = selectedIds.includes(el.id);
+              const isHovered = hoveredElId === el.id && !isSelected && activeTool === 'SELECT';
+              const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
+              return (
+                <g key={el.id} data-el-id={el.id} className="canvas-el">
+                  <g
+                    transform={getElementTransformAttr(el)}
+                    style={
+                      isHovered
+                        ? {
+                            filter: 'drop-shadow(0 0 2.5px rgba(37, 99, 235, 0.55))',
+                          }
+                        : undefined
+                    }
+                    dangerouslySetInnerHTML={{ __html: svgMarkup }}
+                  />
+                  {isSelected && (
+                    <SingleElementOverlay
+                      el={el}
+                      isSingleSelected={selectedIds.length === 1}
+                      hoveredHandleKey={hoveredHandleKey}
+                      scaleCtx={scaleCtx}
+                      customBlocks={customBlocks}
+                      blockMetadata={blockMetadata}
+                      connections={connections}
+                      endpointSizeScale={endpointSizeScale}
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </g>
 
           {/* 管線、管件與標註元件層 */}
           <g id="layer-elements">
@@ -5045,6 +5127,116 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           );
         })()}
 
+      {/* 封閉區域填色工具上方快速預設列（顏色快選色票＋三款填充樣式圖示按鈕＋排線間距快選） */}
+      {workspaceMode === 'DRAW' && activeTool === 'FILL' && (
+        <div
+          id="fill-region-bar"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="no-print absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-lg shadow-slate-900/10 px-3 py-1.5 text-xs max-w-[95vw]"
+        >
+          {/* 顏色快選列 */}
+          <div className="flex items-center gap-1.5 shrink-0" role="group" aria-label="填色顏色快選">
+            <span className="hidden sm:inline text-[11px] font-semibold text-slate-500">顏色</span>
+            <div className="flex items-center gap-1">
+              {ELEMENT_COLOR_PRESETS.map((sw) => {
+                const isSelected = drawColor.toLowerCase() === sw.hex.toLowerCase();
+                return (
+                  <button
+                    key={sw.hex}
+                    type="button"
+                    onClick={() => setDrawColor(sw.hex)}
+                    data-tooltip={`填色：${sw.label}`}
+                    aria-label={`填色：${sw.label}`}
+                    aria-pressed={isSelected}
+                    style={{ backgroundColor: sw.hex }}
+                    className={`w-4.5 h-4.5 rounded-full transition shrink-0 ${
+                      isSelected
+                        ? 'ring-2 ring-offset-1 ring-slate-800 scale-110'
+                        : 'border border-black/15 opacity-85 hover:opacity-100 hover:scale-105'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <span className="w-px h-5 bg-slate-200 shrink-0" />
+
+          {/* 填充樣式三個圖示按鈕（純色 / 45°斜線 / 交叉網格） */}
+          <div className="flex items-center gap-1 shrink-0" role="group" aria-label="填充樣式">
+            <span className="hidden sm:inline text-[11px] font-semibold text-slate-500 mr-0.5">
+              填充樣式
+            </span>
+            <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-xl">
+              {FILL_PATTERN_OPTIONS.map((opt) => {
+                const active = defaultFillPattern === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDefaultFillPattern(opt.id)}
+                    data-tooltip={opt.title}
+                    aria-label={opt.label}
+                    aria-pressed={active}
+                    className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    }`}
+                  >
+                    <FillPatternIcon
+                      pattern={opt.id}
+                      color={active ? '#ffffff' : drawColor}
+                      className="w-3.5 h-3.5 shrink-0"
+                    />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 排線間距快選（僅 45°斜線 或 交叉網格 時顯示） */}
+          {defaultFillPattern !== 'solid' && (
+            <>
+              <span className="w-px h-5 bg-slate-200 shrink-0 hidden md:inline-block" />
+              <div className="flex items-center gap-1 shrink-0" role="group" aria-label="排線間距快選">
+                <span className="hidden md:inline text-[11px] font-semibold text-slate-500">間距</span>
+                <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
+                  {FILL_SPACING_PRESETS.map((preset) => {
+                    const active = Math.abs(defaultFillSpacing - preset.spacing) < 0.5;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setDefaultFillSpacing(preset.spacing)}
+                        data-tooltip={`排線間距：${preset.label} (${preset.spacing}px)`}
+                        aria-label={`排線間距 ${preset.label}`}
+                        aria-pressed={active}
+                        className={`px-1.5 py-0.5 rounded-md text-[11px] font-semibold transition ${
+                          active
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+
+          <span className="hidden lg:inline text-[10px] font-mono text-slate-400 shrink-0">
+            透明度 {Math.round(defaultFillOpacity * 100)}%
+          </span>
+        </div>
+      )}
+
       {/* 橡皮擦範圍大小與相對位移提示列（選取橡皮擦時自動浮出，切換他工具自動隱藏） */}
       {workspaceMode === 'DRAW' && activeTool === 'ERASER' && (
         <div
@@ -5314,6 +5506,23 @@ function SingleElementOverlay({
 }: SingleOverlayProps) {
   const def = getDefById(el.defId, customBlocks);
   if (!def) return null;
+
+  // 封閉區域填色面：僅顯示細虛線選取輪廓，不額外添加永久邊框線
+  if (el.defId === 'draw_fill_region') {
+    const d = buildFillContoursPathD(el.fillContours);
+    return (
+      <g className="no-print pointer-events-none" transform={getElementTransformAttr(el)}>
+        <path
+          d={d}
+          fill="none"
+          stroke={el.locked ? '#0f172a' : '#2563eb'}
+          strokeWidth={1.5}
+          strokeDasharray="5 3"
+          vectorEffect="non-scaling-stroke"
+        />
+      </g>
+    );
+  }
 
   // 獨立直線：僅顯示高亮與端點伸縮手把（懸停端點時醒目發光提示，不變更鼠標圖樣）
   if (el.defId === 'draw_line') {

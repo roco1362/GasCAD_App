@@ -103,6 +103,27 @@ export function getElementWorldBounds(
     }
   }
 
+  // 封閉區域填色面（draw_fill_region）：依外輪廓與內洞頂點計算精準包絡盒
+  if (el.defId === 'draw_fill_region' && Array.isArray(el.fillContours) && el.fillContours.length > 0) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const ring of el.fillContours) {
+      for (const pt of ring) {
+        if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+        const wp = localToWorld(el, pt.x, pt.y);
+        if (wp.x < minX) minX = wp.x;
+        if (wp.y < minY) minY = wp.y;
+        if (wp.x > maxX) maxX = wp.x;
+        if (wp.y > maxY) maxY = wp.y;
+      }
+    }
+    if (Number.isFinite(minX) && Number.isFinite(minY)) {
+      return { minX, minY, maxX, maxY };
+    }
+  }
+
   let localCorners: Point[] = [];
   const meta = blockMetadata[def.id];
   const resolvedCps = meta?.connectionPoints ?? def.connectionPoints ?? [];

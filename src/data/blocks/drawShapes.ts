@@ -4,6 +4,7 @@ import {
   TEXT_DEFAULT_COLOR,
 } from '../../constants/canvas';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from '../../engine/polygon';
+import { renderFillRegionSvg } from '../../engine/regionFiller';
 import { escXml } from '../../engine/scale';
 import type { BlockDef } from '../../types/block';
 
@@ -175,6 +176,16 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
         <rect x="${(-hitW / 2).toFixed(1)}" y="${(-hitH / 2).toFixed(1)}" width="${hitW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="transparent" />
         <text x="0" y="${(fs * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fs}" font-family="${escXml(ff)}" font-weight="${fw}" fill="${col}">${escXml(txt)}</text>
       `;
+    },
+  },
+  {
+    id: 'draw_fill_region',
+    name: '填色區域',
+    category: '_DRAW_',
+    isDrawShape: true,
+    hasMaterialAttrs: false,
+    renderSvg(el, isThumb) {
+      return renderFillRegionSvg(el, isThumb);
     },
   },
 ];

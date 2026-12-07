@@ -99,6 +99,17 @@ const POLYGON_CURSOR = svgCursor(
   'crosshair'
 );
 
+const FILL_CURSOR = svgCursor(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+    <path d="M5 13.5l6.8-6.8a1.4 1.4 0 0 1 2 0l5.4 5.4a1.4 1.4 0 0 1 0 2l-4.6 4.6a2 2 0 0 1-2.8 0L5 13.5z" fill="#ffffff" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M9.5 4.2l5.2 5.2" stroke="#0f172a" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M4.2 16.5c0 1.4-1.5 2.7-1.5 3.6a1.5 1.5 0 0 0 3 0c0-.9-1.5-2.2-1.5-3.6z" fill="#2563eb" stroke="#ffffff" stroke-width="0.9"/>
+  </svg>`,
+  4,
+  20,
+  'crosshair'
+);
+
 /** 依目前工具狀態回傳固定專屬鼠標圖樣（不因懸停物件或端點而切換） */
 export function getToolCursor(tool: DrawTool, isPanning = false): string {
   if (isPanning) return 'grabbing';
@@ -119,6 +130,8 @@ export function getToolCursor(tool: DrawTool, isPanning = false): string {
       return RECT_CURSOR;
     case 'CIRCLE':
       return CIRCLE_CURSOR;
+    case 'FILL':
+      return FILL_CURSOR;
     case 'TEXT':
       return TEXT_CURSOR;
     case 'ERASER':

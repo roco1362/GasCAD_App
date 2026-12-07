@@ -389,6 +389,7 @@ export function EditorWorkspace() {
           g: 'POLYGON',
           r: 'POLYGON',
           c: 'POLYGON',
+          f: 'FILL',
           t: 'TEXT',
           e: 'ERASER',
         };

@@ -1,3 +1,4 @@
+import type { FillPatternType } from '../types/element';
 import type { GridOptionMeta } from '../types/interaction';
 import type { CanvasSizeKey, OutputPaperSize, WorkspaceMode } from '../types/project';
 
@@ -234,6 +235,50 @@ export const DEFAULT_POLYGON_OPTIONS: Array<{ sides: number; label: string }> = 
   { sides: 0, label: '圓形' },
 ];
 
+export interface FillPatternOptionMeta {
+  id: FillPatternType;
+  label: string;
+  title: string;
+}
+
+export const FILL_PATTERN_OPTIONS: FillPatternOptionMeta[] = [
+  { id: 'solid', label: '純色', title: '半透明純色塊填充' },
+  { id: 'diagonal', label: '45°斜線', title: '45° 平行斜線排線填充（無外框）' },
+  { id: 'crosshatch', label: '交叉網格', title: '45° 與 -45° 雙向交叉網格排線（無外框）' },
+];
+
+export const FILL_SPACING_MIN = 4;
+export const FILL_SPACING_MAX = 40;
+export const FILL_SPACING_DEFAULT = 10;
+
+export const FILL_SPACING_PRESETS: Array<{ id: 'dense' | 'medium' | 'sparse'; label: string; spacing: number }> = [
+  { id: 'dense', label: '密', spacing: 6 },
+  { id: 'medium', label: '中', spacing: 10 },
+  { id: 'sparse', label: '疏', spacing: 16 },
+];
+
+export const FILL_OPACITY_MIN = 0.05;
+export const FILL_OPACITY_MAX = 1.0;
+export const FILL_OPACITY_DEFAULT = 0.4;
+
+/** 工程圖排線細線寬（世界座標 px，明顯細於管線粗度避免混淆） */
+export const FILL_HATCH_STROKE_WIDTH = 1.1;
+
+export function normalizeFillPattern(raw: unknown): FillPatternType {
+  if (raw === 'diagonal' || raw === 'crosshatch' || raw === 'solid') return raw;
+  return 'solid';
+}
+
+export function clampFillSpacing(raw: number): number {
+  if (!Number.isFinite(raw)) return FILL_SPACING_DEFAULT;
+  return Math.round(Math.max(FILL_SPACING_MIN, Math.min(FILL_SPACING_MAX, raw)) * 10) / 10;
+}
+
+export function clampFillOpacity(raw: number): number {
+  if (!Number.isFinite(raw)) return FILL_OPACITY_DEFAULT;
+  return Math.round(Math.max(FILL_OPACITY_MIN, Math.min(FILL_OPACITY_MAX, raw)) * 100) / 100;
+}
+
 export interface DrawDefaultPrefs {
   drawColor: string;
   strokeWidth: number;
@@ -248,6 +293,9 @@ export interface DrawDefaultPrefs {
   snapEnabled: boolean;
   eraserSize: number;
   defaultDimUnit: DimensionUnit;
+  defaultFillPattern: FillPatternType;
+  defaultFillSpacing: number;
+  defaultFillOpacity: number;
 }
 
 export const FACTORY_DRAW_DEFAULTS: DrawDefaultPrefs = {
@@ -264,6 +312,9 @@ export const FACTORY_DRAW_DEFAULTS: DrawDefaultPrefs = {
   snapEnabled: true,
   eraserSize: ERASER_DEFAULT_SIZE,
   defaultDimUnit: 'm',
+  defaultFillPattern: 'solid',
+  defaultFillSpacing: FILL_SPACING_DEFAULT,
+  defaultFillOpacity: FILL_OPACITY_DEFAULT,
 };
 
 export function clampDrawStrokeWidth(width: number): number {
@@ -376,6 +427,15 @@ export function normalizeDrawDefaults(raw?: Partial<DrawDefaultPrefs> | null): D
         ? clampEraserSize(src.eraserSize)
         : FACTORY_DRAW_DEFAULTS.eraserSize,
     defaultDimUnit: validUnit,
+    defaultFillPattern: normalizeFillPattern(src.defaultFillPattern),
+    defaultFillSpacing:
+      typeof src.defaultFillSpacing === 'number'
+        ? clampFillSpacing(src.defaultFillSpacing)
+        : FACTORY_DRAW_DEFAULTS.defaultFillSpacing,
+    defaultFillOpacity:
+      typeof src.defaultFillOpacity === 'number'
+        ? clampFillOpacity(src.defaultFillOpacity)
+        : FACTORY_DRAW_DEFAULTS.defaultFillOpacity,
   };
 }
 
