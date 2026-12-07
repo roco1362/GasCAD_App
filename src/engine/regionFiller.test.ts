@@ -6,6 +6,7 @@ import { renderElementsToSvgString } from './outputComposer';
 import {
   findEnclosedRegionAtPoint,
   isSameFillRegionGeometry,
+  pointInPolygon,
   renderFillRegionSvg,
 } from './regionFiller';
 import { useEditorStore } from '../store/useEditorStore';
@@ -64,7 +65,29 @@ describe('regionFiller - 封閉區域向量偵測', () => {
     const bottomLeft = findEnclosedRegionAtPoint({ x: 25, y: 75 }, elements);
     expect(bottomLeft).not.toBeNull();
     expect(bottomLeft!.area).toBeCloseTo(5000, -1);
-    expect(topRight!.x).toBeGreaterThan(bottomLeft!.x);
+
+    const topRightWorld = topRight!.contours[0].map((p) => ({
+      x: topRight!.x + p.x,
+      y: topRight!.y + p.y,
+    }));
+    const bottomLeftWorld = bottomLeft!.contours[0].map((p) => ({
+      x: bottomLeft!.x + p.x,
+      y: bottomLeft!.y + p.y,
+    }));
+    expect(pointInPolygon({ x: 75, y: 25 }, topRightWorld)).toBe(true);
+    expect(pointInPolygon({ x: 25, y: 75 }, topRightWorld)).toBe(false);
+    expect(pointInPolygon({ x: 25, y: 75 }, bottomLeftWorld)).toBe(true);
+    expect(pointInPolygon({ x: 75, y: 25 }, bottomLeftWorld)).toBe(false);
+
+    const topRightEl = makeEl({
+      id: 'tri_tr',
+      defId: 'draw_fill_region',
+      x: topRight!.x,
+      y: topRight!.y,
+      fillContours: topRight!.contours,
+    });
+    expect(isSameFillRegionGeometry(topRightEl, topRight!)).toBe(true);
+    expect(isSameFillRegionGeometry(topRightEl, bottomLeft!)).toBe(false);
   });
 
   it('內建 2px 容差可自動彌合手繪微縫並偵測封閉區域', () => {

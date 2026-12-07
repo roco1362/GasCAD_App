@@ -4,7 +4,7 @@ import {
   TEXT_DEFAULT_COLOR,
 } from '../../constants/canvas';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from '../../engine/polygon';
-import { renderFillRegionSvg } from '../../engine/regionFiller';
+import { renderFillRegionSvg } from '../../engine/fillRegionSvg';
 import { escXml } from '../../engine/scale';
 import type { BlockDef } from '../../types/block';
 
