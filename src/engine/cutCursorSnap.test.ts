@@ -224,4 +224,37 @@ describe('拉線切割工具（方式 B）游標磁吸捕捉引擎', () => {
     );
     expect(mobileMouse).toEqual({ x: 180, y: 300 });
   });
+
+  it('畫線與測量工具三層級吸附（skipNearest=true）：端點 ＞ 兩物件交點 ＞ 背景網格交點', () => {
+    const hLine = makeEl({ id: 'h1', defId: 'draw_line', x: 50, y: 40, x1: -100, y1: 0, x2: 100, y2: 0 });
+    const vLine = makeEl({ id: 'v1', defId: 'draw_line', x: 20, y: 80, x1: 0, y1: -100, x2: 0, y2: 100 });
+
+    // 1. 優先級 1：端點（-50, 40）優先於一切
+    const ep = resolveCutCursorSnap(
+      { x: -46, y: 42 },
+      [hLine, vLine],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_ON, skipNearest: true }
+    );
+    expect(ep.kind).toBe('endpoint');
+    expect(ep.point.x).toBeCloseTo(-50, 2);
+
+    // 2. 優先級 2：兩線交點（20, 40）
+    const inter = resolveCutCursorSnap(
+      { x: 23, y: 42 },
+      [hLine, vLine],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_ON, skipNearest: true }
+    );
+    expect(inter.kind).toBe('intersection');
+    expect(inter.point.x).toBeCloseTo(20, 2);
+    expect(inter.point.y).toBeCloseTo(40, 2);
+
+    // 3. 略過線上最近點，改吸附背景網格交點
+    const gridOnly = resolveCutCursorSnap(
+      { x: 0, y: 39 },
+      [hLine],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_ON, skipNearest: true }
+    );
+    expect(gridOnly.kind).not.toBe('nearest');
+    expect(gridOnly.kind).toBe('grid');
+  });
 });
