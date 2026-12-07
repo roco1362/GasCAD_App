@@ -19,8 +19,8 @@ function makeEl(defId: string, patch: Partial<CanvasElement> = {}): CanvasElemen
     strokeColor: patch.strokeColor,
     installStatus: patch.installStatus,
     scale: patch.scale,
-    locked: patch.locked,
     ...patch,
+    locked: Boolean(patch.locked),
   };
 }
 
@@ -90,7 +90,7 @@ describe('非「紅・新設」物件等比例放大縮小', () => {
     // 單選設為 150%
     const singleRes = computeScaledElements(
       [elA],
-      new Set(['a']),
+      ['a'],
       'percent',
       150,
       scaleCtx
@@ -108,7 +108,7 @@ describe('非「紅・新設」物件等比例放大縮小', () => {
     // 多選以中心點 (150, 100) 放大 2 倍 -> a.x=50, b.x=250
     const multiRes = computeScaledElements(
       [elA, elB],
-      new Set(['a', 'b']),
+      ['a', 'b'],
       'factor',
       2,
       scaleCtx
@@ -123,9 +123,9 @@ describe('非「紅・新設」物件等比例放大縮小', () => {
     expect(union?.maxX).toBeCloseTo(270, 3);
 
     // 超出上下限會自動夾限在 10%～1000%
-    const maxClamp = computeScaledElements([elA], new Set(['a']), 'percent', 1500, scaleCtx);
+    const maxClamp = computeScaledElements([elA], ['a'], 'percent', 1500, scaleCtx);
     expect(maxClamp.leadScalePercent).toBe(1000);
-    const minClamp = computeScaledElements([elA], new Set(['a']), 'percent', 2, scaleCtx);
+    const minClamp = computeScaledElements([elA], ['a'], 'percent', 2, scaleCtx);
     expect(minClamp.leadScalePercent).toBe(10);
   });
 
