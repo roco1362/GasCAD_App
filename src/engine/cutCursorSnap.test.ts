@@ -257,4 +257,37 @@ describe('拉線切割工具（方式 B）游標磁吸捕捉引擎', () => {
     expect(gridOnly.kind).not.toBe('nearest');
     expect(gridOnly.kind).toBe('grid');
   });
+
+  it('支援吸附橢圓形（draw_polygon sides=0, w≠h）與線段之交點', () => {
+    const ellipse = makeEl({
+      id: 'el_ep',
+      defId: 'draw_polygon',
+      sides: 0,
+      x: 100,
+      y: 100,
+      r: 80,
+      w: 160,
+      h: 80,
+    });
+    const vLine = makeEl({
+      id: 'v_ep',
+      defId: 'draw_line',
+      x: 100,
+      y: 100,
+      x1: 0,
+      y1: -100,
+      x2: 0,
+      y2: 100,
+    });
+    // 垂直線 x=100 與橢圓上緣 (100, 60) 交會
+    const hit = resolveCutCursorSnap(
+      { x: 102, y: 63 },
+      [ellipse, vLine],
+      { zoom: 1, snapEnabled: true, scaleCtx: SCALE, gridCfg: DEFAULT_GRID_OFF }
+    );
+    expect(hit.snapped).toBe(true);
+    expect(hit.kind).toBe('intersection');
+    expect(hit.point.x).toBeCloseTo(100, 1);
+    expect(hit.point.y).toBeCloseTo(60, 1);
+  });
 });

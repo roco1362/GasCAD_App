@@ -648,6 +648,30 @@ export function cutElementsWithLine(
       const dims = getPolygonElementDimensions(el);
 
       if (dims.sides === 0) {
+        if (dims.isEllipse) {
+          const rx = dims.w / 2;
+          const ry = dims.h / 2;
+          const steps = 64;
+          const ellipsePts: Point[] = [];
+          for (let i = 0; i < steps; i += 1) {
+            const rad = (i * 2 * Math.PI) / steps;
+            ellipsePts.push(localToWorld(el, Math.cos(rad) * rx, Math.sin(rad) * ry));
+          }
+          const res = splitClosedPolygon(ellipsePts, cutA, cutB);
+          if (res.hits.length === 0 || res.segments.length === 0) {
+            nextElements.push(el);
+            continue;
+          }
+          changed = true;
+          cutCount += res.hits.length;
+          splitElementCount += 1;
+          const detachGroup = res.segments.length > 1;
+          res.segments.forEach((seg, idx) => {
+            const fragId = idx === 0 ? el.id : allocId();
+            nextElements.push(makePolylineFragment(el, fragId, seg, scaleCtx, detachGroup));
+          });
+          continue;
+        }
         const hits = intersectCircleWithCutLine(cutA, cutB, { x: el.x, y: el.y }, dims.r);
         if (hits.length === 0) {
           nextElements.push(el);
@@ -697,6 +721,204 @@ export function cutElementsWithLine(
     changed,
     elements: changed ? nextElements : elements,
     cutCount,
+    splitElementCount,
+  };
+}
+
+function closestPointOnSegDist(p: Point, a: Point, b: Point): { point: Point; dist: number; t: number } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 <= EPS) return { point: { ...a }, dist: Math.hypot(p.x - a.x, p.y - a.y), t: 0 };
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  const cx = a.x + t * dx;
+  const cy = a.y + t * dy;
+  return { point: { x: cx, y: cy }, dist: Math.hypot(p.x - cx, p.y - cy), t };
+}
+
+function splitOpenPolylineAtPoint(
+  pts: Point[],
+  pt: Point,
+  tolerancePx: number
+): [Point[], Point[]] | null {
+  if (pts.length < 2) return null;
+  let bestIdx = -1;
+  let bestDist = tolerancePx;
+  let bestPt: Point | null = null;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const res = closestPointOnSegDist(pt, pts[i], pts[i + 1]);
+    if (res.dist < bestDist) {
+      bestDist = res.dist;
+      bestIdx = i;
+      bestPt = res.point;
+    }
+  }
+  if (bestIdx < 0 || !bestPt) return null;
+  const partA = [...pts.slice(0, bestIdx + 1), bestPt];
+  const partB = [bestPt, ...pts.slice(bestIdx + 1)];
+  if (polylineLength(partA) < MIN_FRAGMENT_LENGTH_PX || polylineLength(partB) < MIN_FRAGMENT_LENGTH_PX) {
+    return null;
+  }
+  return [partA, partB];
+}
+
+function openClosedLoopAtPoint(
+  verts: Point[],
+  pt: Point,
+  tolerancePx: number
+): Point[] | null {
+  if (verts.length < 3) return null;
+  let bestIdx = -1;
+  let bestDist = tolerancePx;
+  let bestPt: Point | null = null;
+  const n = verts.length;
+  for (let i = 0; i < n; i += 1) {
+    const res = closestPointOnSegDist(pt, verts[i], verts[(i + 1) % n]);
+    if (res.dist < bestDist) {
+      bestDist = res.dist;
+      bestIdx = i;
+      bestPt = res.point;
+    }
+  }
+  if (bestIdx < 0 || !bestPt) return null;
+  const out: Point[] = [bestPt];
+  for (let k = 1; k <= n; k += 1) {
+    out.push(verts[(bestIdx + k) % n]);
+  }
+  out.push(bestPt);
+  return polylineLength(out) >= MIN_FRAGMENT_LENGTH_PX ? out : null;
+}
+
+/**
+ * 單擊精準切斷（交點或線上最近點）：
+ * - 將通過該座標點的所有可切割線段／弧段一分為二（閉合圖形則於該點切開成連續弧段）
+ * - 保留原本幾何屬性並重算最小選取邊界框
+ */
+export function cutElementsAtPoint(
+  elements: CanvasElement[],
+  pt: Point,
+  tolerancePx: number,
+  scaleCtx: ScaleContext,
+  allocId: () => string
+): CutLineResult {
+  if (elements.length === 0) {
+    return { changed: false, elements, cutCount: 0, splitElementCount: 0 };
+  }
+
+  let changed = false;
+  let splitElementCount = 0;
+  const nextElements: CanvasElement[] = [];
+
+  for (const el of elements) {
+    if (!isCuttableGeometryElement(el)) {
+      nextElements.push(el);
+      continue;
+    }
+
+    if (el.defId === 'draw_line') {
+      const m = getDrawLineMetrics(el);
+      const res = closestPointOnSegDist(pt, m.p1, m.p2);
+      if (
+        res.dist <= tolerancePx &&
+        Math.hypot(res.point.x - m.p1.x, res.point.y - m.p1.y) >= MIN_FRAGMENT_LENGTH_PX &&
+        Math.hypot(res.point.x - m.p2.x, res.point.y - m.p2.y) >= MIN_FRAGMENT_LENGTH_PX
+      ) {
+        changed = true;
+        splitElementCount += 1;
+        nextElements.push(makeLineFragment(el, el.id, m.p1, res.point, scaleCtx, true));
+        nextElements.push(makeLineFragment(el, allocId(), res.point, m.p2, scaleCtx, true));
+        continue;
+      }
+      nextElements.push(el);
+      continue;
+    }
+
+    if (el.defId === 'draw_freehand' && Array.isArray(el.points) && el.points.length >= 2) {
+      const worldPts = el.points.map((p) => localToWorld(el, p.x, p.y));
+      const parts = splitOpenPolylineAtPoint(worldPts, pt, tolerancePx);
+      if (parts) {
+        changed = true;
+        splitElementCount += 1;
+        nextElements.push(makePolylineFragment(el, el.id, parts[0], scaleCtx, true));
+        nextElements.push(makePolylineFragment(el, allocId(), parts[1], scaleCtx, true));
+        continue;
+      }
+      nextElements.push(el);
+      continue;
+    }
+
+    if (el.defId === 'draw_curve') {
+      const m = getDrawCurveMetrics(el);
+      const steps = Math.max(28, Math.min(120, Math.ceil(m.arcLengthPx / 3)));
+      const sampled = sampleQuadBezierWithExtrema(m.p1, m.ctrl, m.p2, steps);
+      const parts = splitOpenPolylineAtPoint(sampled, pt, tolerancePx);
+      if (parts) {
+        changed = true;
+        splitElementCount += 1;
+        nextElements.push(makePolylineFragment(el, el.id, parts[0], scaleCtx, true));
+        nextElements.push(makePolylineFragment(el, allocId(), parts[1], scaleCtx, true));
+        continue;
+      }
+      nextElements.push(el);
+      continue;
+    }
+
+    if (el.defId === 'draw_polygon' || el.defId === 'draw_rect' || el.defId === 'draw_circle') {
+      const dims = getPolygonElementDimensions(el);
+      if (dims.sides === 0) {
+        if (dims.isEllipse) {
+          const rx = dims.w / 2;
+          const ry = dims.h / 2;
+          const steps = 64;
+          const ellipsePts: Point[] = [];
+          for (let i = 0; i < steps; i += 1) {
+            const rad = (i * 2 * Math.PI) / steps;
+            ellipsePts.push(localToWorld(el, Math.cos(rad) * rx, Math.sin(rad) * ry));
+          }
+          const opened = openClosedLoopAtPoint(ellipsePts, pt, tolerancePx);
+          if (opened) {
+            changed = true;
+            splitElementCount += 1;
+            nextElements.push(makePolylineFragment(el, el.id, opened, scaleCtx, false));
+            continue;
+          }
+        } else {
+          const distToCir = Math.abs(Math.hypot(pt.x - el.x, pt.y - el.y) - dims.r);
+          if (distToCir <= tolerancePx) {
+            let angleRad = Math.atan2(pt.y - el.y, pt.x - el.x);
+            if (angleRad < 0) angleRad += Math.PI * 2;
+            const arcs = splitCircleAtAngles({ x: el.x, y: el.y }, dims.r, [angleRad]);
+            if (arcs.length > 0) {
+              changed = true;
+              splitElementCount += 1;
+              nextElements.push(makePolylineFragment(el, el.id, arcs[0], scaleCtx, false));
+              continue;
+            }
+          }
+        }
+        nextElements.push(el);
+        continue;
+      }
+
+      const worldVerts = getPolygonLocalVertices(el).map((p) => localToWorld(el, p.x, p.y));
+      const opened = openClosedLoopAtPoint(worldVerts, pt, tolerancePx);
+      if (opened) {
+        changed = true;
+        splitElementCount += 1;
+        nextElements.push(makePolylineFragment(el, el.id, opened, scaleCtx, false));
+        continue;
+      }
+      nextElements.push(el);
+      continue;
+    }
+
+    nextElements.push(el);
+  }
+
+  return {
+    changed,
+    elements: changed ? nextElements : elements,
+    cutCount: changed ? 1 : 0,
     splitElementCount,
   };
 }

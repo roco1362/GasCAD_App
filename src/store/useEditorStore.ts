@@ -39,7 +39,7 @@ import {
   getUnionBounds,
   type LineResizeAnchor,
 } from '../engine/geometry';
-import { cutElementsWithLine } from '../engine/lineCutter';
+import { cutElementsAtPoint, cutElementsWithLine } from '../engine/lineCutter';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
   computeAutoFitArtworkTransform,
@@ -362,6 +362,10 @@ export interface EditorState {
   cutDrawElementsByLine: (
     cutA: Point,
     cutB: Point
+  ) => { changed: boolean; cutCount: number; splitElementCount: number };
+  cutDrawElementsAtPoint: (
+    pt: Point,
+    tolerancePx: number
   ) => { changed: boolean; cutCount: number; splitElementCount: number };
   mirrorSelected: (
     axis: 'X' | 'Y',
@@ -1772,6 +1776,37 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       s.elements,
       cutA,
       cutB,
+      { scaleCm: s.scaleCm, scaleM: s.scaleM },
+      allocId
+    );
+    if (!res.changed) {
+      return { changed: false, cutCount: 0, splitElementCount: 0 };
+    }
+    s.pushHistory();
+    set({
+      elements: res.elements,
+      nextId,
+      selectedIds: [],
+      floatDetailsOpen: false,
+    });
+    return {
+      changed: true,
+      cutCount: res.cutCount,
+      splitElementCount: res.splitElementCount,
+    };
+  },
+
+  cutDrawElementsAtPoint: (pt, tolerancePx) => {
+    const s = get();
+    if (s.workspaceMode !== 'DRAW' || s.elements.length === 0) {
+      return { changed: false, cutCount: 0, splitElementCount: 0 };
+    }
+    let nextId = s.nextId;
+    const allocId = () => `el_${nextId++}`;
+    const res = cutElementsAtPoint(
+      s.elements,
+      pt,
+      tolerancePx,
       { scaleCm: s.scaleCm, scaleM: s.scaleM },
       allocId
     );

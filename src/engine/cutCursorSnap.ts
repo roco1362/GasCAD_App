@@ -251,9 +251,23 @@ function collectNearbyGeometryPrimitives(
     if (el.defId === 'draw_polygon' || el.defId === 'draw_rect' || el.defId === 'draw_circle') {
       const dims = getPolygonElementDimensions(el);
       if (dims.sides === 0) {
-        const dCenter = Math.hypot(rawWorld.x - el.x, rawWorld.y - el.y);
-        if (Math.abs(dCenter - dims.r) <= searchRadius + 4) {
-          circles.push({ elId: el.id, center: { x: el.x, y: el.y }, radius: dims.r });
+        if (dims.isEllipse) {
+          const rx = dims.w / 2;
+          const ry = dims.h / 2;
+          const steps = 36;
+          const pts: Point[] = [];
+          for (let i = 0; i < steps; i += 1) {
+            const rad = (i * 2 * Math.PI) / steps;
+            pts.push(localToWorld(el, Math.cos(rad) * rx, Math.sin(rad) * ry));
+          }
+          for (let i = 0; i < steps; i += 1) {
+            pushSegmentIfNear(el.id, i, steps, true, pts[i], pts[(i + 1) % steps]);
+          }
+        } else {
+          const dCenter = Math.hypot(rawWorld.x - el.x, rawWorld.y - el.y);
+          if (Math.abs(dCenter - dims.r) <= searchRadius + 4) {
+            circles.push({ elId: el.id, center: { x: el.x, y: el.y }, radius: dims.r });
+          }
         }
       } else {
         const worldVerts = getPolygonLocalVertices(el).map((p) => localToWorld(el, p.x, p.y));
