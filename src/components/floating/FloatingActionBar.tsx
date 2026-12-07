@@ -1344,9 +1344,16 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     lineDimPushedRef.current = true;
     const nextW = axis === 'w' ? px : polygonDims?.w ?? 60;
     const nextH = axis === 'h' ? px : polygonDims?.h ?? 40;
-    const nextR = Math.max(6, Math.hypot(nextW / 2, nextH / 2));
+    const isCircleOrEllipse = polygonDims?.sides === 0;
+    const nextR = isCircleOrEllipse
+      ? Math.max(6, Math.max(nextW, nextH) / 2)
+      : Math.max(6, Math.hypot(nextW / 2, nextH / 2));
     updateSelectedProps(
-      axis === 'w' ? { w: px, r: nextR } : { h: px, r: nextR },
+      isCircleOrEllipse
+        ? { w: nextW, h: nextH, r: nextR }
+        : axis === 'w'
+          ? { w: px, r: nextR }
+          : { h: px, r: nextR },
       record
     );
   };
@@ -1358,7 +1365,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const px = Math.min(25000, Math.max(6, lineLengthValueToPx(val, lineUnit)));
     const record = !lineDimPushedRef.current;
     lineDimPushedRef.current = true;
-    updateSelectedProps({ r: px }, record);
+    updateSelectedProps(
+      polygonDims?.sides === 0 ? { r: px, w: undefined, h: undefined } : { r: px },
+      record
+    );
   };
 
   const handleCustomStrokeWidthChange = (raw: string) => {
@@ -1471,6 +1481,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const polygonReadoutText = (() => {
     if (!polygonDims) return '';
     if (polygonDims.sides === 0) {
+      if (polygonDims.isEllipse) {
+        return `${formatLineLengthValue(polygonDims.w, lineUnit)} × ${formatLineLengthValue(polygonDims.h, lineUnit)} ${lineUnit}`;
+      }
       return `直徑 ${formatLineLengthValue(polygonDims.r * 2, lineUnit)} ${lineUnit}`;
     }
     if (polygonDims.sides === 4) {
@@ -1994,7 +2007,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             />
             <span className="text-[10px] text-slate-400 font-semibold pr-0.5">邊</span>
             <div className="w-px h-4 bg-slate-200 mx-0.5" />
-            {polygonDims.sides === 4 ? (
+            {polygonDims.sides === 4 || (polygonDims.sides === 0 && polygonDims.isEllipse) ? (
               <>
                 <input
                   type="number"
@@ -2370,7 +2383,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   <span className="font-bold text-slate-800 text-[11px] shrink-0">物件屬性</span>
                   <span className="font-semibold text-blue-800 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200 text-[10px] truncate">
                     {singlePolygonEl && polygonDims
-                      ? getPolygonShapeLabel(polygonDims.sides)
+                      ? polygonDims.sides === 0 && polygonDims.isEllipse
+                        ? '橢圓形'
+                        : getPolygonShapeLabel(polygonDims.sides)
                       : singleDef
                         ? singleDef.name
                         : `已選取 ${selectedElements.length} 件`}
@@ -2727,32 +2742,40 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-bold text-indigo-700 text-center focus:outline-none focus:border-blue-500"
                     />
                     <span className="text-[10px] text-slate-500 shrink-0 ml-1">單邊長</span>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      step={lineUnit === 'mm' ? 1 : 0.1}
-                      min={lineUnit === 'mm' ? 0.1 : 0.01}
-                      disabled={allLocked || polygonDims.sides === 0}
-                      value={polygonDims.sides === 0 ? '' : polygonSideDraft}
-                      placeholder={polygonDims.sides === 0 ? '—' : '邊長'}
-                      onFocus={(e) => {
-                        polygonSideFocusedRef.current = true;
-                        lineDimPushedRef.current = false;
-                        e.currentTarget.select();
-                      }}
-                      onBlur={() => {
-                        polygonSideFocusedRef.current = false;
-                        lineDimPushedRef.current = false;
-                        setPolygonSideDraft(getPolygonSideDisplayValue(polygonDims, lineUnit));
-                      }}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
-                      }}
-                      onChange={(e) => handlePolygonSideChange(e.target.value)}
-                      aria-label="輸入正多邊形單邊長"
-                      className="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
-                    />
+                    {(() => {
+                      const isNonSquareRect =
+                        polygonDims.sides === 4 &&
+                        Math.abs(polygonDims.w - polygonDims.h) > 0.5;
+                      const disableSideInput = allLocked || polygonDims.sides === 0 || isNonSquareRect;
+                      return (
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step={lineUnit === 'mm' ? 1 : 0.1}
+                          min={lineUnit === 'mm' ? 0.1 : 0.01}
+                          disabled={disableSideInput}
+                          value={polygonDims.sides === 0 || isNonSquareRect ? '' : polygonSideDraft}
+                          placeholder={polygonDims.sides === 0 || isNonSquareRect ? '—' : '邊長'}
+                          onFocus={(e) => {
+                            polygonSideFocusedRef.current = true;
+                            lineDimPushedRef.current = false;
+                            e.currentTarget.select();
+                          }}
+                          onBlur={() => {
+                            polygonSideFocusedRef.current = false;
+                            lineDimPushedRef.current = false;
+                            setPolygonSideDraft(getPolygonSideDisplayValue(polygonDims, lineUnit));
+                          }}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                          }}
+                          onChange={(e) => handlePolygonSideChange(e.target.value)}
+                          aria-label="輸入正多邊形單邊長"
+                          className="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
+                        />
+                      );
+                    })()}
                     <span className="text-[10px] font-mono text-slate-400 shrink-0">{lineUnit}</span>
                   </div>
 
@@ -2785,9 +2808,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     })}
                   </div>
 
-                  {/* 尺寸調整：4 邊支援寬 × 高獨立調整（矩形／正方形），其餘邊數與圓形調半徑 */}
+                  {/* 尺寸調整：4 邊與橢圓支援寬 × 高獨立調整，正圓同時提供半徑與寬×高轉橢圓，其餘邊數調半徑 */}
                   <div className="flex items-center gap-1">
-                    {polygonDims.sides === 4 ? (
+                    {polygonDims.sides === 4 || (polygonDims.sides === 0 && polygonDims.isEllipse) ? (
                       <>
                         <span className="text-[10px] text-slate-500 shrink-0">寬×高</span>
                         <input
@@ -2812,7 +2835,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
                           }}
                           onChange={(e) => handleRectDimChange('w', e.target.value)}
-                          aria-label="輸入四邊形寬度"
+                          aria-label={polygonDims.sides === 0 ? '輸入橢圓寬度' : '輸入四邊形寬度'}
                           className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:border-blue-500"
                         />
                         <span className="text-[10px] text-slate-400">×</span>
@@ -2838,7 +2861,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
                           }}
                           onChange={(e) => handleRectDimChange('h', e.target.value)}
-                          aria-label="輸入四邊形高度"
+                          aria-label={polygonDims.sides === 0 ? '輸入橢圓高度' : '輸入四邊形高度'}
                           className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:border-blue-500"
                         />
                         <button
@@ -2846,15 +2869,23 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                           disabled={allLocked}
                           onClick={() => {
                             rectHFocusedRef.current = false;
-                            const s = polygonDims.w;
-                            updateSelectedProps(
-                              { h: s, r: Math.max(6, Math.hypot(s / 2, s / 2)) },
-                              true
-                            );
+                            if (polygonDims.sides === 0) {
+                              const nextR = Math.max(6, polygonDims.w / 2);
+                              updateSelectedProps(
+                                { r: nextR, w: undefined, h: undefined },
+                                true
+                              );
+                            } else {
+                              const s = polygonDims.w;
+                              updateSelectedProps(
+                                { h: s, r: Math.max(6, Math.hypot(s / 2, s / 2)) },
+                                true
+                              );
+                            }
                           }}
                           className="px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-300 text-[10px] font-semibold text-slate-700 disabled:opacity-35 transition"
                         >
-                          正方
+                          {polygonDims.sides === 0 ? '正圓' : '正方'}
                         </button>
                       </>
                     ) : (
@@ -2905,6 +2936,63 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       ))}
                     </div>
                   </div>
+                  {polygonDims.sides === 0 && !polygonDims.isEllipse && (
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px] text-slate-500 shrink-0">寬×高</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step={lineUnit === 'mm' ? 1 : 0.1}
+                        min={lineUnit === 'mm' ? 1 : 0.1}
+                        disabled={allLocked}
+                        value={rectWDraft}
+                        onFocus={(e) => {
+                          rectWFocusedRef.current = true;
+                          lineDimPushedRef.current = false;
+                          e.currentTarget.select();
+                        }}
+                        onBlur={() => {
+                          rectWFocusedRef.current = false;
+                          lineDimPushedRef.current = false;
+                          setRectWDraft(formatLineLengthValue(polygonDims.w, lineUnit));
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                        }}
+                        onChange={(e) => handleRectDimChange('w', e.target.value)}
+                        aria-label="輸入正圓或橢圓寬度"
+                        className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:border-blue-500"
+                      />
+                      <span className="text-[10px] text-slate-400">×</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step={lineUnit === 'mm' ? 1 : 0.1}
+                        min={lineUnit === 'mm' ? 1 : 0.1}
+                        disabled={allLocked}
+                        value={rectHDraft}
+                        onFocus={(e) => {
+                          rectHFocusedRef.current = true;
+                          lineDimPushedRef.current = false;
+                          e.currentTarget.select();
+                        }}
+                        onBlur={() => {
+                          rectHFocusedRef.current = false;
+                          lineDimPushedRef.current = false;
+                          setRectHDraft(formatLineLengthValue(polygonDims.h, lineUnit));
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                        }}
+                        onChange={(e) => handleRectDimChange('h', e.target.value)}
+                        aria-label="輸入正圓或橢圓高度"
+                        className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:border-blue-500"
+                      />
+                      <span className="text-[10px] text-slate-400 ml-1">調不同即轉橢圓</span>
+                    </div>
+                  )}
                 </div>
               )}
 
