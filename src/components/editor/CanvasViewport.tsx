@@ -3446,6 +3446,18 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 : `✂ 已於 ${res.cutCount} 處交點切開 ${res.splitElementCount} 個物件（2 指輕點可復原）`
             );
           }
+        } else if (resolved?.snapped && (resolved.kind === 'intersection' || resolved.kind === 'nearest')) {
+          const tolWorld = Math.max(4, 10 / Math.max(0.25, st.zoom));
+          const res = useEditorStore.getState().cutDrawElementsAtPoint(resolved.snappedWorld, tolWorld);
+          if (res.changed) {
+            const showKeys = getActiveDeviceProfile().layout.showKeyboardHints;
+            const kindLabel = resolved.kind === 'intersection' ? '交點處' : '線上位置';
+            showToast(
+              showKeys
+                ? `✂ 已於${kindLabel}切斷 ${res.splitElementCount} 個物件（Ctrl+Z 可復原）`
+                : `✂ 已於${kindLabel}切斷 ${res.splitElementCount} 個物件（2 指輕點可復原）`
+            );
+          }
         }
       }
 
@@ -4498,7 +4510,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               activeTool === 'CUT' &&
               cutSnapState &&
               (() => {
-                const inv = 1 / Math.max(0.25, zoom);
+                const inv = (1 / Math.max(0.25, zoom)) * endpointSizeScale;
                 return (
                   <g className="pointer-events-none" data-cut-snap-overlay="true">
                     {cutSnapState.nearbyNodes.map((n, idx) => (
@@ -4506,10 +4518,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                         key={`cut_near_${n.elId}_${n.kind}_${idx}`}
                         node={n}
                         color="#10b981"
+                        sizeScale={endpointSizeScale}
                       />
                     ))}
                     {cutSnapState.snapped && cutSnapState.kind === 'grid' && (
-                      <GridSnapMarker pt={cutSnapState.point} zoom={zoom} strong />
+                      <GridSnapMarker
+                        pt={cutSnapState.point}
+                        zoom={zoom}
+                        strong
+                        sizeScale={endpointSizeScale}
+                      />
                     )}
                     {cutSnapState.snapped && cutSnapState.kind !== 'grid' && (
                       <g
@@ -4518,43 +4536,43 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                         <circle
                           cx={0}
                           cy={0}
-                          r={10.5 * inv}
-                          fill="#10b981"
+                          r={8.5 * inv}
+                          fill={cutSnapState.kind === 'intersection' ? '#f97316' : '#10b981'}
                           fillOpacity={0.2}
-                          stroke="#10b981"
-                          strokeWidth={1.6 * inv}
+                          stroke={cutSnapState.kind === 'intersection' ? '#ea580c' : '#10b981'}
+                          strokeWidth={1.5 * inv}
                         />
                         {cutSnapState.kind === 'intersection' ? (
                           <>
                             <line
-                              x1={-5.5 * inv}
-                              y1={-5.5 * inv}
-                              x2={5.5 * inv}
-                              y2={5.5 * inv}
-                              stroke="#059669"
-                              strokeWidth={2 * inv}
+                              x1={-4.8 * inv}
+                              y1={-4.8 * inv}
+                              x2={4.8 * inv}
+                              y2={4.8 * inv}
+                              stroke="#ea580c"
+                              strokeWidth={1.9 * inv}
                               strokeLinecap="round"
                             />
                             <line
-                              x1={5.5 * inv}
-                              y1={-5.5 * inv}
-                              x2={-5.5 * inv}
-                              y2={5.5 * inv}
-                              stroke="#059669"
-                              strokeWidth={2 * inv}
+                              x1={4.8 * inv}
+                              y1={-4.8 * inv}
+                              x2={-4.8 * inv}
+                              y2={4.8 * inv}
+                              stroke="#ea580c"
+                              strokeWidth={1.9 * inv}
                               strokeLinecap="round"
                             />
                           </>
                         ) : (
                           <rect
-                            x={-5.5 * inv}
-                            y={-5.5 * inv}
-                            width={11 * inv}
-                            height={11 * inv}
-                            rx={cutSnapState.kind === 'nearest' ? 5.5 * inv : 2 * inv}
+                            x={-4.5 * inv}
+                            y={-4.5 * inv}
+                            width={9 * inv}
+                            height={9 * inv}
+                            rx={cutSnapState.kind === 'nearest' || cutSnapState.kind === 'endpoint' ? 4.5 * inv : 2 * inv}
                             fill="none"
                             stroke="#059669"
-                            strokeWidth={2 * inv}
+                            strokeWidth={1.8 * inv}
                           />
                         )}
                       </g>

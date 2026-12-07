@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { CanvasElement } from '../types/element';
 import { getElementWorldBounds, getFreehandLocalBox } from './geometry';
-import { computeCutIntersections, cutElementsWithLine, isCuttableGeometryElement } from './lineCutter';
+import {
+  computeCutIntersections,
+  cutElementsAtPoint,
+  cutElementsWithLine,
+  isCuttableGeometryElement,
+} from './lineCutter';
 
 const SCALE = { scaleCm: 1, scaleM: 1 };
 
@@ -216,5 +221,32 @@ describe('拉線交點切割演算法（方式 B）', () => {
     const res = cutElementsWithLine(els, { x: 0, y: -60 }, { x: 0, y: 60 }, SCALE, () => 'unused');
     expect(res.changed).toBe(false);
     expect(res.elements).toEqual(els);
+  });
+
+  it('單擊交點精準切斷（cutElementsAtPoint）可將交會兩線各一分為二，並支援橢圓弧切割', () => {
+    const hLine = makeEl({ id: 'h1', defId: 'draw_line', x: 50, y: 40, x1: -100, y1: 0, x2: 100, y2: 0 });
+    const vLine = makeEl({ id: 'v1', defId: 'draw_line', x: 20, y: 80, x1: 0, y1: -100, x2: 0, y2: 100 });
+    let seq = 100;
+    const res = cutElementsAtPoint([hLine, vLine], { x: 20, y: 40 }, 4, SCALE, () => `el_${seq++}`);
+    expect(res.changed).toBe(true);
+    expect(res.splitElementCount).toBe(2);
+    expect(res.elements).toHaveLength(4);
+
+    // 橢圓形橫切後產生上下兩段保留緊貼邊界框之弧線
+    const ellipse = makeEl({
+      id: 'ep1',
+      defId: 'draw_polygon',
+      sides: 0,
+      x: 0,
+      y: 0,
+      r: 60,
+      w: 120,
+      h: 60,
+    });
+    const epRes = cutElementsWithLine([ellipse], { x: -80, y: 0 }, { x: 80, y: 0 }, SCALE, () => `el_${seq++}`);
+    expect(epRes.changed).toBe(true);
+    expect(epRes.elements).toHaveLength(2);
+    expect(epRes.elements[0].w).toBeCloseTo(120, 0);
+    expect(epRes.elements[1].w).toBeCloseTo(120, 0);
   });
 });
