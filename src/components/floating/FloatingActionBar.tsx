@@ -308,10 +308,17 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     [singleCurveEl]
   );
 
-  const polygonDims = useMemo(
-    () => (singlePolygonEl ? getPolygonElementDimensions(singlePolygonEl) : null),
-    [singlePolygonEl]
-  );
+  const polygonDims = useMemo(() => {
+    if (!singlePolygonEl) return null;
+    const base = getPolygonElementDimensions(singlePolygonEl);
+    const elScale = getElementScale(singlePolygonEl);
+    return {
+      ...base,
+      r: base.r * elScale,
+      w: base.w * elScale,
+      h: base.h * elScale,
+    };
+  }, [singlePolygonEl]);
 
   const formatLineLengthValue = (px: number, unit: 'm' | 'cm' | 'mm'): string => {
     if (unit === 'cm') return (px / PX_PER_CM).toFixed(2);
@@ -1322,7 +1329,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     if (!patch) return;
     const record = !lineDimPushedRef.current;
     lineDimPushedRef.current = true;
-    updateSelectedProps(patch, record);
+    updateSelectedProps({ ...patch, scale: 1 }, record);
   };
 
   const applyPolygonSidesPreset = (sides: number) => {
@@ -1348,14 +1355,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const nextR = isCircleOrEllipse
       ? Math.max(6, Math.max(nextW, nextH) / 2)
       : Math.max(6, Math.hypot(nextW / 2, nextH / 2));
-    updateSelectedProps(
-      isCircleOrEllipse
-        ? { w: nextW, h: nextH, r: nextR }
-        : axis === 'w'
-          ? { w: px, r: nextR }
-          : { h: px, r: nextR },
-      record
-    );
+    updateSelectedProps({ w: nextW, h: nextH, r: nextR, scale: 1 }, record);
   };
 
   const handleCircleRChange = (raw: string) => {
@@ -1366,7 +1366,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const record = !lineDimPushedRef.current;
     lineDimPushedRef.current = true;
     updateSelectedProps(
-      polygonDims?.sides === 0 ? { r: px, w: undefined, h: undefined } : { r: px },
+      polygonDims?.sides === 0
+        ? { r: px, w: undefined, h: undefined, scale: 1 }
+        : { r: px, scale: 1 },
       record
     );
   };
@@ -2872,13 +2874,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             if (polygonDims.sides === 0) {
                               const nextR = Math.max(6, polygonDims.w / 2);
                               updateSelectedProps(
-                                { r: nextR, w: undefined, h: undefined },
+                                { r: nextR, w: undefined, h: undefined, scale: 1 },
                                 true
                               );
                             } else {
                               const s = polygonDims.w;
                               updateSelectedProps(
-                                { h: s, r: Math.max(6, Math.hypot(s / 2, s / 2)) },
+                                { w: s, h: s, r: Math.max(6, Math.hypot(s / 2, s / 2)), scale: 1 },
                                 true
                               );
                             }
