@@ -818,7 +818,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const lastWheelScaleTickAtRef = useRef(0);
   const wheelScaleTimerRef = useRef<number | null>(null);
-  const [wheelScaleHud, setWheelScaleHud] = useState<{ percent: number } | null>(null);
+  const [wheelScaleHud, setWheelScaleHud] = useState<{
+    percent: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
 
   useEffect(() => {
     if (selectedIds.length === 0) {
@@ -874,7 +878,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           false
         );
 
-        setWheelScaleHud({ percent: res.leadScalePercent });
+        setWheelScaleHud({
+          percent: res.leadScalePercent,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        });
         if (wheelScaleTimerRef.current !== null) {
           window.clearTimeout(wheelScaleTimerRef.current);
         }
@@ -4399,35 +4407,32 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           );
         })()}
 
-      {/* 滑鼠滾輪縮放非「紅・新設」物件時，於選取外框右上角外側顯示即時整數百分比 HUD（停止 0.8s 自動隱藏） */}
+      {/* 滑鼠滾輪縮放非「紅・新設」物件時，於滑鼠游標右下方 +16px 顯示即時整數百分比 HUD（視窗邊緣自動翻轉、最高層級、停止 0.8s 自動隱藏） */}
       {wheelScaleHud &&
         selectedIds.length > 0 &&
         (() => {
-          const selectedEls = elements.filter((el) => selectedIds.includes(el.id));
-          const bounds = getUnionBounds(selectedEls, scaleCtx, customBlocks, blockMetadata);
-          if (!bounds) return null;
-          const vp = { panX, panY, zoom, canvasAngle };
-          const corners = [
-            worldToContainerPoint(bounds.minX, bounds.minY, vp),
-            worldToContainerPoint(bounds.maxX, bounds.minY, vp),
-            worldToContainerPoint(bounds.maxX, bounds.maxY, vp),
-            worldToContainerPoint(bounds.minX, bounds.maxY, vp),
-          ];
-          const maxScreenX = Math.max(...corners.map((c) => c.x));
-          const minScreenY = Math.min(...corners.map((c) => c.y));
-          const cw = containerRef.current?.clientWidth || 800;
-          const ch = containerRef.current?.clientHeight || 600;
-          const left = Math.max(8, Math.min(cw - 60, maxScreenX + 8));
-          const top = Math.max(8, Math.min(ch - 28, minScreenY - 26));
+          const badgeW = 58;
+          const badgeH = 26;
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+          const left =
+            wheelScaleHud.clientX + 16 + badgeW > vw - 8
+              ? Math.max(8, wheelScaleHud.clientX - badgeW - 12)
+              : Math.max(8, wheelScaleHud.clientX + 16);
+          const top =
+            wheelScaleHud.clientY + 16 + badgeH > vh - 8
+              ? Math.max(8, wheelScaleHud.clientY - badgeH - 12)
+              : Math.max(8, wheelScaleHud.clientY + 16);
           return (
             <div
               id="wheel-scale-hud-badge"
               aria-hidden="true"
               style={{
                 transform: `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`,
+                zIndex: 9999,
                 pointerEvents: 'none',
               }}
-              className="no-print pointer-events-none absolute left-0 top-0 z-30 px-2 py-0.5 rounded-full bg-slate-900/80 text-white text-[12px] font-mono font-semibold shadow-sm whitespace-nowrap will-change-transform"
+              className="no-print pointer-events-none fixed left-0 top-0 px-2 py-0.5 rounded-full bg-slate-900/80 text-white text-[12px] font-mono font-semibold shadow-sm whitespace-nowrap will-change-transform"
             >
               {wheelScaleHud.percent}%
             </div>
