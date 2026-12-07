@@ -136,10 +136,22 @@ export function getElementWorldBounds(
   } else if (el.defId === 'draw_polygon') {
     const dims = getPolygonElementDimensions(el);
     if (dims.sides === 0) {
-      const scaledR = dims.r * getElementScale(el);
-      return { minX: el.x - scaledR, minY: el.y - scaledR, maxX: el.x + scaledR, maxY: el.y + scaledR };
+      if (dims.isEllipse) {
+        const hw = dims.w / 2;
+        const hh = dims.h / 2;
+        localCorners = [
+          { x: -hw, y: -hh },
+          { x: hw, y: -hh },
+          { x: hw, y: hh },
+          { x: -hw, y: hh },
+        ];
+      } else {
+        const scaledR = dims.r * getElementScale(el);
+        return { minX: el.x - scaledR, minY: el.y - scaledR, maxX: el.x + scaledR, maxY: el.y + scaledR };
+      }
+    } else {
+      localCorners = getPolygonLocalVertices(el);
     }
-    localCorners = getPolygonLocalVertices(el);
   } else if (el.defId === 'draw_rect') {
     const hw = (el.w || 60) / 2;
     const hh = (el.h || 40) / 2;

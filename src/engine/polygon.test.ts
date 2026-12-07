@@ -9,6 +9,7 @@ import { getElementNodes } from './nodes';
 import {
   computePolygonSideLengthPatch,
   computePolygonSidesPatch,
+  computeQuadDragRect,
   getPolygonElementDimensions,
   getPolygonLocalBox,
   getPolygonLocalVertices,
@@ -205,5 +206,38 @@ describe('多邊形／圓形產生器（draw_polygon）幾何、渲染、吸附�
     // 圓形 (sides=0) 不支援單邊長反算
     const circle = makePolygon({ sides: 0, r: 30 });
     expect(computePolygonSideLengthPatch(circle, 50)).toBeNull();
+  });
+
+  it('圓形模式支援正圓與橢圓尺寸與 SVG 輸出，四邊形預設 1:1 正方形、按住 Shift 為自由長方形', () => {
+    const ellipse = makePolygon({ id: 'el_ellipse', sides: 0, r: 60, w: 120, h: 60, x: 100, y: 80 });
+    const dims = getPolygonElementDimensions(ellipse);
+    expect(dims.isEllipse).toBe(true);
+    expect(dims.w).toBe(120);
+    expect(dims.h).toBe(60);
+
+    const box = getPolygonLocalBox(ellipse);
+    expect(box).toEqual({ minX: -60, minY: -30, maxX: 60, maxY: 30 });
+
+    const wb = getElementWorldBounds(ellipse, SC);
+    expect(wb.maxX - wb.minX).toBeCloseTo(120, 3);
+    expect(wb.maxY - wb.minY).toBeCloseTo(60, 3);
+
+    const def = getDefById('draw_polygon')!;
+    const svg = getBlockSvgContent(def, ellipse, false, SC);
+    expect(svg).toContain('<ellipse');
+
+    // 四邊形預設鎖定 1:1 正方形
+    const sq = computeQuadDragRect(10, 20, 90, 60, false);
+    expect(sq.w).toBe(80);
+    expect(sq.h).toBe(80);
+    expect(sq.cx).toBe(50);
+    expect(sq.cy).toBe(60);
+
+    // 按住 Shift 解除 1:1 鎖定，改為自由長方形
+    const rect = computeQuadDragRect(10, 20, 90, 60, true);
+    expect(rect.w).toBe(80);
+    expect(rect.h).toBe(40);
+    expect(rect.cx).toBe(50);
+    expect(rect.cy).toBe(40);
   });
 });

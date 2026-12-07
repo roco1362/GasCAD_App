@@ -87,6 +87,14 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
         h: el?.h,
       });
       if (dims.sides === 0) {
+        if (dims.isEllipse) {
+          const rx = (dims.w / 2).toFixed(1);
+          const ry = (dims.h / 2).toFixed(1);
+          return `
+            <ellipse cx="0" cy="0" rx="${rx}" ry="${ry}" fill="transparent" stroke="transparent" stroke-width="12" />
+            <ellipse cx="0" cy="0" rx="${rx}" ry="${ry}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} />
+          `;
+        }
         return `
           <circle cx="0" cy="0" r="${dims.r.toFixed(1)}" fill="transparent" stroke="transparent" stroke-width="12" />
           <circle cx="0" cy="0" r="${dims.r.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${sw}" ${dash} />
