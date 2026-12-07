@@ -16,11 +16,16 @@ function makeEl(defId: string, patch: Partial<CanvasElement> = {}): CanvasElemen
     angle: patch.angle ?? 0,
     flipX: false,
     flipY: false,
-    strokeColor: patch.strokeColor,
-    installStatus: patch.installStatus,
-    scale: patch.scale,
+    locked: false,
+    groupId: patch.groupId ?? null,
+    material: patch.material ?? 'PE',
+    diameter: patch.diameter ?? '',
+    lengthM: patch.lengthM ?? 2.5,
+    omitDraw: false,
+    customText: '',
+    showLabel: false,
+    labelAngle: 0,
     ...patch,
-    locked: Boolean(patch.locked),
   };
 }
 
