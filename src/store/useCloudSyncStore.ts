@@ -53,7 +53,7 @@ function initAutoPushSubscribers() {
     if (suppressAutoPush) return;
     if (!useCloudSyncStore.getState().config) return;
     if (state.revision !== prevState.revision && state.revision > 0) {
-      useCloudSyncStore.getState().scheduleAutoSync(2000);
+      useCloudSyncStore.getState().scheduleAutoSync(1500);
     }
   });
 
@@ -241,7 +241,7 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
     }
   },
 
-  scheduleAutoSync: (delayMs = 2000) => {
+  scheduleAutoSync: (delayMs = 1500) => {
     initAutoPushSubscribers();
     if (!get().config) return;
     if (debounceTimer) clearTimeout(debounceTimer);
@@ -322,14 +322,41 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
             }
 
             if (libMerge.needsRemoteUpdate || projMerge?.needsRemoteUpdate) {
-              const uploadRes = await updateSyncGist(
-                cfg.token,
-                gistId,
-                libMerge.merged,
-                projMerge ? projMerge.merged : null
-              );
-              if (uploadRes.projectsSkippedReason) {
-                warningMessage = uploadRes.projectsSkippedReason;
+              try {
+                const uploadRes = await updateSyncGist(
+                  cfg.token,
+                  gistId,
+                  libMerge.merged,
+                  projMerge ? projMerge.merged : null
+                );
+                if (uploadRes.projectsSkippedReason) {
+                  warningMessage = uploadRes.projectsSkippedReason;
+                }
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : '';
+                if (!msg.includes('409')) throw err;
+                // 若遇 409 寫入衝突，重新抓取遠端最新資料並以最新本地圖塊庫重試一次
+                const freshRemote = await fetchSyncGistSnapshot(cfg.token, gistId);
+                const latestLib = useLibraryStore.getState().exportPayload();
+                const latestProj = cfg.syncProjects
+                  ? useProjectStore.getState().exportCloudProjectsPayload()
+                  : null;
+                const retryLibMerge = mergeLibraryForCloud(latestLib, freshRemote?.library || null, {
+                  unionInitial: false,
+                });
+                const retryProjMerge =
+                  cfg.syncProjects && latestProj
+                    ? mergeProjectsForCloud(latestProj, freshRemote?.projects || null)
+                    : null;
+                const retryRes = await updateSyncGist(
+                  cfg.token,
+                  gistId,
+                  retryLibMerge.merged,
+                  retryProjMerge ? retryProjMerge.merged : null
+                );
+                if (retryRes.projectsSkippedReason) {
+                  warningMessage = retryRes.projectsSkippedReason;
+                }
               }
             }
           }
@@ -352,12 +379,13 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           });
         }
 
+        const customCount = useLibraryStore.getState().customBlocks.length;
         return {
           ok: true,
           message: warningMessage
             ? '圖塊庫已同步完成（案件檔過大暫未上傳，點擊雲端狀態查看詳情）'
             : reason === 'manual'
-              ? '已完成雲端雙向同步'
+              ? `同步成功，已更新 ${customCount} 個自訂圖塊`
               : '雲端同步完成',
         };
       } catch (err) {

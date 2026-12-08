@@ -177,11 +177,13 @@ function libraryContentFingerprint(p: LibraryStoragePayload): string {
     deletedBuiltinIds: p.deletedBuiltinIds,
     customBlocks: p.customBlocks,
     categoryOrder: p.categoryOrder,
+    categoryListOrder: p.categoryListOrder || [],
     blockGroups: p.blockGroups || [],
     customCategories: p.customCategories || [],
     deletedBuiltinCategoryIds: p.deletedBuiltinCategoryIds || [],
     blockMetadata: p.blockMetadata || {},
     specSuffixCatalog: p.specSuffixCatalog || {},
+    partCodeMigrationVersion: p.partCodeMigrationVersion || 0,
   });
 }
 
@@ -215,6 +217,12 @@ function unionMergeLibraries(
     ...(secondary.categoryOrder || {}),
     ...(preferred.categoryOrder || {}),
   };
+  const mergedCategoryListOrder =
+    preferred.categoryListOrder && preferred.categoryListOrder.length > 0
+      ? Array.from(
+          new Set([...preferred.categoryListOrder, ...(secondary.categoryListOrder || [])])
+        )
+      : secondary.categoryListOrder || [];
   const mergedMetadata = {
     ...(secondary.blockMetadata || {}),
     ...(preferred.blockMetadata || {}),
@@ -234,6 +242,7 @@ function unionMergeLibraries(
     customCategories: mergedCustomCategories,
     favorites: mergedFavorites,
     categoryOrder: mergedCategoryOrder,
+    categoryListOrder: mergedCategoryListOrder,
     blockMetadata: mergedMetadata,
     specSuffixCatalog: mergedCatalog,
   });
@@ -530,7 +539,8 @@ function formatByteSizeMb(str: string): string {
 async function readGistFileText(file: GitHubGistFile | undefined): Promise<string | null> {
   if (!file) return null;
   if (file.truncated && file.raw_url) {
-    const res = await fetchWithTimeout(file.raw_url, { method: 'GET' });
+    const sep = file.raw_url.includes('?') ? '&' : '?';
+    const res = await fetchWithTimeout(`${file.raw_url}${sep}t=${Date.now()}`, { method: 'GET' });
     if (!res.ok) {
       throw new Error(`下載大型雲端同步檔失敗 (HTTP ${res.status})，為避免覆蓋資料已中止本次同步`);
     }
@@ -634,10 +644,13 @@ export async function fetchSyncGistSnapshot(
   token: string,
   gistId: string
 ): Promise<CloudGistSnapshot | null> {
-  const res = await fetchWithTimeout(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
-    method: 'GET',
-    headers: buildGitHubHeaders(token),
-  });
+  const res = await fetchWithTimeout(
+    `https://api.github.com/gists/${encodeURIComponent(gistId)}?t=${Date.now()}`,
+    {
+      method: 'GET',
+      headers: buildGitHubHeaders(token),
+    }
+  );
   if (res.status === 404) return null;
   if (res.status === 401) {
     throw new Error('GitHub 金鑰無效或已過期，請重新連線');
@@ -726,7 +739,8 @@ async function sendGistWriteWithRetry(
     lastMsg = ghMsg;
 
     const rateLimited = isRateLimitError(res, ghMsg);
-    const transientServer = res.status === 502 || res.status === 503 || res.status === 504;
+    const transientServer =
+      res.status === 409 || res.status === 502 || res.status === 503 || res.status === 504;
     // PATCH 階段若收到非明確權限錯誤的 403（常見於 GitHub 次要限流未帶標頭），自動退避重試一次
     const ambiguousPatch403 =
       method === 'PATCH' && res.status === 403 && !isExplicitPermissionError(ghMsg) && attempt === 0;
@@ -833,12 +847,15 @@ export async function updateSyncGist(
   if (res.status === 401) {
     throw new Error('更新雲端資料失敗：GitHub 金鑰無效或已過期，請重新產生 Classic Token');
   }
+  if (res.status === 409) {
+    throw new Error('雲端寫入衝突 (HTTP 409)，請再試一次同步');
+  }
   if (res.status === 403 || res.status === 429) {
     if (isRateLimitError(res, ghMsg)) {
       throw new Error('GitHub 寫入頻率過高（短時間限流保護），請等幾秒後再按一次同步');
     }
     throw new Error(
-      `更新雲端資料被 GitHub 拒絕（可能為暫時限流或金鑰權限不足${ghMsg ? `：${ghMsg}` : '，HTTP 403'}），請稍候幾秒再按同步`
+      `Token 無寫入權限或遭拒絕 (HTTP ${res.status}${ghMsg ? `：${ghMsg}` : ''})`
     );
   }
   throw new Error(`上傳雲端資料失敗 (HTTP ${res.status}${ghMsg ? `：${ghMsg}` : ''})`);
