@@ -401,7 +401,8 @@ export function applyAndBakeTransform(
   transform: TransformInput,
   scaleCtx: ScaleContext,
   customBlocks: CustomBlockRecord[] = [],
-  blockMetadata: Record<string, BlockAttributesConfig> = {}
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  allowRedScale = false
 ): { elements: CanvasElement[]; changed: boolean } {
   const idSet = new Set(targetIds);
   const targets = allElements.filter((el) => {
@@ -422,7 +423,8 @@ export function applyAndBakeTransform(
   const canScale = areSelectedElementsScalableNonRed(
     targets,
     scaleCtx,
-    customBlocks
+    customBlocks,
+    allowRedScale
   );
   const scaleFactor =
     canScale && rawScalePct > 0 ? clampElementScale(rawScalePct / 100) : 1;
