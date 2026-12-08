@@ -143,7 +143,7 @@ describe('regionFiller - SVG 排線填充渲染與邊界裁切', () => {
     ],
   ];
 
-  it('半透明純色（solid）不含外框線亦不產生 pattern', () => {
+  it('實心純色（solid）100% 不透明且不含外框線亦不產生 pattern', () => {
     const svg = renderFillRegionSvg(
       makeEl({
         id: 'f1',
@@ -155,13 +155,13 @@ describe('regionFiller - SVG 排線填充渲染與邊界裁切', () => {
       })
     );
     expect(svg).toContain('fill="#dc2626"');
-    expect(svg).toContain('fill-opacity="0.40"');
+    expect(svg).toContain('fill-opacity="1"');
     expect(svg).toContain('fill-rule="evenodd"');
     expect(svg).toContain('stroke="none"');
     expect(svg).not.toContain('<pattern');
   });
 
-  it('45°斜線（diagonal）使用 SVG pattern rotate(45) 與 1.1px 細線，無外框邊線', () => {
+  it('45°斜線（diagonal）使用 SVG pattern rotate(45) 與 1.1px 細線（100% 原色），無外框邊線', () => {
     const svg = renderFillRegionSvg(
       makeEl({
         id: 'f2',
@@ -179,8 +179,8 @@ describe('regionFiller - SVG 排線填充渲染與邊界裁切', () => {
     expect(svg).toContain('width="10.00" height="10.00"');
     expect(svg).toContain('stroke="#1d4ed8"');
     expect(svg).toContain('stroke-width="1.1"');
-    expect(svg).toContain('stroke-opacity="0.45"');
-    expect(svg).toContain('fill="url(#gascad-hatch-c-f2-diagonal-10-_1d4ed8-45)"');
+    expect(svg).not.toContain('stroke-opacity="0.45"');
+    expect(svg).toContain('fill="url(#gascad-hatch-c-f2-diagonal-10-_1d4ed8-100)"');
     expect(svg).toContain('stroke="none"');
     // 僅單向一條斜線
     const lineMatches = svg.match(/<line\b/g) || [];
