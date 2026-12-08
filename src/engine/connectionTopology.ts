@@ -180,11 +180,21 @@ export function getElementConnectionWorldPoints(
   scaleCtx: ScaleContext,
   blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): ResolvedConnectionPointWorld[] {
-  const cps = getEffectiveConnectionPoints(def, blockMetadata);
+  const pipeGeom = getPipeAxisGeometry(el, def, scaleCtx, blockMetadata);
+  const hasPreservedSnapPoints = Array.isArray(el.snapPoints) && el.snapPoints.length > 0;
+  const cps = hasPreservedSnapPoints
+    ? el.snapPoints!.filter(
+        (cp): cp is ConnectionPoint =>
+          Boolean(cp) &&
+          typeof cp.id === 'string' &&
+          cp.id.length > 0 &&
+          Number.isFinite(cp.x) &&
+          Number.isFinite(cp.y)
+      )
+    : getEffectiveConnectionPoints(def, blockMetadata);
   if (cps.length === 0) return [];
 
-  const pipeGeom = getPipeAxisGeometry(el, def, scaleCtx, blockMetadata);
-  if (pipeGeom) {
+  if (pipeGeom && !hasPreservedSnapPoints) {
     const wA = localToWorld(el, pipeGeom.scaledLocalA.x, pipeGeom.scaledLocalA.y);
     const wB = localToWorld(el, pipeGeom.scaledLocalB.x, pipeGeom.scaledLocalB.y);
     return [

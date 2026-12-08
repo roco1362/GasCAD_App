@@ -1,6 +1,13 @@
 import { getBlockSvgContent, getDefById } from '../data/blocks';
-import type { BlockDef, CustomBlockRecord, LibraryCategoryId, ScaleContext } from '../types/block';
+import type {
+  BlockAttributesConfig,
+  BlockDef,
+  CustomBlockRecord,
+  LibraryCategoryId,
+  ScaleContext,
+} from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
+import { getEffectiveConnectionPoints } from './connectionTopology';
 import {
   getElementLabelColor,
   getElementLabelPose,
@@ -8,6 +15,7 @@ import {
   getElementTransformAttr,
   getUnionBounds,
   localToWorld,
+  worldToLocal,
 } from './geometry';
 import { escXml } from './scale';
 import { createUniqueId } from '../utils/id';
@@ -368,11 +376,34 @@ export function extractElementsFromCustomBlock(
   parentEl: CanvasElement,
   def: BlockDef | undefined,
   startNextId: number,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): { elements: CanvasElement[]; nextId: number } {
   if (!def || !def.isCustom) {
     return { elements: [], nextId: startNextId };
   }
+
+  const parentCps =
+    Array.isArray(parentEl.snapPoints) && parentEl.snapPoints.length > 0
+      ? parentEl.snapPoints
+      : getEffectiveConnectionPoints(def, blockMetadata);
+
+  const attachPreservedSnapPoints = (list: CanvasElement[]): CanvasElement[] => {
+    if (list.length === 0 || parentCps.length === 0) return list;
+    const first = list[0];
+    const preserved = parentCps.map((cp) => {
+      const wp = localToWorld(parentEl, cp.x, cp.y);
+      const lp = worldToLocal(first, wp.x, wp.y);
+      return {
+        id: cp.id,
+        x: Number(lp.x.toFixed(2)),
+        y: Number(lp.y.toFixed(2)),
+      };
+    });
+    const nextList = [...list];
+    nextList[0] = { ...first, snapPoints: preserved };
+    return nextList;
+  };
 
   if (Array.isArray(def.sourceElements) && def.sourceElements.length > 0) {
     let nid = startNextId;
@@ -477,15 +508,16 @@ export function extractElementsFromCustomBlock(
       return next;
     });
 
-    return { elements: extracted, nextId: nid };
+    return { elements: attachPreservedSnapPoints(extracted), nextId: nid };
   }
 
   const legacy = parseLegacySvgTemplateToElements(parentEl, def.svgTemplate || '', startNextId);
-  if (parentEl.strokeColor && legacy.elements.length > 0) {
-    return {
-      nextId: legacy.nextId,
-      elements: legacy.elements.map((item) => ({ ...item, strokeColor: parentEl.strokeColor })),
-    };
-  }
-  return legacy;
+  const legacyElements =
+    parentEl.strokeColor && legacy.elements.length > 0
+      ? legacy.elements.map((item) => ({ ...item, strokeColor: parentEl.strokeColor }))
+      : legacy.elements;
+  return {
+    nextId: legacy.nextId,
+    elements: attachPreservedSnapPoints(legacyElements),
+  };
 }
