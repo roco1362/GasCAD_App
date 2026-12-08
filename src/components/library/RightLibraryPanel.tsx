@@ -444,7 +444,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
       let latestInsertIdx = startIdx;
       let latestMode: 'reorder' | 'canvas' = 'reorder';
-      let latestClientX = startX;
       let latestClientY = startY;
 
       const computeHorizontalBlockIndex = (clientX: number) => {
@@ -503,7 +502,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
           if (ev.cancelable) ev.preventDefault();
           const t = ev.touches[0];
           if (!t) return;
-          latestClientX = t.clientX;
           latestClientY = t.clientY;
           const listRect = listRef.current?.getBoundingClientRect();
           if (listRect && t.clientY < listRect.top - 14) {
