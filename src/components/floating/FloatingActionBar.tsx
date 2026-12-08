@@ -243,7 +243,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const dodgeSideRef = useRef<FloatingBarSide | null>(null);
   const holdingDrawRef = useRef(false);
   const colorPickerPushedRef = useRef(false);
-  const transformSkipBlurRef = useRef(false);
+  const isCommittingTransformRef = useRef(false);
   const lineLengthFocusedRef = useRef(false);
   const lineAngleFocusedRef = useRef(false);
   const curveChordFocusedRef = useRef(false);
@@ -294,7 +294,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     partCodePrefixFocusedRef.current = false;
     partCodeSuffixFocusedRef.current = false;
     specFocusedRef.current = false;
-    transformSkipBlurRef.current = false;
+    isCommittingTransformRef.current = false;
+    setScalePercentDraft('100');
     setDxCmDraft('0');
     setDyCmDraft('0');
     setRotateDegDraft('0');
@@ -568,12 +569,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   useEffect(() => {
     if (!transformPreview) {
-      setScalePercentDraft(String(leadScalePercent));
+      setScalePercentDraft('100');
       setDxCmDraft('0');
       setDyCmDraft('0');
       setRotateDegDraft('0');
     }
-  }, [transformPreview, leadScalePercent, selectedElements[0]?.id, selectedElements.length]);
+  }, [transformPreview, selectedKey]);
 
   const selectionBox = useMemo<ScreenBox | null>(() => {
     if (selectedElements.length === 0) return null;
@@ -1173,21 +1174,29 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     setRotateDegDraft('0');
   };
 
-  const commitTransformIfChanged = () => {
-    if (transformSkipBlurRef.current) {
-      transformSkipBlurRef.current = false;
-      return;
-    }
-    const committed = commitTransformPreview(customBlocks, blockMetadata);
-    if (committed || !useEditorStore.getState().transformPreview) {
+  const executeCommitTransform = () => {
+    if (isCommittingTransformRef.current) return;
+    isCommittingTransformRef.current = true;
+    try {
+      commitTransformPreview(customBlocks, blockMetadata);
       resetTransformDrafts();
+    } finally {
+      queueMicrotask(() => {
+        isCommittingTransformRef.current = false;
+      });
     }
   };
 
   const cancelTransformPreview = () => {
-    transformSkipBlurRef.current = true;
-    clearTransformPreview();
-    resetTransformDrafts();
+    isCommittingTransformRef.current = true;
+    try {
+      clearTransformPreview();
+      resetTransformDrafts();
+    } finally {
+      queueMicrotask(() => {
+        isCommittingTransformRef.current = false;
+      });
+    }
   };
 
   const renderTransformControls = () => {
@@ -1213,14 +1222,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               setDxCmDraft(v);
               updatePreviewFromDrafts(scalePercentDraft, v, dyCmDraft, rotateDegDraft);
             }}
-            onBlur={commitTransformIfChanged}
+            onBlur={executeCommitTransform}
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === 'Enter') {
                 e.preventDefault();
-                transformSkipBlurRef.current = true;
-                commitTransformPreview(customBlocks, blockMetadata);
-                resetTransformDrafts();
+                executeCommitTransform();
                 e.currentTarget.blur();
               } else if (e.key === 'Escape') {
                 e.preventDefault();
@@ -1242,14 +1249,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               setDyCmDraft(v);
               updatePreviewFromDrafts(scalePercentDraft, dxCmDraft, v, rotateDegDraft);
             }}
-            onBlur={commitTransformIfChanged}
+            onBlur={executeCommitTransform}
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === 'Enter') {
                 e.preventDefault();
-                transformSkipBlurRef.current = true;
-                commitTransformPreview(customBlocks, blockMetadata);
-                resetTransformDrafts();
+                executeCommitTransform();
                 e.currentTarget.blur();
               } else if (e.key === 'Escape') {
                 e.preventDefault();
@@ -1271,14 +1276,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               setRotateDegDraft(v);
               updatePreviewFromDrafts(scalePercentDraft, dxCmDraft, dyCmDraft, v);
             }}
-            onBlur={commitTransformIfChanged}
+            onBlur={executeCommitTransform}
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === 'Enter') {
                 e.preventDefault();
-                transformSkipBlurRef.current = true;
-                commitTransformPreview(customBlocks, blockMetadata);
-                resetTransformDrafts();
+                executeCommitTransform();
                 e.currentTarget.blur();
               } else if (e.key === 'Escape') {
                 e.preventDefault();
@@ -1307,14 +1310,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 setScalePercentDraft(v);
                 updatePreviewFromDrafts(v, dxCmDraft, dyCmDraft, rotateDegDraft);
               }}
-              onBlur={commitTransformIfChanged}
+              onBlur={executeCommitTransform}
               onKeyDown={(e) => {
                 e.stopPropagation();
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  transformSkipBlurRef.current = true;
-                  commitTransformPreview(customBlocks, blockMetadata);
-                  resetTransformDrafts();
+                  executeCommitTransform();
                   e.currentTarget.blur();
                 } else if (e.key === 'Escape') {
                   e.preventDefault();

@@ -254,6 +254,7 @@ export interface EditorState {
   nextId: number;
   nextGroupId: number;
   floatDetailsOpen: boolean;
+  renderVersion: number;
 
   // 各分區獨立歷史與視角快取
   drawHistory: LayerHistoryCache;
@@ -562,6 +563,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   pendingScaleSnapshot: null,
   transformPreview: null,
+  renderVersion: 0,
   past: [],
   future: [],
   lastLibraryCategory: undefined,
@@ -1173,6 +1175,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         past: nextPast,
         future: [],
         pendingScaleSnapshot: null,
+        renderVersion: s.renderVersion + 1,
       });
     } else {
       set({ pendingScaleSnapshot: null });
@@ -1215,6 +1218,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       future: [currentSnap, ...s.future].slice(0, MAX_HISTORY),
       floatDetailsOpen: false,
       transformPreview: null,
+      renderVersion: s.renderVersion + 1,
     });
     return true;
   },
@@ -1241,6 +1245,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       future: s.future.slice(1),
       floatDetailsOpen: false,
       transformPreview: null,
+      renderVersion: s.renderVersion + 1,
     });
     return true;
   },
@@ -1317,6 +1322,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: res.elements,
       connections: reconciled.connections,
       transformPreview: null,
+      renderVersion: s.renderVersion + 1,
     });
     return true;
   },
@@ -1529,6 +1535,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const id = s.selectedIds[0];
     set({
       elements: s.elements.map((el) => (el.id === id ? { ...el, [key]: value } : el)),
+      renderVersion: s.renderVersion + 1,
     });
   },
 
@@ -1548,6 +1555,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (getDefById(el.defId)?.isFrame) return el;
         return { ...el, ...patch };
       }),
+      renderVersion: s.renderVersion + 1,
     });
   },
 
@@ -1571,6 +1579,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: s.elements.map((el) =>
         el.id === id ? { ...el, ...patch, lengthM: syncedLengthM } : el
       ),
+      renderVersion: s.renderVersion + 1,
     });
   },
 
@@ -1587,6 +1596,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
     set({
       elements: s.elements.map((el) => (el.id === id ? { ...el, ...patch } : el)),
+      renderVersion: s.renderVersion + 1,
     });
   },
 
@@ -1618,6 +1628,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           role === 'NEW' ? 'NEW' : role === 'EXISTING' ? 'EXISTING' : el.installStatus;
         return { ...el, strokeColor: color, installStatus: nextStatus };
       }),
+      renderVersion: s.renderVersion + 1,
     });
   },
 
@@ -1643,6 +1654,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           installStatus: status,
         };
       }),
+      renderVersion: s.renderVersion + 1,
     });
   },
 
@@ -2187,10 +2199,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ? bakeElementGeometry(el, scaleCtx, customBlocks, blockMetadata)
           : el
       );
-      set({ elements: bakedElements });
+      set({ elements: bakedElements, renderVersion: s.renderVersion + 1 });
       return { changed: true, leadScalePercent: 100 };
     }
-    set({ elements: res.elements });
+    set({ elements: res.elements, renderVersion: s.renderVersion + 1 });
     return { changed: true, leadScalePercent: res.leadScalePercent };
   },
 
