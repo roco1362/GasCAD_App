@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ELEMENT_COLOR_PRESETS,
   ERASER_MAX_SIZE,
@@ -984,7 +984,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         blankDoubleTapRef.current = null;
         return;
       }
-      if (ed.workspaceMode === 'DRAW' && ed.activeTool !== 'SELECT') {
+      if (ed.threePtLineStep > 0) {
         blankDoubleTapRef.current = null;
         return;
       }
