@@ -47,19 +47,22 @@ export function normalizePartCodeSegment(raw: string | undefined | null): string
   return (raw || '').replace(/\s+/g, '').toUpperCase();
 }
 
-/** 階段 1 物料編號-前4碼嚴格格式：1 碼大寫英文 + 3 碼數字（例：A100） */
-export const PART_CODE_PREFIX_REGEX = /^[A-Z][0-9]{3}$/;
+/** 階段 1 物料編號-前3碼嚴格格式：1 碼大寫英文 + 2 碼數字（例：A01） */
+export const PART_CODE_PREFIX_REGEX = /^[A-Z][0-9]{2}$/;
+
+/** 階段 2 物料編號-後6碼嚴格格式：6 碼數字（例：000025） */
+export const PART_CODE_SUFFIX_REGEX = /^[0-9]{6}$/;
 
 /**
- * 即時過濾「物料編號-前4碼」輸入與貼上字串：
+ * 即時過濾「物料編號-前3碼」輸入與貼上字串：
  * - 第 1 碼僅允許英文字母 A-Z（小寫自動轉大寫），阻擋數字、空白與符號
- * - 第 2～4 碼僅允許數字 0-9，阻擋英文字母、空白與符號
- * - 最多保留 4 碼，嚴格符合 ^[A-Z][0-9]{0,3}$
+ * - 第 2～3 碼僅允許數字 0-9，阻擋英文字母、空白與符號
+ * - 最多保留 3 碼，嚴格符合 ^[A-Z][0-9]{0,2}$
  */
 export function sanitizePartCodePrefixInput(raw: string | undefined | null): string {
   const src = raw || '';
   let out = '';
-  for (let i = 0; i < src.length && out.length < 4; i += 1) {
+  for (let i = 0; i < src.length && out.length < 3; i += 1) {
     const ch = src[i];
     if (out.length === 0) {
       if (/^[A-Za-z]$/.test(ch)) {
@@ -76,7 +79,19 @@ export function isValidPartCodePrefix(raw: string | undefined | null): boolean {
   return PART_CODE_PREFIX_REGEX.test((raw || '').trim());
 }
 
-/** 組合前4碼與後5碼為完整物料編號（例：A010 + 00025 → A010-00025） */
+/**
+ * 即時過濾「物料編號-後6碼」輸入與貼上字串：
+ * - 僅允許數字 0-9，最多保留 6 碼
+ */
+export function sanitizePartCodeSuffixInput(raw: string | undefined | null): string {
+  return (raw || '').replace(/\D/g, '').slice(0, 6);
+}
+
+export function isValidPartCodeSuffix(raw: string | undefined | null): boolean {
+  return PART_CODE_SUFFIX_REGEX.test((raw || '').trim());
+}
+
+/** 組合前3碼與後6碼為完整物料編號（例：A01 + 000025 → A01-000025） */
 export function combinePartCode(prefix: string | undefined, suffix: string | undefined): string {
   const p = normalizePartCodeSegment(prefix);
   const s = normalizePartCodeSegment(suffix);
@@ -86,9 +101,9 @@ export function combinePartCode(prefix: string | undefined, suffix: string | und
 
 /**
  * 向下相容舊版單欄 partCode 拆解：
- * - 若含連字號（如 A010-00025、P-PE25、F-BV25）：以第一個 '-' 拆成 [prefix, suffix]
- * - 若為純字串且長度 >= 9（如 A01000025）：前 4 碼為 prefix、其餘為 suffix
- * - 若為短字串且無連字號（如 A010）：視為僅有 prefix（尚未補齊後 5 碼）
+ * - 若含連字號（如 A01-000025、P-PE25、F-BV25）：以第一個 '-' 拆成 [prefix, suffix]
+ * - 若為純字串且長度 >= 9（如 A01000025）：前 3 碼為 prefix、其餘為 suffix
+ * - 若為短字串且無連字號（如 A01）：視為僅有 prefix（尚未補齊後 6 碼）
  */
 export function splitLegacyPartCode(rawPartCode: string | undefined | null): {
   prefix: string;
@@ -107,8 +122,8 @@ export function splitLegacyPartCode(rawPartCode: string | undefined | null): {
 
   if (cleaned.length >= 9) {
     return {
-      prefix: cleaned.slice(0, 4),
-      suffix: cleaned.slice(4),
+      prefix: cleaned.slice(0, 3),
+      suffix: cleaned.slice(3),
     };
   }
 
@@ -349,11 +364,11 @@ export function resolveElementMaterialState(
   // 完整零件判定：全部 6 項必須齊全
   const missingFields: string[] = [];
   if (!name) missingFields.push('名稱');
-  if (!partCodePrefix) missingFields.push('物料編號-前4碼');
+  if (!partCodePrefix) missingFields.push('物料編號-前3碼');
   if (!category) missingFields.push('分類');
   if (!measureMode) missingFields.push('單位');
   if (!spec) missingFields.push('規格');
-  if (!partCodeSuffix) missingFields.push('物料編號-後5碼');
+  if (!partCodeSuffix) missingFields.push('物料編號-後6碼');
 
   const isCompletePart = missingFields.length === 0;
   const countsInBom = isCompletePart && installStatus === 'NEW';
@@ -503,4 +518,161 @@ export function mergeSpecSuffixCatalogs(
   }
 
   return merged;
+}
+
+// ==================== 舊版物料編號（前 4 碼 + 後 5 碼 → 前 3 碼 + 後 6 碼）一次性自動遷移 ====================
+
+export const PART_CODE_MIGRATION_VERSION = 1;
+
+function migrateLegacyPrefixTo3(rawPrefix: string | undefined | null): string {
+  const cleaned = normalizePartCodeSegment(rawPrefix);
+  if (!cleaned) return '';
+  if (cleaned.length === 4) {
+    return cleaned.slice(0, -1);
+  }
+  if (cleaned.length > 4) {
+    return cleaned.slice(0, -1).slice(0, 3);
+  }
+  return cleaned;
+}
+
+function migrateLegacySuffixTo6(rawSuffix: string | undefined | null): string {
+  const cleaned = normalizePartCodeSegment(rawSuffix);
+  if (!cleaned) return '';
+  return cleaned.slice(0, -1).slice(0, 6);
+}
+
+function splitOld4And5PartCode(rawPartCode: string | undefined | null): {
+  prefix: string;
+  suffix: string;
+} {
+  const cleaned = normalizePartCodeSegment(rawPartCode);
+  if (!cleaned) return { prefix: '', suffix: '' };
+  const dashIdx = cleaned.indexOf('-');
+  if (dashIdx > 0) {
+    return {
+      prefix: cleaned.slice(0, dashIdx),
+      suffix: cleaned.slice(dashIdx + 1),
+    };
+  }
+  if (cleaned.length >= 9) {
+    return {
+      prefix: cleaned.slice(0, 4),
+      suffix: cleaned.slice(4),
+    };
+  }
+  return { prefix: cleaned, suffix: '' };
+}
+
+/**
+ * 一次性將圖塊庫儲存結構中的舊版物料編號（前 4 碼 / 後 5 碼）自動遷移為「前 3 碼 + 後 6 碼」：
+ * - 若 payload.partCodeMigrationVersion >= 1，直接原樣回傳（絕不重複截斷新輸入的 3 碼 / 6 碼）
+ * - 前碼：長度為 4 碼（或 > 3 碼）時自動移除最後 1 碼（slice(0, -1)）
+ * - 後碼：非空時移除最後 1 碼（slice(0, -1)）並限制最多 6 碼（slice(0, 6)）
+ * - 同步遷移 customBlocks、blockGroups、blockMetadata 與 specSuffixCatalog
+ */
+export function migrateLibraryPartCodes<
+  T extends {
+    partCodeMigrationVersion?: number;
+    customBlocks?: CustomBlockRecord[];
+    blockGroups?: LibraryBlockGroup[];
+    blockMetadata?: Record<string, BlockAttributesConfig>;
+    specSuffixCatalog?: SpecSuffixCatalog;
+  },
+>(payload: T): T {
+  if ((payload.partCodeMigrationVersion || 0) >= PART_CODE_MIGRATION_VERSION) {
+    return payload;
+  }
+
+  const nextCustomBlocks = Array.isArray(payload.customBlocks)
+    ? payload.customBlocks.map((cb) => {
+        if (!cb) return cb;
+        const nextPrefix = cb.partCodePrefix ? migrateLegacyPrefixTo3(cb.partCodePrefix) : cb.partCodePrefix;
+        let nextPartCode = cb.partCode;
+        if (cb.partCode) {
+          const { prefix, suffix } = splitOld4And5PartCode(cb.partCode);
+          nextPartCode = combinePartCode(
+            migrateLegacyPrefixTo3(prefix),
+            migrateLegacySuffixTo6(suffix)
+          );
+        }
+        if (nextPrefix === cb.partCodePrefix && nextPartCode === cb.partCode) return cb;
+        return {
+          ...cb,
+          ...(cb.partCodePrefix !== undefined ? { partCodePrefix: nextPrefix || undefined } : {}),
+          ...(cb.partCode !== undefined ? { partCode: nextPartCode } : {}),
+        };
+      })
+    : payload.customBlocks;
+
+  const nextBlockGroups = Array.isArray(payload.blockGroups)
+    ? payload.blockGroups.map((g) => {
+        if (!g || !g.partCodePrefix) return g;
+        const nextPrefix = migrateLegacyPrefixTo3(g.partCodePrefix);
+        if (nextPrefix === g.partCodePrefix) return g;
+        return {
+          ...g,
+          partCodePrefix: nextPrefix || undefined,
+        };
+      })
+    : payload.blockGroups;
+
+  let nextBlockMetadata = payload.blockMetadata;
+  if (payload.blockMetadata && typeof payload.blockMetadata === 'object') {
+    const outMeta: Record<string, BlockAttributesConfig> = {};
+    for (const [id, meta] of Object.entries(payload.blockMetadata)) {
+      if (!meta) continue;
+      const nextPrefix = meta.partCodePrefix
+        ? migrateLegacyPrefixTo3(meta.partCodePrefix)
+        : meta.partCodePrefix;
+      let nextPartCode = meta.partCode;
+      if (meta.partCode) {
+        const { prefix, suffix } = splitOld4And5PartCode(meta.partCode);
+        nextPartCode = combinePartCode(
+          migrateLegacyPrefixTo3(prefix),
+          migrateLegacySuffixTo6(suffix)
+        );
+      }
+      outMeta[id] = {
+        ...meta,
+        ...(meta.partCodePrefix !== undefined ? { partCodePrefix: nextPrefix || undefined } : {}),
+        ...(meta.partCode !== undefined ? { partCode: nextPartCode } : {}),
+      };
+    }
+    nextBlockMetadata = outMeta;
+  }
+
+  let nextCatalog = payload.specSuffixCatalog;
+  if (payload.specSuffixCatalog && typeof payload.specSuffixCatalog === 'object') {
+    const outCatalog: SpecSuffixCatalog = {};
+    for (const [rawKey, entries] of Object.entries(payload.specSuffixCatalog)) {
+      const nextKey = migrateLegacyPrefixTo3(rawKey);
+      if (!nextKey || !Array.isArray(entries)) continue;
+      const migratedEntries: SpecSuffixEntry[] = [];
+      for (const entry of entries) {
+        if (!entry || !entry.spec?.trim() || !entry.suffix?.trim()) continue;
+        const nextSuffix = migrateLegacySuffixTo6(entry.suffix);
+        if (!nextSuffix) continue;
+        migratedEntries.push({
+          ...entry,
+          suffix: nextSuffix,
+        });
+      }
+      if (migratedEntries.length > 0) {
+        outCatalog[nextKey] = outCatalog[nextKey]
+          ? [...outCatalog[nextKey], ...migratedEntries].slice(0, 60)
+          : migratedEntries.slice(0, 60);
+      }
+    }
+    nextCatalog = outCatalog;
+  }
+
+  return {
+    ...payload,
+    ...(nextCustomBlocks !== undefined ? { customBlocks: nextCustomBlocks } : {}),
+    ...(nextBlockGroups !== undefined ? { blockGroups: nextBlockGroups } : {}),
+    ...(nextBlockMetadata !== undefined ? { blockMetadata: nextBlockMetadata } : {}),
+    ...(nextCatalog !== undefined ? { specSuffixCatalog: nextCatalog } : {}),
+    partCodeMigrationVersion: PART_CODE_MIGRATION_VERSION,
+  };
 }

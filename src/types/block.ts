@@ -188,8 +188,10 @@ export interface LibraryStoragePayload {
   activeCategory?: LibraryCategoryId;
   /** 各圖塊（內建與自訂）的預設屬性覆寫設定 */
   blockMetadata?: Record<string, BlockAttributesConfig>;
-  /** 跨專案持久化「物料編號-前4碼」下「規格 ↔ 物料編號-後5碼」雙向記憶庫 */
+  /** 跨專案持久化「物料編號-前3碼」下「規格 ↔ 物料編號-後6碼」雙向記憶庫 */
   specSuffixCatalog?: SpecSuffixCatalog;
+  /** 物料編號格式遷移版本（1 = 已遷移至前 3 碼 + 後 6 碼） */
+  partCodeMigrationVersion?: number;
   /** 單調遞增版本號（每次實質異動 +1，防止舊快取或空白預設覆蓋已存圖塊與圖塊群） */
   revision?: number;
 }
