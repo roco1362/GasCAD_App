@@ -1,7 +1,6 @@
 import { Layers, RotateCcw, SlidersHorizontal, Tag, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ELEMENT_COLOR_PRESETS } from '../../constants/canvas';
-import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { getDefById } from '../../data/blocks';
 import {
   isValidPartCodePrefix,
@@ -10,7 +9,11 @@ import {
   sanitizePartCodePrefixInput,
   splitLegacyPartCode,
 } from '../../engine/materialCatalog';
-import { resolveEffectiveBlockDef, useLibraryStore } from '../../store/useLibraryStore';
+import {
+  getOrderedLibraryCategories,
+  resolveEffectiveBlockDef,
+  useLibraryStore,
+} from '../../store/useLibraryStore';
 import type { BlockMeasureMode, LibraryCategoryId } from '../../types/block';
 
 export type BlockAttributesModalTarget =
@@ -31,19 +34,19 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
   const customCategories = useLibraryStore((s) => s.customCategories);
   const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
+  const categoryListOrder = useLibraryStore((s) => s.categoryListOrder);
   const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
   const updateBlockGroupBaseAttributes = useLibraryStore((s) => s.updateBlockGroupBaseAttributes);
 
-  const categoryOptions = useMemo(() => {
-    const builtins = LIBRARY_CATEGORIES.filter(
-      (c) => c.id !== 'FAVORITES' && !deletedBuiltinCategoryIds.includes(c.id)
-    ).map((c) => ({ id: c.id as Exclude<LibraryCategoryId, 'FAVORITES'>, label: c.shortLabel }));
-    const customs = customCategories.map((c) => ({
-      id: c.id as Exclude<LibraryCategoryId, 'FAVORITES'>,
-      label: c.name,
-    }));
-    return [...builtins, ...customs];
-  }, [customCategories, deletedBuiltinCategoryIds]);
+  const categoryOptions = useMemo(
+    () =>
+      getOrderedLibraryCategories(
+        customCategories,
+        deletedBuiltinCategoryIds,
+        categoryListOrder
+      ),
+    [customCategories, deletedBuiltinCategoryIds, categoryListOrder]
+  );
 
   const ownerGroup = useMemo(() => {
     if (!target) return null;

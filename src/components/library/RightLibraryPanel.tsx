@@ -6,6 +6,7 @@ import {
   Cloud,
   Crosshair,
   Download,
+  GripVertical,
   Layers,
   LogOut,
   PanelLeftOpen,
@@ -21,7 +22,7 @@ import { forwardRef, Fragment, useEffect, useImperativeHandle, useMemo, useRef, 
 import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { useCloudSyncStore } from '../../store/useCloudSyncStore';
 import { useDeviceStore } from '../../store/useDeviceStore';
-import { useLibraryStore } from '../../store/useLibraryStore';
+import { getOrderedLibraryCategories, useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { LibraryCategoryId, LibraryDisplayEntry } from '../../types/block';
 import {
@@ -36,7 +37,6 @@ import {
   LibraryBlockCard,
 } from './LibraryBlockCard';
 
-const ADD_CATEGORY_SENTINEL = '__ADD_CATEGORY__';
 
 export type LibraryCanvasDropResult =
   | { mode: 'insert'; index: number }
@@ -107,6 +107,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const customBlocks = useLibraryStore((s) => s.customBlocks);
     const deletedBuiltinIds = useLibraryStore((s) => s.deletedBuiltinIds);
     const categoryOrder = useLibraryStore((s) => s.categoryOrder);
+    const categoryListOrder = useLibraryStore((s) => s.categoryListOrder);
     const blockGroups = useLibraryStore((s) => s.blockGroups);
     const customCategories = useLibraryStore((s) => s.customCategories);
     const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
@@ -114,6 +115,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
     const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
     const deleteCategory = useLibraryStore((s) => s.deleteCategory);
+    const reorderCategories = useLibraryStore((s) => s.reorderCategories);
     const toggleFavorite = useLibraryStore((s) => s.toggleFavorite);
     const reorderBlock = useLibraryStore((s) => s.reorderBlock);
     const deleteBlock = useLibraryStore((s) => s.deleteBlock);
@@ -153,6 +155,13 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
     const [contextMenu, setContextMenu] = useState<LibraryContextMenuState | null>(null);
     const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+    const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
+    const [catMenuDragState, setCatMenuDragState] = useState<{
+      draggedId: string;
+      insertIndex: number;
+    } | null>(null);
+    const categoryMenuContainerRef = useRef<HTMLDivElement | null>(null);
+    const categoryMenuRowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
     const [attrModalTarget, setAttrModalTarget] = useState<BlockAttributesModalTarget | null>(null);
     const [connectionEditorDefId, setConnectionEditorDefId] = useState<string | null>(null);
 
@@ -189,12 +198,110 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       [deletedBuiltinCategoryIds]
     );
 
+    const orderedCategories = useMemo(
+      () =>
+        getOrderedLibraryCategories(
+          customCategories,
+          deletedBuiltinCategoryIds,
+          categoryListOrder
+        ),
+      [customCategories, deletedBuiltinCategoryIds, categoryListOrder]
+    );
+
     const activeCategoryLabel = useMemo(() => {
       const builtin = visibleBuiltinCategories.find((c) => c.id === activeCategory);
       if (builtin) return builtin.shortLabel;
       const custom = customCategories.find((c) => c.id === activeCategory);
       return custom ? custom.name : '';
     }, [visibleBuiltinCategories, customCategories, activeCategory]);
+
+    useEffect(() => {
+      if (!categoryMenuOpen) return;
+      const handleOutsidePointerDown = (e: PointerEvent) => {
+        const container = categoryMenuContainerRef.current;
+        if (container && !container.contains(e.target as Node)) {
+          setCategoryMenuOpen(false);
+        }
+      };
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setCategoryMenuOpen(false);
+        }
+      };
+      window.addEventListener('pointerdown', handleOutsidePointerDown);
+      window.addEventListener('keydown', handleKeyDown);
+      return () => {
+        window.removeEventListener('pointerdown', handleOutsidePointerDown);
+        window.removeEventListener('keydown', handleKeyDown);
+      };
+    }, [categoryMenuOpen]);
+
+    const handleCategoryMenuItemPointerDown = (
+      e: React.PointerEvent,
+      catId: LibraryCategoryId,
+      startIdx: number
+    ) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const startY = e.clientY;
+      const idsSnapshot = orderedCategories.map((c) => c.id);
+      let isDragging = false;
+      let latestInsertIdx = startIdx;
+
+      const computeInsertIndex = (clientY: number) => {
+        let idx = idsSnapshot.length;
+        for (let i = 0; i < idsSnapshot.length; i += 1) {
+          const el = categoryMenuRowRefs.current[idsSnapshot[i]];
+          if (!el) continue;
+          const rect = el.getBoundingClientRect();
+          if (clientY < rect.top + rect.height / 2) {
+            idx = i;
+            break;
+          }
+        }
+        return idx;
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        if (!isDragging && Math.abs(ev.clientY - startY) > 4) {
+          isDragging = true;
+        }
+        if (!isDragging) return;
+        const nextIdx = computeInsertIndex(ev.clientY);
+        latestInsertIdx = nextIdx;
+        setCatMenuDragState({ draggedId: catId, insertIndex: nextIdx });
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        setCatMenuDragState(null);
+
+        if (!isDragging) {
+          setExpandedGroup(null);
+          setActiveCategory(catId);
+          setCategoryMenuOpen(false);
+          return;
+        }
+
+        const fromIdx = idsSnapshot.indexOf(catId);
+        if (fromIdx < 0) return;
+        const without = idsSnapshot.filter((id) => id !== catId);
+        const targetIdx = latestInsertIdx > fromIdx ? latestInsertIdx - 1 : latestInsertIdx;
+        const clampedIdx = Math.max(0, Math.min(without.length, targetIdx));
+        without.splice(clampedIdx, 0, catId);
+        if (without.some((id, idx) => id !== idsSnapshot[idx])) {
+          reorderCategories(without);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    };
 
     const existingGroupsInCategory = useMemo(
       () =>
@@ -523,8 +630,8 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     };
 
     const allMobileCategories: Array<{ id: LibraryCategoryId; label: string }> = [
-      ...visibleBuiltinCategories.map((c) => ({ id: c.id as LibraryCategoryId, label: c.shortLabel })),
-      ...customCategories.map((c) => ({ id: c.id as LibraryCategoryId, label: c.name })),
+      { id: 'FAVORITES', label: '☆常用' },
+      ...orderedCategories.map((c) => ({ id: c.id as LibraryCategoryId, label: c.label })),
     ];
 
     return (
@@ -831,34 +938,103 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     </button>
                   </div>
                 </div>
-                <select
-                  value={activeCategory}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setExpandedGroup(null);
-                    if (val === ADD_CATEGORY_SENTINEL) {
-                      setCategoryModalOpen(true);
-                      return;
-                    }
-                    setActiveCategory(val as LibraryCategoryId);
-                  }}
-                  data-tooltip="切換圖塊分類"
-                  data-tooltip-pos="left"
-                  aria-label="切換圖塊分類"
-                  className="w-full px-0.5 py-0.5 text-[10px] font-semibold border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-400"
-                >
-                  {visibleBuiltinCategories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.shortLabel}
-                    </option>
-                  ))}
-                  {customCategories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                  <option value={ADD_CATEGORY_SENTINEL}>＋ 新增類別...</option>
-                </select>
+                <div ref={categoryMenuContainerRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setCategoryMenuOpen((v) => !v)}
+                    data-tooltip="切換或拖曳排序圖塊分類"
+                    data-tooltip-pos="left"
+                    aria-label="切換圖塊分類"
+                    aria-expanded={categoryMenuOpen}
+                    className="w-full px-1.5 py-1 text-[10px] font-semibold border border-slate-300 rounded-md bg-white hover:bg-slate-50 focus:outline-none focus:border-blue-400 flex items-center justify-between gap-0.5 text-slate-700"
+                  >
+                    <span className="truncate">{activeCategoryLabel || '☆常用'}</span>
+                    <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                  </button>
+
+                  {categoryMenuOpen && (
+                    <div className="absolute right-0 top-full mt-1 w-[144px] rounded-xl bg-white border border-slate-200 shadow-xl z-50 py-1 text-[11px] select-none">
+                      {/* 置頂固定：☆常用 */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedGroup(null);
+                          setActiveCategory('FAVORITES');
+                          setCategoryMenuOpen(false);
+                        }}
+                        className={`w-full px-2.5 py-1.5 text-left font-semibold flex items-center justify-between transition ${
+                          activeCategory === 'FAVORITES'
+                            ? 'bg-blue-50 text-blue-700'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>☆常用</span>
+                      </button>
+
+                      <div className="my-1 border-t border-slate-100" />
+
+                      {/* 中間可拖曳排序類別清單 */}
+                      <div className="max-h-60 overflow-y-auto flex flex-col">
+                        {orderedCategories.map((cat, idx) => {
+                          const isActive = activeCategory === cat.id;
+                          const isDragged = catMenuDragState?.draggedId === cat.id;
+                          const showInsertBefore =
+                            catMenuDragState !== null &&
+                            catMenuDragState.insertIndex === idx &&
+                            catMenuDragState.draggedId !== cat.id;
+                          return (
+                            <Fragment key={cat.id}>
+                              {showInsertBefore && (
+                                <div className="h-0.5 bg-blue-500 mx-2 rounded-full my-0.5" />
+                              )}
+                              <button
+                                ref={(el) => {
+                                  categoryMenuRowRefs.current[cat.id] = el;
+                                }}
+                                type="button"
+                                onPointerDown={(e) =>
+                                  handleCategoryMenuItemPointerDown(e, cat.id, idx)
+                                }
+                                title="點擊切換類別；按住左鍵上下拖曳可調整順序"
+                                className={`w-full px-2 py-1.5 text-left font-semibold flex items-center gap-1.5 transition touch-none ${
+                                  isDragged
+                                    ? 'opacity-45 bg-blue-50 text-blue-700'
+                                    : isActive
+                                      ? 'bg-blue-50 text-blue-700'
+                                      : 'text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <GripVertical className="w-3 h-3 text-slate-400 shrink-0 cursor-grab" />
+                                <span className="truncate">{cat.label}</span>
+                              </button>
+                              {catMenuDragState !== null &&
+                                idx === orderedCategories.length - 1 &&
+                                catMenuDragState.insertIndex === orderedCategories.length &&
+                                catMenuDragState.draggedId !== cat.id && (
+                                  <div className="h-0.5 bg-blue-500 mx-2 rounded-full my-0.5" />
+                                )}
+                            </Fragment>
+                          );
+                        })}
+                      </div>
+
+                      <div className="my-1 border-t border-slate-100" />
+
+                      {/* 置底固定：+ 新增類別... */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedGroup(null);
+                          setCategoryMenuOpen(false);
+                          setCategoryModalOpen(true);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-left font-semibold text-blue-600 hover:bg-blue-50 flex items-center gap-1 transition"
+                      >
+                        <span>＋ 新增類別...</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* 單欄 1:1 正方形純圖塊清單（支援拖入新增、上下排序、重疊合併成圖塊群與長按展開） */}
