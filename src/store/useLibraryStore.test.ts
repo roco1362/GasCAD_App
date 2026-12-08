@@ -356,51 +356,57 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     expect(useLibraryStore.getState().activeCategory).toBe('FAVORITES');
   });
 
-  it('圖塊群階段 1 的 4 項基礎屬性（名稱、前4碼、分類、單位）自動套用至全群成員，且個別圖塊可微調', () => {
+  it('圖塊群的 6 項物料屬性（名稱、前3碼、後6碼、分類、單位、規格）自動套用至全群成員，且個別圖塊可微調', () => {
     const store = useLibraryStore.getState();
     store.setActiveCategory('PE');
 
     const grp = store.mergeIntoGroup('pe_elbow_45', 'pe_elbow_90', 'PE');
     expect(grp).not.toBeNull();
 
-    // 在圖塊群層級設定一次 4 項基礎屬性
+    // 在圖塊群層級設定一次 6 項物料屬性
     expect(
       useLibraryStore.getState().updateBlockGroupBaseAttributes(grp!.id, {
         name: 'PE 電融彎頭',
-        partCodePrefix: 'a020',
+        partCodePrefix: 'a02',
+        partCodeSuffix: '000025',
         category: 'PE',
         measureMode: 'UNIT',
+        spec: 'Ø32',
         hasMaterialAttrs: true,
       })
     ).toBe(true);
 
-    // 群內全體成員自動繼承階段 1 的 4 項基礎屬性，且階段 2 規格與後 5 碼預設留空等待畫布補齊
+    // 群內全體成員自動繼承 6 項物料屬性
     const def90 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_90');
     const def45 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_45');
 
     expect(def90.blockName).toBe('PE 電融彎頭');
     expect(def45.blockName).toBe('PE 電融彎頭');
-    expect(def90.partCodePrefix).toBe('A020');
-    expect(def45.partCodePrefix).toBe('A020');
+    expect(def90.partCodePrefix).toBe('A02');
+    expect(def45.partCodePrefix).toBe('A02');
+    expect(def90.partCodeSuffix).toBe('000025');
+    expect(def45.partCodeSuffix).toBe('000025');
+    expect(def90.partCode).toBe('A02-000025');
+    expect(def45.partCode).toBe('A02-000025');
     expect(def90.blockCategory).toBe('PE');
     expect(def45.blockCategory).toBe('PE');
     expect(def90.measureMode).toBe('UNIT');
     expect(def45.measureMode).toBe('UNIT');
-    expect(def90.partCodeSuffix).toBe('');
-    expect(def90.diameter).toBe('');
+    expect(def90.diameter).toBe('Ø32');
+    expect(def45.diameter).toBe('Ø32');
     expect(def90.hasMaterialAttrs).toBe(true);
     expect(def90.installStatus).toBe('NEW');
     expect(def90.strokeColor).toBe('#dc2626');
 
     // 個別圖塊仍可獨立微調，不影響群組其他成員
     useLibraryStore.getState().updateBlockMetadata('pe_elbow_45', {
-      partCodePrefix: 'A025',
+      partCodePrefix: 'A05',
       defaultColor: '#1d4ed8',
     });
     const updated90 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_90');
     const updated45 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_45');
-    expect(updated90.partCodePrefix).toBe('A020');
-    expect(updated45.partCodePrefix).toBe('A025');
+    expect(updated90.partCodePrefix).toBe('A02');
+    expect(updated45.partCodePrefix).toBe('A05');
     expect(updated45.installStatus).toBe('EXISTING');
     expect(updated45.strokeColor).toBe('#1d4ed8');
   });
