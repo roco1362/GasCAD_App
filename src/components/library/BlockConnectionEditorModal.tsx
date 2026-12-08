@@ -83,6 +83,7 @@ export function BlockConnectionEditorModal({
   const [cursorLocal, setCursorLocal] = useState<Point | null>(null);
   const [snappedGeom, setSnappedGeom] = useState<BlockGeometrySnapPoint | null>(null);
   const [hoveredCpId, setHoveredCpId] = useState<string | null>(null);
+  const [selectedCpId, setSelectedCpId] = useState<string | null>(null);
 
   // 視口控制（支援滾輪局部縮放與拖曳平移）
   const [viewCenter, setViewCenter] = useState<Point>({ x: 0, y: 0 });
@@ -106,15 +107,15 @@ export function BlockConnectionEditorModal({
   // 每次切換編輯圖塊時載入既有的 connectionPoints 與 isResizablePipe
   useEffect(() => {
     if (!resolvedBlock) return;
-    setPoints(
-      Array.isArray(resolvedBlock.connectionPoints)
-        ? resolvedBlock.connectionPoints.map((p) => ({ ...p }))
-        : []
-    );
+    const initialPoints = Array.isArray(resolvedBlock.connectionPoints)
+      ? resolvedBlock.connectionPoints.map((p) => ({ ...p }))
+      : [];
+    setPoints(initialPoints);
     setIsResizablePipe(Boolean(resolvedBlock.isResizablePipe));
     setToolMode('PICK');
     setMidpointFirstPt(null);
     setHoveredCpId(null);
+    setSelectedCpId(initialPoints[0]?.id ?? null);
     setSnappedGeom(null);
   }, [resolvedBlock]);
 
@@ -143,30 +144,63 @@ export function BlockConnectionEditorModal({
     }
   }, [resolvedBlock?.id, svgMarkup]);
 
-  // 鍵盤支援：Esc 取消兩點取中點第一步或關閉、Space 暫時平移
+  // 鍵盤支援：Esc 取消兩點取中點第一步或關閉、Space 暫時平移、方向鍵 1mm 微調選中接續點
   useEffect(() => {
     if (!defId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !e.repeat) {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      const isTyping =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        Boolean(target?.isContentEditable);
+
+      if (e.code === 'Space' && !e.repeat && !isTyping) {
         setSpacePressed(true);
       } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         if (midpointFirstPt) {
           setMidpointFirstPt(null);
         } else {
           onClose();
         }
+      } else if (
+        !isTyping &&
+        (e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!selectedCpId) return;
+        const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+        const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+        setPoints((prev) =>
+          prev.map((cp) =>
+            cp.id === selectedCpId
+              ? {
+                  ...cp,
+                  x: Number((cp.x + dx).toFixed(2)),
+                  y: Number((cp.y + dy).toFixed(2)),
+                }
+              : cp
+          )
+        );
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpacePressed(false);
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [defId, midpointFirstPt, onClose]);
+  }, [defId, midpointFirstPt, onClose, selectedCpId]);
 
   const viewBoxParams = useMemo(() => {
     const w = VIEWPORT_W / viewZoom;
@@ -234,12 +268,14 @@ export function BlockConnectionEditorModal({
   const addConnectionPoint = (pt: Point) => {
     const rx = Number(pt.x.toFixed(2));
     const ry = Number(pt.y.toFixed(2));
-    setPoints((prev) => {
-      if (prev.some((p) => Math.hypot(p.x - rx, p.y - ry) < 0.6)) {
-        return prev;
-      }
-      return [...prev, { id: createCpId(prev), x: rx, y: ry }];
-    });
+    const dup = points.find((p) => Math.hypot(p.x - rx, p.y - ry) < 0.6);
+    if (dup) {
+      setSelectedCpId(dup.id);
+      return;
+    }
+    const newId = createCpId(points);
+    setPoints((prev) => [...prev, { id: newId, x: rx, y: ry }]);
+    setSelectedCpId(newId);
   };
 
   const handleWheel = (e: ReactWheelEvent<SVGSVGElement>) => {
@@ -280,7 +316,13 @@ export function BlockConnectionEditorModal({
     if (toolMode === 'PICK') {
       // 點擊既有接續點 → 直接刪除該點
       if (cpId) {
-        setPoints((prev) => prev.filter((p) => p.id !== cpId));
+        setPoints((prev) => {
+          const next = prev.filter((p) => p.id !== cpId);
+          if (selectedCpId === cpId) {
+            setSelectedCpId(next[0]?.id ?? null);
+          }
+          return next;
+        });
         setHoveredCpId(null);
         return;
       }
@@ -679,18 +721,30 @@ export function BlockConnectionEditorModal({
                 </g>
               )}
 
-              {/* 正式已建立的接續點（綠色高亮圓點＋序號） */}
+              {/* 正式已建立的接續點（綠色高亮圓點＋序號；選中點加上藍色外圈高亮環） */}
               <g className="pointer-events-none">
                 {points.map((cp, index) => {
                   const isHovered = hoveredCpId === cp.id;
+                  const isSelected = selectedCpId === cp.id;
                   return (
                     <g key={cp.id}>
+                      {isSelected && !isHovered && (
+                        <circle
+                          cx={cp.x}
+                          cy={cp.y}
+                          r={13.5 * invZoom}
+                          fill="#2563eb"
+                          fillOpacity={0.14}
+                          stroke="#2563eb"
+                          strokeWidth={1.6 * invZoom}
+                        />
+                      )}
                       <circle
                         cx={cp.x}
                         cy={cp.y}
-                        r={(isHovered ? 12 : 9.5) * invZoom}
+                        r={(isHovered ? 12 : isSelected ? 10.5 : 9.5) * invZoom}
                         fill={isHovered ? '#ef4444' : '#10b981'}
-                        fillOpacity={isHovered ? 0.28 : 0.22}
+                        fillOpacity={isHovered ? 0.28 : isSelected ? 0.3 : 0.22}
                       />
                       <circle
                         cx={cp.x}
@@ -702,11 +756,11 @@ export function BlockConnectionEditorModal({
                       />
                       <text
                         x={cp.x}
-                        y={cp.y - 9.5 * invZoom}
+                        y={cp.y - (isSelected ? 13.5 : 9.5) * invZoom}
                         textAnchor="middle"
                         fontSize={10.5 * invZoom}
                         fontWeight={700}
-                        fill={isHovered ? '#dc2626' : '#047857'}
+                        fill={isHovered ? '#dc2626' : isSelected ? '#1d4ed8' : '#047857'}
                       >
                         {isResizablePipe ? (index === 0 ? 'A' : index === 1 ? 'B' : index + 1) : index + 1}
                       </text>
@@ -781,6 +835,7 @@ export function BlockConnectionEditorModal({
                   onClick={() => {
                     setPoints([]);
                     setMidpointFirstPt(null);
+                    setSelectedCpId(null);
                   }}
                   className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 flex items-center gap-0.5"
                 >
@@ -798,31 +853,61 @@ export function BlockConnectionEditorModal({
                   請於左側圖形上鎖點新增，或使用「兩點取中點」建立雙線管口中心點。
                 </div>
               ) : (
-                points.map((cp, index) => (
-                  <div
-                    key={cp.id}
-                    className="flex items-center justify-between px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 text-xs"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                        {isResizablePipe ? (index === 0 ? 'A' : index === 1 ? 'B' : index + 1) : index + 1}
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-600 truncate">
-                        ({cp.x.toFixed(1)}, {cp.y.toFixed(1)})
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setPoints((prev) => prev.filter((p) => p.id !== cp.id))}
-                      className="text-slate-400 hover:text-rose-600 p-0.5 rounded"
-                      title="刪除此接續點"
+                points.map((cp, index) => {
+                  const isSelected = selectedCpId === cp.id;
+                  return (
+                    <div
+                      key={cp.id}
+                      onClick={() => setSelectedCpId(cp.id)}
+                      className={`flex items-center justify-between px-2 py-1.5 rounded-lg border text-xs cursor-pointer transition ${
+                        isSelected
+                          ? 'border-blue-500 bg-blue-50/85 ring-1 ring-blue-300'
+                          : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100/80'
+                      }`}
                     >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-5 h-5 rounded-full text-white text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                            isSelected ? 'bg-blue-600' : 'bg-emerald-600'
+                          }`}
+                        >
+                          {isResizablePipe ? (index === 0 ? 'A' : index === 1 ? 'B' : index + 1) : index + 1}
+                        </span>
+                        <span
+                          className={`font-mono text-[11px] truncate ${
+                            isSelected ? 'text-blue-900 font-semibold' : 'text-slate-600'
+                          }`}
+                        >
+                          ({cp.x.toFixed(1)}, {cp.y.toFixed(1)})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPoints((prev) => {
+                            const next = prev.filter((p) => p.id !== cp.id);
+                            if (selectedCpId === cp.id) {
+                              setSelectedCpId(next[0]?.id ?? null);
+                            }
+                            return next;
+                          });
+                        }}
+                        className="text-slate-400 hover:text-rose-600 p-0.5 rounded"
+                        title="刪除此接續點"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
               )}
             </div>
+            {selectedCpId && (
+              <div className="px-3 py-1.5 border-t border-blue-100 bg-blue-50/70 text-[10px] text-blue-700 font-medium">
+                已選中接續點：可用鍵盤方向鍵 ↑↓←→ 微調 1mm
+              </div>
+            )}
 
             {/* 圖例說明 */}
             <div className="px-3 py-2 border-t border-slate-100 bg-slate-50/70 text-[10px] text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
