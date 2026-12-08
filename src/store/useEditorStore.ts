@@ -379,7 +379,8 @@ export interface EditorState {
     extra?: Partial<CanvasElement>,
     recordHistory?: boolean,
     selectAfterAdd?: boolean,
-    blockMetadata?: Record<string, BlockAttributesConfig>
+    blockMetadata?: Record<string, BlockAttributesConfig>,
+    initialConnection?: { targetElId: string; targetCpId: string; sourceCpId: string }
   ) => CanvasElement;
   replaceElements: (elements: CanvasElement[]) => void;
   updateElementById: (id: string, patch: Partial<CanvasElement>) => void;
@@ -1478,7 +1479,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     extra = {},
     recordHistory = true,
     selectAfterAdd = true,
-    blockMetadata = {}
+    blockMetadata = {},
+    initialConnection
   ) => {
     const s = get();
     if (recordHistory) s.pushHistory();
@@ -1592,9 +1594,34 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // 僅以自製 connectionPoints 對接、不產生干擾端點，且可支援管段伸縮與拓撲連動；
     // 若需編輯內部幾何，仍可於浮動列手動點選「拆解／解除群組」。
 
+    const nextElements = [...s.elements, el];
+    let nextConnections = s.connections;
+    if (initialConnection) {
+      const edgeId = `conn_${initialConnection.targetElId}::${initialConnection.targetCpId}<->${id}::${initialConnection.sourceCpId}`;
+      const seeded: BlockConnectionEdge[] = [
+        ...s.connections,
+        {
+          id: edgeId,
+          fromElId: initialConnection.targetElId,
+          fromCpId: initialConnection.targetCpId,
+          toElId: id,
+          toCpId: initialConnection.sourceCpId,
+        },
+      ];
+      nextConnections = reconcileConnections(
+        nextElements,
+        seeded,
+        customBlocks,
+        blockMetadata,
+        scaleCtx,
+        new Set([id])
+      ).connections;
+    }
+
     set({
       nextId: s.nextId + 1,
-      elements: [...s.elements, el],
+      elements: nextElements,
+      connections: nextConnections,
       selectedIds: selectAfterAdd ? [id] : [],
       floatDetailsOpen: false,
     });
