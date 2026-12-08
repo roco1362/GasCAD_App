@@ -191,7 +191,7 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
       ? sanitizePartCodePrefixInput(normalizePartCodeSegment(partCodePrefix))
       : '';
     if (hasMaterialAttrs && !isValidPartCodePrefix(normalizedPrefix)) {
-      setPrefixError('格式錯誤：請輸入 1 碼大寫英文 + 3 碼數字（例：A100）');
+      setPrefixError('格式錯誤：請輸入 1 碼大寫英文 + 2 碼數字（例：A01）');
       return;
     }
     setPrefixError(null);
@@ -325,10 +325,10 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
                     <Tag className="w-3.5 h-3.5 text-blue-600" />
                     <span>階段 1：4 項基礎物料屬性</span>
                   </span>
-                  <span className="text-[10px] text-slate-400">例：PE管 / A010 / PE / M</span>
+                  <span className="text-[10px] text-slate-400">例：PE管 / A01 / PE / M</span>
                 </div>
 
-                {/* 1. 名稱 + 2. 物料編號-前4碼 */}
+                {/* 1. 名稱 + 2. 物料編號-前3碼 */}
                 <div className="grid grid-cols-5 gap-2">
                   <div className="col-span-3">
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -344,11 +344,11 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
                   </div>
                   <div className="col-span-2">
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      2. 物料編號-前4碼
+                      2. 物料編號-前3碼
                     </label>
                     <input
                       type="text"
-                      maxLength={4}
+                      maxLength={3}
                       value={partCodePrefix}
                       onChange={(e) => {
                         const next = sanitizePartCodePrefixInput(e.target.value);
@@ -357,7 +357,7 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
                           setPrefixError(null);
                         }
                       }}
-                      placeholder="例：A100"
+                      placeholder="例：A01"
                       aria-invalid={Boolean(prefixError)}
                       className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 ${
                         prefixError
@@ -425,7 +425,7 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
                 </div>
 
                 <p className="text-[10px] text-slate-500 leading-relaxed pt-0.5">
-                  「規格（如 Ø25）」與「物料編號-後5碼（如 00025）」將於貼上畫布後在進階屬性面板補齊，並自動記住同前 4 碼下的規格↔後 5 碼對照。
+                  「規格（如 Ø25）」與「物料編號-後6碼（如 000025）」將於貼上畫布後在進階屬性面板補齊，並自動記住同前 3 碼下的規格↔後 6 碼對照。
                 </p>
               </div>
 

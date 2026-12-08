@@ -81,11 +81,15 @@ import {
   combinePartCode,
   COMMON_SPEC_PRESETS,
   getCatalogEntriesForPrefix,
+  isValidPartCodePrefix,
+  isValidPartCodeSuffix,
   lookupSpecBySuffix,
   lookupSuffixBySpec,
   normalizePartCodeSegment,
   normalizeSpecKey,
   resolveElementMaterialState,
+  sanitizePartCodePrefixInput,
+  sanitizePartCodeSuffixInput,
 } from '../../engine/materialCatalog';
 import {
   computePolygonSideLengthPatch,
@@ -4335,7 +4339,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     </button>
                   </div>
 
-                  {/* 階段 2：補齊「規格」與「物料編號-後5碼」（含規格↔後5碼雙向自動記憶） */}
+                  {/* 階段 2：補齊「規格」與「物料編號-後6碼」（含規格↔後6碼雙向自動記憶） */}
                   <div
                     className={`rounded-xl p-2.5 border space-y-2 transition ${
                       materialState.isCompletePart
@@ -4346,7 +4350,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
                         <Sparkles className="w-3 h-3 text-amber-600" />
-                        <span>階段 2：補齊規格與後 5 碼</span>
+                        <span>階段 2：補齊規格與後 6 碼</span>
                       </span>
                       {effectiveFullPartCode ? (
                         <span className="text-[10px] font-mono font-bold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200">
@@ -4363,7 +4367,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
                         <label className="text-[10px] font-semibold text-slate-600">
-                          規格 <span className="text-slate-400 font-normal">（選取或輸入自動帶出後5碼）</span>
+                          規格 <span className="text-slate-400 font-normal">（選取或輸入自動帶出後6碼）</span>
                         </label>
                       </div>
                       <input
@@ -4448,38 +4452,45 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       </div>
                     </div>
 
-                    {/* 6. 物料編號-後5碼（與規格雙向聯動記憶） */}
+                    {/* 6. 物料編號-後6碼（與規格雙向聯動記憶） */}
                     <div>
                       <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
-                        物料編號-後5碼{' '}
-                        <span className="text-slate-400 font-normal">（輸入可反查已記憶規格）</span>
+                        物料編號-後6碼{' '}
+                        <span className="text-slate-400 font-normal">（僅限 6 碼數字，輸入可反查已記憶規格）</span>
                       </label>
                       <div className="flex items-center gap-1">
                         <span
                           className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-100 text-xs font-mono font-bold text-slate-600 shrink-0"
-                          title="階段 1 繼承的前 4 碼"
+                          title="階段 1 繼承的前 3 碼"
                         >
-                          {effectivePartCodePrefix || '前4碼'}
+                          {effectivePartCodePrefix || '前3碼'}
                         </span>
                         <span className="text-slate-400 font-mono font-bold">-</span>
                         <input
                           type="text"
+                          inputMode="numeric"
+                          maxLength={6}
                           disabled={allLocked}
                           value={partCodeSuffixFocusedRef.current ? partCodeSuffixDraft : effectivePartCodeSuffix}
-                          placeholder="例：00025"
+                          placeholder="例：000025"
                           onFocus={(e) => {
                             partCodeSuffixFocusedRef.current = true;
                             setPartCodeSuffixDraft(effectivePartCodeSuffix);
                             e.currentTarget.select();
                           }}
-                          onChange={(e) => setPartCodeSuffixDraft(e.target.value)}
+                          onChange={(e) => setPartCodeSuffixDraft(sanitizePartCodeSuffixInput(e.target.value))}
                           onBlur={() => {
                             if (!partCodeSuffixFocusedRef.current) return;
                             partCodeSuffixFocusedRef.current = false;
-                            const clean = normalizePartCodeSegment(partCodeSuffixDraft);
+                            const clean = sanitizePartCodeSuffixInput(partCodeSuffixDraft);
+                            if (clean && !isValidPartCodeSuffix(clean)) {
+                              showToast('格式錯誤：物料編號-後6碼須為 6 碼數字（例：000025）');
+                              setPartCodeSuffixDraft(effectivePartCodeSuffix);
+                              return;
+                            }
                             if (clean !== effectivePartCodeSuffix) {
                               pushHistory();
-                              handleStage2SuffixChange(partCodeSuffixDraft);
+                              handleStage2SuffixChange(clean);
                             }
                             commitSpecSuffixMemory();
                           }}
@@ -4488,10 +4499,16 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             if (e.key === 'Enter') {
                               e.preventDefault();
                               partCodeSuffixFocusedRef.current = false;
-                              const clean = normalizePartCodeSegment(partCodeSuffixDraft);
+                              const clean = sanitizePartCodeSuffixInput(partCodeSuffixDraft);
+                              if (clean && !isValidPartCodeSuffix(clean)) {
+                                showToast('格式錯誤：物料編號-後6碼須為 6 碼數字（例：000025）');
+                                setPartCodeSuffixDraft(effectivePartCodeSuffix);
+                                e.currentTarget.blur();
+                                return;
+                              }
                               if (clean !== effectivePartCodeSuffix) {
                                 pushHistory();
-                                handleStage2SuffixChange(partCodeSuffixDraft);
+                                handleStage2SuffixChange(clean);
                               }
                               commitSpecSuffixMemory();
                               e.currentTarget.blur();
@@ -4510,7 +4527,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     </div>
                   </div>
 
-                  {/* 階段 1：繼承的 4 項基礎屬性（名稱 / 前4碼 / 分類 / 單位） */}
+                  {/* 階段 1：繼承的 4 項基礎屬性（名稱 / 前3碼 / 分類 / 單位） */}
                   <div className="rounded-xl bg-slate-50/85 border border-slate-200/80 p-2 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-semibold text-slate-500">
@@ -4567,26 +4584,32 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       </div>
                       <div className="col-span-2">
                         <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                          前4碼
+                          物料編號-前3碼
                         </label>
                         <input
                           type="text"
+                          maxLength={3}
                           disabled={allLocked}
                           value={partCodePrefixFocusedRef.current ? partCodePrefixDraft : effectivePartCodePrefix}
-                          placeholder="例：A010"
+                          placeholder="例：A01"
                           onFocus={(e) => {
                             partCodePrefixFocusedRef.current = true;
                             setPartCodePrefixDraft(effectivePartCodePrefix);
                             e.currentTarget.select();
                           }}
-                          onChange={(e) => setPartCodePrefixDraft(e.target.value)}
+                          onChange={(e) => setPartCodePrefixDraft(sanitizePartCodePrefixInput(e.target.value))}
                           onBlur={() => {
                             if (!partCodePrefixFocusedRef.current) return;
                             partCodePrefixFocusedRef.current = false;
-                            const clean = normalizePartCodeSegment(partCodePrefixDraft);
+                            const clean = sanitizePartCodePrefixInput(partCodePrefixDraft);
+                            if (clean && !isValidPartCodePrefix(clean)) {
+                              showToast('格式錯誤：請輸入 1 碼大寫英文 + 2 碼數字（例：A01）');
+                              setPartCodePrefixDraft(effectivePartCodePrefix);
+                              return;
+                            }
                             if (clean !== effectivePartCodePrefix) {
                               pushHistory();
-                              handleStage1PrefixChange(partCodePrefixDraft);
+                              handleStage1PrefixChange(clean);
                             }
                             commitSpecSuffixMemory();
                           }}
@@ -4595,10 +4618,16 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             if (e.key === 'Enter') {
                               e.preventDefault();
                               partCodePrefixFocusedRef.current = false;
-                              const clean = normalizePartCodeSegment(partCodePrefixDraft);
+                              const clean = sanitizePartCodePrefixInput(partCodePrefixDraft);
+                              if (clean && !isValidPartCodePrefix(clean)) {
+                                showToast('格式錯誤：請輸入 1 碼大寫英文 + 2 碼數字（例：A01）');
+                                setPartCodePrefixDraft(effectivePartCodePrefix);
+                                e.currentTarget.blur();
+                                return;
+                              }
                               if (clean !== effectivePartCodePrefix) {
                                 pushHistory();
-                                handleStage1PrefixChange(partCodePrefixDraft);
+                                handleStage1PrefixChange(clean);
                               }
                               commitSpecSuffixMemory();
                               e.currentTarget.blur();

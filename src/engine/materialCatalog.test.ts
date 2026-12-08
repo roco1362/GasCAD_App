@@ -7,11 +7,15 @@ import {
   combinePartCode,
   getCatalogEntriesForPrefix,
   isValidPartCodePrefix,
+  isValidPartCodeSuffix,
   lookupSpecBySuffix,
   lookupSuffixBySpec,
   mergeSpecSuffixCatalogs,
+  migrateLibraryPartCodes,
+  PART_CODE_MIGRATION_VERSION,
   resolveElementMaterialState,
   sanitizePartCodePrefixInput,
+  sanitizePartCodeSuffixInput,
   splitLegacyPartCode,
   upsertSpecSuffixMemory,
 } from './materialCatalog';
@@ -76,14 +80,14 @@ describe('圖塊物料屬性與新設/既設狀態引擎 (materialCatalog)', () 
     expect(stateInc.isCompletePart).toBe(false);
     expect(stateInc.showIncompleteHint).toBe(true);
     expect(stateInc.countsInBom).toBe(false);
-    expect(stateInc.missingFields).toEqual(['規格', '物料編號-後5碼']);
+    expect(stateInc.missingFields).toEqual(['規格', '物料編號-後6碼']);
 
-    // 僅填規格但缺後 5 碼 -> 仍未完成
+    // 僅填規格但缺後 6 碼 -> 仍未完成
     const halfEl: CanvasElement = { ...incompleteEl, diameter: 'Ø25' };
     const stateHalf = resolveElementMaterialState(halfEl, def, { blockGroups: [group] });
     expect(stateHalf.isCompletePart).toBe(false);
     expect(stateHalf.showIncompleteHint).toBe(true);
-    expect(stateHalf.missingFields).toEqual(['物料編號-後5碼']);
+    expect(stateHalf.missingFields).toEqual(['物料編號-後6碼']);
 
     // 階段 2 補齊後 2 項（規格 Ø25 + 後5碼 00025）與管線標示長度 3.0 -> 6 項齊全，解除未完成提示並計入新設領料
     const completeEl: CanvasElement = {
@@ -209,27 +213,94 @@ describe('圖塊物料屬性與新設/既設狀態引擎 (materialCatalog)', () 
     expect(lookupSuffixBySpec(merged, 'A010', 'Ø25')).toBe('00026');
     expect(lookupSuffixBySpec(merged, 'A010', 'Ø80')).toBe('00080');
 
-    // 舊版單欄料號拆解相容
-    expect(splitLegacyPartCode('A010-00025')).toEqual({ prefix: 'A010', suffix: '00025' });
-    expect(splitLegacyPartCode('A01000025')).toEqual({ prefix: 'A010', suffix: '00025' });
-    expect(splitLegacyPartCode('A010')).toEqual({ prefix: 'A010', suffix: '' });
+    // 舊版單欄料號拆解相容（3 + 6 格式）
+    expect(splitLegacyPartCode('A01-000025')).toEqual({ prefix: 'A01', suffix: '000025' });
+    expect(splitLegacyPartCode('A01000025')).toEqual({ prefix: 'A01', suffix: '000025' });
+    expect(splitLegacyPartCode('A01')).toEqual({ prefix: 'A01', suffix: '' });
   });
 
-  it('物料編號前 4 碼即時過濾與儲存前嚴格格式驗證（1 碼大寫英文 + 3 碼數字）', () => {
-    // 小寫自動轉大寫、忽略非英文開頭、後 3 碼只留數字且截斷為 4 碼
+  it('物料編號前 3 碼與後 6 碼即時過濾與儲存前嚴格格式驗證', () => {
+    // 前 3 碼：小寫自動轉大寫、忽略非英文開頭、後 2 碼只留數字且截斷為 3 碼
     expect(sanitizePartCodePrefixInput('a')).toBe('A');
-    expect(sanitizePartCodePrefixInput('1a234')).toBe('A234');
-    expect(sanitizePartCodePrefixInput('a10099')).toBe('A100');
-    expect(sanitizePartCodePrefixInput('a1b2c3d4')).toBe('A123');
-    expect(sanitizePartCodePrefixInput('  b 0 2 0 ')).toBe('B020');
+    expect(sanitizePartCodePrefixInput('1a234')).toBe('A23');
+    expect(sanitizePartCodePrefixInput('a10099')).toBe('A10');
+    expect(sanitizePartCodePrefixInput('a1b2c3d4')).toBe('A12');
+    expect(sanitizePartCodePrefixInput('  b 0 2 0 ')).toBe('B02');
     expect(sanitizePartCodePrefixInput('1234')).toBe('');
 
-    // 儲存前必須完全符合 ^[A-Z][0-9]{3}$
-    expect(isValidPartCodePrefix('A100')).toBe(true);
-    expect(isValidPartCodePrefix('Z009')).toBe(true);
-    expect(isValidPartCodePrefix('a100')).toBe(false);
-    expect(isValidPartCodePrefix('A10')).toBe(false);
+    // 儲存前必須完全符合 ^[A-Z][0-9]{2}$
+    expect(isValidPartCodePrefix('A01')).toBe(true);
+    expect(isValidPartCodePrefix('Z09')).toBe(true);
+    expect(isValidPartCodePrefix('a01')).toBe(false);
+    expect(isValidPartCodePrefix('A010')).toBe(false);
+    expect(isValidPartCodePrefix('A1')).toBe(false);
     expect(isValidPartCodePrefix('')).toBe(false);
-    expect(isValidPartCodePrefix('AB12')).toBe(false);
+    expect(isValidPartCodePrefix('AB1')).toBe(false);
+
+    // 後 6 碼：僅限數字且最多 6 碼，驗證 ^[0-9]{6}$
+    expect(sanitizePartCodeSuffixInput('000025abc')).toBe('000025');
+    expect(sanitizePartCodeSuffixInput('12345678')).toBe('123456');
+    expect(isValidPartCodeSuffix('000025')).toBe(true);
+    expect(isValidPartCodeSuffix('00025')).toBe(false);
+    expect(isValidPartCodeSuffix('00002A')).toBe(false);
+  });
+
+  it('既有圖塊庫自動遷移（前4碼→前3碼、後5碼移除最後一碼並適配6碼）且具防重複標記', () => {
+    const legacyPayload = {
+      customBlocks: [
+        {
+          id: 'cb1',
+          name: 'PE管',
+          category: 'PE' as const,
+          partCodePrefix: 'A010',
+          partCode: 'A010-00025',
+          svgTemplate: '',
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+      blockGroups: [
+        {
+          id: 'grp1',
+          category: 'PE' as const,
+          partCodePrefix: 'B020',
+          memberIds: ['cb1'],
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+      blockMetadata: {
+        pe_pipe_iso: {
+          partCodePrefix: 'C030',
+          partCode: 'C030-12345',
+        },
+      },
+      specSuffixCatalog: {
+        A010: [{ spec: 'Ø25', suffix: '00025', updatedAt: '2026-12-01T00:00:00Z' }],
+      },
+    };
+
+    const migrated = migrateLibraryPartCodes(legacyPayload);
+    expect(migrated.partCodeMigrationVersion).toBe(PART_CODE_MIGRATION_VERSION);
+    expect(migrated.customBlocks?.[0]?.partCodePrefix).toBe('A01');
+    expect(migrated.customBlocks?.[0]?.partCode).toBe('A01-0002');
+    expect(migrated.blockGroups?.[0]?.partCodePrefix).toBe('B02');
+    expect(migrated.blockMetadata?.pe_pipe_iso?.partCodePrefix).toBe('C03');
+    expect(migrated.blockMetadata?.pe_pipe_iso?.partCode).toBe('C03-1234');
+    expect(migrated.specSuffixCatalog?.A01?.[0]?.suffix).toBe('0002');
+    expect(migrated.specSuffixCatalog?.A010).toBeUndefined();
+
+    // 若使用者後續輸入新的 3 碼 + 6 碼，再次呼叫遷移函式不會被誤刪最後一碼
+    const withNewCodes = {
+      ...migrated,
+      customBlocks: [
+        {
+          ...migrated.customBlocks![0],
+          partCodePrefix: 'A01',
+          partCode: 'A01-000025',
+        },
+      ],
+    };
+    const afterReload = migrateLibraryPartCodes(withNewCodes);
+    expect(afterReload.customBlocks?.[0]?.partCodePrefix).toBe('A01');
+    expect(afterReload.customBlocks?.[0]?.partCode).toBe('A01-000025');
   });
 });

@@ -108,7 +108,7 @@ export function BomModal() {
             <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200/80 px-3 py-2 text-[11px] text-amber-800">
               <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
               <span>
-                遮罩區內另有 <strong className="font-mono">{summary.unnumberedRedCount}</strong> 個新設（紅）有屬性圖塊<strong>屬性未完成</strong>（尚缺規格或物料編號後 5 碼等 6 項欄位），依規則暫不計入領料統計；請於貼圖區點選圖塊補齊後自動統計。
+                遮罩區內另有 <strong className="font-mono">{summary.unnumberedRedCount}</strong> 個新設（紅）有屬性圖塊<strong>屬性未完成</strong>（尚缺規格或物料編號後 6 碼等 6 項欄位），依規則暫不計入領料統計；請於貼圖區點選圖塊補齊後自動統計。
               </span>
             </div>
           )}

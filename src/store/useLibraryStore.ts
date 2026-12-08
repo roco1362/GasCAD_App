@@ -5,7 +5,9 @@ import { BUILTIN_BLOCK_DEFS, customRecordToBlockDef } from '../data/blocks';
 import { classifyHexColor } from '../engine/elementColor';
 import {
   mergeSpecSuffixCatalogs,
+  migrateLibraryPartCodes,
   normalizePartCodeSegment,
+  PART_CODE_MIGRATION_VERSION,
   resolveBlockHasMaterialAttrs,
   splitLegacyPartCode,
   upsertSpecSuffixMemory,
@@ -385,6 +387,7 @@ function buildPayloadFromSlice(s: PersistableLibrarySlice, revision: number): Li
     version: '3.0',
     updatedAt: new Date().toISOString(),
     revision,
+    partCodeMigrationVersion: PART_CODE_MIGRATION_VERSION,
     activeCategory: s.activeCategory,
     favorites: s.favorites,
     deletedBuiltinIds: s.deletedBuiltinIds,
@@ -1477,6 +1480,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       version: '3.0',
       updatedAt: new Date().toISOString(),
       revision: s.revision,
+      partCodeMigrationVersion: PART_CODE_MIGRATION_VERSION,
       activeCategory: s.activeCategory,
       favorites: s.favorites,
       deletedBuiltinIds: s.deletedBuiltinIds,
@@ -1490,7 +1494,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     };
   },
 
-  importPayload: (data, merge = true) => {
+  importPayload: (rawData, merge = true) => {
+    const data = migrateLibraryPartCodes(rawData);
     const s = get();
     const existingIds = new Set(s.customBlocks.map((b) => b.id));
     const incomingCustom = Array.isArray(data.customBlocks) ? data.customBlocks : [];

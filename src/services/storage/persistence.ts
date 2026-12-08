@@ -1,5 +1,6 @@
 import { DEFAULT_FAVORITE_BLOCK_IDS } from '../../constants/categories';
 import { createInitialDemoProjects } from '../../data/demoProjects';
+import { migrateLibraryPartCodes, PART_CODE_MIGRATION_VERSION } from '../../engine/materialCatalog';
 import type { LibraryStoragePayload } from '../../types/block';
 import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
 import { idbGet, idbSet } from './idb';
@@ -73,6 +74,7 @@ export function createDefaultLibraryPayload(): LibraryStoragePayload {
     version: '3.0',
     updatedAt: new Date(0).toISOString(),
     revision: 0,
+    partCodeMigrationVersion: PART_CODE_MIGRATION_VERSION,
     favorites: [...DEFAULT_FAVORITE_BLOCK_IDS],
     deletedBuiltinIds: [],
     customBlocks: [],
@@ -91,10 +93,12 @@ export function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): Li
   const rev = typeof raw.revision === 'number' && Number.isFinite(raw.revision) && raw.revision >= 0
     ? Math.floor(raw.revision)
     : 0;
-  return {
+  const base: LibraryStoragePayload = {
     ...def,
     ...raw,
     revision: rev,
+    partCodeMigrationVersion:
+      typeof raw.partCodeMigrationVersion === 'number' ? raw.partCodeMigrationVersion : 0,
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : def.updatedAt,
     favorites: Array.isArray(raw.favorites) ? raw.favorites : def.favorites,
     deletedBuiltinIds: Array.isArray(raw.deletedBuiltinIds) ? raw.deletedBuiltinIds : [],
@@ -116,6 +120,7 @@ export function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): Li
         ? raw.specSuffixCatalog
         : {},
   };
+  return migrateLibraryPartCodes(base);
 }
 
 function parseTimeMs(iso: string | undefined): number {
