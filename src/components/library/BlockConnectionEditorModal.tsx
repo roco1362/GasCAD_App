@@ -25,11 +25,38 @@ import {
   extractBlockEditorGeometryPoints,
   type BlockGeometrySnapPoint,
 } from '../../engine/blockGeometryExtractor';
+import {
+  buildTriAxisGuideLines,
+  formatTriAxisDistanceMm,
+  projectPointToTriAxis,
+} from '../../engine/connectionPointTriAxis';
 import { resolveEffectiveBlockDef, useLibraryStore } from '../../store/useLibraryStore';
 import type { ConnectionPoint } from '../../types/block';
 import type { Point } from '../../types/element';
 
-type EditorToolMode = 'PICK' | 'MIDPOINT_2PT' | 'PAN';
+type EditorToolMode = 'PICK' | 'MIDPOINT_2PT' | 'TRI_AXIS' | 'PAN';
+
+function TriAxisIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* 水平軸 0° / 180° */}
+      <line x1="1.5" y1="8" x2="14.5" y2="8" />
+      {/* 垂直軸 90° / 270° */}
+      <line x1="8" y1="1.5" x2="8" y2="14.5" />
+      {/* 斜向軸 45°（右上） / 225°（左下）— 嚴格排除 135°/315° */}
+      <line x1="3.1" y1="12.9" x2="12.9" y2="3.1" />
+      <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
 
 interface BlockConnectionEditorModalProps {
   defId: string | null;
@@ -80,9 +107,13 @@ export function BlockConnectionEditorModal({
   const [isResizablePipe, setIsResizablePipe] = useState(false);
   const [toolMode, setToolMode] = useState<EditorToolMode>('PICK');
   const [midpointFirstPt, setMidpointFirstPt] = useState<Point | null>(null);
+  const [triAxisRefPt, setTriAxisRefPt] = useState<Point | null>(null);
+  const [triAxisDistanceInput, setTriAxisDistanceInput] = useState('');
   const [cursorLocal, setCursorLocal] = useState<Point | null>(null);
+  const [cursorScreen, setCursorScreen] = useState<Point | null>(null);
   const [snappedGeom, setSnappedGeom] = useState<BlockGeometrySnapPoint | null>(null);
   const [hoveredCpId, setHoveredCpId] = useState<string | null>(null);
+  const [hoveredRefCpId, setHoveredRefCpId] = useState<string | null>(null);
   const [selectedCpId, setSelectedCpId] = useState<string | null>(null);
 
   // 視口控制（支援滾輪局部縮放與拖曳平移）
@@ -91,8 +122,10 @@ export function BlockConnectionEditorModal({
   const [spacePressed, setSpacePressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
 
+  const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const contentGroupRef = useRef<SVGGElement | null>(null);
+  const lastTriAxisCursorRef = useRef<Point | null>(null);
   const panStateRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -114,7 +147,12 @@ export function BlockConnectionEditorModal({
     setIsResizablePipe(Boolean(resolvedBlock.isResizablePipe));
     setToolMode('PICK');
     setMidpointFirstPt(null);
+    setTriAxisRefPt(null);
+    setTriAxisDistanceInput('');
     setHoveredCpId(null);
+    setHoveredRefCpId(null);
+    setCursorScreen(null);
+    lastTriAxisCursorRef.current = null;
     setSelectedCpId(initialPoints[0]?.id ?? null);
     setSnappedGeom(null);
   }, [resolvedBlock]);
@@ -144,7 +182,61 @@ export function BlockConnectionEditorModal({
     }
   }, [resolvedBlock?.id, svgMarkup]);
 
-  // 鍵盤支援：Esc 取消兩點取中點第一步或關閉、Space 暫時平移、方向鍵 1mm 微調選中接續點
+  const viewBoxParams = useMemo(() => {
+    const w = VIEWPORT_W / viewZoom;
+    const h = VIEWPORT_H / viewZoom;
+    return {
+      minX: viewCenter.x - w / 2,
+      minY: viewCenter.y - h / 2,
+      width: w,
+      height: h,
+    };
+  }, [viewCenter, viewZoom]);
+
+  const addConnectionPoint = useCallback(
+    (pt: Point) => {
+      const rx = Number(pt.x.toFixed(2));
+      const ry = Number(pt.y.toFixed(2));
+      const dup = points.find((p) => Math.hypot(p.x - rx, p.y - ry) < 0.6);
+      if (dup) {
+        setSelectedCpId(dup.id);
+        return;
+      }
+      const newId = createCpId(points);
+      setPoints((prev) => [...prev, { id: newId, x: rx, y: ry }]);
+      setSelectedCpId(newId);
+    },
+    [points]
+  );
+
+  const parsedTriAxisDistance = useMemo<number | null>(() => {
+    const trimmed = triAxisDistanceInput.trim();
+    if (!trimmed) return null;
+    const val = Number(trimmed);
+    return Number.isFinite(val) && val >= 0 ? val : null;
+  }, [triAxisDistanceInput]);
+
+  const triAxisProjection = useMemo(() => {
+    if (toolMode !== 'TRI_AXIS' || !triAxisRefPt) return null;
+    const effectiveCursor =
+      cursorLocal ??
+      (parsedTriAxisDistance !== null
+        ? (lastTriAxisCursorRef.current ?? { x: triAxisRefPt.x + 10, y: triAxisRefPt.y })
+        : null);
+    if (!effectiveCursor) return null;
+    return projectPointToTriAxis(triAxisRefPt, effectiveCursor, {
+      stepMm: 1,
+      overrideDistanceMm: parsedTriAxisDistance,
+    });
+  }, [toolMode, triAxisRefPt, cursorLocal, parsedTriAxisDistance]);
+
+  const triAxisGuideLines = useMemo(() => {
+    if (toolMode !== 'TRI_AXIS' || !triAxisRefPt) return [];
+    const span = Math.max(viewBoxParams.width, viewBoxParams.height) * 2.5 + 10000;
+    return buildTriAxisGuideLines(triAxisRefPt, span);
+  }, [toolMode, triAxisRefPt, viewBoxParams.width, viewBoxParams.height]);
+
+  // 鍵盤支援：Esc 取消當前步驟或關閉、Space 暫時平移、三向選點第二階段鍵入距離 mm + Enter、方向鍵 1mm 微調選中接續點
   useEffect(() => {
     if (!defId) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -158,16 +250,65 @@ export function BlockConnectionEditorModal({
 
       if (e.code === 'Space' && !e.repeat && !isTyping) {
         setSpacePressed(true);
-      } else if (e.key === 'Escape') {
+        return;
+      }
+
+      if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (midpointFirstPt) {
+        if (triAxisRefPt) {
+          setTriAxisRefPt(null);
+          setTriAxisDistanceInput('');
+        } else if (midpointFirstPt) {
           setMidpointFirstPt(null);
         } else {
           onClose();
         }
-      } else if (
+        return;
+      }
+
+      // 三向選點第二階段：支援直接鍵入距離（mm）＋ Enter 沿當前吸附射線精準建立接續點
+      if (!isTyping && toolMode === 'TRI_AXIS' && triAxisRefPt) {
+        const hasMod = e.ctrlKey || e.metaKey || e.altKey;
+        if (!hasMod && /^[0-9]$/.test(e.key)) {
+          e.preventDefault();
+          e.stopPropagation();
+          setTriAxisDistanceInput((prev) => {
+            if (prev.length >= 8) return prev;
+            return prev === '0' ? e.key : prev + e.key;
+          });
+          return;
+        }
+        if (!hasMod && e.key === '.') {
+          e.preventDefault();
+          e.stopPropagation();
+          setTriAxisDistanceInput((prev) => {
+            if (prev.includes('.')) return prev;
+            return prev === '' ? '0.' : `${prev}.`;
+          });
+          return;
+        }
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          e.stopPropagation();
+          setTriAxisDistanceInput((prev) => prev.slice(0, -1));
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (triAxisProjection) {
+            addConnectionPoint(triAxisProjection.snappedPoint);
+            setTriAxisRefPt(null);
+            setTriAxisDistanceInput('');
+          }
+          return;
+        }
+      }
+
+      if (
         !isTyping &&
+        !triAxisRefPt &&
         (e.key === 'ArrowUp' ||
           e.key === 'ArrowDown' ||
           e.key === 'ArrowLeft' ||
@@ -200,18 +341,16 @@ export function BlockConnectionEditorModal({
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [defId, midpointFirstPt, onClose, selectedCpId]);
-
-  const viewBoxParams = useMemo(() => {
-    const w = VIEWPORT_W / viewZoom;
-    const h = VIEWPORT_H / viewZoom;
-    return {
-      minX: viewCenter.x - w / 2,
-      minY: viewCenter.y - h / 2,
-      width: w,
-      height: h,
-    };
-  }, [viewCenter, viewZoom]);
+  }, [
+    defId,
+    midpointFirstPt,
+    onClose,
+    selectedCpId,
+    toolMode,
+    triAxisRefPt,
+    triAxisProjection,
+    addConnectionPoint,
+  ]);
 
   const clientToLocal = useCallback(
     (clientX: number, clientY: number): Point | null => {
@@ -224,6 +363,34 @@ export function BlockConnectionEditorModal({
       return {
         x: viewBoxParams.minX + nx * viewBoxParams.width,
         y: viewBoxParams.minY + ny * viewBoxParams.height,
+      };
+    },
+    [viewBoxParams]
+  );
+
+  const clientToContainerScreen = useCallback((clientX: number, clientY: number): Point | null => {
+    const container = canvasContainerRef.current;
+    if (!container) return null;
+    const rect = container.getBoundingClientRect();
+    return {
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+    };
+  }, []);
+
+  const localToContainerScreen = useCallback(
+    (localPt: Point): Point | null => {
+      const svg = svgRef.current;
+      const container = canvasContainerRef.current;
+      if (!svg || !container) return null;
+      const svgRect = svg.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      if (svgRect.width <= 0 || svgRect.height <= 0) return null;
+      const nx = (localPt.x - viewBoxParams.minX) / viewBoxParams.width;
+      const ny = (localPt.y - viewBoxParams.minY) / viewBoxParams.height;
+      return {
+        x: svgRect.left - containerRect.left + nx * svgRect.width,
+        y: svgRect.top - containerRect.top + ny * svgRect.height,
       };
     },
     [viewBoxParams]
@@ -265,19 +432,6 @@ export function BlockConnectionEditorModal({
 
   const pipeRuleInvalid = isResizablePipe && points.length !== 2;
 
-  const addConnectionPoint = (pt: Point) => {
-    const rx = Number(pt.x.toFixed(2));
-    const ry = Number(pt.y.toFixed(2));
-    const dup = points.find((p) => Math.hypot(p.x - rx, p.y - ry) < 0.6);
-    if (dup) {
-      setSelectedCpId(dup.id);
-      return;
-    }
-    const newId = createCpId(points);
-    setPoints((prev) => [...prev, { id: newId, x: rx, y: ry }]);
-    setSelectedCpId(newId);
-  };
-
   const handleWheel = (e: ReactWheelEvent<SVGSVGElement>) => {
     e.preventDefault();
     const anchor = clientToLocal(e.clientX, e.clientY);
@@ -311,6 +465,10 @@ export function BlockConnectionEditorModal({
     if (e.button !== 0) return;
     const localPt = clientToLocal(e.clientX, e.clientY);
     if (!localPt) return;
+    const screenPt = clientToContainerScreen(e.clientX, e.clientY);
+    setCursorLocal(localPt);
+    if (screenPt) setCursorScreen(screenPt);
+
     const { geom, cpId } = findNearestSnap(localPt);
 
     if (toolMode === 'PICK') {
@@ -343,6 +501,40 @@ export function BlockConnectionEditorModal({
         addConnectionPoint(mid);
         setMidpointFirstPt(null);
       }
+      return;
+    }
+
+    if (toolMode === 'TRI_AXIS') {
+      // 第一階段：選取參考點（優先鎖點已設接續點 → 幾何端點／中點 → 任意位置；不刪除既有接續點）
+      if (!triAxisRefPt) {
+        const hitCp = cpId ? points.find((p) => p.id === cpId) : null;
+        const picked: Point = hitCp
+          ? { x: hitCp.x, y: hitCp.y }
+          : geom
+            ? { x: geom.x, y: geom.y }
+            : localPt;
+        const refPt: Point = {
+          x: Number(picked.x.toFixed(2)),
+          y: Number(picked.y.toFixed(2)),
+        };
+        setTriAxisRefPt(refPt);
+        setTriAxisDistanceInput('');
+        setSnappedGeom(null);
+        setHoveredCpId(null);
+        setHoveredRefCpId(null);
+        lastTriAxisCursorRef.current = refPt;
+        return;
+      }
+
+      // 第二階段：沿三向輔助虛線正交投影並建立新接續點，完成後自動重置回第一階段
+      const proj = projectPointToTriAxis(triAxisRefPt, localPt, {
+        stepMm: 1,
+        overrideDistanceMm: parsedTriAxisDistance,
+      });
+      addConnectionPoint(proj.snappedPoint);
+      setTriAxisRefPt(null);
+      setTriAxisDistanceInput('');
+      lastTriAxisCursorRef.current = null;
     }
   };
 
@@ -364,9 +556,28 @@ export function BlockConnectionEditorModal({
     const localPt = clientToLocal(e.clientX, e.clientY);
     if (!localPt) return;
     setCursorLocal(localPt);
+    const screenPt = clientToContainerScreen(e.clientX, e.clientY);
+    if (screenPt) setCursorScreen(screenPt);
+
+    if (toolMode === 'TRI_AXIS') {
+      if (triAxisRefPt) {
+        lastTriAxisCursorRef.current = localPt;
+        setSnappedGeom(null);
+        setHoveredCpId(null);
+        setHoveredRefCpId(null);
+      } else {
+        const { geom, cpId } = findNearestSnap(localPt);
+        setHoveredRefCpId(cpId);
+        setSnappedGeom(cpId ? null : geom);
+        setHoveredCpId(null);
+      }
+      return;
+    }
+
     const { geom, cpId } = findNearestSnap(localPt);
     setSnappedGeom(geom);
     setHoveredCpId(toolMode === 'PICK' ? cpId : null);
+    setHoveredRefCpId(null);
   };
 
   const handlePointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -404,6 +615,11 @@ export function BlockConnectionEditorModal({
           x: (midpointFirstPt.x + activeTargetPt.x) / 2,
           y: (midpointFirstPt.y + activeTargetPt.y) / 2,
         }
+      : null;
+
+  const hoveredRefCp =
+    toolMode === 'TRI_AXIS' && !triAxisRefPt && hoveredRefCpId
+      ? (points.find((p) => p.id === hoveredRefCpId) ?? null)
       : null;
 
   const invZoom = 1 / Math.max(0.4, viewZoom);
@@ -449,6 +665,9 @@ export function BlockConnectionEditorModal({
               onClick={() => {
                 setToolMode('PICK');
                 setMidpointFirstPt(null);
+                setTriAxisRefPt(null);
+                setTriAxisDistanceInput('');
+                setHoveredRefCpId(null);
               }}
               className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 transition border ${
                 toolMode === 'PICK'
@@ -464,6 +683,10 @@ export function BlockConnectionEditorModal({
               onClick={() => {
                 setToolMode('MIDPOINT_2PT');
                 setMidpointFirstPt(null);
+                setTriAxisRefPt(null);
+                setTriAxisDistanceInput('');
+                setHoveredCpId(null);
+                setHoveredRefCpId(null);
               }}
               className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 transition border ${
                 toolMode === 'MIDPOINT_2PT'
@@ -477,8 +700,31 @@ export function BlockConnectionEditorModal({
             <button
               type="button"
               onClick={() => {
+                setToolMode('TRI_AXIS');
+                setMidpointFirstPt(null);
+                setTriAxisRefPt(null);
+                setTriAxisDistanceInput('');
+                setHoveredCpId(null);
+                setHoveredRefCpId(null);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 transition border ${
+                toolMode === 'TRI_AXIS'
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <TriAxisIcon className="w-3.5 h-3.5" />
+              <span>三向選點</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setToolMode('PAN');
                 setMidpointFirstPt(null);
+                setTriAxisRefPt(null);
+                setTriAxisDistanceInput('');
+                setHoveredCpId(null);
+                setHoveredRefCpId(null);
               }}
               className={`px-2.5 py-1.5 rounded-lg font-medium flex items-center gap-1 transition border ${
                 toolMode === 'PAN'
@@ -529,7 +775,10 @@ export function BlockConnectionEditorModal({
         {/* Main Workspace + Right Sidebar */}
         <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
           {/* Interactive SVG Editor Canvas */}
-          <div className="relative flex-1 bg-slate-100/80 min-h-[280px] sm:min-h-[380px] select-none overflow-hidden">
+          <div
+            ref={canvasContainerRef}
+            className="relative flex-1 bg-slate-100/80 min-h-[280px] sm:min-h-[380px] select-none overflow-hidden"
+          >
             <svg
               ref={svgRef}
               viewBox={`${viewBoxParams.minX.toFixed(2)} ${viewBoxParams.minY.toFixed(2)} ${viewBoxParams.width.toFixed(2)} ${viewBoxParams.height.toFixed(2)}`}
@@ -539,14 +788,16 @@ export function BlockConnectionEditorModal({
               onPointerUp={handlePointerUp}
               onPointerLeave={() => {
                 setCursorLocal(null);
+                setCursorScreen(null);
                 setSnappedGeom(null);
                 setHoveredCpId(null);
+                setHoveredRefCpId(null);
               }}
               onContextMenu={(e) => e.preventDefault()}
               className={`w-full h-full block ${
                 isPanning || spacePressed || toolMode === 'PAN'
                   ? 'cursor-grab active:cursor-grabbing'
-                  : hoveredCpId
+                  : hoveredCpId || hoveredRefCp
                     ? 'cursor-pointer'
                     : 'cursor-crosshair'
               }`}
@@ -661,7 +912,7 @@ export function BlockConnectionEditorModal({
               </g>
 
               {/* 高亮鎖點光環 */}
-              {snappedGeom && !hoveredCpId && toolMode !== 'PAN' && (
+              {snappedGeom && !hoveredCpId && !hoveredRefCp && toolMode !== 'PAN' && (
                 <g className="pointer-events-none">
                   <circle
                     cx={snappedGeom.x}
@@ -671,6 +922,22 @@ export function BlockConnectionEditorModal({
                     fillOpacity={0.18}
                     stroke={snappedGeom.kind === 'endpoint' ? '#2563eb' : '#d97706'}
                     strokeWidth={1.3 * invZoom}
+                  />
+                </g>
+              )}
+
+              {/* 三向選點第一階段：游標鎖定既有接續點作為參考點的高亮光環 */}
+              {hoveredRefCp && (
+                <g className="pointer-events-none">
+                  <circle
+                    cx={hoveredRefCp.x}
+                    cy={hoveredRefCp.y}
+                    r={14 * invZoom}
+                    fill="#0ea5e9"
+                    fillOpacity={0.18}
+                    stroke="#0284c7"
+                    strokeWidth={1.7 * invZoom}
+                    strokeDasharray={`${3.5 * invZoom} ${2.5 * invZoom}`}
                   />
                 </g>
               )}
@@ -716,6 +983,104 @@ export function BlockConnectionEditorModal({
                           />
                         </>
                       )}
+                    </>
+                  )}
+                </g>
+              )}
+
+              {/* 三向選點第二階段：嚴格三向輔助虛線（0°/180°、90°/270°、45°/225°）、參考點基準環與預覽接續點 */}
+              {toolMode === 'TRI_AXIS' && triAxisRefPt && (
+                <g className="pointer-events-none" data-tri-axis-overlay="true">
+                  {triAxisGuideLines.map((line) => {
+                    const isActive = triAxisProjection?.axis === line.id;
+                    return (
+                      <line
+                        key={line.id}
+                        data-tri-axis-line={line.id}
+                        x1={line.x1}
+                        y1={line.y1}
+                        x2={line.x2}
+                        y2={line.y2}
+                        stroke={isActive ? '#059669' : '#0ea5e9'}
+                        strokeWidth={(isActive ? 1.7 : 1.05) * invZoom}
+                        strokeDasharray={
+                          isActive
+                            ? `${6 * invZoom} ${3.5 * invZoom}`
+                            : `${5 * invZoom} ${4 * invZoom}`
+                        }
+                        strokeOpacity={isActive ? 0.92 : 0.48}
+                      />
+                    );
+                  })}
+
+                  {/* 參考點 → 預覽接續點的實際量測線段 */}
+                  {triAxisProjection && triAxisProjection.distanceMm > 0 && (
+                    <line
+                      x1={triAxisRefPt.x}
+                      y1={triAxisRefPt.y}
+                      x2={triAxisProjection.snappedPoint.x}
+                      y2={triAxisProjection.snappedPoint.y}
+                      stroke="#10b981"
+                      strokeWidth={2 * invZoom}
+                      strokeOpacity={0.92}
+                    />
+                  )}
+
+                  {/* 參考基準標記環 */}
+                  <circle
+                    cx={triAxisRefPt.x}
+                    cy={triAxisRefPt.y}
+                    r={11.5 * invZoom}
+                    fill="#0ea5e9"
+                    fillOpacity={0.14}
+                    stroke="#0284c7"
+                    strokeWidth={1.6 * invZoom}
+                  />
+                  <line
+                    x1={triAxisRefPt.x - 6 * invZoom}
+                    y1={triAxisRefPt.y}
+                    x2={triAxisRefPt.x + 6 * invZoom}
+                    y2={triAxisRefPt.y}
+                    stroke="#0284c7"
+                    strokeWidth={1.1 * invZoom}
+                  />
+                  <line
+                    x1={triAxisRefPt.x}
+                    y1={triAxisRefPt.y - 6 * invZoom}
+                    x2={triAxisRefPt.x}
+                    y2={triAxisRefPt.y + 6 * invZoom}
+                    stroke="#0284c7"
+                    strokeWidth={1.1 * invZoom}
+                  />
+                  <circle
+                    cx={triAxisRefPt.x}
+                    cy={triAxisRefPt.y}
+                    r={3.8 * invZoom}
+                    fill="#0284c7"
+                    stroke="#ffffff"
+                    strokeWidth={1.3 * invZoom}
+                  />
+
+                  {/* 吸附預覽接續點圓圈 */}
+                  {triAxisProjection && (
+                    <>
+                      <circle
+                        cx={triAxisProjection.snappedPoint.x}
+                        cy={triAxisProjection.snappedPoint.y}
+                        r={9.5 * invZoom}
+                        fill="#10b981"
+                        fillOpacity={0.24}
+                        stroke="#059669"
+                        strokeWidth={1.3 * invZoom}
+                      />
+                      <circle
+                        cx={triAxisProjection.snappedPoint.x}
+                        cy={triAxisProjection.snappedPoint.y}
+                        r={cpDotR}
+                        fill="#10b981"
+                        stroke="#ffffff"
+                        strokeWidth={1.6 * invZoom}
+                      />
                     </>
                   )}
                 </g>
@@ -770,21 +1135,70 @@ export function BlockConnectionEditorModal({
               </g>
             </svg>
 
+            {/* 三向選點第二階段：游標右下方 16px 即時浮動距離標籤（mm） */}
+            {toolMode === 'TRI_AXIS' &&
+              triAxisRefPt &&
+              triAxisProjection &&
+              (() => {
+                const anchor = cursorScreen ?? localToContainerScreen(triAxisRefPt);
+                if (!anchor) return null;
+                const cw = canvasContainerRef.current?.clientWidth || VIEWPORT_W;
+                const ch = canvasContainerRef.current?.clientHeight || VIEWPORT_H;
+                const isTyped = triAxisDistanceInput.length > 0;
+                const badgeW = isTyped ? 96 : 74;
+                const badgeH = 26;
+                const rawLeft = anchor.x + 16;
+                const rawTop = anchor.y + 16;
+                const left =
+                  rawLeft + badgeW > cw - 8
+                    ? Math.max(8, anchor.x - badgeW - 16)
+                    : Math.max(8, rawLeft);
+                const top =
+                  rawTop + badgeH > ch - 8
+                    ? Math.max(8, anchor.y - badgeH - 16)
+                    : Math.max(8, rawTop);
+                return (
+                  <div
+                    data-tri-axis-distance-badge="true"
+                    aria-hidden="true"
+                    style={{
+                      transform: `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`,
+                    }}
+                    className={`pointer-events-none absolute left-0 top-0 z-20 px-2 py-0.5 rounded-md bg-slate-900/90 text-white text-[11px] font-mono font-semibold tracking-tight shadow-md border whitespace-nowrap ${
+                      isTyped ? 'border-emerald-400/80' : 'border-sky-400/60'
+                    }`}
+                  >
+                    {isTyped
+                      ? `${triAxisDistanceInput} mm ↵`
+                      : formatTriAxisDistanceMm(triAxisProjection.distanceMm)}
+                  </div>
+                );
+              })()}
+
             {/* 左下角即時操作提示 HUD */}
             <div className="pointer-events-none absolute left-2.5 bottom-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
               <span className="px-2 py-1 rounded-lg bg-slate-900/80 text-white font-medium shadow">
                 {hoveredCpId
                   ? '點擊刪除此接續點'
-                  : toolMode === 'MIDPOINT_2PT'
-                    ? midpointFirstPt
-                      ? '步驟 2/2：請鎖點管口另一側端點 P2，自動於正中央建立接續點'
-                      : '步驟 1/2：請鎖點管口第一側端點 P1'
-                    : snappedGeom
-                      ? `已鎖定${snappedGeom.kind === 'endpoint' ? '幾何端點' : '線段中點'} (${snappedGeom.x.toFixed(1)}, ${snappedGeom.y.toFixed(1)})`
-                      : toolMode === 'PAN'
-                        ? '拖曳平移視角'
-                        : '靠近藍點（端點）或橘菱（中點）自動鎖點，點擊建立接續點'}
+                  : toolMode === 'TRI_AXIS'
+                    ? triAxisRefPt
+                      ? '移動滑鼠吸附三向虛線並確認距離，點擊左鍵建立接續點'
+                      : '請先點擊藍點（端點）、橘菱（中點）或已設接續點作為參考點'
+                    : toolMode === 'MIDPOINT_2PT'
+                      ? midpointFirstPt
+                        ? '步驟 2/2：請鎖點管口另一側端點 P2，自動於正中央建立接續點'
+                        : '步驟 1/2：請鎖點管口第一側端點 P1'
+                      : snappedGeom
+                        ? `已鎖定${snappedGeom.kind === 'endpoint' ? '幾何端點' : '線段中點'} (${snappedGeom.x.toFixed(1)}, ${snappedGeom.y.toFixed(1)})`
+                        : toolMode === 'PAN'
+                          ? '拖曳平移視角'
+                          : '靠近藍點（端點）或橘菱（中點）自動鎖點，點擊建立接續點'}
               </span>
+              {toolMode === 'TRI_AXIS' && triAxisRefPt && (
+                <span className="px-2 py-1 rounded-lg bg-emerald-900/80 text-emerald-100 font-medium shadow">
+                  可鍵入距離 mm 按 Enter・Esc 取消參考點
+                </span>
+              )}
             </div>
           </div>
 
@@ -835,6 +1249,9 @@ export function BlockConnectionEditorModal({
                   onClick={() => {
                     setPoints([]);
                     setMidpointFirstPt(null);
+                    setTriAxisRefPt(null);
+                    setTriAxisDistanceInput('');
+                    setHoveredRefCpId(null);
                     setSelectedCpId(null);
                   }}
                   className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 flex items-center gap-0.5"
