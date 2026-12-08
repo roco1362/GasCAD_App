@@ -4,6 +4,7 @@ import type { CanvasElement } from '../types/element';
 import type { BlockConnectionEdge } from '../types/project';
 import {
   applyElementTransformWithPivot,
+  buildEffectiveConnectionsForTopology,
   computeDirectionalDeltaDeg,
   computePipeResizeWithTopology,
   findTransformPivotForElement,
@@ -13,6 +14,7 @@ import {
   isBlockResizablePipe,
   reconcileConnections,
 } from './connectionTopology';
+import { localToWorld } from './geometry';
 import { getElementNodes } from './nodes';
 import { metersToPx } from './scale';
 
@@ -363,5 +365,255 @@ describe('自製接續點、三向軸心旋轉翻轉與管段拓撲推移引擎'
     );
     expect(res.ok).toBe(false);
     expect(res.reason).toBe('CLOSED_LOOP');
+  });
+
+  it('核心回歸：置入畫布已帶有靜態 snapPoints 快照的管段改長（2.0m → 6.5m → 1.2m），本體 snapPoints 同步更新且下游管網全程黏附不斷開', () => {
+    const meterRec = makeCustomBlock('b_meter', '瓦斯表', [{ id: 'out', x: 20, y: 0 }], false);
+    const pipeRec = makeCustomBlock(
+      'b_pipe',
+      'PE管段',
+      [
+        { id: 'a', x: -30, y: 0 },
+        { id: 'b', x: 30, y: 0 },
+      ],
+      true
+    );
+    const elbowRec = makeCustomBlock(
+      'b_elbow',
+      '90°彎頭',
+      [
+        { id: 'in', x: -16, y: 0 },
+        { id: 'out', x: 0, y: -16 },
+      ],
+      false
+    );
+    const cBlocks = [meterRec, pipeRec, elbowRec];
+    const bMeta: Record<string, BlockAttributesConfig> = {};
+
+    const len2mPx = metersToPx(2.0, scaleCtx);
+    const len65mPx = metersToPx(6.5, scaleCtx);
+    const len12mPx = metersToPx(1.2, scaleCtx);
+
+    // 模擬 addElement 寫入原始未伸縮靜態 snapPoints（加上一顆沿線比例接續點 mid）
+    const meter = makeEl('el_meter', 'b_meter', 100, 200, {
+      snapPoints: [{ id: 'out', x: 20, y: 0 }],
+    });
+    const pipe1 = makeEl('el_pipe1', 'b_pipe', 120 + len2mPx / 2, 200, {
+      lengthM: 2.0,
+      snapPoints: [
+        { id: 'a', x: -30, y: 0 },
+        { id: 'b', x: 30, y: 0 },
+        { id: 'mid', x: 0, y: 0 },
+      ],
+    });
+    const pipe1B_old = 120 + len2mPx;
+    const elbow = makeEl('el_elbow', 'b_elbow', pipe1B_old + 16, 200, {
+      snapPoints: [
+        { id: 'in', x: -16, y: 0 },
+        { id: 'out', x: 0, y: -16 },
+      ],
+    });
+    // 垂直管段 2 接在彎頭上方出口 (pipe1B_old + 16, 184)
+    const pipe2 = makeEl('el_pipe2', 'b_pipe', pipe1B_old + 16, 184 - len2mPx / 2, {
+      angle: -90,
+      lengthM: 2.0,
+      snapPoints: [
+        { id: 'a', x: -30, y: 0 },
+        { id: 'b', x: 30, y: 0 },
+      ],
+    });
+
+    const initialElements = [meter, pipe1, elbow, pipe2];
+    const { connections } = reconcileConnections(initialElements, [], cBlocks, bMeta, scaleCtx);
+    expect(connections).toHaveLength(3);
+
+    // 1. 拉長至 6.50 m
+    const resExtend = computePipeResizeWithTopology(
+      'el_pipe1',
+      6.5,
+      {},
+      initialElements,
+      connections,
+      cBlocks,
+      bMeta,
+      scaleCtx
+    );
+    expect(resExtend.ok).toBe(true);
+    expect(resExtend.fixedEndIndex).toBe(0);
+    expect(resExtend.movedDownstreamIds.sort()).toEqual(['el_elbow', 'el_pipe2']);
+    expect(resExtend.delta!.x).toBeCloseTo(len65mPx - len2mPx, 2);
+    expect(resExtend.delta!.y).toBeCloseTo(0, 3);
+
+    const extMap = new Map(resExtend.elements.map((e) => [e.id, e]));
+    const extPipe1 = extMap.get('el_pipe1')!;
+    const extElbow = extMap.get('el_elbow')!;
+    const extPipe2 = extMap.get('el_pipe2')!;
+
+    // 驗證管段本體 snapPoints 已實際更新至 6.5m 新管口（非舊 -30/+30），且固定端仍在 (120, 200)
+    expect(extPipe1.snapPoints).toBeDefined();
+    expect(extPipe1.snapPoints!.length).toBe(3);
+    const snapAWorld = localToWorld(extPipe1, extPipe1.snapPoints![0].x, extPipe1.snapPoints![0].y);
+    const snapBWorld = localToWorld(extPipe1, extPipe1.snapPoints![1].x, extPipe1.snapPoints![1].y);
+    const snapMidWorld = localToWorld(extPipe1, extPipe1.snapPoints![2].x, extPipe1.snapPoints![2].y);
+    expect(snapAWorld.x).toBeCloseTo(120, 2);
+    expect(snapAWorld.y).toBeCloseTo(200, 2);
+    expect(snapBWorld.x).toBeCloseTo(120 + len65mPx, 2);
+    expect(snapBWorld.y).toBeCloseTo(200, 2);
+    expect(snapMidWorld.x).toBeCloseTo(120 + len65mPx / 2, 2);
+
+    // 驗證彎頭入口與管段 1 新出口 100% 貼合，且管段 2 入口與彎頭出口 100% 貼合
+    const elbowPts = getElementConnectionWorldPoints(extElbow, { ...elbowRec, isCustom: true, category: 'PE' }, scaleCtx, bMeta);
+    const pipe2Pts = getElementConnectionWorldPoints(extPipe2, { ...pipeRec, isCustom: true, category: 'PE' }, scaleCtx, bMeta);
+    expect(elbowPts[0].x).toBeCloseTo(snapBWorld.x, 2);
+    expect(elbowPts[0].y).toBeCloseTo(snapBWorld.y, 2);
+    expect(pipe2Pts[0].x).toBeCloseTo(elbowPts[1].x, 2);
+    expect(pipe2Pts[0].y).toBeCloseTo(elbowPts[1].y, 2);
+
+    // 2. 接著縮短至 1.20 m：整個下游鏈必須回拉且 0 斷開
+    const resShrink = computePipeResizeWithTopology(
+      'el_pipe1',
+      1.2,
+      {},
+      resExtend.elements,
+      resExtend.connections ?? connections,
+      cBlocks,
+      bMeta,
+      scaleCtx
+    );
+    expect(resShrink.ok).toBe(true);
+    expect(resShrink.movedDownstreamIds.sort()).toEqual(['el_elbow', 'el_pipe2']);
+    const shrinkRec = reconcileConnections(
+      resShrink.elements,
+      resShrink.connections ?? connections,
+      cBlocks,
+      bMeta,
+      scaleCtx
+    );
+    expect(shrinkRec.removedCount).toBe(0);
+    expect(shrinkRec.connections).toHaveLength(3);
+
+    const shrinkPipe1 = resShrink.elements.find((e) => e.id === 'el_pipe1')!;
+    const shrinkSnapB = localToWorld(shrinkPipe1, shrinkPipe1.snapPoints![1].x, shrinkPipe1.snapPoints![1].y);
+    expect(shrinkSnapB.x).toBeCloseTo(120 + len12mPx, 2);
+  });
+
+  it('雙重保險：即使持久化 connections 尚未紀錄，只要接續點世界座標重合（<= 1.5px）仍即時判定黏附、推移下游並回寫接續邊', () => {
+    const pipeRec = makeCustomBlock(
+      'b_pipe',
+      'PE管段',
+      [
+        { id: 'a', x: -30, y: 0 },
+        { id: 'b', x: 30, y: 0 },
+      ],
+      true
+    );
+    const valveRec = makeCustomBlock(
+      'b_valve',
+      '球閥',
+      [
+        { id: 'in', x: -15, y: 0 },
+        { id: 'out', x: 15, y: 0 },
+      ],
+      false
+    );
+    const cBlocks = [pipeRec, valveRec];
+    const len2mPx = metersToPx(2.0, scaleCtx);
+    const len35mPx = metersToPx(3.5, scaleCtx);
+
+    const pipe1 = makeEl('el_p1', 'b_pipe', 200, 100, {
+      lengthM: 2.0,
+      snapPoints: [
+        { id: 'a', x: -30, y: 0 },
+        { id: 'b', x: 30, y: 0 },
+      ],
+    });
+    // 球閥入口刻意偏移 0.8px（在 1.5px 雙重保險容差內），且外部不提供任何既有 connections
+    const valve = makeEl('el_v1', 'b_valve', 200 + len2mPx / 2 + 15 + 0.8, 100, {
+      snapPoints: [
+        { id: 'in', x: -15, y: 0 },
+        { id: 'out', x: 15, y: 0 },
+      ],
+    });
+
+    const effective = buildEffectiveConnectionsForTopology([pipe1, valve], [], cBlocks, {}, scaleCtx);
+    expect(effective).toHaveLength(1);
+
+    // 管段僅 B 端接續 → 自動固定 B 端？若拖曳 B 端（forcedFixedEnd: 0）則固定 A 端、推移球閥
+    const res = computePipeResizeWithTopology(
+      'el_p1',
+      3.5,
+      { forcedFixedEnd: 0 },
+      [pipe1, valve],
+      [],
+      cBlocks,
+      {},
+      scaleCtx
+    );
+    expect(res.ok).toBe(true);
+    expect(res.movedDownstreamIds).toEqual(['el_v1']);
+    expect(res.connections).toHaveLength(1);
+    const nextValve = res.elements.find((e) => e.id === 'el_v1')!;
+    expect(nextValve.x - valve.x).toBeCloseTo(len35mPx - len2mPx, 2);
+  });
+
+  it('45° 斜向管段兩端皆已接續（非閉環）時，可沿 45° 軸向精準推移活動端一側並維持固定端不動', () => {
+    const meterRec = makeCustomBlock('b_meter', '表', [{ id: 'out', x: 0, y: 0 }], false);
+    const pipeRec = makeCustomBlock(
+      'b_pipe',
+      '斜向管',
+      [
+        { id: 'a', x: -30, y: 0 },
+        { id: 'b', x: 30, y: 0 },
+      ],
+      true
+    );
+    const capRec = makeCustomBlock('b_cap', '管帽', [{ id: 'in', x: 0, y: 0 }], false);
+    const cBlocks = [meterRec, pipeRec, capRec];
+
+    const len2mPx = metersToPx(2.0, scaleCtx);
+    const len4mPx = metersToPx(4.0, scaleCtx);
+    const rad = (-45 * Math.PI) / 180;
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+
+    const meter = makeEl('el_m', 'b_meter', 100, 300, { snapPoints: [{ id: 'out', x: 0, y: 0 }] });
+    const pipe = makeEl(
+      'el_p',
+      'b_pipe',
+      100 + (ux * len2mPx) / 2,
+      300 + (uy * len2mPx) / 2,
+      {
+        angle: -45,
+        lengthM: 2.0,
+        snapPoints: [
+          { id: 'a', x: -30, y: 0 },
+          { id: 'b', x: 30, y: 0 },
+        ],
+      }
+    );
+    const cap = makeEl('el_c', 'b_cap', 100 + ux * len2mPx, 300 + uy * len2mPx, {
+      snapPoints: [{ id: 'in', x: 0, y: 0 }],
+    });
+
+    const res = computePipeResizeWithTopology(
+      'el_p',
+      4.0,
+      {},
+      [meter, pipe, cap],
+      [],
+      cBlocks,
+      {},
+      scaleCtx
+    );
+    expect(res.ok).toBe(true);
+    expect(res.fixedEndIndex).toBe(0);
+    expect(res.movedDownstreamIds).toEqual(['el_c']);
+
+    const nextMeter = res.elements.find((e) => e.id === 'el_m')!;
+    const nextCap = res.elements.find((e) => e.id === 'el_c')!;
+    expect(nextMeter.x).toBeCloseTo(100, 3);
+    expect(nextMeter.y).toBeCloseTo(300, 3);
+    expect(nextCap.x).toBeCloseTo(100 + ux * len4mPx, 2);
+    expect(nextCap.y).toBeCloseTo(300 + uy * len4mPx, 2);
   });
 });

@@ -23,6 +23,7 @@ import {
   applyElementTransformWithPivot,
   computeDirectionalDeltaDeg,
   computePipeResizeWithTopology,
+  computeSyncedPipeSnapPoints,
   findTransformPivotForElement,
   FREE_ROTATION_STEP_DEG,
   getEffectiveConnectionPoints,
@@ -1487,14 +1488,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const defaultLenM = isResizable
       ? getInitialPipeLengthM(def, scaleCtx, blockMetadata)
       : def?.defaultLengthM || 1.0;
+    const resolvedLengthM = extra.lengthM !== undefined ? extra.lengthM : defaultLenM;
     const isDrawMode = s.workspaceMode === 'DRAW';
     const resolvedCps = getEffectiveConnectionPoints(def, blockMetadata);
-    const preservedSnapPoints =
+    const basePreservedSnapPoints =
       Array.isArray(extra.snapPoints) && extra.snapPoints.length > 0
         ? extra.snapPoints.map((cp) => ({ ...cp }))
         : resolvedCps.length > 0
           ? resolvedCps.map((cp) => ({ ...cp }))
           : undefined;
+    const preservedSnapPoints = isResizable
+      ? (computeSyncedPipeSnapPoints(
+          { lengthM: resolvedLengthM, snapPoints: basePreservedSnapPoints },
+          def,
+          scaleCtx,
+          blockMetadata
+        ) ?? basePreservedSnapPoints)
+      : basePreservedSnapPoints;
 
     const id = `el_${s.nextId}`;
     const el: CanvasElement = {
@@ -1509,7 +1519,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       groupId: extra.groupId || null,
       material: isDrawMode ? '' : extra.material !== undefined ? extra.material : def?.material || '',
       diameter: isDrawMode ? '' : extra.diameter !== undefined ? extra.diameter : def?.diameter || '',
-      lengthM: extra.lengthM !== undefined ? extra.lengthM : defaultLenM,
+      lengthM: resolvedLengthM,
       omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : Boolean(def?.defaultOmit),
       customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
       // 圖塊區貼上圖塊後文字屬性預設隱藏（僅獨立文字工具 draw_text 預設顯示）
@@ -2212,7 +2222,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (options.recordHistory !== false) {
       s.pushHistory();
     }
-    set({ elements: result.elements });
+    set({
+      elements: result.elements,
+      connections: result.connections ?? s.connections,
+    });
     return result;
   },
 
