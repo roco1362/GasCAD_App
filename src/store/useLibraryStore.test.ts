@@ -356,27 +356,25 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     expect(useLibraryStore.getState().activeCategory).toBe('FAVORITES');
   });
 
-  it('圖塊群的 6 項物料屬性（名稱、前3碼、後6碼、分類、單位、規格）自動套用至全群成員，且個別圖塊可微調', () => {
+  it('圖塊群的 4 項基礎屬性（名稱、前3碼、分類、單位）自動套用至全群成員，規格與後6碼留待貼圖區畫布補齊', () => {
     const store = useLibraryStore.getState();
     store.setActiveCategory('PE');
 
     const grp = store.mergeIntoGroup('pe_elbow_45', 'pe_elbow_90', 'PE');
     expect(grp).not.toBeNull();
 
-    // 在圖塊群層級設定一次 6 項物料屬性
+    // 在圖塊群層級設定一次 4 項基礎屬性
     expect(
       useLibraryStore.getState().updateBlockGroupBaseAttributes(grp!.id, {
         name: 'PE 電融彎頭',
         partCodePrefix: 'a02',
-        partCodeSuffix: '000025',
         category: 'PE',
         measureMode: 'UNIT',
-        spec: 'Ø32',
         hasMaterialAttrs: true,
       })
     ).toBe(true);
 
-    // 群內全體成員自動繼承 6 項物料屬性
+    // 群內全體成員自動繼承 4 項基礎屬性，規格與後 6 碼留空待貼圖區畫布進階屬性補齊
     const def90 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_90');
     const def45 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_45');
 
@@ -384,16 +382,12 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     expect(def45.blockName).toBe('PE 電融彎頭');
     expect(def90.partCodePrefix).toBe('A02');
     expect(def45.partCodePrefix).toBe('A02');
-    expect(def90.partCodeSuffix).toBe('000025');
-    expect(def45.partCodeSuffix).toBe('000025');
-    expect(def90.partCode).toBe('A02-000025');
-    expect(def45.partCode).toBe('A02-000025');
     expect(def90.blockCategory).toBe('PE');
     expect(def45.blockCategory).toBe('PE');
     expect(def90.measureMode).toBe('UNIT');
     expect(def45.measureMode).toBe('UNIT');
-    expect(def90.diameter).toBe('Ø32');
-    expect(def45.diameter).toBe('Ø32');
+    expect(def90.partCodeSuffix).toBe('');
+    expect(def90.diameter).toBe('');
     expect(def90.hasMaterialAttrs).toBe(true);
     expect(def90.installStatus).toBe('NEW');
     expect(def90.strokeColor).toBe('#dc2626');

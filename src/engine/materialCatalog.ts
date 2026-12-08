@@ -323,14 +323,7 @@ export function resolveElementMaterialState(
         def.partCodePrefix ||
         legacyFromMeta.prefix
     );
-    partCodeSuffix = normalizePartCodeSegment(
-      el.partCodeSuffix !== undefined
-        ? el.partCodeSuffix
-        : meta?.partCodeSuffix ||
-            ownerGroup?.partCodeSuffix ||
-            def.partCodeSuffix ||
-            legacyFromMeta.suffix
-    );
+    partCodeSuffix = normalizePartCodeSegment(el.partCodeSuffix || '');
   } else if (el.partCode !== undefined) {
     partCodePrefix = legacyFromEl.prefix;
     partCodeSuffix = legacyFromEl.suffix;
@@ -341,12 +334,7 @@ export function resolveElementMaterialState(
         def.partCodePrefix ||
         legacyFromMeta.prefix
     );
-    partCodeSuffix = normalizePartCodeSegment(
-      meta?.partCodeSuffix ||
-        ownerGroup?.partCodeSuffix ||
-        def.partCodeSuffix ||
-        legacyFromMeta.suffix
-    );
+    partCodeSuffix = legacyFromMeta.suffix;
   }
 
   const fullPartCode =
@@ -370,12 +358,8 @@ export function resolveElementMaterialState(
     def.measureMode ||
     (def.isResizablePipe || def.isScalablePipe ? 'METER' : 'UNIT');
 
-  // 6. 規格
-  const spec = (
-    el.diameter !== undefined
-      ? el.diameter
-      : meta?.spec ?? ownerGroup?.spec ?? def.diameter ?? ''
-  ).trim();
+  // 6. 規格（貼圖區畫布進階屬性補齊）
+  const spec = (el.diameter ?? '').trim();
 
   // 完整零件判定：全部 6 項必須齊全
   const missingFields: string[] = [];
