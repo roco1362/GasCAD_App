@@ -868,7 +868,6 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   reorderCategories: (orderedIds) => {
-    const s = get();
     const seen = new Set<string>();
     const nextList: string[] = [];
     for (const id of orderedIds) {
