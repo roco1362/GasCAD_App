@@ -53,15 +53,25 @@ body,
   background: transparent;
 }
 
-/* 單列功能列橫向手指滑動軌道（隱藏捲軸、支援 iOS 慣性滑動） */
+/* 單列功能列橫向手指滑動軌道（隱藏捲軸、支援 iOS 原生 GPU 慣性滑動） */
 .toolbar-scroll-rail {
   scrollbar-width: none;
   -ms-overflow-style: none;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
+  touch-action: pan-x;
 }
 .toolbar-scroll-rail::-webkit-scrollbar {
   display: none;
+}
+
+/* 觸控裝置圖塊卡片：停用 iOS 長按選單與選字，交由原生合成層處理橫向滑動 */
+.touch-lib-card {
+  touch-action: pan-x;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .dark-scrollbar::-webkit-scrollbar {

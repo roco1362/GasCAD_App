@@ -455,6 +455,9 @@ export function EditorWorkspace() {
       targetY = visibleCenter.y;
     }
     const libSt = useLibraryStore.getState();
+    if (st.workspaceMode === 'DRAW' && st.activeTool !== 'SELECT') {
+      st.setActiveTool('SELECT');
+    }
     st.createAndAddElement(
       defId,
       targetX,

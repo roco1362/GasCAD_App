@@ -31,6 +31,10 @@ interface LibraryBlockCardProps {
   inExpandedRow?: boolean;
   /** 手機版底部橫向滑動 Dock 模式（固定 52x52 正方形純圖示，停用 HTML5 draggable 避免干擾手指橫滑） */
   inBottomDock?: boolean;
+  /** 外部容器是否正在橫向捲動（避免捲動結束放開誤觸放置） */
+  isScrollingRef?: { current: boolean };
+  /** 外部是否已進入長按排序模式（抑制點擊放置） */
+  suppressTapRef?: { current: boolean };
   isFavorite: boolean;
   isDragging: boolean;
   onAddToCenter: (defId: string) => void;
@@ -45,10 +49,10 @@ interface LibraryBlockCardProps {
 /**
  * 1:1 正方形純圖塊卡片（同時支援單圖塊、圖塊群封面與展開列成員）：
  * - 不顯示說明文字（僅 tooltip 顯示名稱），以 SVG getBBox() 自動精準幾何置中
- * - 單擊：放上所見畫布中央
+ * - 單擊／觸控輕點（位移 < 8px 且未捲動）：立即放上所見畫布中央並選取
  * - 右上角小圖示：開啟「設定接續點」專屬編輯視窗
- * - 長按圖塊群（0.34 秒）：向左橫向浮出一列顯示群內全部圖塊
- * - 拖曳：拖至畫布放置、拖至卡片上下縫隙排序、拖至另一張卡片中央合併成圖塊群
+ * - 長按圖塊群：浮出一列顯示群內全部圖塊
+ * - 桌面拖曳：拖至畫布放置、拖至卡片上下縫隙排序、拖至另一張卡片中央合併成圖塊群
  * - 右鍵：開啟管理選單（設定接續點、編輯屬性、加入／移出／解散圖塊群、設為封面、刪除）
  */
 export function LibraryBlockCard({
@@ -61,6 +65,8 @@ export function LibraryBlockCard({
   isCoverInRow = false,
   inExpandedRow = false,
   inBottomDock = false,
+  isScrollingRef,
+  suppressTapRef,
   isFavorite,
   isDragging,
   onAddToCenter,
@@ -73,6 +79,10 @@ export function LibraryBlockCard({
 }: LibraryBlockCardProps) {
   const resolvedEntryId = entryId || def.id;
   const isGroupCard = Boolean(groupCount && groupCount >= 2);
+  const isTouchDevice =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+  const disableNativeDrag = inBottomDock || isTouchDevice;
 
   const cardRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<SVGGElement>(null);
@@ -84,6 +94,16 @@ export function LibraryBlockCard({
   const leftHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leftPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const leftHoldTriggeredRef = useRef(false);
+
+  const tapStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    scrollLeft: number;
+    scrollTop: number;
+    moved: boolean;
+  } | null>(null);
+  const placedAtRef = useRef<number>(0);
 
   const svgMarkup = getBlockSvgContent(def, null, true, { scaleCm: 1, scaleM: 1 });
 
@@ -122,6 +142,9 @@ export function LibraryBlockCard({
     leftPressStartRef.current = null;
   };
 
+  const getScrollParent = (): HTMLElement | null =>
+    (cardRef.current?.closest('.toolbar-scroll-rail') as HTMLElement | null) ?? null;
+
   const tooltip = isGroupCard
     ? `${def.name}（${groupCount}）`
     : inExpandedRow && isCoverInRow
@@ -133,11 +156,11 @@ export function LibraryBlockCard({
       ref={cardRef}
       data-lib-card-id={inExpandedRow ? undefined : resolvedEntryId}
       data-lib-row-block-id={inExpandedRow ? def.id : undefined}
-      draggable={!inBottomDock}
+      draggable={!disableNativeDrag}
       data-tooltip={tooltip}
       data-tooltip-pos={inExpandedRow || inBottomDock ? 'top' : 'left'}
       onDragStart={(e) => {
-        if (inBottomDock) {
+        if (disableNativeDrag) {
           e.preventDefault();
           return;
         }
@@ -160,9 +183,18 @@ export function LibraryBlockCard({
         onDragEndBlock();
       }}
       onClick={(e) => {
+        // 若剛於觸控 onPointerUp 立即放置過，忽略後續合成 click 避免重複放置
+        if (performance.now() - placedAtRef.current < 500) {
+          e.stopPropagation();
+          return;
+        }
         if (leftHoldTriggeredRef.current) {
           e.stopPropagation();
           leftHoldTriggeredRef.current = false;
+          return;
+        }
+        if (suppressTapRef?.current || isScrollingRef?.current || isDragging) {
+          e.stopPropagation();
           return;
         }
         onAddToCenter(def.id);
@@ -180,51 +212,100 @@ export function LibraryBlockCard({
           return;
         }
 
+        if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+          const scroller = getScrollParent();
+          tapStartRef.current = {
+            pointerId: e.pointerId,
+            x: e.clientX,
+            y: e.clientY,
+            scrollLeft: scroller?.scrollLeft ?? 0,
+            scrollTop: scroller?.scrollTop ?? 0,
+            moved: false,
+          };
+        }
+
         if (e.button === 0 && isGroupCard && onLongPressGroup) {
           leftHoldTriggeredRef.current = false;
           leftPressStartRef.current = { x: e.clientX, y: e.clientY };
           clearLeftHold();
+          const holdMs = e.pointerType === 'touch' ? 420 : LEFT_LONG_PRESS_MS;
           leftHoldTimerRef.current = setTimeout(() => {
+            if (isScrollingRef?.current || suppressTapRef?.current) return;
             leftHoldTriggeredRef.current = true;
+            tapStartRef.current = null;
             const rect = cardRef.current?.getBoundingClientRect();
             if (rect) {
               onLongPressGroup(resolvedEntryId, rect);
             }
-          }, LEFT_LONG_PRESS_MS);
+          }, holdMs);
         }
       }}
       onPointerMove={(e) => {
+        if (tapStartRef.current && tapStartRef.current.pointerId === e.pointerId) {
+          if (Math.hypot(e.clientX - tapStartRef.current.x, e.clientY - tapStartRef.current.y) >= 8) {
+            tapStartRef.current.moved = true;
+          }
+        }
         if (!leftPressStartRef.current) return;
         if (
-          Math.hypot(e.clientX - leftPressStartRef.current.x, e.clientY - leftPressStartRef.current.y) > 6
+          Math.hypot(e.clientX - leftPressStartRef.current.x, e.clientY - leftPressStartRef.current.y) >= 8
         ) {
           clearLeftHold();
         }
       }}
-      onPointerUp={() => {
+      onPointerUp={(e) => {
         clearRightHold();
         clearLeftHold();
+        const start = tapStartRef.current;
+        tapStartRef.current = null;
+
+        if ((e.pointerType === 'touch' || e.pointerType === 'pen') && start && start.pointerId === e.pointerId) {
+          const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+          const scroller = getScrollParent();
+          const scrollDeltaX = scroller ? Math.abs(scroller.scrollLeft - start.scrollLeft) : 0;
+          const scrollDeltaY = scroller ? Math.abs(scroller.scrollTop - start.scrollTop) : 0;
+          const wasScrolling = scrollDeltaX >= 4 || scrollDeltaY >= 4 || Boolean(isScrollingRef?.current);
+
+          if (
+            !start.moved &&
+            dist < 8 &&
+            !wasScrolling &&
+            !suppressTapRef?.current &&
+            !leftHoldTriggeredRef.current &&
+            !isDragging
+          ) {
+            placedAtRef.current = performance.now();
+            onAddToCenter(def.id);
+          }
+        }
       }}
       onPointerCancel={() => {
+        tapStartRef.current = null;
         clearRightHold();
         clearLeftHold();
       }}
-      onPointerLeave={() => {
-        clearRightHold();
-        clearLeftHold();
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse') {
+          clearRightHold();
+          clearLeftHold();
+        }
       }}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
         clearRightHold();
         clearLeftHold();
-        if (!rightHoldTriggeredRef.current) {
+        if (!rightHoldTriggeredRef.current && !inBottomDock) {
           onOpenContextMenu(resolvedEntryId, def.id, e.clientX, e.clientY);
         }
       }}
       className={`lib-card-item group relative rounded-xl border bg-white hover:border-blue-400 hover:shadow-sm ${
-        inBottomDock ? 'cursor-pointer active:scale-95' : 'cursor-grab active:cursor-grabbing'
-      } flex items-center justify-center p-1 overflow-hidden shrink-0 transition-all ${
+        disableNativeDrag ? 'touch-lib-card' : ''
+      } ${
+        inBottomDock
+          ? 'cursor-pointer active:scale-95 transition-transform duration-100'
+          : 'cursor-grab active:cursor-grabbing transition-all'
+      } flex items-center justify-center p-1 overflow-hidden shrink-0 ${
         inBottomDock ? 'w-[52px] h-[52px]' : inExpandedRow ? 'w-14 h-14' : 'lib-card-square'
       } ${
         isMergeTarget
@@ -236,7 +317,13 @@ export function LibraryBlockCard({
               : isCoverInRow
                 ? 'border-indigo-300 bg-indigo-50/20'
                 : 'border-slate-200'
-      } ${isDragging ? 'opacity-40 scale-95 border-blue-400' : ''}`}
+      } ${
+        isDragging
+          ? inBottomDock
+            ? 'ring-2 ring-blue-500 border-blue-500 bg-blue-50/40 shadow-md scale-105'
+            : 'opacity-40 scale-95 border-blue-400'
+          : ''
+      }`}
     >
       <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="w-full h-full pointer-events-none">
         <g
@@ -308,6 +395,8 @@ export function LibraryBlockCard({
             onToggleFavorite(def.id);
           }}
           onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
           data-tooltip={isFavorite ? '移出常用' : '加入常用'}
           data-tooltip-pos="left"
           aria-label={isFavorite ? '移出常用' : '加入常用'}
@@ -330,6 +419,8 @@ export function LibraryBlockCard({
             onOpenConnectionEditor(def.id);
           }}
           onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
           data-tooltip={
             (def.connectionPoints?.length || 0) > 0
               ? `設定接續點（已設 ${def.connectionPoints!.length} 點${def.isResizablePipe ? '・管段' : ''}）`
