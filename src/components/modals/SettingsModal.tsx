@@ -31,30 +31,43 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
   const endpointSizeScale = useEditorStore((s) => s.endpointSizeScale);
   const setEndpointSizeScale = useEditorStore((s) => s.setEndpointSizeScale);
 
-  const [cmInput, setCmInput] = useState(scaleCm);
-  const [mInput, setMInput] = useState(scaleM);
+  const [cmDraft, setCmDraft] = useState(String(scaleCm));
+  const [mDraft, setMDraft] = useState(String(scaleM));
   const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setCmInput(scaleCm);
-      setMInput(scaleM);
+      setCmDraft(String(scaleCm));
+      setMDraft(String(scaleM));
     }
   }, [open, scaleCm, scaleM]);
 
   if (!open && !backupModalOpen) return null;
 
-  const previewCtx = { scaleCm: Math.max(0.05, cmInput || 1), scaleM: Math.max(0.05, mInput || 1) };
+  const parsedCm = parseFloat(cmDraft);
+  const parsedM = parseFloat(mDraft);
+  const previewCtx = {
+    scaleCm: Math.max(0.05, Number.isFinite(parsedCm) && parsedCm > 0 ? parsedCm : scaleCm),
+    scaleM: Math.max(0.05, Number.isFinite(parsedM) && parsedM > 0 ? parsedM : scaleM),
+  };
   const ratioText = getScaleRatioText(previewCtx);
   const pxPerM = getPxPerMeter(previewCtx);
   const deviceMode = deviceProfile.mode;
   const snapLimits = SNAP_RADIUS_LIMITS[deviceMode];
   const activeSnap = deviceProfile.snap;
 
-  const handleApply = () => {
-    setScale(previewCtx.scaleCm, previewCtx.scaleM);
-    close();
-    showToast(`已套用比例 ${ratioText}（畫布 ${previewCtx.scaleCm} cm ＝ 實際 ${previewCtx.scaleM} m）`);
+  const commitScaleDrafts = (nextCmRaw?: number, nextMRaw?: number) => {
+    const c = nextCmRaw ?? parseFloat(cmDraft);
+    const m = nextMRaw ?? parseFloat(mDraft);
+    const validCm = Number.isFinite(c) && c > 0 ? Math.max(0.05, Number(c.toFixed(3))) : scaleCm;
+    const validM = Number.isFinite(m) && m > 0 ? Math.max(0.05, Number(m.toFixed(3))) : scaleM;
+    setCmDraft(String(validCm));
+    setMDraft(String(validM));
+    if (Math.abs(validCm - scaleCm) > 1e-4 || Math.abs(validM - scaleM) > 1e-4) {
+      setScale(validCm, validM);
+      const nextRatio = getScaleRatioText({ scaleCm: validCm, scaleM: validM });
+      showToast(`已設定比例 ${nextRatio}（畫布 ${validCm} cm ＝ 實際 ${validM} m）`);
+    }
   };
 
   return (
@@ -76,14 +89,15 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
 
         <div className="grid grid-cols-3 gap-1.5 mb-3">
           {SCALE_PRESETS.map((preset) => {
-            const active = Math.abs(cmInput - preset.cm) < 0.001 && Math.abs(mInput - preset.m) < 0.001;
+            const active =
+              Math.abs(previewCtx.scaleCm - preset.cm) < 0.001 &&
+              Math.abs(previewCtx.scaleM - preset.m) < 0.001;
             return (
               <button
                 key={preset.label}
                 type="button"
                 onClick={() => {
-                  setCmInput(preset.cm);
-                  setMInput(preset.m);
+                  commitScaleDrafts(preset.cm, preset.m);
                 }}
                 className={`px-2 py-1.5 rounded-lg border text-xs transition ${
                   active
@@ -103,8 +117,20 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
             type="number"
             step={0.1}
             min={0.05}
-            value={cmInput}
-            onChange={(e) => setCmInput(parseFloat(e.target.value) || 0.05)}
+            value={cmDraft}
+            onChange={(e) => setCmDraft(e.target.value)}
+            onBlur={() => commitScaleDrafts()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitScaleDrafts();
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setCmDraft(String(scaleCm));
+                e.currentTarget.blur();
+              }
+            }}
             className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-mono text-center"
           />
           <span className="font-semibold text-slate-600">cm ＝ 實際</span>
@@ -112,8 +138,20 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
             type="number"
             step={0.1}
             min={0.05}
-            value={mInput}
-            onChange={(e) => setMInput(parseFloat(e.target.value) || 0.05)}
+            value={mDraft}
+            onChange={(e) => setMDraft(e.target.value)}
+            onBlur={() => commitScaleDrafts()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitScaleDrafts();
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setMDraft(String(scaleM));
+                e.currentTarget.blur();
+              }
+            }}
             className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-mono text-center"
           />
           <span className="font-semibold text-slate-600">m</span>
@@ -326,19 +364,6 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
           >
             <HardDrive className="w-3.5 h-3.5" />
             <span>整站資料搬家／完整備份還原 (.gisobackup)</span>
-          </button>
-        </div>
-
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={close} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs">
-            取消
-          </button>
-          <button
-            type="button"
-            onClick={handleApply}
-            className="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
-          >
-            套用比例
           </button>
         </div>
       </div>

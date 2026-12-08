@@ -42,6 +42,7 @@ import {
   getUnionBounds,
   type LineResizeAnchor,
 } from '../engine/geometry';
+import { applyAndBakeTransform, bakeElementGeometry } from '../engine/transformBake';
 import { cutElementsAtPoint, cutElementsWithLine } from '../engine/lineCutter';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
@@ -192,6 +193,13 @@ function cloneConnections(conns: BlockConnectionEdge[] | undefined): BlockConnec
   return conns.map((c) => ({ ...c }));
 }
 
+export interface TransformPreviewState {
+  scalePercent?: number;
+  dxPx?: number;
+  dyPx?: number;
+  rotateDeg?: number;
+}
+
 export interface EditorState {
   // 當前專案基本資料
   projectId: string | null;
@@ -318,10 +326,22 @@ export interface EditorState {
   // 歷史控制
   pendingScaleSnapshot: HistorySnapshot | null;
   beginWheelScaleSnapshot: () => void;
-  commitWheelScaleSnapshot: () => void;
+  commitWheelScaleSnapshot: (
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => void;
   pushHistory: () => void;
   undo: () => boolean;
   redo: () => boolean;
+
+  // 即時變形半透明幽靈預覽（縮放 / 位移 / 旋轉）與烘焙確定
+  transformPreview: TransformPreviewState | null;
+  setTransformPreview: (preview: TransformPreviewState | null) => void;
+  clearTransformPreview: () => void;
+  commitTransformPreview: (
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => boolean;
 
   // 選取與群組
   setSelectedIds: (ids: string[], expandGroups?: boolean) => void;
@@ -541,6 +561,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   stampViewport: null,
 
   pendingScaleSnapshot: null,
+  transformPreview: null,
   past: [],
   future: [],
   lastLibraryCategory: undefined,
@@ -1122,7 +1143,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
-  commitWheelScaleSnapshot: () => {
+  commitWheelScaleSnapshot: (customBlocks = [], blockMetadata = {}) => {
     const s = get();
     const snap = s.pendingScaleSnapshot;
     if (!snap) return;
@@ -1139,9 +1160,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         );
       });
     if (changed) {
+      const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+      const bakedElements = s.elements.map((el) =>
+        el.scale !== undefined
+          ? bakeElementGeometry(el, scaleCtx, customBlocks, blockMetadata)
+          : el
+      );
       const nextPast = [...s.past, snap];
       if (nextPast.length > MAX_HISTORY) nextPast.shift();
-      set({ past: nextPast, future: [], pendingScaleSnapshot: null });
+      set({
+        elements: bakedElements,
+        past: nextPast,
+        future: [],
+        pendingScaleSnapshot: null,
+      });
     } else {
       set({ pendingScaleSnapshot: null });
     }
@@ -1182,6 +1214,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       past: s.past.slice(0, -1),
       future: [currentSnap, ...s.future].slice(0, MAX_HISTORY),
       floatDetailsOpen: false,
+      transformPreview: null,
     });
     return true;
   },
@@ -1207,6 +1240,83 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       past: [...s.past, currentSnap].slice(-MAX_HISTORY),
       future: s.future.slice(1),
       floatDetailsOpen: false,
+      transformPreview: null,
+    });
+    return true;
+  },
+
+  setTransformPreview: (preview) => {
+    if (!preview) {
+      set({ transformPreview: null });
+      return;
+    }
+    const hasScale =
+      typeof preview.scalePercent === 'number' &&
+      Number.isFinite(preview.scalePercent) &&
+      preview.scalePercent > 0 &&
+      Math.abs(preview.scalePercent - 100) >= 0.01;
+    const hasDx =
+      typeof preview.dxPx === 'number' &&
+      Number.isFinite(preview.dxPx) &&
+      Math.abs(preview.dxPx) >= 0.01;
+    const hasDy =
+      typeof preview.dyPx === 'number' &&
+      Number.isFinite(preview.dyPx) &&
+      Math.abs(preview.dyPx) >= 0.01;
+    const hasRot =
+      typeof preview.rotateDeg === 'number' &&
+      Number.isFinite(preview.rotateDeg) &&
+      Math.abs(preview.rotateDeg) >= 0.01;
+    if (!hasScale && !hasDx && !hasDy && !hasRot) {
+      set({ transformPreview: null });
+      return;
+    }
+    set({
+      transformPreview: {
+        ...(hasScale ? { scalePercent: preview.scalePercent } : {}),
+        ...(hasDx ? { dxPx: preview.dxPx } : {}),
+        ...(hasDy ? { dyPx: preview.dyPx } : {}),
+        ...(hasRot ? { rotateDeg: preview.rotateDeg } : {}),
+      },
+    });
+  },
+
+  clearTransformPreview: () => set({ transformPreview: null }),
+
+  commitTransformPreview: (customBlocks = [], blockMetadata = {}) => {
+    const s = get();
+    const preview = s.transformPreview;
+    if (!preview || s.selectedIds.length === 0) {
+      if (preview) set({ transformPreview: null });
+      return false;
+    }
+    const expandedIds = expandIdsWithGroups(s.elements, s.selectedIds);
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const res = applyAndBakeTransform(
+      s.elements,
+      expandedIds,
+      preview,
+      scaleCtx,
+      customBlocks,
+      blockMetadata
+    );
+    if (!res.changed) {
+      set({ transformPreview: null });
+      return false;
+    }
+    s.pushHistory();
+    const reconciled = reconcileConnections(
+      res.elements,
+      s.connections,
+      customBlocks,
+      blockMetadata,
+      scaleCtx,
+      new Set(expandedIds)
+    );
+    set({
+      elements: res.elements,
+      connections: reconciled.connections,
+      transformPreview: null,
     });
     return true;
   },
@@ -1215,12 +1325,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     get().commitWheelScaleSnapshot();
     const elements = get().elements;
     const finalIds = expandGroups ? expandIdsWithGroups(elements, ids) : ids;
-    set({ selectedIds: finalIds });
+    set({ selectedIds: finalIds, transformPreview: null });
   },
 
   clearSelection: () => {
     get().commitWheelScaleSnapshot();
-    set({ selectedIds: [], floatDetailsOpen: false });
+    set({ selectedIds: [], floatDetailsOpen: false, transformPreview: null });
   },
   setFloatDetailsOpen: (open) => set({ floatDetailsOpen: open }),
   toggleFloatDetails: () => set((s) => ({ floatDetailsOpen: !s.floatDetailsOpen })),
@@ -1425,7 +1535,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   updateSelectedProps: (patch, recordHistory = false) => {
     const s = get();
     if (s.selectedIds.length === 0) return;
-    const selSet = new Set(s.selectedIds);
+    const selSet = new Set(expandIdsWithGroups(s.elements, s.selectedIds));
     const hasEditable = s.elements.some((el) => {
       if (!selSet.has(el.id) || el.locked) return false;
       return !getDefById(el.defId)?.isFrame;
@@ -1483,7 +1593,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setSelectedColor: (color, recordHistory = true) => {
     const s = get();
     if (s.selectedIds.length === 0) return;
-    const selSet = new Set(s.selectedIds);
+    const selSet = new Set(expandIdsWithGroups(s.elements, s.selectedIds));
     const hasEditable = s.elements.some((el) => {
       if (!selSet.has(el.id) || el.locked) return false;
       return !getDefById(el.defId)?.isFrame;
@@ -1514,7 +1624,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setSelectedInstallStatus: (status, recordHistory = true) => {
     const s = get();
     if (s.selectedIds.length === 0) return;
-    const selSet = new Set(s.selectedIds);
+    const selSet = new Set(expandIdsWithGroups(s.elements, s.selectedIds));
     const hasEditable = s.elements.some((el) => {
       if (!selSet.has(el.id) || el.locked) return false;
       return !getDefById(el.defId)?.isFrame;
@@ -1821,15 +1931,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
     }
 
+    const bakedElements = nextElements.map((el) =>
+      movableIds.has(el.id)
+        ? bakeElementGeometry(el, scaleCtx, customBlocks, blockMetadata)
+        : el
+    );
+
     const reconciled = reconcileConnections(
-      nextElements,
+      bakedElements,
       s.connections,
       customBlocks,
       blockMetadata,
       scaleCtx,
       movableIds
     );
-    set({ elements: nextElements, connections: reconciled.connections });
+    set({ elements: bakedElements, connections: reconciled.connections });
   },
 
   rotateSelected: (deltaDeg, customBlocks = [], blockMetadata = {}) => {
@@ -1890,15 +2006,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
     }
 
+    const bakedElements = nextElements.map((el) =>
+      movableIds.has(el.id)
+        ? bakeElementGeometry(el, scaleCtx, customBlocks, blockMetadata)
+        : el
+    );
+
     const reconciled = reconcileConnections(
-      nextElements,
+      bakedElements,
       s.connections,
       customBlocks,
       blockMetadata,
       scaleCtx,
       movableIds
     );
-    set({ elements: nextElements, connections: reconciled.connections });
+    set({ elements: bakedElements, connections: reconciled.connections });
   },
 
   rotateSelectedByDirection: (direction, customBlocks = [], blockMetadata = {}) => {
@@ -1939,7 +2061,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         blockMetadata,
         scaleCtx
       );
-      const nextElements = s.elements.map((el) => (el.id === target.id ? transformed : el));
+      const baked = bakeElementGeometry(transformed, scaleCtx, customBlocks, blockMetadata);
+      const nextElements = s.elements.map((el) => (el.id === target.id ? baked : el));
       const reconciled = reconcileConnections(
         nextElements,
         s.connections,
@@ -2042,12 +2165,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     recordHistory = true
   ) => {
     const s = get();
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
     const res = computeScaledElements(
       s.elements,
       s.selectedIds,
       mode,
       value,
-      { scaleCm: s.scaleCm, scaleM: s.scaleM },
+      scaleCtx,
       customBlocks,
       blockMetadata
     );
@@ -2055,8 +2179,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return { changed: false, leadScalePercent: res.leadScalePercent };
     }
     if (recordHistory) {
-      s.commitWheelScaleSnapshot();
+      s.commitWheelScaleSnapshot(customBlocks, blockMetadata);
       s.pushHistory();
+      const selSet = new Set(s.selectedIds);
+      const bakedElements = res.elements.map((el) =>
+        selSet.has(el.id) && !el.locked
+          ? bakeElementGeometry(el, scaleCtx, customBlocks, blockMetadata)
+          : el
+      );
+      set({ elements: bakedElements });
+      return { changed: true, leadScalePercent: 100 };
     }
     set({ elements: res.elements });
     return { changed: true, leadScalePercent: res.leadScalePercent };
@@ -2066,6 +2198,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const s = get();
     if (s.elements.length === 0) return;
     s.pushHistory();
-    set({ elements: [], connections: [], selectedIds: [], floatDetailsOpen: false });
+    set({
+      elements: [],
+      connections: [],
+      selectedIds: [],
+      floatDetailsOpen: false,
+      transformPreview: null,
+    });
   },
 }));
