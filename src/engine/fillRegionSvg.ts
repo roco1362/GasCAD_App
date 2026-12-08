@@ -1,8 +1,6 @@
 import {
-  clampFillOpacity,
   clampFillSpacing,
   FILL_HATCH_STROKE_WIDTH,
-  FILL_OPACITY_DEFAULT,
   FILL_SPACING_DEFAULT,
   normalizeFillPattern,
 } from '../constants/canvas';
@@ -15,7 +13,7 @@ export function getFillPatternLabel(pattern?: FillPatternType): string {
     case 'crosshatch':
       return '交叉網格';
     default:
-      return '半透明純色';
+      return '實心純色';
   }
 }
 
@@ -41,8 +39,7 @@ function sanitizeIdFragment(raw: string): string {
  * 渲染封閉區域填色面物件的自包含向量 SVG：
  * - 獨立於 geometry.ts 避免與 data/blocks/drawShapes.ts 形成循環依賴
  * - 嚴格依輪廓 path 搭配 evenodd 裁切，絕不超出封閉邊界，亦不繪製額外外框線（避免與管線重疊）
- * - diagonal（45°斜線）與 crosshatch（45°與-45°交叉網格）使用 SVG <pattern> 搭配 1.1px 細線，
- *   任意縮放皆保持銳利向量線條，且畫布／出圖區／SVG／PNG／PDF／自訂圖塊共用一致渲染
+ * - solid（實心純色）與 diagonal / crosshatch（斜線／交叉網格）皆直接套用物件原色（100% 不透明度），與外框線完全同色
  */
 export function renderFillRegionSvg(
   el: Partial<CanvasElement> | null | undefined,
@@ -52,18 +49,15 @@ export function renderFillRegionSvg(
   const col = (el?.strokeColor || '#dc2626').trim();
   const pattern = normalizeFillPattern(el?.fillPattern);
   const spacing = clampFillSpacing(el?.fillSpacing ?? FILL_SPACING_DEFAULT);
-  const opacity = clampFillOpacity(el?.fillOpacity ?? FILL_OPACITY_DEFAULT);
-  const opStr = opacity.toFixed(2);
 
   if (pattern === 'solid') {
-    return `<path d="${d}" fill="${col}" fill-opacity="${opStr}" fill-rule="evenodd" stroke="none" />`;
+    return `<path d="${d}" fill="${col}" fill-opacity="1" fill-rule="evenodd" stroke="none" />`;
   }
 
   const safeId = sanitizeIdFragment(el?.id || 'preview');
   const colKey = sanitizeIdFragment(col);
   const spKey = String(spacing).replace('.', '_');
-  const opKey = String(Math.round(opacity * 100));
-  const patId = `gascad-hatch-${isThumb ? 't' : 'c'}-${safeId}-${pattern}-${spKey}-${colKey}-${opKey}`;
+  const patId = `gascad-hatch-${isThumb ? 't' : 'c'}-${safeId}-${pattern}-${spKey}-${colKey}-100`;
 
   const sStr = spacing.toFixed(2);
   const halfStr = (spacing * 0.5).toFixed(2);
@@ -72,9 +66,9 @@ export function renderFillRegionSvg(
 
   const hatchLines =
     pattern === 'crosshatch'
-      ? `<line x1="${halfStr}" y1="-1" x2="${halfStr}" y2="${extStr}" stroke="${col}" stroke-width="${swStr}" stroke-opacity="${opStr}" />
-         <line x1="-1" y1="${halfStr}" x2="${extStr}" y2="${halfStr}" stroke="${col}" stroke-width="${swStr}" stroke-opacity="${opStr}" />`
-      : `<line x1="${halfStr}" y1="-1" x2="${halfStr}" y2="${extStr}" stroke="${col}" stroke-width="${swStr}" stroke-opacity="${opStr}" />`;
+      ? `<line x1="${halfStr}" y1="-1" x2="${halfStr}" y2="${extStr}" stroke="${col}" stroke-width="${swStr}" />
+         <line x1="-1" y1="${halfStr}" x2="${extStr}" y2="${halfStr}" stroke="${col}" stroke-width="${swStr}" />`
+      : `<line x1="${halfStr}" y1="-1" x2="${halfStr}" y2="${extStr}" stroke="${col}" stroke-width="${swStr}" />`;
 
   return `
     <defs>
