@@ -14,6 +14,8 @@ import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { buildFillContoursPathD, getFillPatternLabel } from '../../engine/regionFiller';
 import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
+  buildEffectiveConnectionsForTopology,
+  collectDownstreamElementsBFS,
   getElementConnectionWorldPoints,
   getInitialPipeLengthM,
   isBlockResizablePipe,
@@ -180,6 +182,7 @@ interface PointerInteractionRef {
   dragStartCenter: Point;
   pendingShiftDeselectId: string | null;
   loopWarned?: boolean;
+  pipeMovedDownstreamIds?: string[];
 }
 
 interface OrthoDragOverlayState {
@@ -3038,7 +3041,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (!isBlockResizablePipe(def, bMeta)) return;
 
       const worldCps = getElementConnectionWorldPoints(el, def, sc, bMeta);
-      if (worldCps.length !== 2) return;
+      if (worldCps.length < 2) return;
 
       const forcedFixedEnd: 0 | 1 = inter.resizeSide === 1 ? 1 : 0;
       const fixedPt = worldCps[forcedFixedEnd];
@@ -3048,6 +3051,21 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const ux = (movingPtOld.x - fixedPt.x) / curLenPx;
       const uy = (movingPtOld.y - fixedPt.y) / curLenPx;
 
+      // 排除與活動端同步推移中的下游連通物件，避免拖曳把手時反覆回吸到正隨行移動的相連管件
+      const effectiveConns = buildEffectiveConnectionsForTopology(
+        st.elements,
+        st.connections,
+        cBlocks,
+        bMeta,
+        sc
+      );
+      const { downstreamIds: movingDownstreamIds } = collectDownstreamElementsBFS(
+        el.id,
+        movingPtOld.id,
+        effectiveConns
+      );
+      const excludeSnapIds = new Set<string>([el.id, ...movingDownstreamIds]);
+
       const snapRes = findNearbyAndSnapNode(
         worldPt,
         st.elements,
@@ -3055,7 +3073,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         st.snapEnabled,
         sc,
         cBlocks,
-        new Set([el.id]),
+        excludeSnapIds,
         bMeta,
         nodeSnapOpts
       );
@@ -3096,6 +3114,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         return;
       }
 
+      inter.pipeMovedDownstreamIds = res.movedDownstreamIds;
       setHudText(
         res.movedDownstreamIds.length > 0
           ? `管長 ${newLenM.toFixed(2)} m（連動推移 ${res.movedDownstreamIds.length} 件）`
@@ -3335,7 +3354,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     } else if (inter.mode === 'RESIZE_PIPE' && inter.resizeElId && inter.dragMoved) {
       blankDoubleTapRef.current = null;
-      st.reconcileElementConnections([inter.resizeElId], cBlocks, bMeta);
+      const affectedIds = [inter.resizeElId, ...(inter.pipeMovedDownstreamIds || [])];
+      inter.pipeMovedDownstreamIds = undefined;
+      st.reconcileElementConnections(affectedIds, cBlocks, bMeta);
     }
 
     // B. AutoCAD 雙向框選結束（空白處左鍵雙擊／單指快點 2 下觸發全圖置中 Zoom Extents）
@@ -4371,6 +4392,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                   {(isSelected || isHovered) && (
                     <SingleElementOverlay
                       el={el}
+                      allElements={elements}
                       isSingleSelected={isSelected && selectedIds.length === 1}
                       hoveredHandleKey={hoveredHandleKey}
                       scaleCtx={scaleCtx}
@@ -5697,6 +5719,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
 interface SingleOverlayProps {
   el: CanvasElement;
+  allElements?: CanvasElement[];
   isSingleSelected: boolean;
   hoveredHandleKey: string | null;
   scaleCtx: { scaleCm: number; scaleM: number };
@@ -5726,6 +5749,7 @@ function getPipeLineWidth(defId: string, strokeWidth?: number): number {
 
 function SingleElementOverlay({
   el,
+  allElements,
   isSingleSelected,
   hoveredHandleKey,
   scaleCtx,
@@ -5961,10 +5985,19 @@ function SingleElementOverlay({
   // 可伸縮管段圖塊（僅 isResizablePipe === true 且具備 2 個接續點）：顯示兩端伸縮手把、固定端實心錨點與半透明淺灰公尺數標籤
   if (isBlockResizablePipe(def, blockMetadata)) {
     const worldCps = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
-    if (worldCps.length !== 2) return null;
+    if (worldCps.length < 2) return null;
     const p1 = worldCps[0];
     const p2 = worldCps[1];
-    const anchorInfo = resolvePipeFixedEndIndex(el, connections, p1.id, p2.id);
+    const effectiveConns = allElements
+      ? buildEffectiveConnectionsForTopology(
+          allElements,
+          connections,
+          customBlocks,
+          blockMetadata,
+          scaleCtx
+        )
+      : connections;
+    const anchorInfo = resolvePipeFixedEndIndex(el, effectiveConns, p1.id, p2.id);
     const lineW = getPipeLineWidth(el.defId, el.strokeWidth);
     const ep = getEndpointVisualMetrics(lineW, endpointSizeScale);
     const h1 = hoveredHandleKey === 'pipe-1';

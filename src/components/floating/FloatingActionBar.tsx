@@ -48,9 +48,8 @@ import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
-  getEffectiveConnectionPoints,
   isBlockResizablePipe,
-  resolvePipeFixedEndIndex,
+  resolvePipeAnchorWithCoincidence,
 } from '../../engine/connectionTopology';
 import {
   extractVisibleSvgColors,
@@ -1856,10 +1855,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const singleResizablePipeInfo = (() => {
     if (!singleEl || !singleDef) return null;
-    if (!isBlockResizablePipe(singleDef, blockMetadata)) return null;
-    const cps = getEffectiveConnectionPoints(singleDef, blockMetadata);
-    if (cps.length !== 2) return null;
-    const anchorInfo = resolvePipeFixedEndIndex(singleEl, connections, cps[0].id, cps[1].id);
+    const anchorInfo = resolvePipeAnchorWithCoincidence(
+      singleEl,
+      elements,
+      connections,
+      customBlocks,
+      blockMetadata,
+      { scaleCm, scaleM }
+    );
+    if (!anchorInfo) return null;
     return {
       el: singleEl,
       def: singleDef,

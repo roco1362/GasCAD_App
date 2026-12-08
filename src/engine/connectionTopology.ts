@@ -55,10 +55,15 @@ export interface TransformPivotInfo {
   worldPt: Point;
 }
 
+/** 雙重保險即時座標重合容差（世界 px；約 0.4mm，兼顧旋轉/縮放浮點誤差與精準貼合判定） */
+export const PIPE_COINCIDENCE_TOLERANCE_PX = 1.5;
+
 export interface PipeResizeTopologyResult {
   ok: boolean;
   reason?: 'NOT_RESIZABLE_PIPE' | 'CLOSED_LOOP';
   elements: CanvasElement[];
+  /** 經雙重保險合併後應持久保留於畫布狀態之雙向接續紀錄 */
+  connections?: BlockConnectionEdge[];
   movedDownstreamIds: string[];
   fixedEndIndex?: 0 | 1;
   delta?: Point;
@@ -173,7 +178,72 @@ export function getInitialPipeLengthM(
   return Math.max(0.05, Number(meters.toFixed(2)));
 }
 
-/** 取得畫布上單一圖塊所有自製接續點的世界座標（管段圖塊自動套用單軸伸縮後端點座標） */
+/**
+ * 計算可伸縮管段於目前 `lengthM` 下應同步寫回本體的本地接續點陣列（`el.snapPoints`）：
+ * - 兩端管口 A / B 精準同步至單軸伸縮後的 `scaledLocalA` / `scaledLocalB`
+ * - 若物件另帶有沿線比例接續點（非 A / B），同步依管軸伸縮比例更新其局部座標
+ */
+export function computeSyncedPipeSnapPoints(
+  el: Pick<CanvasElement, 'lengthM' | 'snapPoints'>,
+  def: BlockDef | undefined,
+  scaleCtx: ScaleContext,
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  prevLengthM?: number
+): ConnectionPoint[] | null {
+  const pipeGeom = getPipeAxisGeometry(el, def, scaleCtx, blockMetadata);
+  if (!pipeGeom) return null;
+
+  const endA: ConnectionPoint = {
+    id: pipeGeom.cpA.id,
+    x: Number(pipeGeom.scaledLocalA.x.toFixed(4)),
+    y: Number(pipeGeom.scaledLocalA.y.toFixed(4)),
+  };
+  const endB: ConnectionPoint = {
+    id: pipeGeom.cpB.id,
+    x: Number(pipeGeom.scaledLocalB.x.toFixed(4)),
+    y: Number(pipeGeom.scaledLocalB.y.toFixed(4)),
+  };
+
+  const extras: ConnectionPoint[] = [];
+  if (Array.isArray(el.snapPoints) && el.snapPoints.length > 0) {
+    const prevGeom =
+      prevLengthM !== undefined
+        ? getPipeAxisGeometry({ lengthM: prevLengthM }, def, scaleCtx, blockMetadata)
+        : null;
+    const oldSpan = prevGeom ? prevGeom.targetLengthPx : pipeGeom.baseLengthPx;
+    const axialRatio = oldSpan > 1e-6 ? pipeGeom.targetLengthPx / oldSpan : pipeGeom.scaleFactor;
+    const { midLocal, unitAxisLocal } = pipeGeom;
+    const nx = -unitAxisLocal.y;
+    const ny = unitAxisLocal.x;
+
+    for (const sp of el.snapPoints) {
+      if (
+        !sp ||
+        typeof sp.id !== 'string' ||
+        sp.id.length === 0 ||
+        !Number.isFinite(sp.x) ||
+        !Number.isFinite(sp.y)
+      ) {
+        continue;
+      }
+      if (sp.id === endA.id || sp.id === endB.id) continue;
+      const rx = sp.x - midLocal.x;
+      const ry = sp.y - midLocal.y;
+      const axial = rx * unitAxisLocal.x + ry * unitAxisLocal.y;
+      const perp = rx * nx + ry * ny;
+      const nextAxial = axial * axialRatio;
+      extras.push({
+        id: sp.id,
+        x: Number((midLocal.x + unitAxisLocal.x * nextAxial + nx * perp).toFixed(4)),
+        y: Number((midLocal.y + unitAxisLocal.y * nextAxial + ny * perp).toFixed(4)),
+      });
+    }
+  }
+
+  return [endA, endB, ...extras];
+}
+
+/** 取得畫布上單一圖塊所有自製接續點的世界座標（可伸縮管段一律套用單軸伸縮後新管口座標，不受舊靜態 snapPoints 遮蔽） */
 export function getElementConnectionWorldPoints(
   el: CanvasElement,
   def: BlockDef | undefined,
@@ -181,23 +251,10 @@ export function getElementConnectionWorldPoints(
   blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): ResolvedConnectionPointWorld[] {
   const pipeGeom = getPipeAxisGeometry(el, def, scaleCtx, blockMetadata);
-  const hasPreservedSnapPoints = Array.isArray(el.snapPoints) && el.snapPoints.length > 0;
-  const cps = hasPreservedSnapPoints
-    ? el.snapPoints!.filter(
-        (cp): cp is ConnectionPoint =>
-          Boolean(cp) &&
-          typeof cp.id === 'string' &&
-          cp.id.length > 0 &&
-          Number.isFinite(cp.x) &&
-          Number.isFinite(cp.y)
-      )
-    : getEffectiveConnectionPoints(def, blockMetadata);
-  if (cps.length === 0) return [];
-
-  if (pipeGeom && !hasPreservedSnapPoints) {
+  if (pipeGeom) {
     const wA = localToWorld(el, pipeGeom.scaledLocalA.x, pipeGeom.scaledLocalA.y);
     const wB = localToWorld(el, pipeGeom.scaledLocalB.x, pipeGeom.scaledLocalB.y);
-    return [
+    const out: ResolvedConnectionPointWorld[] = [
       {
         id: pipeGeom.cpA.id,
         index: 0,
@@ -215,7 +272,44 @@ export function getElementConnectionWorldPoints(
         localY: pipeGeom.scaledLocalB.y,
       },
     ];
+    if (Array.isArray(el.snapPoints) && el.snapPoints.length > 0) {
+      for (const sp of el.snapPoints) {
+        if (
+          !sp ||
+          typeof sp.id !== 'string' ||
+          sp.id.length === 0 ||
+          !Number.isFinite(sp.x) ||
+          !Number.isFinite(sp.y)
+        ) {
+          continue;
+        }
+        if (sp.id === pipeGeom.cpA.id || sp.id === pipeGeom.cpB.id) continue;
+        const w = localToWorld(el, sp.x, sp.y);
+        out.push({
+          id: sp.id,
+          index: out.length,
+          x: w.x,
+          y: w.y,
+          localX: sp.x,
+          localY: sp.y,
+        });
+      }
+    }
+    return out;
   }
+
+  const hasPreservedSnapPoints = Array.isArray(el.snapPoints) && el.snapPoints.length > 0;
+  const cps = hasPreservedSnapPoints
+    ? el.snapPoints!.filter(
+        (cp): cp is ConnectionPoint =>
+          Boolean(cp) &&
+          typeof cp.id === 'string' &&
+          cp.id.length > 0 &&
+          Number.isFinite(cp.x) &&
+          Number.isFinite(cp.y)
+      )
+    : getEffectiveConnectionPoints(def, blockMetadata);
+  if (cps.length === 0) return [];
 
   return cps.map((cp, index) => {
     const w = localToWorld(el, cp.x, cp.y);
@@ -234,6 +328,74 @@ function makeEdgeKey(aEl: string, aCp: string, bEl: string, bCp: string): string
   const left = `${aEl}::${aCp}`;
   const right = `${bEl}::${bCp}`;
   return left < right ? `${left}<->${right}` : `${right}<->${left}`;
+}
+
+/**
+ * 雙重保險合併有效拓撲連線（供管段變長與固定端判定共用）：
+ * 1. 保險層一：保留既有的持久化雙向接續紀錄（`connections`）中雙方物件與接續點皆存在之連線；
+ * 2. 保險層二：即時比對畫布所有物件接續點的世界座標，凡距離 <= `tolerancePx`（預設 1.5px ≈ 0.4mm）者
+ *    自動補齊為相連管件，確保微調貼齊或舊檔載入之黏附管件在管段變長時絕不脫落。
+ */
+export function buildEffectiveConnectionsForTopology(
+  elements: CanvasElement[],
+  connections: BlockConnectionEdge[],
+  customBlocks: CustomBlockRecord[],
+  blockMetadata: Record<string, BlockAttributesConfig>,
+  scaleCtx: ScaleContext,
+  tolerancePx = PIPE_COINCIDENCE_TOLERANCE_PX
+): BlockConnectionEdge[] {
+  const elMap = new Map(elements.map((el) => [el.id, el]));
+  const cpWorldByEl = new Map<string, ResolvedConnectionPointWorld[]>();
+  const cpSetByEl = new Map<string, Set<string>>();
+
+  for (const el of elements) {
+    const def = getDefById(el.defId, customBlocks);
+    const pts = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+    if (pts.length > 0) {
+      cpWorldByEl.set(el.id, pts);
+      cpSetByEl.set(el.id, new Set(pts.map((p) => p.id)));
+    }
+  }
+
+  const merged: BlockConnectionEdge[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const edge of connections) {
+    if (edge.fromElId === edge.toElId) continue;
+    if (!elMap.has(edge.fromElId) || !elMap.has(edge.toElId)) continue;
+    const fromSet = cpSetByEl.get(edge.fromElId);
+    const toSet = cpSetByEl.get(edge.toElId);
+    if (!fromSet?.has(edge.fromCpId) || !toSet?.has(edge.toCpId)) continue;
+    const key = makeEdgeKey(edge.fromElId, edge.fromCpId, edge.toElId, edge.toCpId);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    merged.push(edge);
+  }
+
+  const entries = Array.from(cpWorldByEl.entries());
+  for (let i = 0; i < entries.length; i += 1) {
+    const [elAId, ptsA] = entries[i];
+    for (let j = i + 1; j < entries.length; j += 1) {
+      const [elBId, ptsB] = entries[j];
+      for (const ptA of ptsA) {
+        for (const ptB of ptsB) {
+          if (Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y) > tolerancePx) continue;
+          const key = makeEdgeKey(elAId, ptA.id, elBId, ptB.id);
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          merged.push({
+            id: `conn_${key}`,
+            fromElId: elAId,
+            fromCpId: ptA.id,
+            toElId: elBId,
+            toCpId: ptB.id,
+          });
+        }
+      }
+    }
+  }
+
+  return merged;
 }
 
 /**
@@ -561,10 +723,55 @@ export function collectDownstreamElementsBFS(
 }
 
 /**
- * 管段圖塊變更尺寸（公尺數與可選角度）並同步推移整串下游圖塊：
- * - 固定端世界座標完全不動
+ * 結合「持久化接續邊 + 即時世界座標重合（1.5px）」判定可伸縮管段目前之固定端與錨點狀態，
+ * 供畫布端點把手顯示與浮動列「固定 A/B」按鈕與實際變長運算 100% 保持一致。
+ */
+export function resolvePipeAnchorWithCoincidence(
+  el: CanvasElement,
+  elements: CanvasElement[],
+  connections: BlockConnectionEdge[],
+  customBlocks: CustomBlockRecord[],
+  blockMetadata: Record<string, BlockAttributesConfig>,
+  scaleCtx: ScaleContext,
+  tolerancePx = PIPE_COINCIDENCE_TOLERANCE_PX
+): {
+  fixedEndIndex: 0 | 1;
+  connectedA: boolean;
+  connectedB: boolean;
+  canToggleAnchor: boolean;
+  effectiveConnections: BlockConnectionEdge[];
+} | null {
+  const def = getDefById(el.defId, customBlocks);
+  if (!isBlockResizablePipe(def, blockMetadata)) return null;
+  const worldCps = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+  if (worldCps.length < 2) return null;
+  const effectiveConnections = buildEffectiveConnectionsForTopology(
+    elements,
+    connections,
+    customBlocks,
+    blockMetadata,
+    scaleCtx,
+    tolerancePx
+  );
+  const anchorInfo = resolvePipeFixedEndIndex(
+    el,
+    effectiveConnections,
+    worldCps[0].id,
+    worldCps[1].id
+  );
+  return {
+    ...anchorInfo,
+    effectiveConnections,
+  };
+}
+
+/**
+ * 管段圖塊變更尺寸（公尺數與可選角度）並同步推移整串下游圖塊（核心不可覆蓋幾何規則）：
+ * - 雙重保險：變長前合併「持久化雙向接續紀錄」與「即時世界座標重合（<= 1.5px）」建立完整拓撲圖
+ * - 固定端世界座標完全不動，絕不斷開既有接續關係
+ * - 本體活動端接續點與沿線比例接續點即時同步寫回 `nextPipe.snapPoints`
  * - 可動端沿管軸更新至新世界座標 B_new，計算位移 ΔP = B_new - B_old
- * - 下游 BFS 走訪出的整串圖塊同步平行推移 ΔP，所有接續點保持 100% 緊密接合不脫落
+ * - 下游 BFS 走訪出的整串連通圖塊（排除固定端一側）同步平行推移 ΔP，所有接續點保持 100% 緊密黏附
  * - 若形成封閉迴路則阻止變形並回傳 CLOSED_LOOP
  */
 export function computePipeResizeWithTopology(
@@ -579,21 +786,31 @@ export function computePipeResizeWithTopology(
 ): PipeResizeTopologyResult {
   const pipeEl = elements.find((e) => e.id === pipeElId);
   if (!pipeEl) {
-    return { ok: false, reason: 'NOT_RESIZABLE_PIPE', elements, movedDownstreamIds: [] };
+    return { ok: false, reason: 'NOT_RESIZABLE_PIPE', elements, connections, movedDownstreamIds: [] };
   }
   const def = getDefById(pipeEl.defId, customBlocks);
   if (!isBlockResizablePipe(def, blockMetadata)) {
-    return { ok: false, reason: 'NOT_RESIZABLE_PIPE', elements, movedDownstreamIds: [] };
+    return { ok: false, reason: 'NOT_RESIZABLE_PIPE', elements, connections, movedDownstreamIds: [] };
   }
 
   const oldWorldPts = getElementConnectionWorldPoints(pipeEl, def, scaleCtx, blockMetadata);
-  if (oldWorldPts.length !== 2) {
-    return { ok: false, reason: 'NOT_RESIZABLE_PIPE', elements, movedDownstreamIds: [] };
+  if (oldWorldPts.length < 2) {
+    return { ok: false, reason: 'NOT_RESIZABLE_PIPE', elements, connections, movedDownstreamIds: [] };
   }
+
+  // 雙重保險：合併既有持久化接續邊 + 即時世界座標重合（<= 1.5px）
+  const effectiveConnections = buildEffectiveConnectionsForTopology(
+    elements,
+    connections,
+    customBlocks,
+    blockMetadata,
+    scaleCtx,
+    PIPE_COINCIDENCE_TOLERANCE_PX
+  );
 
   const anchorInfo = resolvePipeFixedEndIndex(
     pipeEl,
-    connections,
+    effectiveConnections,
     oldWorldPts[0].id,
     oldWorldPts[1].id
   );
@@ -607,13 +824,14 @@ export function computePipeResizeWithTopology(
   const { hasLoop, downstreamIds } = collectDownstreamElementsBFS(
     pipeEl.id,
     movingPtOld.id,
-    connections
+    effectiveConnections
   );
   if (hasLoop) {
     return {
       ok: false,
       reason: 'CLOSED_LOOP',
       elements,
+      connections: effectiveConnections,
       movedDownstreamIds: [],
       fixedEndIndex,
     };
@@ -626,6 +844,18 @@ export function computePipeResizeWithTopology(
     omitDraw: false,
     ...(options.newAngleDeg !== undefined ? { angle: normalizeAngleDeg(options.newAngleDeg) } : {}),
   };
+
+  // 同步更新管段本體的 snapPoints 至伸縮後的新管口與沿線比例座標
+  const syncedSnapPoints = computeSyncedPipeSnapPoints(
+    candidatePipe,
+    def,
+    scaleCtx,
+    blockMetadata,
+    pipeEl.lengthM
+  );
+  if (syncedSnapPoints) {
+    candidatePipe.snapPoints = syncedSnapPoints;
+  }
 
   const afterPtsRaw = getElementConnectionWorldPoints(candidatePipe, def, scaleCtx, blockMetadata);
   const fixedPtAfterRaw = afterPtsRaw[fixedEndIndex];
@@ -654,10 +884,18 @@ export function computePipeResizeWithTopology(
   const nextElements = elements.map((item) => {
     if (item.id === pipeEl.id) return nextPipe;
     if (downstreamIds.has(item.id)) {
+      const itemDef = getDefById(item.defId, customBlocks);
+      const itemSyncedSnap =
+        Array.isArray(item.snapPoints) &&
+        item.snapPoints.length > 0 &&
+        isBlockResizablePipe(itemDef, blockMetadata)
+          ? computeSyncedPipeSnapPoints(item, itemDef, scaleCtx, blockMetadata, item.lengthM)
+          : null;
       return {
         ...item,
         x: Number((item.x + delta.x).toFixed(4)),
         y: Number((item.y + delta.y).toFixed(4)),
+        ...(itemSyncedSnap ? { snapPoints: itemSyncedSnap } : {}),
       };
     }
     return item;
@@ -666,6 +904,7 @@ export function computePipeResizeWithTopology(
   return {
     ok: true,
     elements: nextElements,
+    connections: effectiveConnections,
     movedDownstreamIds: Array.from(downstreamIds),
     fixedEndIndex,
     delta,
