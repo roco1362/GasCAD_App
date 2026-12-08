@@ -45,6 +45,7 @@ interface LibraryState {
   deletedBuiltinIds: string[];
   customBlocks: CustomBlockRecord[];
   categoryOrder: Partial<Record<LibraryCategoryId, string[]>>;
+  categoryListOrder: string[];
   blockGroups: LibraryBlockGroup[];
   customCategories: CustomLibraryCategory[];
   deletedBuiltinCategoryIds: string[];
@@ -61,6 +62,7 @@ interface LibraryState {
   renameCustomCategory: (id: string, name: string) => boolean;
   deleteCustomCategory: (id: string) => void;
   deleteCategory: (id: LibraryCategoryId) => void;
+  reorderCategories: (orderedIds: string[]) => void;
   toggleFavorite: (defId: string) => void;
   insertCustomBlock: (block: CustomBlockRecord, targetCategory: LibraryCategoryId, insertIndex: number) => void;
   reorderBlock: (draggedEntryId: string, targetCategory: LibraryCategoryId, toIndex: number) => void;
@@ -384,6 +386,47 @@ function isValidCategoryId(
   return customCategories.some((c) => c.id === catId);
 }
 
+export interface OrderedLibraryCategory {
+  id: Exclude<LibraryCategoryId, 'FAVORITES'>;
+  label: string;
+  isBuiltin: boolean;
+}
+
+/** 取得依照 categoryListOrder 排序後之所有可用類別（不含 FAVORITES） */
+export function getOrderedLibraryCategories(
+  customCategories: CustomLibraryCategory[] = [],
+  deletedBuiltinCategoryIds: string[] = [],
+  categoryListOrder: string[] = []
+): OrderedLibraryCategory[] {
+  const builtins: OrderedLibraryCategory[] = LIBRARY_CATEGORIES.filter(
+    (c) => c.id !== 'FAVORITES' && !deletedBuiltinCategoryIds.includes(c.id)
+  ).map((c) => ({
+    id: c.id as Exclude<LibraryCategoryId, 'FAVORITES'>,
+    label: c.shortLabel,
+    isBuiltin: true,
+  }));
+  const customs: OrderedLibraryCategory[] = customCategories.map((c) => ({
+    id: c.id as Exclude<LibraryCategoryId, 'FAVORITES'>,
+    label: c.name,
+    isBuiltin: false,
+  }));
+  const all = [...builtins, ...customs];
+  if (!Array.isArray(categoryListOrder) || categoryListOrder.length === 0) {
+    return all;
+  }
+  const orderIndex = new Map<string, number>();
+  categoryListOrder.forEach((id, idx) => {
+    if (!orderIndex.has(id)) orderIndex.set(id, idx);
+  });
+  return all
+    .map((item, fallbackIdx) => ({
+      item,
+      rank: orderIndex.has(item.id) ? orderIndex.get(item.id)! : 10000 + fallbackIdx,
+    }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((x) => x.item);
+}
+
 type PersistableLibrarySlice = Pick<
   LibraryState,
   | 'revision'
@@ -392,6 +435,7 @@ type PersistableLibrarySlice = Pick<
   | 'deletedBuiltinIds'
   | 'customBlocks'
   | 'categoryOrder'
+  | 'categoryListOrder'
   | 'blockGroups'
   | 'customCategories'
   | 'deletedBuiltinCategoryIds'
@@ -413,6 +457,7 @@ function buildPayloadFromSlice(s: PersistableLibrarySlice, revision: number): Li
     deletedBuiltinIds: s.deletedBuiltinIds,
     customBlocks: s.customBlocks,
     categoryOrder: s.categoryOrder,
+    categoryListOrder: s.categoryListOrder,
     blockGroups: s.blockGroups,
     customCategories: s.customCategories,
     deletedBuiltinCategoryIds: s.deletedBuiltinCategoryIds,
@@ -459,6 +504,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   deletedBuiltinIds: syncSeed ? syncSeed.deletedBuiltinIds : [],
   customBlocks: syncSeed ? syncSeed.customBlocks : [],
   categoryOrder: syncSeed ? syncSeed.categoryOrder : {},
+  categoryListOrder: syncSeed?.categoryListOrder || [],
   blockGroups: syncSeed?.blockGroups || [],
   customCategories: initialCustomCategories,
   deletedBuiltinCategoryIds: initialDeletedBuiltinCats,
@@ -559,6 +605,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinIds: nextDeletedBuiltinIds,
       customBlocks: nextCustomBlocks,
       categoryOrder: cleaned.categoryOrder,
+      categoryListOrder:
+        hasUnsavedInMemoryAdditions && cur.categoryListOrder.length > 0
+          ? cur.categoryListOrder
+          : data.categoryListOrder || [],
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
@@ -620,6 +670,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         deletedBuiltinIds: incoming.deletedBuiltinIds,
         customBlocks: incoming.customBlocks,
         categoryOrder: cleaned.categoryOrder,
+        categoryListOrder: incoming.categoryListOrder || [],
         blockGroups: cleaned.blockGroups,
         customCategories: nextCats,
         deletedBuiltinCategoryIds: nextDelCats,
@@ -665,6 +716,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinIds: incoming.deletedBuiltinIds,
       customBlocks: incoming.customBlocks,
       categoryOrder: cleaned.categoryOrder,
+      categoryListOrder: incoming.categoryListOrder || [],
       blockGroups: cleaned.blockGroups,
       customCategories: nextCats,
       deletedBuiltinCategoryIds: nextDelCats,
@@ -718,11 +770,19 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       createdAt: new Date().toISOString(),
     };
     const nextCustomCategories = [...s.customCategories, created];
+    const nextCategoryListOrder =
+      s.categoryListOrder.length > 0 ? [...s.categoryListOrder, created.id] : s.categoryListOrder;
     set({
       customCategories: nextCustomCategories,
+      categoryListOrder: nextCategoryListOrder,
       activeCategory: created.id,
     });
-    persistState({ ...get(), customCategories: nextCustomCategories, activeCategory: created.id });
+    persistState({
+      ...get(),
+      customCategories: nextCustomCategories,
+      categoryListOrder: nextCategoryListOrder,
+      activeCategory: created.id,
+    });
     return created;
   },
 
@@ -781,6 +841,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       nextCustomBlocks,
       s.blockMetadata
     );
+    const nextCategoryListOrder = s.categoryListOrder.filter((cid) => cid !== id);
     const nextActiveCategory = s.activeCategory === id ? 'FAVORITES' : s.activeCategory;
 
     set({
@@ -790,6 +851,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       favorites: nextFavorites,
       blockGroups: cleaned.blockGroups,
       categoryOrder: cleaned.categoryOrder,
+      categoryListOrder: nextCategoryListOrder,
       activeCategory: nextActiveCategory,
     });
     persistState({
@@ -801,7 +863,21 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       favorites: nextFavorites,
       blockGroups: cleaned.blockGroups,
       categoryOrder: cleaned.categoryOrder,
+      categoryListOrder: nextCategoryListOrder,
     });
+  },
+
+  reorderCategories: (orderedIds) => {
+    const s = get();
+    const seen = new Set<string>();
+    const nextList: string[] = [];
+    for (const id of orderedIds) {
+      if (!id || id === 'FAVORITES' || seen.has(id)) continue;
+      seen.add(id);
+      nextList.push(id);
+    }
+    set({ categoryListOrder: nextList });
+    persistState({ ...get(), categoryListOrder: nextList });
   },
 
   toggleFavorite: (defId) => {
@@ -1549,6 +1625,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinIds: s.deletedBuiltinIds,
       customBlocks: s.customBlocks,
       categoryOrder: s.categoryOrder,
+      categoryListOrder: s.categoryListOrder,
       blockGroups: s.blockGroups,
       customCategories: s.customCategories,
       deletedBuiltinCategoryIds: s.deletedBuiltinCategoryIds,
@@ -1579,6 +1656,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const nextCategoryOrder = merge
       ? { ...s.categoryOrder, ...(data.categoryOrder || {}) }
       : data.categoryOrder || {};
+
+    const incomingCatListOrder = Array.isArray(data.categoryListOrder) ? data.categoryListOrder : [];
+    const nextCategoryListOrder = merge
+      ? s.categoryListOrder.length > 0
+        ? Array.from(new Set([...s.categoryListOrder, ...incomingCatListOrder]))
+        : incomingCatListOrder
+      : incomingCatListOrder;
 
     const incomingGroups = Array.isArray(data.blockGroups) ? data.blockGroups : [];
     const existingGroupIds = new Set(s.blockGroups.map((g) => g.id));
@@ -1634,6 +1718,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       favorites: nextFavorites,
       deletedBuiltinIds: nextDeletedBuiltins,
       categoryOrder: cleaned.categoryOrder,
+      categoryListOrder: nextCategoryListOrder,
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
@@ -1647,6 +1732,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       favorites: nextFavorites,
       deletedBuiltinIds: nextDeletedBuiltins,
       categoryOrder: cleaned.categoryOrder,
+      categoryListOrder: nextCategoryListOrder,
       blockGroups: cleaned.blockGroups,
       customCategories: nextCustomCategories,
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,

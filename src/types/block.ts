@@ -200,6 +200,8 @@ export interface LibraryStoragePayload {
   activeCategory?: LibraryCategoryId;
   /** 各圖塊（內建與自訂）的預設屬性覆寫設定 */
   blockMetadata?: Record<string, BlockAttributesConfig>;
+  /** 右側圖塊庫類別的顯示順序（不含 FAVORITES） */
+  categoryListOrder?: string[];
   /** 跨專案持久化「物料編號-前3碼」下「規格 ↔ 物料編號-後6碼」雙向記憶庫 */
   specSuffixCatalog?: SpecSuffixCatalog;
   /** 物料編號格式遷移版本（1 = 已遷移至前 3 碼 + 後 6 碼） */
