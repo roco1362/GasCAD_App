@@ -327,7 +327,7 @@ describe('GitHub 私有 Gist 跨裝置雲端同步 (mergeLibraryForCloud / merge
         captured.body = JSON.parse(String(init?.body || '{}'));
         return new Response(JSON.stringify({ id: 'gist_secret_123' }), { status: 201 });
       }
-      if (url === 'https://api.github.com/gists/gist_secret_123' && method === 'GET') {
+      if (url.startsWith('https://api.github.com/gists/gist_secret_123') && method === 'GET') {
         return new Response(
           JSON.stringify({
             id: 'gist_secret_123',
