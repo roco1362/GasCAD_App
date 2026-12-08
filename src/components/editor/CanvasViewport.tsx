@@ -314,6 +314,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const connections = useEditorStore((s) => s.connections);
   const selectedIds = useEditorStore((s) => s.selectedIds);
   const transformPreview = useEditorStore((s) => s.transformPreview);
+  const renderVersion = useEditorStore((s) => s.renderVersion);
   const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
@@ -4004,6 +4005,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               return (
                 <g key={el.id} data-el-id={el.id} className="canvas-el">
                   <g
+                    key={`svg-${el.id}-${renderVersion}`}
                     transform={getElementTransformAttr(el)}
                     style={
                       isHovered
@@ -4054,6 +4056,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               return (
                 <g key={el.id} data-el-id={el.id} className="canvas-el">
                   <g
+                    key={`svg-${el.id}-${renderVersion}`}
                     transform={getElementTransformAttr(el)}
                     style={
                       isHovered
@@ -4106,6 +4109,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               return (
                 <g key={el.id} data-el-id={el.id} className="canvas-el">
                   <g
+                    key={`svg-${el.id}-${renderVersion}`}
                     transform={getElementTransformAttr(el)}
                     style={
                       isInlineEditing
