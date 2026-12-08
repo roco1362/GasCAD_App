@@ -4,6 +4,7 @@ import { DEFAULT_FAVORITE_BLOCK_IDS, LIBRARY_CATEGORIES } from '../constants/cat
 import { BUILTIN_BLOCK_DEFS, customRecordToBlockDef } from '../data/blocks';
 import { classifyHexColor } from '../engine/elementColor';
 import {
+  combinePartCode,
   mergeSpecSuffixCatalogs,
   migrateLibraryPartCodes,
   normalizePartCodeSegment,
@@ -132,6 +133,19 @@ export function resolveEffectiveBlockDef(
         ? ownerGroup.partCodePrefix
         : base.partCodePrefix || legacyMeta.prefix
   );
+  const resolvedPartCodeSuffix = normalizePartCodeSegment(
+    meta?.partCodeSuffix !== undefined
+      ? meta.partCodeSuffix
+      : ownerGroup?.partCodeSuffix !== undefined
+        ? ownerGroup.partCodeSuffix
+        : base.partCodeSuffix || legacyMeta.suffix
+  );
+  const resolvedSpec =
+    meta?.spec !== undefined
+      ? meta.spec
+      : ownerGroup?.spec !== undefined
+        ? ownerGroup.spec
+        : base.diameter;
 
   const resolvedHasMaterialAttrs =
     meta?.hasMaterialAttrs !== undefined
@@ -158,10 +172,16 @@ export function resolveEffectiveBlockDef(
     ...base,
     name: resolvedName,
     category: resolvedCategory,
-    partCode: meta?.partCode !== undefined ? meta.partCode : base.partCode,
+    partCode:
+      resolvedPartCodePrefix || resolvedPartCodeSuffix
+        ? combinePartCode(resolvedPartCodePrefix, resolvedPartCodeSuffix)
+        : meta?.partCode !== undefined
+          ? meta.partCode
+          : base.partCode,
     partCodePrefix: resolvedPartCodePrefix || undefined,
+    partCodeSuffix: resolvedPartCodeSuffix || undefined,
     hasMaterialAttrs: resolvedHasMaterialAttrs,
-    diameter: meta?.spec !== undefined ? meta.spec : base.diameter,
+    diameter: resolvedSpec,
     material: meta?.material !== undefined ? meta.material : base.material,
     defaultColor: resolvedDefaultColor,
     measureMode: resolvedMeasureMode,
@@ -977,6 +997,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     if (mergedMeta.partCodePrefix !== undefined) {
       mergedMeta.partCodePrefix = normalizePartCodeSegment(mergedMeta.partCodePrefix);
     }
+    if (mergedMeta.partCodeSuffix !== undefined) {
+      mergedMeta.partCodeSuffix = normalizePartCodeSegment(mergedMeta.partCodeSuffix);
+    }
+    if (mergedMeta.spec !== undefined) {
+      mergedMeta.spec = mergedMeta.spec.trim();
+    }
+    if (mergedMeta.partCodePrefix !== undefined || mergedMeta.partCodeSuffix !== undefined) {
+      mergedMeta.partCode = combinePartCode(mergedMeta.partCodePrefix, mergedMeta.partCodeSuffix);
+    }
     if (mergedMeta.defaultColor === '') {
       delete mergedMeta.defaultColor;
     }
@@ -991,22 +1020,35 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       patch.partCodePrefix !== undefined
         ? normalizePartCodeSegment(patch.partCodePrefix)
         : undefined;
+    const normalizedSuffix =
+      patch.partCodeSuffix !== undefined
+        ? normalizePartCodeSegment(patch.partCodeSuffix)
+        : undefined;
 
     // 若為自訂圖塊，同步更新 customBlocks 紀錄（個別圖塊微調不強行覆寫所屬圖塊群其他成員）
     const nextCustomBlocks = state.customBlocks.map((cb) => {
       if (cb.id !== defId) return cb;
+      const nextP =
+        normalizedPrefix !== undefined ? normalizedPrefix || undefined : cb.partCodePrefix;
+      const nextS =
+        normalizedSuffix !== undefined ? normalizedSuffix || undefined : cb.partCodeSuffix;
       return {
         ...cb,
         name: renamedTo || cb.name,
         category: patch.category || cb.category,
-        partCode: patch.partCode !== undefined ? patch.partCode : cb.partCode,
-        partCodePrefix:
-          normalizedPrefix !== undefined ? normalizedPrefix || undefined : cb.partCodePrefix,
+        partCode:
+          patch.partCode !== undefined
+            ? patch.partCode
+            : normalizedPrefix !== undefined || normalizedSuffix !== undefined
+              ? combinePartCode(nextP, nextS)
+              : cb.partCode,
+        partCodePrefix: nextP,
+        partCodeSuffix: nextS,
         hasMaterialAttrs:
           patch.hasMaterialAttrs !== undefined
             ? Boolean(patch.hasMaterialAttrs)
             : cb.hasMaterialAttrs,
-        spec: patch.spec !== undefined ? patch.spec : cb.spec,
+        spec: patch.spec !== undefined ? patch.spec.trim() : cb.spec,
         material: patch.material !== undefined ? patch.material : cb.material,
         defaultColor:
           patch.defaultColor !== undefined ? patch.defaultColor || undefined : cb.defaultColor,
@@ -1052,6 +1094,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       attrs.partCodePrefix !== undefined
         ? normalizePartCodeSegment(attrs.partCodePrefix)
         : target.partCodePrefix;
+    const nextSuffix =
+      attrs.partCodeSuffix !== undefined
+        ? normalizePartCodeSegment(attrs.partCodeSuffix)
+        : target.partCodeSuffix;
+    const nextSpec = attrs.spec !== undefined ? attrs.spec.trim() : target.spec;
     const nextBaseCategory =
       attrs.category !== undefined ? attrs.category : target.baseCategory;
     const nextMeasureMode =
@@ -1076,6 +1123,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       ...target,
       name: nextName || target.name,
       partCodePrefix: nextPrefix || undefined,
+      partCodeSuffix: nextSuffix || undefined,
+      spec: nextSpec !== undefined ? nextSpec : target.spec,
       baseCategory: nextBaseCategory,
       measureMode: nextMeasureMode,
       hasMaterialAttrs: nextHasMaterialAttrs,
@@ -1084,7 +1133,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     const nextGroups = state.blockGroups.map((g) => (g.id === groupId ? updatedGroup : g));
 
-    // 圖塊群層級設定的 4 項基礎屬性自動套用至群內全體成員（清除舊的成員層級覆寫，保留個別接續點與管段設定）
+    // 圖塊群層級設定的 6 項物料屬性自動套用至群內全體成員（清除舊的成員層級覆寫，保留個別接續點與管段設定）
     const nextMetadata: Record<string, BlockAttributesConfig> = { ...state.blockMetadata };
     for (const memberId of target.memberIds) {
       const prev = nextMetadata[memberId];
@@ -1092,6 +1141,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       const cleanedMeta: BlockAttributesConfig = { ...prev };
       if (attrs.name !== undefined) delete cleanedMeta.name;
       if (attrs.partCodePrefix !== undefined) delete cleanedMeta.partCodePrefix;
+      if (attrs.partCodeSuffix !== undefined) delete cleanedMeta.partCodeSuffix;
+      if (attrs.spec !== undefined) delete cleanedMeta.spec;
+      if (attrs.partCodePrefix !== undefined || attrs.partCodeSuffix !== undefined) {
+        delete cleanedMeta.partCode;
+      }
       if (attrs.category !== undefined) delete cleanedMeta.category;
       if (attrs.measureMode !== undefined) delete cleanedMeta.measureMode;
       if (attrs.hasMaterialAttrs !== undefined) delete cleanedMeta.hasMaterialAttrs;
@@ -1104,11 +1158,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const memberSet = new Set(target.memberIds);
     const nextCustomBlocks = state.customBlocks.map((cb) => {
       if (!memberSet.has(cb.id)) return cb;
+      const memberP =
+        attrs.partCodePrefix !== undefined ? nextPrefix || undefined : cb.partCodePrefix;
+      const memberS =
+        attrs.partCodeSuffix !== undefined ? nextSuffix || undefined : cb.partCodeSuffix;
       return {
         ...cb,
         name: nextName || cb.name,
-        partCodePrefix:
-          attrs.partCodePrefix !== undefined ? nextPrefix || undefined : cb.partCodePrefix,
+        partCodePrefix: memberP,
+        partCodeSuffix: memberS,
+        partCode:
+          attrs.partCodePrefix !== undefined || attrs.partCodeSuffix !== undefined
+            ? combinePartCode(memberP, memberS)
+            : cb.partCode,
+        spec: attrs.spec !== undefined ? nextSpec : cb.spec,
         measureMode: nextMeasureMode || cb.measureMode,
         hasMaterialAttrs:
           nextHasMaterialAttrs !== undefined ? nextHasMaterialAttrs : cb.hasMaterialAttrs,
@@ -1191,8 +1254,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       };
     }
 
-    const legacyPrefix = splitLegacyPartCode(resolved.partCode).prefix;
-    const prefix = normalizePartCodeSegment(resolved.partCodePrefix || legacyPrefix);
+    const legacy = splitLegacyPartCode(resolved.partCode);
+    const prefix = normalizePartCodeSegment(resolved.partCodePrefix || legacy.prefix);
+    const suffix = normalizePartCodeSegment(resolved.partCodeSuffix || legacy.suffix);
+    const spec = (resolved.diameter ?? '').trim();
     const colorRole = resolved.defaultColor ? classifyHexColor(resolved.defaultColor) : 'NEW';
     const installStatus: 'NEW' | 'EXISTING' = colorRole === 'EXISTING' ? 'EXISTING' : 'NEW';
     const strokeColor =
@@ -1204,11 +1269,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     return {
       blockName: resolved.name,
-      // 階段 1 僅繼承 4 項基礎屬性（名稱 / 前4碼 / 分類 / 單位）；規格與後5碼留待畫布階段 2 補齊
-      partCode: '',
+      // 完整繼承 6 項物料屬性（名稱 / 前3碼 / 後6碼 / 分類 / 單位 / 規格）
+      partCode: combinePartCode(prefix, suffix),
       partCodePrefix: prefix,
-      partCodeSuffix: '',
-      diameter: '',
+      partCodeSuffix: suffix,
+      diameter: spec,
       material: resolved.material ?? '',
       strokeColor,
       blockCategory: resolvedCategory,

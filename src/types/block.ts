@@ -33,34 +33,38 @@ export interface ConnectionPoint {
   y: number;
 }
 
-/** 同一「物料編號-前4碼」下的「規格 ↔ 物料編號-後5碼」雙向記憶項目 */
+/** 同一「物料編號-前3碼」下的「規格 ↔ 物料編號-後6碼」雙向記憶項目 */
 export interface SpecSuffixEntry {
   spec: string;
   suffix: string;
   updatedAt: string;
 }
 
-/** 規格 ↔ 物料編號-後5碼對照記憶庫（key 為正規化大寫前4碼，例：'A010'） */
+/** 規格 ↔ 物料編號-後6碼對照記憶庫（key 為正規化大寫前3碼，例：'A01'） */
 export type SpecSuffixCatalog = Record<string, SpecSuffixEntry[]>;
 
-/** 圖塊群／圖塊階段 1 的 4 項基礎屬性（名稱 / 物料編號-前4碼 / 分類 / 單位）＋有屬性圖塊開關 */
+/** 圖塊群／圖塊的 6 項物料屬性（名稱 / 前3碼 / 後6碼 / 分類 / 單位 / 規格）＋有屬性圖塊開關 */
 export interface GroupBaseMaterialAttributes {
   name?: string;
   partCodePrefix?: string;
+  partCodeSuffix?: string;
   category?: Exclude<LibraryCategoryId, 'FAVORITES'>;
   measureMode?: BlockMeasureMode;
+  spec?: string;
   hasMaterialAttrs?: boolean;
   defaultColor?: string;
 }
 
-/** 圖塊預設屬性（階段 1 基礎 4 項 / 顏色 / 自製接續點 / 可伸縮管段） */
+/** 圖塊預設屬性（6 項物料屬性 / 顏色 / 自製接續點 / 可伸縮管段） */
 export interface BlockAttributesConfig {
   name?: string;
-  /** 舊版完整物料編號（向下相容） */
+  /** 完整物料編號（前3碼-後6碼） */
   partCode?: string;
-  /** 階段 1：物料編號-前4碼（例：A010） */
+  /** 物料編號-前3碼（例：A01） */
   partCodePrefix?: string;
-  /** 是否為「有屬性圖塊」（預設由顏色紅/藍推斷；false 代表無屬性圖塊） */
+  /** 物料編號-後6碼（例：000025） */
+  partCodeSuffix?: string;
+  /** 是否為「有屬性圖塊」（false 代表無屬性圖塊，不計 BOM） */
   hasMaterialAttrs?: boolean;
   spec?: string;
   material?: string;
@@ -84,9 +88,11 @@ export interface BlockDef {
   isFrame?: boolean;
   isCustom?: boolean;
   partCode?: string;
-  /** 階段 1：物料編號-前4碼（例：A010） */
+  /** 物料編號-前3碼（例：A01） */
   partCodePrefix?: string;
-  /** 是否為「有屬性圖塊」（未指定時依顏色紅/藍推斷） */
+  /** 物料編號-後6碼（例：000025） */
+  partCodeSuffix?: string;
+  /** 是否為「有屬性圖塊」 */
   hasMaterialAttrs?: boolean;
   material?: string;
   diameter?: string;
@@ -115,9 +121,11 @@ export interface CustomBlockRecord {
   name: string;
   category: Exclude<LibraryCategoryId, 'FAVORITES'>;
   partCode?: string;
-  /** 階段 1：物料編號-前4碼（例：A010） */
+  /** 物料編號-前3碼（例：A01） */
   partCodePrefix?: string;
-  /** 是否為「有屬性圖塊」（未指定時依顏色紅/藍推斷） */
+  /** 物料編號-後6碼（例：000025） */
+  partCodeSuffix?: string;
+  /** 是否為「有屬性圖塊」 */
   hasMaterialAttrs?: boolean;
   spec?: string;
   material?: string;
@@ -135,18 +143,22 @@ export interface CustomBlockRecord {
   createdAt: string;
 }
 
-/** 右側圖塊庫的「圖塊群」（同類型多個圖塊收納於一格，第 0 顆固定為代表封面，長按往左橫向展開列；群內圖塊自動繼承階段 1 基礎 4 項屬性） */
+/** 右側圖塊庫的「圖塊群」（同類型多個圖塊收納於一格，第 0 顆固定為代表封面，長按往左橫向展開列；群內圖塊自動繼承 6 項物料屬性） */
 export interface LibraryBlockGroup {
   id: string;
   category: LibraryCategoryId;
-  /** 圖塊群共享名稱（基礎屬性 1） */
+  /** 圖塊群共享名稱（屬性 1） */
   name?: string;
-  /** 圖塊群共享物料編號-前4碼（基礎屬性 2） */
+  /** 圖塊群共享物料編號-前3碼（屬性 2） */
   partCodePrefix?: string;
-  /** 圖塊群共享物料分類（基礎屬性 3） */
+  /** 圖塊群共享物料編號-後6碼（屬性 3） */
+  partCodeSuffix?: string;
+  /** 圖塊群共享物料分類（屬性 4） */
   baseCategory?: Exclude<LibraryCategoryId, 'FAVORITES'>;
-  /** 圖塊群共享單位（基礎屬性 4：METER=M / UNIT=只） */
+  /** 圖塊群共享單位（屬性 5：METER=M / UNIT=只） */
   measureMode?: BlockMeasureMode;
+  /** 圖塊群共享規格（屬性 6） */
+  spec?: string;
   /** 圖塊群是否為有屬性圖塊 */
   hasMaterialAttrs?: boolean;
   /** 圖塊群預設顯示顏色 */

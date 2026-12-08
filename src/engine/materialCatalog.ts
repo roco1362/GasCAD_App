@@ -307,7 +307,7 @@ export function resolveElementMaterialState(
     def.name ||
     '';
 
-  // 2 & 3. 物料編號-前4碼 & 物料編號-後5碼（完整相容新兩階段欄位與舊版單欄 partCode）
+  // 2 & 3. 物料編號-前3碼 & 物料編號-後6碼（完整相容新欄位與舊版單欄 partCode）
   const legacyFromEl = splitLegacyPartCode(el.partCode);
   const legacyFromMeta = splitLegacyPartCode(meta?.partCode ?? def.partCode);
   const isTwoStageElement =
@@ -323,7 +323,14 @@ export function resolveElementMaterialState(
         def.partCodePrefix ||
         legacyFromMeta.prefix
     );
-    partCodeSuffix = normalizePartCodeSegment(el.partCodeSuffix || '');
+    partCodeSuffix = normalizePartCodeSegment(
+      el.partCodeSuffix !== undefined
+        ? el.partCodeSuffix
+        : meta?.partCodeSuffix ||
+            ownerGroup?.partCodeSuffix ||
+            def.partCodeSuffix ||
+            legacyFromMeta.suffix
+    );
   } else if (el.partCode !== undefined) {
     partCodePrefix = legacyFromEl.prefix;
     partCodeSuffix = legacyFromEl.suffix;
@@ -334,13 +341,18 @@ export function resolveElementMaterialState(
         def.partCodePrefix ||
         legacyFromMeta.prefix
     );
-    partCodeSuffix = legacyFromMeta.suffix;
+    partCodeSuffix = normalizePartCodeSegment(
+      meta?.partCodeSuffix ||
+        ownerGroup?.partCodeSuffix ||
+        def.partCodeSuffix ||
+        legacyFromMeta.suffix
+    );
   }
 
   const fullPartCode =
     partCodePrefix && partCodeSuffix ? `${partCodePrefix}-${partCodeSuffix}` : '';
 
-  // 4. 分類（階段 1 繼承）
+  // 4. 分類
   const category = (
     el.blockCategory ||
     meta?.category ||
@@ -350,7 +362,7 @@ export function resolveElementMaterialState(
   ).trim();
   const categoryLabel = resolveCategoryDisplayLabel(category, customCategories);
 
-  // 5. 單位（階段 1 繼承：M / 只）
+  // 5. 單位（M / 只）
   const measureMode: BlockMeasureMode =
     el.measureMode ||
     meta?.measureMode ||
@@ -358,8 +370,12 @@ export function resolveElementMaterialState(
     def.measureMode ||
     (def.isResizablePipe || def.isScalablePipe ? 'METER' : 'UNIT');
 
-  // 6. 規格（階段 2 畫布補齊）
-  const spec = (el.diameter ?? '').trim();
+  // 6. 規格
+  const spec = (
+    el.diameter !== undefined
+      ? el.diameter
+      : meta?.spec ?? ownerGroup?.spec ?? def.diameter ?? ''
+  ).trim();
 
   // 完整零件判定：全部 6 項必須齊全
   const missingFields: string[] = [];
@@ -588,6 +604,7 @@ export function migrateLibraryPartCodes<
     ? payload.customBlocks.map((cb) => {
         if (!cb) return cb;
         const nextPrefix = cb.partCodePrefix ? migrateLegacyPrefixTo3(cb.partCodePrefix) : cb.partCodePrefix;
+        const nextSuffix = cb.partCodeSuffix ? migrateLegacySuffixTo6(cb.partCodeSuffix) : cb.partCodeSuffix;
         let nextPartCode = cb.partCode;
         if (cb.partCode) {
           const { prefix, suffix } = splitOld4And5PartCode(cb.partCode);
@@ -596,10 +613,17 @@ export function migrateLibraryPartCodes<
             migrateLegacySuffixTo6(suffix)
           );
         }
-        if (nextPrefix === cb.partCodePrefix && nextPartCode === cb.partCode) return cb;
+        if (
+          nextPrefix === cb.partCodePrefix &&
+          nextSuffix === cb.partCodeSuffix &&
+          nextPartCode === cb.partCode
+        ) {
+          return cb;
+        }
         return {
           ...cb,
           ...(cb.partCodePrefix !== undefined ? { partCodePrefix: nextPrefix || undefined } : {}),
+          ...(cb.partCodeSuffix !== undefined ? { partCodeSuffix: nextSuffix || undefined } : {}),
           ...(cb.partCode !== undefined ? { partCode: nextPartCode } : {}),
         };
       })
@@ -607,12 +631,14 @@ export function migrateLibraryPartCodes<
 
   const nextBlockGroups = Array.isArray(payload.blockGroups)
     ? payload.blockGroups.map((g) => {
-        if (!g || !g.partCodePrefix) return g;
-        const nextPrefix = migrateLegacyPrefixTo3(g.partCodePrefix);
-        if (nextPrefix === g.partCodePrefix) return g;
+        if (!g || (!g.partCodePrefix && !g.partCodeSuffix)) return g;
+        const nextPrefix = g.partCodePrefix ? migrateLegacyPrefixTo3(g.partCodePrefix) : g.partCodePrefix;
+        const nextSuffix = g.partCodeSuffix ? migrateLegacySuffixTo6(g.partCodeSuffix) : g.partCodeSuffix;
+        if (nextPrefix === g.partCodePrefix && nextSuffix === g.partCodeSuffix) return g;
         return {
           ...g,
-          partCodePrefix: nextPrefix || undefined,
+          ...(g.partCodePrefix !== undefined ? { partCodePrefix: nextPrefix || undefined } : {}),
+          ...(g.partCodeSuffix !== undefined ? { partCodeSuffix: nextSuffix || undefined } : {}),
         };
       })
     : payload.blockGroups;
@@ -625,6 +651,9 @@ export function migrateLibraryPartCodes<
       const nextPrefix = meta.partCodePrefix
         ? migrateLegacyPrefixTo3(meta.partCodePrefix)
         : meta.partCodePrefix;
+      const nextSuffix = meta.partCodeSuffix
+        ? migrateLegacySuffixTo6(meta.partCodeSuffix)
+        : meta.partCodeSuffix;
       let nextPartCode = meta.partCode;
       if (meta.partCode) {
         const { prefix, suffix } = splitOld4And5PartCode(meta.partCode);
@@ -636,6 +665,7 @@ export function migrateLibraryPartCodes<
       outMeta[id] = {
         ...meta,
         ...(meta.partCodePrefix !== undefined ? { partCodePrefix: nextPrefix || undefined } : {}),
+        ...(meta.partCodeSuffix !== undefined ? { partCodeSuffix: nextSuffix || undefined } : {}),
         ...(meta.partCode !== undefined ? { partCode: nextPartCode } : {}),
       };
     }

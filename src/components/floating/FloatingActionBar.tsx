@@ -1544,13 +1544,16 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     updateBlockMetadata(backingDefId, {
       name: effectiveBlockName.trim() || backingDef?.name,
       partCodePrefix: normalizePartCodeSegment(effectivePartCodePrefix),
+      partCodeSuffix: normalizePartCodeSegment(effectivePartCodeSuffix),
+      partCode: combinePartCode(effectivePartCodePrefix, effectivePartCodeSuffix),
+      spec: effectiveSpec.trim(),
       hasMaterialAttrs: materialState.hasMaterialAttrs,
       defaultColor: leadEl.strokeColor || '',
       ...(shouldUpdateSidebarCat ? { category: validCat } : {}),
       measureMode: effectiveMeasureMode,
     });
     showToast(
-      `已將「${effectiveBlockName.trim() || backingDef?.name}」階段 1 基礎屬性存回圖塊庫預設`
+      `已將「${effectiveBlockName.trim() || backingDef?.name}」6 項物料屬性存回右側圖塊庫預設`
     );
   };
 
@@ -4233,7 +4236,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   <button
                     type="button"
                     onClick={handleSaveToLibraryDefaults}
-                    data-tooltip="將階段 1 基礎 4 項屬性存回右側圖塊庫預設"
+                    data-tooltip="將 6 項物料屬性存回右側圖塊庫預設"
                     data-tooltip-pos="top"
                     className="px-1.5 py-0.5 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-semibold flex items-center gap-0.5 shrink-0 transition"
                   >
@@ -4350,7 +4353,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
                         <Sparkles className="w-3 h-3 text-amber-600" />
-                        <span>階段 2：補齊規格與後 6 碼</span>
+                        <span>規格與後 6 碼</span>
                       </span>
                       {effectiveFullPartCode ? (
                         <span className="text-[10px] font-mono font-bold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200">
@@ -4461,7 +4464,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       <div className="flex items-center gap-1">
                         <span
                           className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-100 text-xs font-mono font-bold text-slate-600 shrink-0"
-                          title="階段 1 繼承的前 3 碼"
+                          title="物料編號-前3碼"
                         >
                           {effectivePartCodePrefix || '前3碼'}
                         </span>
@@ -4531,7 +4534,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   <div className="rounded-xl bg-slate-50/85 border border-slate-200/80 p-2 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-semibold text-slate-500">
-                        階段 1 繼承基礎屬性（4 項）
+                        基礎物料屬性（名稱 / 前3碼 / 分類 / 單位）
                       </span>
                       {ownerLibraryGroup && (
                         <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 text-[9px] font-semibold border border-indigo-200">
