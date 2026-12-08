@@ -184,11 +184,18 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     } | null>(null);
     const mobileBlockLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const mobileBlockLongPressTriggeredRef = useRef(false);
+    const mobileBlockLongPressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const isListScrollingRef = useRef(false);
+    const listScrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
       return () => {
         if (mobileCatLongPressTimerRef.current) clearTimeout(mobileCatLongPressTimerRef.current);
         if (mobileBlockLongPressTimerRef.current) clearTimeout(mobileBlockLongPressTimerRef.current);
+        if (mobileBlockLongPressResetTimerRef.current) {
+          clearTimeout(mobileBlockLongPressResetTimerRef.current);
+        }
+        if (listScrollIdleTimerRef.current) clearTimeout(listScrollIdleTimerRef.current);
       };
     }, []);
 
@@ -426,17 +433,24 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       }, 250);
     };
 
-    // 手機版（iPhone Chrome / Safari）：圖塊縮圖長按 250ms 後，在列內左右拖曳調整順序，向上拖出則放上畫布
+    // 手機版（iPhone Chrome / Safari）：圖塊縮圖長按 420ms（且位移 < 8px、未捲動）才啟動左右拖曳排序，
+    // 未達門檻前不註冊任何阻塞捲動的 touchmove，確保原生 GPU 橫向滑動與輕點立即放置零延遲
     const handleMobileBlockTouchStart = (
       entryId: string,
       defId: string,
       startIdx: number,
       e: React.TouchEvent<HTMLDivElement>
     ) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1 || isListScrollingRef.current) return;
       const t0 = e.touches[0];
       const startX = t0.clientX;
       const startY = t0.clientY;
+      const startScrollLeft = listRef.current?.scrollLeft ?? 0;
+
+      if (mobileBlockLongPressResetTimerRef.current) {
+        clearTimeout(mobileBlockLongPressResetTimerRef.current);
+        mobileBlockLongPressResetTimerRef.current = null;
+      }
       mobileBlockLongPressTriggeredRef.current = false;
       if (mobileBlockLongPressTimerRef.current) {
         clearTimeout(mobileBlockLongPressTimerRef.current);
@@ -462,7 +476,11 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       const onPreMove = (ev: TouchEvent) => {
         const t = ev.touches[0];
         if (!t) return;
-        if (Math.hypot(t.clientX - startX, t.clientY - startY) > 8) {
+        const curScrollLeft = listRef.current?.scrollLeft ?? 0;
+        if (
+          Math.hypot(t.clientX - startX, t.clientY - startY) >= 8 ||
+          Math.abs(curScrollLeft - startScrollLeft) >= 4
+        ) {
           cleanupPre();
         }
       };
@@ -483,9 +501,13 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
 
       mobileBlockLongPressTimerRef.current = setTimeout(() => {
         cleanupPre();
+        const curScrollLeft = listRef.current?.scrollLeft ?? 0;
+        if (isListScrollingRef.current || Math.abs(curScrollLeft - startScrollLeft) >= 4) {
+          return;
+        }
         mobileBlockLongPressTriggeredRef.current = true;
         try {
-          navigator.vibrate?.(12);
+          navigator.vibrate?.(15);
         } catch {
           // ignore
         }
@@ -533,6 +555,10 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
           window.removeEventListener('touchend', onDragEnd);
           window.removeEventListener('touchcancel', onDragEnd);
           setMobileBlockDrag(null);
+          mobileBlockLongPressResetTimerRef.current = setTimeout(() => {
+            mobileBlockLongPressTriggeredRef.current = false;
+            mobileBlockLongPressResetTimerRef.current = null;
+          }, 120);
 
           if (latestMode === 'canvas') {
             const dockTop = panelRef.current?.getBoundingClientRect().top ?? Infinity;
@@ -552,7 +578,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
         window.addEventListener('touchmove', onDragMove, { passive: false });
         window.addEventListener('touchend', onDragEnd, { passive: true });
         window.addEventListener('touchcancel', onDragEnd, { passive: true });
-      }, 250);
+      }, 420);
     };
 
     const existingGroupsInCategory = useMemo(
@@ -931,17 +957,12 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
               </div>
             )}
 
-            {/* 手機版（iPhone Chrome）展開狀態：畫布最底層橫向滑動式圖塊欄（Bottom Dock，完全事件隔離） */}
+            {/* 手機版（iPhone Chrome）展開狀態：畫布最底層橫向滑動式圖塊欄（Bottom Dock，GPU 原生流暢捲動） */}
             <aside
               id="mobile-library-dock"
               ref={panelRef}
               aria-hidden={!libraryPanelOpen}
               onPointerDown={stopDockEvent}
-              onPointerMove={stopDockEvent}
-              onPointerUp={stopDockEvent}
-              onTouchStart={stopDockEvent}
-              onTouchMove={stopDockEvent}
-              onTouchEnd={stopDockEvent}
               onWheel={stopDockEvent}
               className={`no-print absolute left-0 right-0 bottom-0 z-20 bg-white/97 backdrop-blur-md border-t border-slate-200/95 shadow-[0_-6px_22px_rgba(15,23,42,0.12)] safe-area-bottom flex flex-col transition-transform duration-200 ease-out ${
                 libraryPanelOpen
@@ -949,14 +970,22 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   : 'translate-y-full pointer-events-none'
               }`}
             >
-              {/* ① 上方：單列橫向滑動正方形純圖示格子（長按 250ms 可左右拖曳排序，向上拖出放上畫布） */}
+              {/* ① 上方：單列橫向滑動正方形純圖示格子（輕點位移 < 8px 立即放置，長按 > 400ms 才啟動排序） */}
               <div
                 ref={listRef}
-                onPointerDown={stopDockEvent}
-                onPointerMove={stopDockEvent}
-                onTouchStart={stopDockEvent}
-                onTouchMove={stopDockEvent}
-                onTouchEnd={stopDockEvent}
+                onScroll={() => {
+                  isListScrollingRef.current = true;
+                  if (mobileBlockLongPressTimerRef.current) {
+                    clearTimeout(mobileBlockLongPressTimerRef.current);
+                    mobileBlockLongPressTimerRef.current = null;
+                  }
+                  if (listScrollIdleTimerRef.current) {
+                    clearTimeout(listScrollIdleTimerRef.current);
+                  }
+                  listScrollIdleTimerRef.current = setTimeout(() => {
+                    isListScrollingRef.current = false;
+                  }, 140);
+                }}
                 className={`w-full overflow-x-auto toolbar-scroll-rail ${
                   mobileBlockDrag ? 'touch-none' : 'touch-pan-x'
                 } px-2 py-1.5 border-b border-slate-200/80 flex flex-row flex-nowrap items-center gap-1.5 min-h-[64px]`}
@@ -989,11 +1018,11 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                           onTouchStart={(e) =>
                             handleMobileBlockTouchStart(entry.entryId, coverDef.id, idx, e)
                           }
-                          className={`shrink-0 transition-transform ${
+                          className={`shrink-0 touch-lib-card transition-transform duration-100 ${
                             isDraggedBlock
                               ? mobileBlockDrag.mode === 'canvas'
-                                ? 'opacity-30 scale-90'
-                                : 'opacity-55 scale-105 ring-2 ring-blue-400 rounded-xl'
+                                ? 'scale-95 ring-2 ring-blue-500 rounded-xl shadow-md'
+                                : 'scale-105 ring-2 ring-blue-500 rounded-xl shadow-lg'
                               : ''
                           }`}
                         >
@@ -1001,14 +1030,15 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                             def={coverDef}
                             entryId={entry.entryId}
                             inBottomDock
+                            isScrollingRef={isListScrollingRef}
+                            suppressTapRef={mobileBlockLongPressTriggeredRef}
                             groupCount={isGroup ? entry.members.length : undefined}
                             isMergeTarget={effectiveMergeTargetId === entry.entryId}
                             isExpandedGroup={isGroup && expandedGroup?.groupId === entry.group.id}
                             isFavorite={favorites.includes(coverDef.id)}
                             isDragging={isDraggedBlock}
                             onAddToCenter={(defId) => {
-                              if (mobileBlockLongPressTriggeredRef.current) {
-                                mobileBlockLongPressTriggeredRef.current = false;
+                              if (mobileBlockLongPressTriggeredRef.current || isListScrollingRef.current) {
                                 return;
                               }
                               setExpandedGroup(null);
@@ -1023,7 +1053,13 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                             onDragEndBlock={() => {}}
                             onLongPressGroup={
                               isGroup
-                                ? (groupId, rect) => openExpandedRowForGroup(groupId, rect.top)
+                                ? (groupId, rect) => {
+                                    if (mobileBlockLongPressTimerRef.current) {
+                                      clearTimeout(mobileBlockLongPressTimerRef.current);
+                                      mobileBlockLongPressTimerRef.current = null;
+                                    }
+                                    openExpandedRowForGroup(groupId, rect.top);
+                                  }
                                 : undefined
                             }
                             onOpenContextMenu={(entryId, defId, x, y) => {
@@ -1588,10 +1624,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             onDragLeave={handleExpandedRowDragLeave}
             onDrop={handleExpandedRowDrop}
             onPointerDown={stopDockEvent}
-            onPointerMove={stopDockEvent}
-            onTouchStart={stopDockEvent}
-            onTouchMove={stopDockEvent}
-            onTouchEnd={stopDockEvent}
             onWheel={stopDockEvent}
             className={`fixed z-40 no-print flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/96 backdrop-blur-md border shadow-2xl shadow-slate-900/15 max-w-[min(92vw,640px)] overflow-x-auto toolbar-scroll-rail touch-pan-x transition-all ${
               canvasMergeTargetId === activeExpandedEntry.group.id
