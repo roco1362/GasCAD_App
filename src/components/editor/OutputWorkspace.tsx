@@ -842,11 +842,27 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       const nextZoom = Number(
         Math.min(2.6, Math.max(0.18, p.startZoom * (curDist / p.startDist))).toFixed(3)
       );
-      setViewZoom(nextZoom);
-      setViewPan({
-        x: p.startPanX + (midX - p.startMidX),
-        y: p.startPanY + (midY - p.startMidY),
-      });
+      const containerRect = previewContainerRef.current?.getBoundingClientRect();
+      if (containerRect) {
+        const cx = containerRect.left + containerRect.width / 2;
+        const cy = containerRect.top + containerRect.height / 2;
+        const ratio = nextZoom / Math.max(0.05, p.startZoom);
+        const startRelX = p.startMidX - cx;
+        const startRelY = p.startMidY - cy;
+        const curRelX = midX - cx;
+        const curRelY = midY - cy;
+        setViewZoom(nextZoom);
+        setViewPan({
+          x: curRelX - ratio * (startRelX - p.startPanX),
+          y: curRelY - ratio * (startRelY - p.startPanY),
+        });
+      } else {
+        setViewZoom(nextZoom);
+        setViewPan({
+          x: p.startPanX + (midX - p.startMidX),
+          y: p.startPanY + (midY - p.startMidY),
+        });
+      }
       return;
     }
 
