@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getDefById } from '../data/blocks';
-import type { LibraryBlockGroup, SpecSuffixCatalog } from '../types/block';
+import type { LibraryBlockGroup, LibraryStoragePayload, SpecSuffixCatalog } from '../types/block';
 import type { CanvasElement } from '../types/element';
 import { generateBomSummary } from './bom';
 import {
@@ -246,7 +246,7 @@ describe('圖塊物料屬性與新設/既設狀態引擎 (materialCatalog)', () 
   });
 
   it('既有圖塊庫自動遷移（前4碼→前3碼、後5碼移除最後一碼並適配6碼）且具防重複標記', () => {
-    const legacyPayload = {
+    const legacyPayload: Partial<LibraryStoragePayload> = {
       customBlocks: [
         {
           id: 'cb1',
