@@ -55,7 +55,11 @@ import {
 import { findEnclosedRegionAtPoint, isSameFillRegionGeometry } from '../engine/regionFiller';
 import { pxToMeters } from '../engine/scale';
 import { eraseElementsWithCapsule } from '../engine/vectorEraser';
-import { computeZoomAtPoint } from '../engine/viewport';
+import {
+  computeZoomAtPoint,
+  computeZoomExtentsViewport,
+  type ZoomExtentsInsets,
+} from '../engine/viewport';
 import type {
   BlockAttributesConfig,
   CustomBlockRecord,
@@ -289,6 +293,13 @@ export interface EditorState {
   setViewport: (zoom: number, panX: number, panY: number) => void;
   setZoomAt: (factor: number, localX: number, localY: number) => void;
   resetView: (viewportWidth: number, viewportHeight: number) => void;
+  zoomExtents: (
+    viewportWidth: number,
+    viewportHeight: number,
+    insets?: ZoomExtentsInsets,
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>,
+  ) => void;
   setCanvasAngle: (deg: number) => void;
   adjustCanvasAngle: (delta: number) => void;
   toggleAngleLock: () => void;
@@ -887,6 +898,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       panX: viewportWidth / 2,
       panY: viewportHeight / 2,
       canvasAngle: s.angleLocked ? s.canvasAngle : 0,
+    });
+  },
+  zoomExtents: (viewportWidth, viewportHeight, insets = {}, customBlocks = [], blockMetadata = {}) => {
+    const s = get();
+    if (viewportWidth <= 0 || viewportHeight <= 0) return;
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const bounds = getUnionBounds(s.elements, scaleCtx, customBlocks, blockMetadata);
+    const emptyZoom = s.workspaceMode === 'DRAW' ? 1.0 : 0.72;
+    const next = computeZoomExtentsViewport(
+      bounds,
+      viewportWidth,
+      viewportHeight,
+      s.canvasAngle,
+      insets,
+      { paddingRatio: 0.12, emptyZoom },
+    );
+    set({
+      zoom: next.zoom,
+      panX: next.panX,
+      panY: next.panY,
     });
   },
 

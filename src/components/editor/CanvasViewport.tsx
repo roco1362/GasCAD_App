@@ -948,6 +948,84 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     activated: boolean;
   } | null>(null);
   const multiTouchTapRef = useRef(createMultiFingerTapState());
+  const blankDoubleTapRef = useRef<{
+    time: number;
+    x: number;
+    y: number;
+    pointerType: string;
+  } | null>(null);
+
+  const triggerZoomExtents = useCallback(() => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const ed = useEditorStore.getState();
+    if (ed.workspaceMode !== 'DRAW' && ed.workspaceMode !== 'STAMP') return;
+    const lib = useLibraryStore.getState();
+    const ui = useUiStore.getState();
+    const isMobile = useDeviceStore.getState().mode === 'mobile';
+    const insets = {
+      top: 12,
+      left: !isMobile && ui.drawToolbarOpen && ed.workspaceMode === 'DRAW' ? 56 : 12,
+      right: 12,
+      bottom: isMobile ? 48 : 32,
+    };
+    ed.zoomExtents(rect.width, rect.height, insets, lib.customBlocks, lib.blockMetadata);
+    const nextZoom = useEditorStore.getState().zoom;
+    setHudText(`全圖置中 ${Math.round(nextZoom * 100)}%`);
+    window.setTimeout(() => {
+      setHudText((prev) => (prev?.startsWith('全圖置中') ? null : prev));
+    }, 1200);
+  }, []);
+
+  const registerBlankDoubleTap = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      const ed = useEditorStore.getState();
+      if (ed.workspaceMode !== 'DRAW' && ed.workspaceMode !== 'STAMP') {
+        blankDoubleTapRef.current = null;
+        return;
+      }
+      if (ed.threePtLineStep > 0) {
+        blankDoubleTapRef.current = null;
+        return;
+      }
+      if (!e.isPrimary) {
+        blankDoubleTapRef.current = null;
+        return;
+      }
+      if (e.pointerType === 'mouse' && e.button !== 0) {
+        blankDoubleTapRef.current = null;
+        return;
+      }
+      if (
+        e.pointerType === 'touch' &&
+        (activeTouchesRef.current.size > 0 || multiTouchTapRef.current.maxTouchCount > 1)
+      ) {
+        blankDoubleTapRef.current = null;
+        return;
+      }
+
+      const now = performance.now();
+      const prev = blankDoubleTapRef.current;
+      if (
+        prev &&
+        prev.pointerType === e.pointerType &&
+        now - prev.time <= 300 &&
+        Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 20
+      ) {
+        blankDoubleTapRef.current = null;
+        triggerZoomExtents();
+        return;
+      }
+
+      blankDoubleTapRef.current = {
+        time: now,
+        x: e.clientX,
+        y: e.clientY,
+        pointerType: e.pointerType,
+      };
+    },
+    [triggerZoomExtents]
+  );
 
   // 全域兜底清理殘留觸控點與拖曳狀態：防止 iOS 彈出鍵盤／切換焦點吞掉 pointerup
   useEffect(() => {
@@ -3239,30 +3317,39 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       onLibraryDragEnd();
     } else if (inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') {
       onLibraryDragEnd();
-      // 從空白處點一下未拖曳放開 → 取消選取；或按住 Shift 點擊已選取物件但未拖曳 → 取消該物件選取
+      // 從空白處點一下未拖曳放開 → 取消選取並判定空白處雙擊全圖置中；或按住 Shift 點擊已選取物件但未拖曳 → 取消該物件選取
       if (inter.startedFromEmptySpace && !inter.dragMoved) {
         st.clearSelection();
+        registerBlankDoubleTap(e);
       } else if (!inter.dragMoved && inter.pendingShiftDeselectId) {
+        blankDoubleTapRef.current = null;
         st.setSelectedIds(
           st.selectedIds.filter((id) => id !== inter.pendingShiftDeselectId),
           false
         );
       } else if (inter.dragMoved && inter.origPositions.size > 0) {
+        blankDoubleTapRef.current = null;
         st.reconcileElementConnections(Array.from(inter.origPositions.keys()), cBlocks, bMeta);
+      } else {
+        blankDoubleTapRef.current = null;
       }
     } else if (inter.mode === 'RESIZE_PIPE' && inter.resizeElId && inter.dragMoved) {
+      blankDoubleTapRef.current = null;
       st.reconcileElementConnections([inter.resizeElId], cBlocks, bMeta);
     }
 
-    // B. AutoCAD 雙向框選結束（已移除空白處單指連點 2/3 下手勢）
+    // B. AutoCAD 雙向框選結束（空白處左鍵雙擊／單指快點 2 下觸發全圖置中 Zoom Extents）
     if (inter.mode === 'MARQUEE') {
       if (inter.dragMoved && marquee) {
+        blankDoubleTapRef.current = null;
         const hits = selectElementsByMarquee(st.elements, marquee, sc, cBlocks);
         if (e.shiftKey) {
           st.setSelectedIds(Array.from(new Set([...st.selectedIds, ...hits])), true);
         } else {
           st.setSelectedIds(hits, true);
         }
+      } else if (!inter.dragMoved) {
+        registerBlankDoubleTap(e);
       }
     }
 
