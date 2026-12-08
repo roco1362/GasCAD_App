@@ -50,12 +50,23 @@ function transformLeaderOffset(
   };
 }
 
-/**
- * 將單一畫布物件的局部變形（scale、angle、flipX、flipY）烘焙寫入實際幾何座標，
- * 並將幾何可實體化圖元的 scale 歸一為 1（undefined）、rotation 歸零為 0°、flip 重置為 false，
- * 使其成為無殘留變形矩陣的全新獨立個體。
- */
-export function bakeElementGeometry(
+function transformSnapPoints(
+  el: CanvasElement,
+  nextX: number,
+  nextY: number
+): CanvasElement['snapPoints'] {
+  if (!Array.isArray(el.snapPoints) || el.snapPoints.length === 0) return el.snapPoints;
+  return el.snapPoints.map((sp) => {
+    const wp = localToWorld(el, sp.x, sp.y);
+    return {
+      id: sp.id,
+      x: round2(wp.x - nextX),
+      y: round2(wp.y - nextY),
+    };
+  });
+}
+
+function bakeElementGeometryInner(
   el: CanvasElement,
   scaleCtx: ScaleContext,
   customBlocks: CustomBlockRecord[] = [],
@@ -383,6 +394,35 @@ export function bakeElementGeometry(
   }
 
   return el;
+}
+
+/**
+ * 將單一畫布物件的局部變形（scale、angle、flipX、flipY）烘焙寫入實際幾何座標，
+ * 並將幾何可實體化圖元的 scale 歸一為 1（undefined）、rotation 歸零為 0°、flip 重置為 false，
+ * 同時同步更新保留的連接點（snapPoints），使其成為無殘留變形矩陣的全新獨立個體。
+ */
+export function bakeElementGeometry(
+  el: CanvasElement,
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
+): CanvasElement {
+  const next = bakeElementGeometryInner(el, scaleCtx, customBlocks, blockMetadata);
+  if (
+    next !== el &&
+    Array.isArray(el.snapPoints) &&
+    el.snapPoints.length > 0 &&
+    (next.angle || 0) === 0 &&
+    !next.flipX &&
+    !next.flipY &&
+    next.scale === undefined
+  ) {
+    return {
+      ...next,
+      snapPoints: transformSnapPoints(el, next.x, next.y),
+    };
+  }
+  return next;
 }
 
 export interface TransformInput {

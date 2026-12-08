@@ -25,6 +25,7 @@ import {
   computePipeResizeWithTopology,
   findTransformPivotForElement,
   FREE_ROTATION_STEP_DEG,
+  getEffectiveConnectionPoints,
   getInitialPipeLengthM,
   getNextIsometricAngle,
   isBlockResizablePipe,
@@ -351,7 +352,11 @@ export interface EditorState {
   toggleFloatDetails: () => void;
   areSelectedInSingleGroup: () => boolean;
   toggleGroupSelected: () => string | null;
-  ungroupCustomBlock: (elementId: string, customBlocks?: CustomBlockRecord[]) => number;
+  ungroupCustomBlock: (
+    elementId: string,
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => number;
 
   // 物件 CRUD 與變換
   createAndAddElement: (
@@ -1377,7 +1382,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  ungroupCustomBlock: (elementId, customBlocks = []) => {
+  ungroupCustomBlock: (elementId, customBlocks = [], blockMetadata = {}) => {
     const s = get();
     const targetIdx = s.elements.findIndex((el) => el.id === elementId);
     if (targetIdx < 0) return 0;
@@ -1389,7 +1394,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       target,
       def,
       s.nextId,
-      customBlocks
+      customBlocks,
+      blockMetadata
     );
     if (extracted.length === 0) return 0;
 
@@ -1451,6 +1457,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ? getInitialPipeLengthM(def, scaleCtx, blockMetadata)
       : def?.defaultLengthM || 1.0;
     const isDrawMode = s.workspaceMode === 'DRAW';
+    const resolvedCps = getEffectiveConnectionPoints(def, blockMetadata);
+    const preservedSnapPoints =
+      Array.isArray(extra.snapPoints) && extra.snapPoints.length > 0
+        ? extra.snapPoints.map((cp) => ({ ...cp }))
+        : resolvedCps.length > 0
+          ? resolvedCps.map((cp) => ({ ...cp }))
+          : undefined;
 
     const id = `el_${s.nextId}`;
     const el: CanvasElement = {
@@ -1515,6 +1528,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       hasMaterialAttrs: isDrawMode ? false : extra.hasMaterialAttrs,
       installStatus: isDrawMode ? undefined : extra.installStatus,
       pipeFixedEnd: extra.pipeFixedEnd ?? 0,
+      snapPoints: preservedSnapPoints,
       frameData:
         extra.frameData ||
         (def?.isFrame

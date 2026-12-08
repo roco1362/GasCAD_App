@@ -5,10 +5,30 @@ import { getElementConnectionWorldPoints } from './connectionTopology';
 import { localToWorld } from './geometry';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 
+function getPreservedSnapPointNodes(el: CanvasElement): SnapNode[] {
+  if (!Array.isArray(el.snapPoints) || el.snapPoints.length === 0) return [];
+  const out: SnapNode[] = [];
+  for (const sp of el.snapPoints) {
+    if (!sp || typeof sp.id !== 'string' || !Number.isFinite(sp.x) || !Number.isFinite(sp.y)) {
+      continue;
+    }
+    const wp = localToWorld(el, sp.x, sp.y);
+    out.push({
+      x: wp.x,
+      y: wp.y,
+      kind: 'connection',
+      elId: el.id,
+      cpId: sp.id,
+    });
+  }
+  return out;
+}
+
 /**
  * 取得單一物件的所有吸附節點：
- * - 基礎繪圖物件（draw_line / draw_curve / draw_rect / draw_circle / draw_polygon / draw_freehand）：保留幾何端點與中點供繪圖區製圖
- * - 所有圖塊（內建與自訂圖塊）：徹底移除自動幾何端點／中點，僅回傳使用者自製的 connectionPoints
+ * - 基礎繪圖物件（draw_line / draw_curve / draw_rect / draw_circle / draw_polygon / draw_freehand）：保留幾何端點與中點，並優先納入保留之 snapPoints
+ * - 繪圖區置入之自訂圖塊群組（hasMaterialAttrs === false 且含 sourceElements）：遞迴掃描所有子圖元端點/中點並納入自製接續點
+ * - 貼圖區圖塊（內建與自訂圖塊）：僅回傳使用者自製的 connectionPoints
  */
 export function getElementNodes(
   el: CanvasElement,
@@ -19,10 +39,13 @@ export function getElementNodes(
   const def = getDefById(el.defId, customBlocks);
   if (!def || def.isFrame) return [];
 
+  const preservedSnapNodes = getPreservedSnapPointNodes(el);
+
   if (el.defId === 'draw_line') {
     const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
     const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
     return [
+      ...preservedSnapNodes,
       { x: p1.x, y: p1.y, kind: 'endpoint', elId: el.id },
       { x: p2.x, y: p2.y, kind: 'endpoint', elId: el.id },
       { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2, kind: 'midpoint', elId: el.id },
@@ -38,6 +61,7 @@ export function getElementNodes(
       y: 0.25 * p1.y + 0.5 * ctrl.y + 0.25 * p2.y,
     };
     return [
+      ...preservedSnapNodes,
       { x: p1.x, y: p1.y, kind: 'endpoint', elId: el.id },
       { x: p2.x, y: p2.y, kind: 'endpoint', elId: el.id },
       { x: mid.x, y: mid.y, kind: 'midpoint', elId: el.id },
@@ -49,6 +73,7 @@ export function getElementNodes(
     if (dims.sides === 0 || dims.sides > 16) {
       const r = dims.r;
       return [
+        ...preservedSnapNodes,
         { ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id },
         { ...localToWorld(el, r, 0), kind: 'endpoint', elId: el.id },
         { ...localToWorld(el, -r, 0), kind: 'endpoint', elId: el.id },
@@ -57,11 +82,14 @@ export function getElementNodes(
       ];
     }
     const verts = getPolygonLocalVertices(el);
-    const out: SnapNode[] = verts.map((v) => ({
-      ...localToWorld(el, v.x, v.y),
-      kind: 'endpoint',
-      elId: el.id,
-    }));
+    const out: SnapNode[] = [
+      ...preservedSnapNodes,
+      ...verts.map((v) => ({
+        ...localToWorld(el, v.x, v.y),
+        kind: 'endpoint' as const,
+        elId: el.id,
+      })),
+    ];
     out.push({ ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id });
     return out;
   }
@@ -80,12 +108,16 @@ export function getElementNodes(
       { lx: -hw, ly: 0, kind: 'midpoint' },
       { lx: 0, ly: 0, kind: 'midpoint' },
     ];
-    return pts.map((p) => ({ ...localToWorld(el, p.lx, p.ly), kind: p.kind, elId: el.id }));
+    return [
+      ...preservedSnapNodes,
+      ...pts.map((p) => ({ ...localToWorld(el, p.lx, p.ly), kind: p.kind, elId: el.id })),
+    ];
   }
 
   if (el.defId === 'draw_circle') {
     const r = el.r || 24;
     return [
+      ...preservedSnapNodes,
       { ...localToWorld(el, 0, 0), kind: 'midpoint', elId: el.id },
       { ...localToWorld(el, r, 0), kind: 'endpoint', elId: el.id },
       { ...localToWorld(el, -r, 0), kind: 'endpoint', elId: el.id },
@@ -99,6 +131,7 @@ export function getElementNodes(
     const first = worldPts[0];
     const last = worldPts[worldPts.length - 1];
     const out: SnapNode[] = [
+      ...preservedSnapNodes,
       { x: first.x, y: first.y, kind: 'endpoint', elId: el.id },
       { x: last.x, y: last.y, kind: 'endpoint', elId: el.id },
     ];
@@ -155,17 +188,45 @@ export function getElementNodes(
     return out;
   }
 
-  if (def.isDrawShape) return [];
+  if (def.isDrawShape) return preservedSnapNodes;
 
-  // 所有圖塊（內建與自訂）：僅回傳使用者自製的接續點（connectionPoints），絕不自動產生幾何端點或中心點
+  // 連接點優先（自製接續點或保留的 snapPoints）
   const worldCps = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
-  return worldCps.map((cp) => ({
-    x: cp.x,
-    y: cp.y,
-    kind: 'connection',
-    elId: el.id,
-    cpId: cp.id,
-  }));
+  const connectionNodes: SnapNode[] =
+    worldCps.length > 0
+      ? worldCps.map((cp) => ({
+          x: cp.x,
+          y: cp.y,
+          kind: 'connection',
+          elId: el.id,
+          cpId: cp.id,
+        }))
+      : preservedSnapNodes;
+
+  // 繪圖區純幾何化後之自訂圖塊群組：遞迴遍歷內部 sourceElements 提取端點與中點
+  if (
+    el.hasMaterialAttrs === false &&
+    def.isCustom &&
+    Array.isArray(def.sourceElements) &&
+    def.sourceElements.length > 0
+  ) {
+    const subNodes: SnapNode[] = [];
+    for (const sub of def.sourceElements) {
+      const localNodes = getElementNodes(sub, scaleCtx, customBlocks, blockMetadata);
+      for (const ln of localNodes) {
+        const wp = localToWorld(el, ln.x, ln.y);
+        subNodes.push({
+          ...ln,
+          x: wp.x,
+          y: wp.y,
+          elId: el.id,
+        });
+      }
+    }
+    return [...connectionNodes, ...subNodes];
+  }
+
+  return connectionNodes;
 }
 
 export interface NearestNodeResult extends SnapNode {
@@ -223,7 +284,7 @@ export function findNearbyAndSnapNode(
   const showRadius = (snapOpts?.showRadiusPx ?? 96) / safeZoom;
 
   let bestSnap: SnapNode | null = null;
-  let bestSnapDist = snapRadius;
+  let bestSnapScore = Infinity;
   const nearby: SnapNode[] = [];
 
   for (const other of elements) {
@@ -232,9 +293,18 @@ export function findNearbyAndSnapNode(
     for (const n of nodes) {
       const d = Math.hypot(n.x - worldPt.x, n.y - worldPt.y);
       if (d <= showRadius) nearby.push(n);
-      if (snapEnabled && d < bestSnapDist) {
-        bestSnapDist = d;
-        bestSnap = n;
+      if (snapEnabled && d < snapRadius) {
+        const tiePenalty =
+          n.kind === 'connection'
+            ? 0
+            : n.kind === 'endpoint'
+              ? 0.5 / safeZoom
+              : 1.5 / safeZoom;
+        const score = d + tiePenalty;
+        if (score < bestSnapScore) {
+          bestSnapScore = score;
+          bestSnap = n;
+        }
       }
     }
   }

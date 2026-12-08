@@ -296,7 +296,11 @@ export function EditorWorkspace() {
       if (ctrl && e.key.toLowerCase() === 'g') {
         e.preventDefault();
         if (st.selectedIds.length === 1) {
-          const cnt = st.ungroupCustomBlock(st.selectedIds[0], useLibraryStore.getState().customBlocks);
+          const cnt = st.ungroupCustomBlock(
+            st.selectedIds[0],
+            useLibraryStore.getState().customBlocks,
+            useLibraryStore.getState().blockMetadata
+          );
           if (cnt > 0) {
             showToast(`已解除圖塊群組（拆解為 ${cnt} 個物件）`);
             return;

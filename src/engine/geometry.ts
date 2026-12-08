@@ -27,6 +27,27 @@ export function localToWorld(el: CanvasElement, lx: number, ly: number): Point {
   };
 }
 
+export function worldToLocal(
+  el: Pick<CanvasElement, 'x' | 'y' | 'angle' | 'flipX' | 'flipY' | 'scale'>,
+  wx: number,
+  wy: number
+): Point {
+  const dx = wx - el.x;
+  const dy = wy - el.y;
+  const rad = ((el.angle || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const px = dx * cos + dy * sin;
+  const py = -dx * sin + dy * cos;
+  const sx = el.flipX ? -1 : 1;
+  const sy = el.flipY ? -1 : 1;
+  const elScale = getElementScale(el);
+  return {
+    x: px / (sx * elScale),
+    y: py / (sy * elScale),
+  };
+}
+
 export function getElementTransformAttr(el: CanvasElement): string {
   const sx = el.flipX ? -1 : 1;
   const sy = el.flipY ? -1 : 1;

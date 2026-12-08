@@ -1998,7 +1998,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             type="button"
             onClick={() => {
               if (canUngroupCustomBlock && singleEl) {
-                const count = ungroupCustomBlock(singleEl.id, customBlocks);
+                const count = ungroupCustomBlock(singleEl.id, customBlocks, blockMetadata);
                 if (count > 0) {
                   showToast(`已解除圖塊群組（拆解為 ${count} 個獨立物件）`);
                 } else {

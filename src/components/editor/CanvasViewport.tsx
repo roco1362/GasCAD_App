@@ -68,6 +68,7 @@ import {
   findClosestEndpointSnapPair,
   findNearbyAndSnapNode,
   findNearestNodeOnElement,
+  getElementNodes,
 } from '../../engine/nodes';
 import {
   computeDragIntersections,
@@ -4279,11 +4280,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     );
                   })()}
 
-                  {/* 單一物件選取高亮框與端點手把 */}
-                  {isSelected && (
+                  {/* 單一物件選取高亮框與端點／連接點手把（選取或懸停皆顯示） */}
+                  {(isSelected || isHovered) && (
                     <SingleElementOverlay
                       el={el}
-                      isSingleSelected={selectedIds.length === 1}
+                      isSingleSelected={isSelected && selectedIds.length === 1}
                       hoveredHandleKey={hoveredHandleKey}
                       scaleCtx={scaleCtx}
                       customBlocks={customBlocks}
@@ -5969,6 +5970,24 @@ function SingleElementOverlay({
     );
   }
 
-  // 一般圖塊與圖框之外圍虛線選取框已移至 GPU 合成 HTML 疊層（selectedBoxOverlays），避免 iOS WebKit SVG 虛線殘影
-  return null;
+  // 一般幾何物件與置入圖塊之端點／保留連接點顯示（選取或懸停時顯示綠色連接點與藍色端點）
+  const snapNodes = getElementNodes(el, scaleCtx, customBlocks, blockMetadata);
+  const visibleNodes = snapNodes.filter((n) => n.kind === 'connection' || n.kind === 'endpoint');
+  if (visibleNodes.length === 0) return null;
+  const ep = getEndpointVisualMetrics(el.strokeWidth || 2, endpointSizeScale);
+  return (
+    <g className="no-print pointer-events-none">
+      {visibleNodes.map((n, idx) => (
+        <circle
+          key={`${n.kind}-${n.cpId || idx}`}
+          cx={n.x}
+          cy={n.y}
+          r={n.kind === 'connection' ? ep.radius + 0.6 : ep.radius}
+          fill={n.kind === 'connection' ? '#ecfdf5' : '#ffffff'}
+          stroke={n.kind === 'connection' ? '#10b981' : '#2563eb'}
+          strokeWidth={Math.max(1.1, ep.strokeWidth)}
+        />
+      ))}
+    </g>
+  );
 }

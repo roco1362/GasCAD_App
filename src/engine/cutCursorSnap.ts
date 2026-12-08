@@ -1,9 +1,11 @@
 import type { DeviceMode, DeviceSnapProfile } from '../constants/deviceProfiles';
+import { getDefById } from '../data/blocks';
 import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
 import {
   getDrawCurveMetrics,
   getDrawLineMetrics,
+  getElementScale,
   getElementWorldBounds,
   localToWorld,
 } from './geometry';
@@ -205,7 +207,26 @@ function collectNearbyGeometryPrimitives(
     segments.push({ elId, segIdx, segCount, closed, a, b });
   };
 
-  for (const el of elements) {
+  const collectFromElement = (el: CanvasElement, parentEl?: CanvasElement) => {
+    const mapPt = (pt: Point): Point => (parentEl ? localToWorld(parentEl, pt.x, pt.y) : pt);
+
+    if (
+      !parentEl &&
+      el.hasMaterialAttrs === false
+    ) {
+      const def = getDefById(el.defId, customBlocks);
+      if (def?.isCustom && Array.isArray(def.sourceElements) && def.sourceElements.length > 0) {
+        const eb = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
+        if (!pointInExpandedBox(rawWorld, eb.minX, eb.minY, eb.maxX, eb.maxY, searchRadius + 4)) {
+          return;
+        }
+        for (const sub of def.sourceElements) {
+          collectFromElement(sub, el);
+        }
+        return;
+      }
+    }
+
     if (
       el.defId !== 'draw_line' &&
       el.defId !== 'draw_curve' &&
@@ -214,18 +235,22 @@ function collectNearbyGeometryPrimitives(
       el.defId !== 'draw_rect' &&
       el.defId !== 'draw_circle'
     ) {
-      continue;
+      return;
     }
 
-    const eb = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
-    if (!pointInExpandedBox(rawWorld, eb.minX, eb.minY, eb.maxX, eb.maxY, searchRadius + 4)) {
-      continue;
+    if (!parentEl) {
+      const eb = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
+      if (!pointInExpandedBox(rawWorld, eb.minX, eb.minY, eb.maxX, eb.maxY, searchRadius + 4)) {
+        return;
+      }
     }
+
+    const ownerId = parentEl ? parentEl.id : el.id;
 
     if (el.defId === 'draw_line') {
       const m = getDrawLineMetrics(el);
-      pushSegmentIfNear(el.id, 0, 1, false, m.p1, m.p2);
-      continue;
+      pushSegmentIfNear(ownerId, 0, 1, false, mapPt(m.p1), mapPt(m.p2));
+      return;
     }
 
     if (el.defId === 'draw_curve') {
@@ -234,18 +259,18 @@ function collectNearbyGeometryPrimitives(
       const pts = sampleQuadBezierWithExtrema(m.p1, m.ctrl, m.p2, steps);
       const count = pts.length - 1;
       for (let i = 0; i < count; i += 1) {
-        pushSegmentIfNear(el.id, i, count, false, pts[i], pts[i + 1]);
+        pushSegmentIfNear(ownerId, i, count, false, mapPt(pts[i]), mapPt(pts[i + 1]));
       }
-      continue;
+      return;
     }
 
     if (el.defId === 'draw_freehand' && Array.isArray(el.points) && el.points.length >= 2) {
-      const worldPts = el.points.map((p) => localToWorld(el, p.x, p.y));
+      const worldPts = el.points.map((p) => mapPt(localToWorld(el, p.x, p.y)));
       const count = worldPts.length - 1;
       for (let i = 0; i < count; i += 1) {
-        pushSegmentIfNear(el.id, i, count, false, worldPts[i], worldPts[i + 1]);
+        pushSegmentIfNear(ownerId, i, count, false, worldPts[i], worldPts[i + 1]);
       }
-      continue;
+      return;
     }
 
     if (el.defId === 'draw_polygon' || el.defId === 'draw_rect' || el.defId === 'draw_circle') {
@@ -258,25 +283,31 @@ function collectNearbyGeometryPrimitives(
           const pts: Point[] = [];
           for (let i = 0; i < steps; i += 1) {
             const rad = (i * 2 * Math.PI) / steps;
-            pts.push(localToWorld(el, Math.cos(rad) * rx, Math.sin(rad) * ry));
+            pts.push(mapPt(localToWorld(el, Math.cos(rad) * rx, Math.sin(rad) * ry)));
           }
           for (let i = 0; i < steps; i += 1) {
-            pushSegmentIfNear(el.id, i, steps, true, pts[i], pts[(i + 1) % steps]);
+            pushSegmentIfNear(ownerId, i, steps, true, pts[i], pts[(i + 1) % steps]);
           }
         } else {
-          const dCenter = Math.hypot(rawWorld.x - el.x, rawWorld.y - el.y);
-          if (Math.abs(dCenter - dims.r) <= searchRadius + 4) {
-            circles.push({ elId: el.id, center: { x: el.x, y: el.y }, radius: dims.r });
+          const center = mapPt({ x: el.x, y: el.y });
+          const radius = dims.r * (parentEl ? getElementScale(parentEl) : 1);
+          const dCenter = Math.hypot(rawWorld.x - center.x, rawWorld.y - center.y);
+          if (Math.abs(dCenter - radius) <= searchRadius + 4) {
+            circles.push({ elId: ownerId, center, radius });
           }
         }
       } else {
-        const worldVerts = getPolygonLocalVertices(el).map((p) => localToWorld(el, p.x, p.y));
+        const worldVerts = getPolygonLocalVertices(el).map((p) => mapPt(localToWorld(el, p.x, p.y)));
         const n = worldVerts.length;
         for (let i = 0; i < n; i += 1) {
-          pushSegmentIfNear(el.id, i, n, true, worldVerts[i], worldVerts[(i + 1) % n]);
+          pushSegmentIfNear(ownerId, i, n, true, worldVerts[i], worldVerts[(i + 1) % n]);
         }
       }
     }
+  };
+
+  for (const el of elements) {
+    collectFromElement(el);
   }
 
   return { segments, circles };
