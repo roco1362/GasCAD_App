@@ -1303,7 +1303,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       preview,
       scaleCtx,
       customBlocks,
-      blockMetadata
+      blockMetadata,
+      s.workspaceMode === 'DRAW'
     );
     if (!res.changed) {
       set({ transformPreview: null });
@@ -1392,10 +1393,29 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     );
     if (extracted.length === 0) return 0;
 
+    const sanitizedExtracted =
+      s.workspaceMode === 'DRAW'
+        ? extracted.map((item) => ({
+            ...item,
+            material: '',
+            diameter: '',
+            blockName: undefined,
+            partCode: undefined,
+            partCodePrefix: undefined,
+            partCodeSuffix: undefined,
+            blockCategory: undefined,
+            measureMode: undefined,
+            hasMaterialAttrs: false,
+            installStatus: undefined,
+            sourceBlockId: undefined,
+            sourceBlockName: undefined,
+          }))
+        : extracted;
+
     s.pushHistory();
     const nextElements = [
       ...s.elements.slice(0, targetIdx),
-      ...extracted,
+      ...sanitizedExtracted,
       ...s.elements.slice(targetIdx + 1),
     ];
     const nextConnections = s.connections.filter(
@@ -1405,10 +1425,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       nextId,
       elements: nextElements,
       connections: nextConnections,
-      selectedIds: extracted.map((el) => el.id),
+      selectedIds: sanitizedExtracted.map((el) => el.id),
       floatDetailsOpen: false,
+      renderVersion: s.renderVersion + 1,
     });
-    return extracted.length;
+    return sanitizedExtracted.length;
   },
 
   createAndAddElement: (
@@ -1429,6 +1450,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const defaultLenM = isResizable
       ? getInitialPipeLengthM(def, scaleCtx, blockMetadata)
       : def?.defaultLengthM || 1.0;
+    const isDrawMode = s.workspaceMode === 'DRAW';
 
     const id = `el_${s.nextId}`;
     const el: CanvasElement = {
@@ -1441,15 +1463,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       flipY: Boolean(extra.flipY),
       locked: Boolean(extra.locked),
       groupId: extra.groupId || null,
-      material: extra.material !== undefined ? extra.material : def?.material || '',
-      diameter: extra.diameter !== undefined ? extra.diameter : def?.diameter || '',
+      material: isDrawMode ? '' : extra.material !== undefined ? extra.material : def?.material || '',
+      diameter: isDrawMode ? '' : extra.diameter !== undefined ? extra.diameter : def?.diameter || '',
       lengthM: extra.lengthM !== undefined ? extra.lengthM : defaultLenM,
       omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : Boolean(def?.defaultOmit),
       customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
       // 圖塊區貼上圖塊後文字屬性預設隱藏（僅獨立文字工具 draw_text 預設顯示）
       showLabel: extra.showLabel !== undefined ? extra.showLabel : defId === 'draw_text',
       labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
-      pipeLabelLength: extra.pipeLabelLength,
+      pipeLabelLength: isDrawMode ? undefined : extra.pipeLabelLength,
       x1: extra.x1,
       y1: extra.y1,
       x2: extra.x2,
@@ -1472,24 +1494,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       fillPattern: extra.fillPattern,
       fillSpacing: extra.fillSpacing,
       fillOpacity: extra.fillOpacity,
-      blockName: extra.blockName !== undefined ? extra.blockName : def?.name,
-      partCode: extra.partCode !== undefined ? extra.partCode : def?.partCode || '',
-      partCodePrefix: extra.partCodePrefix,
-      partCodeSuffix: extra.partCodeSuffix,
-      blockCategory:
-        extra.blockCategory !== undefined
+      blockName: isDrawMode ? undefined : extra.blockName !== undefined ? extra.blockName : def?.name,
+      partCode: isDrawMode ? undefined : extra.partCode !== undefined ? extra.partCode : def?.partCode || '',
+      partCodePrefix: isDrawMode ? undefined : extra.partCodePrefix,
+      partCodeSuffix: isDrawMode ? undefined : extra.partCodeSuffix,
+      blockCategory: isDrawMode
+        ? undefined
+        : extra.blockCategory !== undefined
           ? extra.blockCategory
           : def?.category && def.category !== '_DRAW_'
             ? def.category
             : '',
-      measureMode:
-        extra.measureMode !== undefined
+      measureMode: isDrawMode
+        ? undefined
+        : extra.measureMode !== undefined
           ? extra.measureMode
           : isResizable
             ? 'METER'
             : def?.measureMode || 'UNIT',
-      hasMaterialAttrs: extra.hasMaterialAttrs,
-      installStatus: extra.installStatus,
+      hasMaterialAttrs: isDrawMode ? false : extra.hasMaterialAttrs,
+      installStatus: isDrawMode ? undefined : extra.installStatus,
       pipeFixedEnd: extra.pipeFixedEnd ?? 0,
       frameData:
         extra.frameData ||
@@ -1615,7 +1639,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: s.elements.map((el) => {
         if (!selSet.has(el.id) || el.locked) return el;
         if (getDefById(el.defId)?.isFrame) return el;
-        if (el.defId === 'draw_fill_region') {
+        if (s.workspaceMode === 'DRAW' || el.defId === 'draw_fill_region') {
           return {
             ...el,
             strokeColor: color,
@@ -1623,7 +1647,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             installStatus: undefined,
           };
         }
-        // 紅藍切換時同步更新 installStatus，並完整保留已填寫的全部 6 項物料屬性
+        // 貼圖區紅藍切換時同步更新 installStatus，並完整保留已填寫的全部 6 項物料屬性
         const nextStatus =
           role === 'NEW' ? 'NEW' : role === 'EXISTING' ? 'EXISTING' : el.installStatus;
         return { ...el, strokeColor: color, installStatus: nextStatus };
@@ -2185,7 +2209,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       value,
       scaleCtx,
       customBlocks,
-      blockMetadata
+      blockMetadata,
+      s.workspaceMode === 'DRAW'
     );
     if (!res.changed) {
       return { changed: false, leadScalePercent: res.leadScalePercent };

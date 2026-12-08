@@ -558,8 +558,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   }, [selectedElements, scaleCm, scaleM, customBlocks]);
 
   const canScaleNonRed = useMemo(
-    () => areSelectedElementsScalableNonRed(selectedElements, { scaleCm, scaleM }, customBlocks),
-    [selectedElements, scaleCm, scaleM, customBlocks]
+    () =>
+      areSelectedElementsScalableNonRed(
+        selectedElements,
+        { scaleCm, scaleM },
+        customBlocks,
+        workspaceMode === 'DRAW'
+      ),
+    [selectedElements, scaleCm, scaleM, customBlocks, workspaceMode]
   );
 
   const leadScalePercent = useMemo(() => {
@@ -1077,11 +1083,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const pxPerM = getPxPerMeter({ scaleCm, scaleM });
   const singleLenCm = ((leadEl.lengthM || 1) * pxPerM) / PX_PER_CM;
 
-  const hasStrokeDrawShape = selectedElements.some((el) =>
-    ['draw_line', 'draw_curve', 'draw_freehand', 'draw_polygon', 'draw_rect', 'draw_circle'].includes(
+  const hasStrokeDrawShape = selectedElements.some((el) => {
+    if (el.defId === 'draw_text' || el.defId === 'draw_fill_region') return false;
+    const def = getDefById(el.defId, customBlocks);
+    if (!def || def.isFrame) return false;
+    if (workspaceMode === 'DRAW') return true;
+    return ['draw_line', 'draw_curve', 'draw_freehand', 'draw_polygon', 'draw_rect', 'draw_circle'].includes(
       el.defId
-    )
-  );
+    );
+  });
   const isSingleDrawText = singleEl?.defId === 'draw_text';
   const hasFillRegion = selectedElements.some((el) => el.defId === 'draw_fill_region');
   const allFillRegions =
@@ -1353,6 +1363,72 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const activeHex = selectionColorSummary.uniformHex?.toLowerCase() || '';
     const isRedActive = selectionColorSummary.role === 'NEW';
     const isBlueActive = selectionColorSummary.role === 'EXISTING';
+
+    if (workspaceMode === 'DRAW') {
+      return (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {ELEMENT_COLOR_PRESETS.map((sw) => (
+            <button
+              key={sw.hex}
+              type="button"
+              disabled={allLocked}
+              onClick={() => applyColorChoice(sw.hex)}
+              data-tooltip={sw.title}
+              data-tooltip-pos="top"
+              aria-label={sw.title}
+              style={{ backgroundColor: sw.hex }}
+              className={`w-5 h-5 rounded-full transition disabled:opacity-35 ${
+                activeHex === sw.hex
+                  ? 'ring-2 ring-offset-1 ring-slate-800 scale-110'
+                  : 'border border-black/15 opacity-90 hover:opacity-100 hover:scale-105'
+              }`}
+            />
+          ))}
+          <label
+            data-tooltip="自訂顏色"
+            data-tooltip-pos="top"
+            className="relative w-5 h-5 rounded-full border border-slate-300 cursor-pointer overflow-hidden flex items-center justify-center shrink-0"
+            style={{
+              background:
+                'conic-gradient(#dc2626, #d97706, #16a34a, #0ea5e9, #1d4ed8, #7c3aed, #dc2626)',
+            }}
+          >
+            <input
+              type="color"
+              disabled={allLocked}
+              value={selectionColorSummary.uniformHex || ELEMENT_COLOR_NEW}
+              onPointerDown={() => {
+                colorPickerPushedRef.current = false;
+              }}
+              onFocus={() => {
+                colorPickerPushedRef.current = false;
+              }}
+              onBlur={() => {
+                colorPickerPushedRef.current = false;
+              }}
+              onChange={(e) => {
+                const record = !colorPickerPushedRef.current;
+                colorPickerPushedRef.current = true;
+                setSelectedColor(e.target.value, record);
+              }}
+              aria-label="自訂顏色"
+              className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+            />
+          </label>
+          {selectionColorSummary.hasRestorableOverride && (
+            <button
+              type="button"
+              disabled={allLocked}
+              onClick={() => applyColorChoice(undefined, '已恢復圖塊原色')}
+              className="ml-auto px-1.5 py-0.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] text-slate-600 hover:bg-slate-100 disabled:opacity-35 flex items-center gap-0.5"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>原色</span>
+            </button>
+          )}
+        </div>
+      );
+    }
 
     return (
       <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
@@ -1835,6 +1911,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   };
 
   const canQuickEditPipeLength =
+    workspaceMode === 'STAMP' &&
     !drawLineMetrics &&
     !drawCurveMetrics &&
     !singlePolygonEl &&
@@ -2152,9 +2229,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
         <div className="w-px h-5 bg-slate-200 mx-0.5 shrink-0" />
 
-        {/* 紅／藍快速切換按鈕（貼圖區僅有屬性圖塊顯示，切換新設↔既設完整保留全部 6 項屬性） */}
-        {selectionColorSummary.canColor &&
-          (workspaceMode !== 'STAMP' || materialState.hasMaterialAttrs) && (
+        {/* 紅／藍快速切換按鈕（僅貼圖區有屬性圖塊顯示，切換新設↔既設完整保留全部 6 項屬性） */}
+        {workspaceMode === 'STAMP' &&
+          selectionColorSummary.canColor &&
+          materialState.hasMaterialAttrs && (
             <button
               type="button"
               disabled={allLocked}
@@ -2887,19 +2965,11 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                         : `已選取 ${selectedElements.length} 件`}
                   </span>
                 </div>
-                <span
-                  className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${
-                    allFillRegions
-                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                      : selectionColorSummary.role === 'NEW'
-                        ? 'bg-red-50 text-red-700 border-red-200'
-                        : selectionColorSummary.role === 'EXISTING'
-                          ? 'bg-blue-50 text-blue-700 border-blue-200'
-                          : 'bg-slate-100 text-slate-600 border-slate-200'
-                  }`}
-                >
-                  {allFillRegions ? '填色面・不計BOM' : selectionColorSummary.meta.label}
-                </span>
+                {allFillRegions && (
+                  <span className="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 bg-slate-100 text-slate-600 border-slate-200">
+                    填色面
+                  </span>
+                )}
               </div>
 
               {/* 封閉區域填色面：填充樣式（純色 / 45°斜線 / 交叉網格）、排線間距與透明度 */}
@@ -4048,58 +4118,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       })}
                     </div>
                   </div>
-                </div>
-              )}
-
-              {/* 管段圖塊長度設定（僅勾選 isResizablePipe 的管子圖塊顯示，並連動推移下游管線） */}
-              {singleResizablePipeInfo && (
-                <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
-                  <span className="text-[11px] text-slate-500">管長(M)</span>
-                  <input
-                    type="number"
-                    step={0.05}
-                    min={0.05}
-                    max={500}
-                    disabled={allLocked}
-                    value={pipeLenDraft}
-                    onFocus={(e) => {
-                      pipeLenFocusedRef.current = true;
-                      e.currentTarget.select();
-                    }}
-                    onBlur={() => {
-                      if (!pipeLenFocusedRef.current) return;
-                      pipeLenFocusedRef.current = false;
-                      commitPipeLenDraft();
-                    }}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        pipeLenFocusedRef.current = false;
-                        commitPipeLenDraft();
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        pipeLenFocusedRef.current = false;
-                        setPipeLenDraft(Number(singleResizablePipeInfo.el.lengthM || 1).toFixed(2));
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    onChange={(e) => handlePipeLenChange(e.target.value)}
-                    className="w-16 px-1 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
-                  />
-                  <span className="text-[10px] font-mono text-blue-700 font-semibold">
-                    {`${singleLenCm.toFixed(1)}cm`}
-                  </span>
-                  {singleResizablePipeInfo.canToggleAnchor && (
-                    <button
-                      type="button"
-                      onClick={() => togglePipeFixedEnd(singleResizablePipeInfo.el.id)}
-                      className="ml-auto px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[10px] font-mono text-slate-700 hover:bg-blue-50 hover:text-blue-700"
-                    >
-                      固定 {singleResizablePipeInfo.fixedEndIndex === 0 ? 'A' : 'B'} ⇄
-                    </button>
-                  )}
                 </div>
               )}
 

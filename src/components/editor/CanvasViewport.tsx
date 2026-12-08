@@ -1047,8 +1047,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const libSt = useLibraryStore.getState();
         const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
 
-        // 紅・新設或不可縮放群組：完全鎖定，不縮放物件、不縮放畫布、不產生 Undo
-        if (!areSelectedElementsScalableNonRed(selectedEls, sc, libSt.customBlocks)) {
+        // 貼圖區紅・新設或不可縮放群組鎖定（繪圖區純幾何不受限）
+        if (!areSelectedElementsScalableNonRed(selectedEls, sc, libSt.customBlocks, st.workspaceMode === 'DRAW')) {
           return;
         }
         if (e.deltaY === 0) return;
@@ -4371,7 +4371,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 const canScale = areSelectedElementsScalableNonRed(
                   previewEls,
                   scaleCtx,
-                  customBlocks
+                  customBlocks,
+                  workspaceMode === 'DRAW'
                 );
                 const scaleFactor =
                   canScale && transformPreview.scalePercent

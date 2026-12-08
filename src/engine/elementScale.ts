@@ -39,7 +39,8 @@ export function getElementColorRole(
 export function areSelectedElementsScalableNonRed(
   selectedElements: CanvasElement[],
   scaleCtx: ScaleContext,
-  customBlocks: CustomBlockRecord[] = []
+  customBlocks: CustomBlockRecord[] = [],
+  allowRedScale = false
 ): boolean {
   if (selectedElements.length === 0) return false;
   let hasUnlocked = false;
@@ -47,7 +48,7 @@ export function areSelectedElementsScalableNonRed(
     const def = getDefById(el.defId, customBlocks);
     if (!def || def.isFrame) return false;
     if (!el.locked) hasUnlocked = true;
-    if (getElementColorRole(el, scaleCtx, customBlocks) === 'NEW') {
+    if (!allowRedScale && getElementColorRole(el, scaleCtx, customBlocks) === 'NEW') {
       return false;
     }
   }
@@ -66,7 +67,8 @@ export function computeScaledElements(
   value: number,
   scaleCtx: ScaleContext,
   customBlocks: CustomBlockRecord[] = [],
-  blockMetadata: Record<string, BlockAttributesConfig> = {}
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  allowRedScale = false
 ): { elements: CanvasElement[]; changed: boolean; leadScalePercent: number } {
   const idSet = new Set(targetIds);
   const targets = allElements.filter((el) => idSet.has(el.id) && !el.locked);
@@ -74,8 +76,8 @@ export function computeScaledElements(
     return { elements: allElements, changed: false, leadScalePercent: 100 };
   }
 
-  // 安全防線：群組內若混有任何紅色新設物件或圖框，禁止縮放
-  if (!areSelectedElementsScalableNonRed(targets, scaleCtx, customBlocks)) {
+  // 安全防線：貼圖區群組內若混有任何紅色新設物件或圖框，禁止縮放（繪圖區純幾何不受限）
+  if (!areSelectedElementsScalableNonRed(targets, scaleCtx, customBlocks, allowRedScale)) {
     return { elements: allElements, changed: false, leadScalePercent: 100 };
   }
 
