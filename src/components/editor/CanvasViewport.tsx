@@ -37,6 +37,7 @@ import {
 } from '../../engine/geometry';
 import {
   areSelectedElementsScalableNonRed,
+  clampElementScale,
   OBJECT_WHEEL_ZOOM_STEP,
 } from '../../engine/elementScale';
 import { applyCutTouchScreenOffset, resolveCutCursorSnap } from '../../engine/cutCursorSnap';
@@ -312,6 +313,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const elements = useEditorStore((s) => s.elements);
   const connections = useEditorStore((s) => s.connections);
   const selectedIds = useEditorStore((s) => s.selectedIds);
+  const transformPreview = useEditorStore((s) => s.transformPreview);
   const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
@@ -1084,7 +1086,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         }
         wheelScaleTimerRef.current = window.setTimeout(() => {
           wheelScaleTimerRef.current = null;
-          useEditorStore.getState().commitWheelScaleSnapshot();
+          const curLib = useLibraryStore.getState();
+          useEditorStore.getState().commitWheelScaleSnapshot(curLib.customBlocks, curLib.blockMetadata);
           setWheelScaleHud(null);
         }, 800);
         return;
@@ -4342,6 +4345,140 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 />
               </g>
             )}
+
+            {/* 縮放 / 位移 / 旋轉 即時半透明幽靈預覽（Ghost Preview） */}
+            {transformPreview &&
+              selectedIds.length > 0 &&
+              (() => {
+                const selSet = new Set(selectedIds);
+                const previewEls = elements.filter((el) => {
+                  if (!selSet.has(el.id) || el.locked) return false;
+                  const def = getDefById(el.defId, customBlocks);
+                  return Boolean(def && !def.isFrame);
+                });
+                if (previewEls.length === 0) return null;
+                const union = getUnionBounds(previewEls, scaleCtx, customBlocks, blockMetadata);
+                if (!union) return null;
+                const cx = (union.minX + union.maxX) / 2;
+                const cy = (union.minY + union.maxY) / 2;
+                const dx = transformPreview.dxPx ?? 0;
+                const dy = transformPreview.dyPx ?? 0;
+                const rotDeg = transformPreview.rotateDeg ?? 0;
+                const canScale = areSelectedElementsScalableNonRed(
+                  previewEls,
+                  scaleCtx,
+                  customBlocks
+                );
+                const scaleFactor =
+                  canScale && transformPreview.scalePercent
+                    ? clampElementScale(transformPreview.scalePercent / 100)
+                    : 1;
+
+                const hasMove = Math.abs(dx) >= 0.01 || Math.abs(dy) >= 0.01;
+                const hasRot = Math.abs(rotDeg) >= 0.01;
+                const ghostTransform = `translate(${(cx + dx).toFixed(2)}, ${(cy + dy).toFixed(2)}) rotate(${rotDeg.toFixed(2)}) scale(${scaleFactor.toFixed(4)}, ${scaleFactor.toFixed(4)}) translate(${(-cx).toFixed(2)}, ${(-cy).toFixed(2)})`;
+                const invZoom = 1 / Math.max(0.25, zoom);
+                const guideLen = Math.max(
+                  36 * invZoom,
+                  Math.min(
+                    96 * invZoom,
+                    Math.hypot(union.maxX - union.minX, union.maxY - union.minY) * 0.45
+                  )
+                );
+                const rotRad = (rotDeg * Math.PI) / 180;
+
+                return (
+                  <g className="pointer-events-none no-print" data-transform-ghost="true">
+                    {/* 半透明幽靈圖形與虛線外框 */}
+                    <g transform={ghostTransform} opacity={0.45}>
+                      {previewEls.map((el) => {
+                        const def = getDefById(el.defId, customBlocks);
+                        if (!def) return null;
+                        const svgMarkup = getBlockSvgContent(
+                          def,
+                          el,
+                          false,
+                          scaleCtx,
+                          blockMetadata
+                        );
+                        return (
+                          <g
+                            key={`ghost-${el.id}`}
+                            transform={getElementTransformAttr(el)}
+                            dangerouslySetInnerHTML={{ __html: svgMarkup }}
+                          />
+                        );
+                      })}
+                      <rect
+                        x={union.minX}
+                        y={union.minY}
+                        width={Math.max(1, union.maxX - union.minX)}
+                        height={Math.max(1, union.maxY - union.minY)}
+                        fill="rgba(37, 99, 235, 0.06)"
+                        stroke="#2563eb"
+                        strokeWidth={1.3 * invZoom}
+                        strokeDasharray={`${5 * invZoom} ${3 * invZoom}`}
+                      />
+                    </g>
+
+                    {/* 位移引導線（原中心點 → 預覽中心點） */}
+                    {hasMove && (
+                      <g>
+                        <line
+                          x1={cx}
+                          y1={cy}
+                          x2={cx + dx}
+                          y2={cy + dy}
+                          stroke="#2563eb"
+                          strokeWidth={1.3 * invZoom}
+                          strokeDasharray={`${4 * invZoom} ${3 * invZoom}`}
+                        />
+                        <circle cx={cx} cy={cy} r={3 * invZoom} fill="#2563eb" />
+                        <circle
+                          cx={cx + dx}
+                          cy={cy + dy}
+                          r={3.2 * invZoom}
+                          fill="#ffffff"
+                          stroke="#2563eb"
+                          strokeWidth={1.4 * invZoom}
+                        />
+                      </g>
+                    )}
+
+                    {/* 旋轉軸心與角度參考引導線 */}
+                    {hasRot && (
+                      <g>
+                        <line
+                          x1={cx + dx}
+                          y1={cy + dy}
+                          x2={cx + dx + guideLen}
+                          y2={cy + dy}
+                          stroke="#94a3b8"
+                          strokeWidth={1.1 * invZoom}
+                          strokeDasharray={`${3 * invZoom} ${2 * invZoom}`}
+                        />
+                        <line
+                          x1={cx + dx}
+                          y1={cy + dy}
+                          x2={cx + dx + guideLen * Math.cos(rotRad)}
+                          y2={cy + dy + guideLen * Math.sin(rotRad)}
+                          stroke="#7c3aed"
+                          strokeWidth={1.4 * invZoom}
+                          strokeDasharray={`${4 * invZoom} ${2.5 * invZoom}`}
+                        />
+                        <circle
+                          cx={cx + dx}
+                          cy={cy + dy}
+                          r={3.6 * invZoom}
+                          fill="#ffffff"
+                          stroke="#7c3aed"
+                          strokeWidth={1.5 * invZoom}
+                        />
+                      </g>
+                    )}
+                  </g>
+                );
+              })()}
 
             {/* 繪圖草稿預覽 */}
             {draftShape?.type === 'LINE' && (

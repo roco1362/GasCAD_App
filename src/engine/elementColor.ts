@@ -105,7 +105,7 @@ export function classifyHexColor(raw: string | null | undefined): ElementColorRo
   return 'OTHER';
 }
 
-const SVG_GRAPHIC_TAG_RE = /<(line|path|rect|circle|ellipse|polygon|polyline|text|tspan)\b([^>]*?)(\/?)>/gi;
+const SVG_GRAPHIC_TAG_RE = /<(g|line|path|rect|circle|ellipse|polygon|polyline|text|tspan)\b([^>]*?)(\/?)>/gi;
 
 function getSvgAttrValue(attrs: string, name: 'stroke' | 'fill'): string | null {
   const attrRe = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
@@ -149,6 +149,7 @@ export function applyColorOverrideToSvg(svg: string, overrideColor: string): str
   return svg.replace(SVG_GRAPHIC_TAG_RE, (_full, rawTag: string, attrs: string, selfClose: string) => {
     const tag = rawTag.toLowerCase();
     const isText = tag === 'text' || tag === 'tspan';
+    const isGroup = tag === 'g';
     const strokeVal = getSvgAttrValue(attrs, 'stroke');
     const fillVal = getSvgAttrValue(attrs, 'fill');
 
@@ -161,6 +162,8 @@ export function applyColorOverrideToSvg(svg: string, overrideColor: string): str
 
     if (fillVal !== null && !isIgnoredCssColor(fillVal) && !isWhiteCssColor(fillVal)) {
       if (isText) {
+        nextAttrs = replaceSvgAttrValue(nextAttrs, 'fill', trimmed);
+      } else if (isGroup) {
         nextAttrs = replaceSvgAttrValue(nextAttrs, 'fill', trimmed);
       } else if (hasVisibleStroke) {
         nextAttrs = replaceSvgAttrValue(nextAttrs, 'fill', '#ffffff');
@@ -189,7 +192,12 @@ export function applyStrokeWidthOverrideToSvg(svg: string, overrideWidth: number
     }
 
     const strokeVal = getSvgAttrValue(attrs, 'stroke');
-    if (isIgnoredCssColor(strokeVal)) {
+    if (tag === 'g') {
+      const hasSwAttr = /\bstroke-width\s*=|\bstroke-width\s*:/i.test(attrs);
+      if (isIgnoredCssColor(strokeVal) && !hasSwAttr) {
+        return `<${rawTag}${attrs}${selfClose}>`;
+      }
+    } else if (isIgnoredCssColor(strokeVal)) {
       return `<${rawTag}${attrs}${selfClose}>`;
     }
 
