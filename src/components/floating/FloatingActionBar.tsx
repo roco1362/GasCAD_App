@@ -168,7 +168,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const resizeSelectedDrawLine = useEditorStore((s) => s.resizeSelectedDrawLine);
   const resizeSelectedDrawCurve = useEditorStore((s) => s.resizeSelectedDrawCurve);
   const setSelectedColor = useEditorStore((s) => s.setSelectedColor);
-  const setSelectedInstallStatus = useEditorStore((s) => s.setSelectedInstallStatus);
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
   const toggleSelectedLabelVisibility = useEditorStore((s) => s.toggleSelectedLabelVisibility);
   const scaleSelectedElements = useEditorStore((s) => s.scaleSelectedElements);
@@ -1448,7 +1447,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             }`}
           >
             <span className="w-2.5 h-2.5 rounded-full bg-[#dc2626] shrink-0" />
-            <span>紅・新設</span>
+            <span>紅</span>
           </button>
 
           <button
@@ -1462,7 +1461,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             }`}
           >
             <span className="w-2.5 h-2.5 rounded-full bg-[#1d4ed8] shrink-0" />
-            <span>藍・既設</span>
+            <span>藍</span>
           </button>
 
           {selectionColorSummary.hasRestorableOverride && (
@@ -1544,16 +1543,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     updateBlockMetadata(backingDefId, {
       name: effectiveBlockName.trim() || backingDef?.name,
       partCodePrefix: normalizePartCodeSegment(effectivePartCodePrefix),
-      partCodeSuffix: normalizePartCodeSegment(effectivePartCodeSuffix),
-      partCode: combinePartCode(effectivePartCodePrefix, effectivePartCodeSuffix),
-      spec: effectiveSpec.trim(),
       hasMaterialAttrs: materialState.hasMaterialAttrs,
-      defaultColor: leadEl.strokeColor || '',
       ...(shouldUpdateSidebarCat ? { category: validCat } : {}),
       measureMode: effectiveMeasureMode,
     });
     showToast(
-      `已將「${effectiveBlockName.trim() || backingDef?.name}」6 項物料屬性存回右側圖塊庫預設`
+      `已將「${effectiveBlockName.trim() || backingDef?.name}」基礎 4 項屬性存回右側圖塊庫預設`
     );
   };
 
@@ -1572,12 +1567,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     }
     if (materialState.countsInBom) {
       return {
-        text: '有效零件・計入新設領料',
-        cls: 'bg-red-50 text-red-700 border-red-200',
+        text: '有效零件・計入 BOM',
+        cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
       };
     }
     return {
-      text: '既設・僅供標示查詢',
+      text: '僅供標示・不計 BOM',
       cls: 'bg-blue-50 text-blue-700 border-blue-200',
     };
   })();
@@ -2236,65 +2231,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
         <div className="w-px h-5 bg-slate-200 mx-0.5 shrink-0" />
 
-        {/* 紅／藍快速切換按鈕（僅貼圖區有屬性圖塊顯示，切換新設↔既設完整保留全部 6 項屬性） */}
-        {workspaceMode === 'STAMP' &&
-          selectionColorSummary.canColor &&
-          materialState.hasMaterialAttrs && (
-            <button
-              type="button"
-              disabled={allLocked}
-              onClick={() => {
-                if (workspaceMode === 'STAMP' && materialState.hasMaterialAttrs) {
-                  const nextStatus =
-                    materialState.installStatus === 'NEW' ? 'EXISTING' : 'NEW';
-                  setSelectedInstallStatus(nextStatus, true);
-                  showToast(
-                    nextStatus === 'EXISTING'
-                      ? '已切換為「既設（藍）」，完整保留 6 項物料屬性（不計入新設領料）'
-                      : '已切換為「新設（紅）」，完整保留 6 項物料屬性'
-                  );
-                  return;
-                }
-                const nextHex =
-                  selectionColorSummary.role === 'NEW'
-                    ? ELEMENT_COLOR_EXISTING
-                    : ELEMENT_COLOR_NEW;
-                applyColorChoice(nextHex);
-              }}
-              data-tooltip={
-                allFillRegions
-                  ? '快速切換填色顏色（紅 ⇄ 藍）'
-                  : workspaceMode === 'STAMP' && materialState.hasMaterialAttrs
-                    ? materialState.installStatus === 'NEW'
-                      ? '目前：新設（紅・計入領料）— 點擊切換為既設（藍・保留 6 項屬性）'
-                      : '目前：既設（藍・僅供標示）— 點擊切換為新設（紅・保留 6 項屬性）'
-                    : selectionColorSummary.role === 'NEW'
-                      ? '目前：紅・新設（點擊切換為藍・既設）'
-                      : '目前：藍・既設（點擊切換為紅・新設）'
-              }
-              data-tooltip-pos="top"
-              aria-label="新設既設紅藍切換"
-              className="w-[34px] h-[34px] rounded-lg flex items-center justify-center hover:bg-slate-100 transition disabled:opacity-35 shrink-0"
-            >
-              <span
-                className="w-[18px] h-[18px] rounded-full border-2 border-white shadow-xs ring-1 ring-slate-300"
-                style={
-                  selectionColorSummary.role === 'NEW'
-                    ? { backgroundColor: ELEMENT_COLOR_NEW }
-                    : selectionColorSummary.role === 'EXISTING'
-                      ? { backgroundColor: ELEMENT_COLOR_EXISTING }
-                      : selectionColorSummary.uniformHex
-                        ? { backgroundColor: selectionColorSummary.uniformHex }
-                        : {
-                            background:
-                              'conic-gradient(#dc2626 0deg 180deg, #1d4ed8 180deg 360deg)',
-                          }
-                }
-              />
-            </button>
-          )}
-
-        {/* 緊鄰紅藍按鈕右側：快速變更尺寸輸入框（直線／管線 M 數／矩形／圓形／文字） */}
+        {/* 快速變更尺寸輸入框（直線／管線 M 數／矩形／圓形／文字） */}
         {drawLineMetrics && (
           <div
             data-tooltip={`快速修改直線尺寸（目前 ${lineLengthDraft} ${lineUnit} ${lineReadoutText}）`}
@@ -4236,7 +4173,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   <button
                     type="button"
                     onClick={handleSaveToLibraryDefaults}
-                    data-tooltip="將 6 項物料屬性存回右側圖塊庫預設"
+                    data-tooltip="將基礎 4 項屬性存回右側圖塊庫預設"
                     data-tooltip-pos="top"
                     className="px-1.5 py-0.5 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-semibold flex items-center gap-0.5 shrink-0 transition"
                   >
@@ -4250,7 +4187,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 /* 無屬性圖塊（其他顏色）：隱藏 6 項物料欄位，不計入零件統計 */
                 <>
                   <div className="rounded-xl bg-slate-50 border border-slate-200/90 px-2.5 py-2 text-[11px] text-slate-600 leading-relaxed">
-                    此圖塊為<strong>無屬性圖塊（其他顏色）</strong>，不具備 6 項物料屬性，不計入新設領料統計清單。
+                    此圖塊為<strong>無屬性圖塊（其他顏色）</strong>，不具備 6 項物料屬性，不計入材料領料統計清單。
                   </div>
 
                   {selectionColorSummary.canColor && (
@@ -4292,57 +4229,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   )}
                 </>
               ) : (
-                /* 有屬性圖塊：新設↔既設一鍵切換 + 階段 2 補齊（規格 / 後5碼＋自動記憶）+ 階段 1 繼承 4 項 */
+                /* 有屬性圖塊：貼圖區畫布補齊規格與後6碼（含雙向記憶）+ 圖塊庫繼承 4 項基礎屬性 */
                 <>
-                  {/* 一鍵切換：新設（紅）↔ 既設（藍），完整保留 6 項物料屬性 */}
-                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100/90 border border-slate-200/80">
-                    <button
-                      type="button"
-                      disabled={allLocked}
-                      onClick={() => {
-                        if (materialState.installStatus !== 'NEW') {
-                          setSelectedInstallStatus('NEW', true);
-                          showToast('已切換為「新設（紅）」，完整保留 6 項物料屬性');
-                        }
-                      }}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-40 ${
-                        materialState.installStatus === 'NEW'
-                          ? 'bg-red-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:bg-white'
-                      }`}
-                    >
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          materialState.installStatus === 'NEW' ? 'bg-white' : 'bg-[#dc2626]'
-                        }`}
-                      />
-                      <span>新設（紅・計入領料）</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={allLocked}
-                      onClick={() => {
-                        if (materialState.installStatus !== 'EXISTING') {
-                          setSelectedInstallStatus('EXISTING', true);
-                          showToast('已切換為「既設（藍）」，完整保留 6 項屬性（不計入新設領料）');
-                        }
-                      }}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-40 ${
-                        materialState.installStatus === 'EXISTING'
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:bg-white'
-                      }`}
-                    >
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          materialState.installStatus === 'EXISTING' ? 'bg-white' : 'bg-[#1d4ed8]'
-                        }`}
-                      />
-                      <span>既設（藍・僅供標示）</span>
-                    </button>
-                  </div>
-
-                  {/* 階段 2：補齊「規格」與「物料編號-後6碼」（含規格↔後6碼雙向自動記憶） */}
+                  {/* 補齊「規格」與「物料編號-後6碼」（含規格↔後6碼雙向自動記憶） */}
                   <div
                     className={`rounded-xl p-2.5 border space-y-2 transition ${
                       materialState.isCompletePart

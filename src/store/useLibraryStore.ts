@@ -1256,8 +1256,6 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     const legacy = splitLegacyPartCode(resolved.partCode);
     const prefix = normalizePartCodeSegment(resolved.partCodePrefix || legacy.prefix);
-    const suffix = normalizePartCodeSegment(resolved.partCodeSuffix || legacy.suffix);
-    const spec = (resolved.diameter ?? '').trim();
     const colorRole = resolved.defaultColor ? classifyHexColor(resolved.defaultColor) : 'NEW';
     const installStatus: 'NEW' | 'EXISTING' = colorRole === 'EXISTING' ? 'EXISTING' : 'NEW';
     const strokeColor =
@@ -1269,11 +1267,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     return {
       blockName: resolved.name,
-      // 完整繼承 6 項物料屬性（名稱 / 前3碼 / 後6碼 / 分類 / 單位 / 規格）
-      partCode: combinePartCode(prefix, suffix),
+      // 圖塊區僅繼承 4 項基礎屬性（名稱 / 前3碼 / 分類 / 單位）；規格與後6碼留待貼圖區畫布進階屬性補齊
+      partCode: '',
       partCodePrefix: prefix,
-      partCodeSuffix: suffix,
-      diameter: spec,
+      partCodeSuffix: '',
+      diameter: '',
       material: resolved.material ?? '',
       strokeColor,
       blockCategory: resolvedCategory,
