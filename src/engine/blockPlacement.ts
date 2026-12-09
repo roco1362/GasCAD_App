@@ -134,6 +134,7 @@ export function computeBlockPlacement({
     omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : Boolean(def?.defaultOmit),
     customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
     showLabel: false,
+    labelAngle: 0,
     w: extra.w,
     h: extra.h,
     r: extra.r,

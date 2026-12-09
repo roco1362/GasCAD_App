@@ -61,8 +61,15 @@ function makeEl(
 
 describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
   beforeEach(() => {
-    useEditorStore.getState().clearCanvas(false);
-    useEditorStore.setState({ past: [], future: [], selectedIds: [], connections: [] });
+    useEditorStore.setState({
+      elements: [],
+      connections: [],
+      selectedIds: [],
+      past: [],
+      future: [],
+      nextId: 1,
+      nextGroupId: 1,
+    });
   });
 
   it('規則 A：無接續點圖塊在空白畫布直接放於安全可視正中央；中央被佔用時以 20mm 步進搜尋空白區', () => {
