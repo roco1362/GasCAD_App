@@ -1,5 +1,6 @@
 import { Minimize } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { computeBlockPlacement, type SafeViewportWorld } from '../../engine/blockPlacement';
 import { buildCustomBlockFromElements } from '../../engine/customBlockBuilder';
 import {
   downloadGisoFile,
@@ -436,37 +437,100 @@ export function EditorWorkspace() {
 
   const handleAddBlockToCenter = (defId: string) => {
     const st = useEditorStore.getState();
-    const rect = canvasRef.current?.getContainerRect();
-    let targetX = 0;
-    let targetY = 0;
-    if (rect && rect.width > 0 && rect.height > 0) {
-      const visibleCenter = clientToWorldPoint(
-        rect.left + rect.width / 2,
-        rect.top + rect.height / 2,
-        rect,
-        {
-          panX: st.panX,
-          panY: st.panY,
-          zoom: st.zoom,
-          canvasAngle: st.canvasAngle,
-        }
-      );
-      targetX = visibleCenter.x;
-      targetY = visibleCenter.y;
-    }
     const libSt = useLibraryStore.getState();
+    const uiSt = useUiStore.getState();
+    const profile = getActiveDeviceProfile();
+    const isMobileDock = profile.layout.libraryPlacement === 'bottom-dock';
+    const rect = canvasRef.current?.getContainerRect();
+
+    let safeViewport: SafeViewportWorld = {
+      center: { x: 0, y: 0 },
+      bounds: { minX: -240, maxX: 240, minY: -180, maxY: 180 },
+    };
+
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const leftInset = !isMobileDock && st.workspaceMode === 'DRAW' && uiSt.drawToolbarOpen ? 60 : 12;
+      const rightInset = !isMobileDock && uiSt.libraryPanelOpen ? 84 : 12;
+      const topInset = isMobileDock && st.workspaceMode === 'DRAW' && uiSt.drawToolbarOpen ? 56 : 16;
+      let bottomInset = 24;
+      if (isMobileDock) {
+        if (uiSt.libraryPanelOpen) {
+          const dockHeight =
+            typeof document !== 'undefined'
+              ? document.getElementById('mobile-library-dock')?.getBoundingClientRect().height || 116
+              : 116;
+          bottomInset = dockHeight + 12;
+        } else {
+          bottomInset = 52;
+        }
+      }
+
+      const safeLeft = rect.left + Math.min(leftInset, rect.width * 0.35);
+      const safeRight = rect.right - Math.min(rightInset, rect.width * 0.35);
+      const safeTop = rect.top + Math.min(topInset, rect.height * 0.35);
+      const safeBottom = rect.bottom - Math.min(bottomInset, rect.height * 0.45);
+      const vp = {
+        panX: st.panX,
+        panY: st.panY,
+        zoom: st.zoom,
+        canvasAngle: st.canvasAngle,
+      };
+      const center = clientToWorldPoint(
+        (safeLeft + safeRight) / 2,
+        (safeTop + safeBottom) / 2,
+        rect,
+        vp
+      );
+      const tl = clientToWorldPoint(safeLeft, safeTop, rect, vp);
+      const tr = clientToWorldPoint(safeRight, safeTop, rect, vp);
+      const bl = clientToWorldPoint(safeLeft, safeBottom, rect, vp);
+      const br = clientToWorldPoint(safeRight, safeBottom, rect, vp);
+      const xs = [tl.x, tr.x, bl.x, br.x];
+      const ys = [tl.y, tr.y, bl.y, br.y];
+      safeViewport = {
+        center,
+        bounds: {
+          minX: Math.min(...xs),
+          maxX: Math.max(...xs),
+          minY: Math.min(...ys),
+          maxY: Math.max(...ys),
+        },
+      };
+    }
+
+    const extraDefaults = libSt.getBlockEffectiveDefaults(defId);
+    const placement = computeBlockPlacement({
+      defId,
+      elements: st.elements,
+      connections: st.connections,
+      selectedIds: st.selectedIds,
+      safeViewport,
+      scaleCtx: { scaleCm: st.scaleCm, scaleM: st.scaleM },
+      customBlocks: libSt.customBlocks,
+      blockMetadata: libSt.blockMetadata,
+      extra: extraDefaults,
+    });
+
     if (st.workspaceMode === 'DRAW' && st.activeTool !== 'SELECT') {
       st.setActiveTool('SELECT');
     }
+
     st.createAndAddElement(
       defId,
-      targetX,
-      targetY,
+      placement.x,
+      placement.y,
       libSt.customBlocks,
-      libSt.getBlockEffectiveDefaults(defId),
+      extraDefaults,
       true,
       true,
-      libSt.blockMetadata
+      libSt.blockMetadata,
+      placement.connection
+        ? {
+            targetElId: placement.connection.targetElId,
+            targetCpId: placement.connection.targetCpId,
+            sourceCpId: placement.connection.sourceCpId,
+          }
+        : undefined
     );
   };
 
