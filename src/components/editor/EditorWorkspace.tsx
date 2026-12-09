@@ -499,38 +499,55 @@ export function EditorWorkspace() {
     }
 
     const extraDefaults = libSt.getBlockEffectiveDefaults(defId);
-    const placement = computeBlockPlacement({
-      defId,
-      elements: st.elements,
-      connections: st.connections,
-      selectedIds: st.selectedIds,
-      safeViewport,
-      scaleCtx: { scaleCm: st.scaleCm, scaleM: st.scaleM },
-      customBlocks: libSt.customBlocks,
-      blockMetadata: libSt.blockMetadata,
-      extra: extraDefaults,
-    });
 
+    // 貼圖區（STAMP）限定：套用三大智慧放置與連續接續點純向量貼附規則（桌面版與手機版一致）
+    if (st.workspaceMode === 'STAMP') {
+      const placement = computeBlockPlacement({
+        defId,
+        elements: st.elements,
+        connections: st.connections,
+        selectedIds: st.selectedIds,
+        safeViewport,
+        scaleCtx: { scaleCm: st.scaleCm, scaleM: st.scaleM },
+        customBlocks: libSt.customBlocks,
+        blockMetadata: libSt.blockMetadata,
+        extra: extraDefaults,
+      });
+
+      st.createAndAddElement(
+        defId,
+        placement.x,
+        placement.y,
+        libSt.customBlocks,
+        extraDefaults,
+        true,
+        true,
+        libSt.blockMetadata,
+        placement.connection
+          ? {
+              targetElId: placement.connection.targetElId,
+              targetCpId: placement.connection.targetCpId,
+              sourceCpId: placement.connection.sourceCpId,
+            }
+          : undefined
+      );
+      return;
+    }
+
+    // 繪圖區（DRAW）：單純於可視中心帶入純幾何物件並切回選取工具（不套用貼圖區接續鏈結）
     if (st.workspaceMode === 'DRAW' && st.activeTool !== 'SELECT') {
       st.setActiveTool('SELECT');
     }
 
     st.createAndAddElement(
       defId,
-      placement.x,
-      placement.y,
+      safeViewport.center.x,
+      safeViewport.center.y,
       libSt.customBlocks,
       extraDefaults,
       true,
       true,
-      libSt.blockMetadata,
-      placement.connection
-        ? {
-            targetElId: placement.connection.targetElId,
-            targetCpId: placement.connection.targetCpId,
-            sourceCpId: placement.connection.sourceCpId,
-          }
-        : undefined
+      libSt.blockMetadata
     );
   };
 

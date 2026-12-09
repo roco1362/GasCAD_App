@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PX_PER_MM } from '../constants/canvas';
+import { getDefById } from '../data/blocks';
 import { useEditorStore } from '../store/useEditorStore';
-import type { CustomBlockRecord, ScaleContext } from '../types/block';
+import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement } from '../types/element';
 import { computeBlockPlacement, type SafeViewportWorld } from './blockPlacement';
+import { getElementConnectionWorldPoints } from './connectionTopology';
+import { localToWorld } from './geometry';
 
 const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
 
@@ -261,5 +264,99 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
     expect(res.rule).toBe('B_VIEWPORT_CENTER');
     expect(res.x).toBeCloseTo(0, 2);
     expect(res.y).toBeCloseTo(0, 2);
+  });
+
+  it('貼圖區純向量精準貼附：已旋轉且非對稱接續點圖塊與新圖塊接續點及幾何端點世界座標 0px 誤差重合', () => {
+    const elbow = makeCustomBlock(
+      'blk_asym_elbow',
+      '非對稱彎頭',
+      [
+        { id: 'cp_in', x: 5, y: -18 },
+        { id: 'cp_out', x: 22, y: 4 },
+      ],
+      40,
+      36
+    );
+    const pipe = makeCustomBlock(
+      'blk_pipe_in',
+      '接續管',
+      [
+        { id: 'p_in', x: -16, y: 2 },
+        { id: 'p_out', x: 24, y: 2 },
+      ],
+      40,
+      20
+    );
+    const cBlocks = [elbow, pipe];
+    const el1 = makeEl('el_1', elbow.id, 120, -45, { angle: -45, flipX: true });
+    const el1Def = getDefById(elbow.id, cBlocks);
+    const el1OutWorld = localToWorld(el1, 22, 4);
+
+    const p2 = computeBlockPlacement({
+      defId: pipe.id,
+      elements: [el1],
+      connections: [],
+      selectedIds: [el1.id],
+      safeViewport: defaultSafeViewport,
+      scaleCtx,
+      customBlocks: cBlocks,
+    });
+    expect(p2.rule).toBe('C_SNAP_CHAIN');
+    const el2 = makeEl('el_2', pipe.id, p2.x, p2.y);
+    const el2Def = getDefById(pipe.id, cBlocks);
+    const el2InGeomWorld = localToWorld(el2, -16, 2);
+    const el2CpsWorld = getElementConnectionWorldPoints(el2, el2Def, scaleCtx, {});
+    const el1CpsWorld = getElementConnectionWorldPoints(el1, el1Def, scaleCtx, {});
+
+    expect(el1CpsWorld[1].x).toBeCloseTo(el1OutWorld.x, 3);
+    expect(el1CpsWorld[1].y).toBeCloseTo(el1OutWorld.y, 3);
+    expect(el2InGeomWorld.x).toBeCloseTo(el1OutWorld.x, 3);
+    expect(el2InGeomWorld.y).toBeCloseTo(el1OutWorld.y, 3);
+    expect(el2CpsWorld[0].x).toBeCloseTo(el1OutWorld.x, 3);
+    expect(el2CpsWorld[0].y).toBeCloseTo(el1OutWorld.y, 3);
+  });
+
+  it('貼圖區既有圖塊在更新 blockMetadata 接續點後，自動採用最新接續點世界座標（不被舊 snapPoints 快照造成錯位）', () => {
+    const valve = makeCustomBlock(
+      'blk_valve_meta',
+      '球閥',
+      [
+        { id: 'cp_1', x: -10, y: 0 },
+        { id: 'cp_2', x: 10, y: 0 },
+      ],
+      40,
+      20
+    );
+    // 模擬已放置於貼圖區且帶有舊 snapPoints 快照的物件
+    const el1 = makeEl('el_1', valve.id, 0, 0, {
+      snapPoints: [
+        { id: 'cp_1', x: -10, y: 0 },
+        { id: 'cp_2', x: 10, y: 0 },
+      ],
+    });
+    // 使用者事後於「設定接續點」將 cp_1/cp_2 微調至 (-20, 0) 與 (20, 0)
+    const blockMetadata: Record<string, BlockAttributesConfig> = {
+      [valve.id]: {
+        connectionPoints: [
+          { id: 'cp_1', x: -20, y: 0 },
+          { id: 'cp_2', x: 20, y: 0 },
+        ],
+      },
+    };
+
+    const p2 = computeBlockPlacement({
+      defId: valve.id,
+      elements: [el1],
+      connections: [],
+      selectedIds: [el1.id],
+      safeViewport: defaultSafeViewport,
+      scaleCtx,
+      customBlocks: [valve],
+      blockMetadata,
+    });
+    expect(p2.rule).toBe('C_SNAP_CHAIN');
+    // 應對齊最新 cp_2 (20, 0) 與新圖塊最新 cp_1 (-20, 0) → 中心位於 (40, 0)，而非舊快照的 (30, 0)
+    expect(p2.x).toBeCloseTo(40, 2);
+    expect(p2.y).toBeCloseTo(0, 2);
   });
 });

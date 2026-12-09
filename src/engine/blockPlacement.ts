@@ -126,6 +126,7 @@ export function computeBlockPlacement({
     angle: extra.angle !== undefined ? extra.angle : def?.defaultAngle || 0,
     flipX: Boolean(extra.flipX),
     flipY: Boolean(extra.flipY),
+    scale: extra.scale,
     locked: false,
     groupId: null,
     material: '',

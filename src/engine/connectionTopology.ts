@@ -298,17 +298,21 @@ export function getElementConnectionWorldPoints(
     return out;
   }
 
+  const liveCps = getEffectiveConnectionPoints(def, blockMetadata);
   const hasPreservedSnapPoints = Array.isArray(el.snapPoints) && el.snapPoints.length > 0;
-  const cps = hasPreservedSnapPoints
-    ? el.snapPoints!.filter(
-        (cp): cp is ConnectionPoint =>
-          Boolean(cp) &&
-          typeof cp.id === 'string' &&
-          cp.id.length > 0 &&
-          Number.isFinite(cp.x) &&
-          Number.isFinite(cp.y)
-      )
-    : getEffectiveConnectionPoints(def, blockMetadata);
+  const cps =
+    liveCps.length > 0
+      ? liveCps
+      : hasPreservedSnapPoints
+        ? el.snapPoints!.filter(
+            (cp): cp is ConnectionPoint =>
+              Boolean(cp) &&
+              typeof cp.id === 'string' &&
+              cp.id.length > 0 &&
+              Number.isFinite(cp.x) &&
+              Number.isFinite(cp.y)
+          )
+        : [];
   if (cps.length === 0) return [];
 
   return cps.map((cp, index) => {
