@@ -55,7 +55,6 @@ import {
 } from '../../engine/labelLayout';
 import { computeCutIntersections } from '../../engine/lineCutter';
 import { buildMarqueeRect, selectElementsByMarquee, type MarqueeRect } from '../../engine/marquee';
-import { resolveElementMaterialState } from '../../engine/materialCatalog';
 import {
   createMultiFingerTapState,
   disqualifyMultiFingerTap,
@@ -345,8 +344,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
-  const blockGroups = useLibraryStore((s) => s.blockGroups);
-  const customCategories = useLibraryStore((s) => s.customCategories);
   const showToast = useUiStore((s) => s.showToast);
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
   const isCanvasDraggingElement = useUiStore((s) => s.isCanvasDraggingElement);
@@ -4388,8 +4385,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     );
                   })()}
 
-                  {/* 單一物件選取高亮框與端點／連接點手把（選取或懸停皆顯示） */}
-                  {(isSelected || isHovered) && (
+                  {/* 單一物件選取高亮框與端點／連接點手把（貼圖區僅目前選取物件顯示；繪圖區選取或懸停顯示） */}
+                  {(isSelected || (workspaceMode === 'DRAW' && isHovered)) && (
                     <SingleElementOverlay
                       el={el}
                       allElements={elements}
@@ -4407,45 +4404,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             })}
           </g>
 
-          {/* 互動輔助疊層（列印時自動隱藏） */}
+          {/* 互動輔助疊層（列印時自動隱藏；貼圖區不顯示多餘懸浮黃點，維持畫布純淨） */}
           <g id="layer-overlay" className="no-print">
-            {/* 貼圖區：有屬性圖塊尚未補齊 6 項屬性（如規格／物料編號後 5 碼）時顯示低調半透明橘黃小圓點（填完自動消失，列印不顯示） */}
-            {workspaceMode === 'STAMP' &&
-              contentElements.map((el) => {
-                const def = getDefById(el.defId, customBlocks);
-                if (!def || def.isDrawShape || def.isFrame) return null;
-                const matState = resolveElementMaterialState(el, def, {
-                  customBlocks,
-                  blockMetadata,
-                  blockGroups,
-                  customCategories,
-                });
-                if (!matState.showIncompleteHint) return null;
-                const bounds = getUnionBounds([el], scaleCtx, customBlocks, blockMetadata);
-                if (!bounds) return null;
-                const dotRadius = Math.max(2.6, Math.min(5.2, 3.8 / Math.max(zoom, 0.35)));
-                const dotStroke = Math.max(0.8, Math.min(1.8, 1.2 / Math.max(zoom, 0.35)));
-                return (
-                  <g
-                    key={`incomplete-${el.id}`}
-                    className="pointer-events-none"
-                    data-incomplete-hint={el.id}
-                  >
-                    <circle
-                      cx={bounds.maxX + 2}
-                      cy={bounds.minY - 2}
-                      r={dotRadius}
-                      fill="#f59e0b"
-                      fillOpacity={0.85}
-                      stroke="#ffffff"
-                      strokeWidth={dotStroke}
-                    >
-                      <title>{`屬性未完成（缺：${matState.missingFields.join('、')}）`}</title>
-                    </circle>
-                  </g>
-                );
-              })}
-
             {/* 多選群組整組拖曳熱區（僅做透明命中偵測；虛線視覺外框由下方 GPU HTML 疊層繪製） */}
             {multiUnionBounds && (
               <g data-group-drag-zone="true">
@@ -6090,9 +6050,30 @@ function SingleElementOverlay({
     );
   }
 
-  // 一般幾何物件與置入圖塊之端點／保留連接點顯示（選取或懸停時顯示綠色連接點與藍色端點）
+  // 一般幾何物件與置入圖塊之端點／未配對接續點顯示（已連接接續點一律隱藏，維持畫布純淨）
+  const effectiveConns = allElements
+    ? buildEffectiveConnectionsForTopology(
+        allElements,
+        connections,
+        customBlocks,
+        blockMetadata,
+        scaleCtx
+      )
+    : connections;
+  const connectedCpIds = new Set<string>();
+  for (const edge of effectiveConns) {
+    if (edge.fromElId === el.id) connectedCpIds.add(edge.fromCpId);
+    if (edge.toElId === el.id) connectedCpIds.add(edge.toCpId);
+  }
+
   const snapNodes = getElementNodes(el, scaleCtx, customBlocks, blockMetadata);
-  const visibleNodes = snapNodes.filter((n) => n.kind === 'connection' || n.kind === 'endpoint');
+  const visibleNodes = snapNodes.filter((n) => {
+    if (n.kind === 'endpoint') return true;
+    if (n.kind === 'connection') {
+      return !n.cpId || !connectedCpIds.has(n.cpId);
+    }
+    return false;
+  });
   if (visibleNodes.length === 0) return null;
   const ep = getEndpointVisualMetrics(el.strokeWidth || 2, endpointSizeScale);
   return (
