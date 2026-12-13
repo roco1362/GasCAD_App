@@ -496,7 +496,7 @@ export function CaseBasicInfoModal({
               onClick={onSkipCreate}
               className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
             >
-              略過先畫圖
+              略過直接建立
             </button>
           ) : (
             <span className="text-[10.5px] text-slate-400 hidden sm:inline">
@@ -515,7 +515,7 @@ export function CaseBasicInfoModal({
               type="submit"
               className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition"
             >
-              {mode === 'create' ? '建立並開始繪圖' : '儲存案件資料'}
+              {mode === 'create' ? '建立案件' : '儲存案件資料'}
             </button>
           </div>
         </div>
