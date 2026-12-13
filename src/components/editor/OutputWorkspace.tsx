@@ -1832,7 +1832,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                     目前所選「{activeTemplate.name}」不含內建工程表頭欄位
                   </div>
                   <p>
-                    若要編輯欣中工程類別、施工日期、許可證號、派工編號、工程位置與承裝商，請於「表格遮罩」分頁選擇欣中內建表格；若使用自訂表格，文字可直接於繪圖區繪製。
+                    若要編輯工程類別、施工日期、許可證號、派工編號、工程位置與承裝商，請於「表格遮罩」分頁選擇內建標準表格；若使用自訂表格，文字可直接於繪圖區繪製。
                   </p>
                   <button
                     type="button"

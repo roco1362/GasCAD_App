@@ -644,7 +644,7 @@ export function EditorWorkspace() {
       return;
     }
     const count = await importGisoFiles(files);
-    if (count > 0) showToast(`已匯入 ${count} 份 .giso 專案至檔案總覽`);
+    if (count > 0) showToast(`已匯入 ${count} 份 .giso 專案至專案總覽`);
   };
 
   const getBomOptions = () => {

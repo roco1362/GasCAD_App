@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { ProjectStatus } from '../../types/project';
+import { BrandLogo } from '../common/BrandLogo';
 
 interface SaveProjectModalProps {
   onConfirmSave: (name: string, status: ProjectStatus, isSaveAs: boolean, alsoDownload: boolean) => void;
@@ -37,9 +38,12 @@ export function SaveProjectModal({ onConfirmSave }: SaveProjectModalProps) {
       }}
     >
       <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm p-5">
-        <h3 className="text-sm font-bold text-slate-800 mb-3">
-          {isSaveAs ? '📄 另存新專案檔' : '💾 儲存專案資訊'}
-        </h3>
+        <div className="flex items-center gap-2 mb-3">
+          <BrandLogo size={24} />
+          <h3 className="text-sm font-bold text-slate-800">
+            {isSaveAs ? '另存新專案檔' : '儲存專案資訊'}
+          </h3>
+        </div>
         <div className="space-y-2.5 mb-4">
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">案件名稱 / 檔名</label>

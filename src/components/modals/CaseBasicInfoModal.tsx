@@ -1,4 +1,4 @@
-import { Calendar, CalendarRange, ClipboardList, RotateCcw, Sparkles, X } from 'lucide-react';
+import { Calendar, CalendarRange, RotateCcw, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   applyPickedRocDate,
@@ -9,6 +9,7 @@ import {
   rocDateToIsoDate,
   type CaseBasicInfo,
 } from '../../types/caseInfo';
+import { BrandLogo } from '../common/BrandLogo';
 
 export interface CaseBasicInfoModalProps {
   open: boolean;
@@ -165,9 +166,7 @@ export function CaseBasicInfoModal({
         {/* 頂部標題列 */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50/90 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-              <ClipboardList className="w-4 h-4" />
-            </div>
+            <BrandLogo size={32} />
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-900 truncate">
                 {mode === 'create' ? '新增案件檔案' : '案件基本資料'}

@@ -1,4 +1,4 @@
-import { Download, HardDrive, Upload, X } from 'lucide-react';
+import { Download, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   downloadFullWorkspaceBackup,
@@ -7,6 +7,7 @@ import {
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useUiStore } from '../../store/useUiStore';
+import { BrandLogo } from '../common/BrandLogo';
 
 interface FullBackupModalProps {
   open: boolean;
@@ -75,7 +76,7 @@ export function FullBackupModal({ open, onClose, onRestored }: FullBackupModalPr
       <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
           <div className="flex items-center gap-2">
-            <HardDrive className="w-4 h-4 text-blue-600" />
+            <BrandLogo size={26} />
             <h3 className="text-sm font-bold text-slate-800">整站資料備份與搬家</h3>
           </div>
           <button

@@ -21,6 +21,7 @@ import { useCloudSyncStore } from '../../store/useCloudSyncStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useUiStore } from '../../store/useUiStore';
+import { BrandLogo } from '../common/BrandLogo';
 
 function formatSyncTime(iso: string | null): string {
   if (!iso) return '尚未同步';
@@ -99,7 +100,7 @@ export function CloudSyncModal() {
       <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2">
-            <Cloud className="w-4 h-4 text-blue-600" />
+            <BrandLogo size={26} />
             <h3 className="text-sm font-bold text-slate-800">跨裝置雲端自動同步 (GitHub)</h3>
           </div>
           <button type="button" onClick={close} className="text-slate-400 hover:text-slate-700">
