@@ -94,6 +94,34 @@ export function composeSpecFromDiameterParts(
 }
 
 /**
+ * 依規格雙框數值一對一左側補零產生預設「物料編號-後6碼」：
+ * - 第 1 框（主口徑）對應中 3 碼：1～3 碼整數左側補 0（padStart(3, '0')）
+ * - 第 2 框（支口徑）對應末 3 碼：有值時 1～3 碼整數左側補 0；為空（單一口徑）固定補 '000'
+ * - 若兩框皆空，或輸入為非 1～3 碼純整數（如小數、非數字）則回傳 ''
+ * 例：('50', '32') -> '050032'；('100', '25') -> '100025'；('32', '') -> '032000'
+ */
+export function derivePartCodeSuffixFromDiameterParts(
+  part1: string | undefined | null,
+  part2: string | undefined | null
+): string {
+  const p1 = (part1 || '').trim();
+  const p2 = (part2 || '').trim();
+  if (!p1 || !/^\d{1,3}$/.test(p1)) return '';
+  const seg1 = p1.padStart(3, '0');
+  if (!p2) return `${seg1}000`;
+  if (!/^\d{1,3}$/.test(p2)) return '';
+  return `${seg1}${p2.padStart(3, '0')}`;
+}
+
+/**
+ * 由規格字串（如 'Ø50x32'、'Ø100×25'、'Ø32'）解析並產生對應補零後 6 碼預設值
+ */
+export function derivePartCodeSuffixFromSpec(spec: string | undefined | null): string {
+  const [p1, p2] = parseSpecDiameterParts(spec);
+  return derivePartCodeSuffixFromDiameterParts(p1, p2);
+}
+
+/**
  * 驗證規格雙框大小規則：
  * - 皆為空：有效
  * - 僅第一框有值：有效

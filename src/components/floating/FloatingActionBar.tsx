@@ -81,6 +81,7 @@ import {
   combinePartCode,
   COMMON_SPEC_PRESETS,
   composeSpecFromDiameterParts,
+  derivePartCodeSuffixFromSpec,
   getCatalogEntriesForPrefix,
   isSpecQuickPickTokenDisabled,
   isValidPartCodeSuffix,
@@ -285,6 +286,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const skipSpecSelectOnFocusRef = useRef(false);
   const specHistoryPushedOnFocusRef = useRef(false);
   const specInitialValueRef = useRef('');
+  const specInitialSuffixRef = useRef('');
   dodgeSideRef.current = dodgeSide;
 
   const selectedKey = selectedIds.join(',');
@@ -314,6 +316,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     skipSpecSelectOnFocusRef.current = false;
     specHistoryPushedOnFocusRef.current = false;
     specInitialValueRef.current = '';
+    specInitialSuffixRef.current = '';
     setSpecActiveSegment(null);
     isCommittingTransformRef.current = false;
     setScalePercentDraft('100');
@@ -1089,12 +1092,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       pushToHistory?: boolean;
       forceAutoFillSuffix?: boolean;
       recordMemory?: boolean;
+      suffixOverride?: string;
     } = {}
   ) => {
     const {
       pushToHistory = false,
       forceAutoFillSuffix = false,
       recordMemory = false,
+      suffixOverride,
     } = options;
 
     // 多選且圖塊前 3 碼不一致：僅批次套用「規格」，絕不混寫料號也不覆蓋各管段標示長度
@@ -1104,20 +1109,29 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     }
 
     const prefixForLookup = activePartCodePrefix;
-    const matchedSuffix = lookupSuffixBySpec(
-      specSuffixCatalog,
-      prefixForLookup,
-      nextRawSpec
-    );
+    const isClearingSpec = !nextRawSpec.trim();
+    const matchedSuffix = isClearingSpec
+      ? null
+      : lookupSuffixBySpec(specSuffixCatalog, prefixForLookup, nextRawSpec);
+    const derivedSuffix = isClearingSpec ? '' : derivePartCodeSuffixFromSpec(nextRawSpec);
+    const autoSuffix = matchedSuffix || derivedSuffix;
     const curSuffixMatchesCatalog =
       Boolean(effectivePartCodeSuffix) &&
       lookupSpecBySuffix(specSuffixCatalog, prefixForLookup, effectivePartCodeSuffix) !==
         null;
     const shouldAutoFillSuffix =
-      Boolean(matchedSuffix) &&
-      (forceAutoFillSuffix || !effectivePartCodeSuffix || curSuffixMatchesCatalog);
+      suffixOverride !== undefined ||
+      isClearingSpec ||
+      (Boolean(autoSuffix) &&
+        (forceAutoFillSuffix || !effectivePartCodeSuffix || curSuffixMatchesCatalog));
     const nextSuffix =
-      shouldAutoFillSuffix && matchedSuffix ? matchedSuffix : effectivePartCodeSuffix;
+      suffixOverride !== undefined
+        ? suffixOverride
+        : isClearingSpec
+          ? ''
+          : shouldAutoFillSuffix && autoSuffix
+            ? autoSuffix
+            : effectivePartCodeSuffix;
 
     const curLenToken = !isMultiBatch && isLeadPipeBlock ? getCurrentPipeLenToken() : '';
     const recomposedLabel =
@@ -1190,7 +1204,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     setSpecPart2Draft('');
     handleStage2SpecChange('', {
       pushToHistory: true,
-      forceAutoFillSuffix: false,
+      forceAutoFillSuffix: true,
       recordMemory: false,
     });
   };
@@ -1203,6 +1217,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       specFocusedRef.current = true;
       specHistoryPushedOnFocusRef.current = false;
       specInitialValueRef.current = effectiveSpec;
+      specInitialSuffixRef.current = effectivePartCodeSuffix;
       setSpecPart1Draft(effectiveSpecPart1);
       setSpecPart2Draft(effectiveSpecPart2);
     }
@@ -1282,17 +1297,19 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     if (e.key === 'Escape') {
       e.preventDefault();
       const initialVal = specInitialValueRef.current;
+      const initialSuffix = specInitialSuffixRef.current;
       const [initP1, initP2] = parseSpecDiameterParts(initialVal);
       specFocusedRef.current = false;
       specHistoryPushedOnFocusRef.current = false;
       setSpecActiveSegment(null);
       setSpecPart1Draft(initP1);
       setSpecPart2Draft(initP2);
-      if (initialVal !== effectiveSpec) {
+      if (initialVal !== effectiveSpec || initialSuffix !== effectivePartCodeSuffix) {
         handleStage2SpecChange(initialVal, {
           pushToHistory: false,
           forceAutoFillSuffix: false,
           recordMemory: false,
+          suffixOverride: initialSuffix,
         });
       }
       e.currentTarget.blur();
