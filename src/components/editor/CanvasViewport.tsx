@@ -1979,7 +1979,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             bMeta,
             sc
           );
-          pivotWorld = { x: pivotInfo.x, y: pivotInfo.y };
+          pivotWorld = { x: pivotInfo.worldPt.x, y: pivotInfo.worldPt.y };
         } else {
           const union = getUnionBounds(rotatable, sc, cBlocks, bMeta);
           pivotWorld = union
