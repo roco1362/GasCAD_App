@@ -276,6 +276,7 @@ describe('相片工具函式（縮放規格、EXIF 時間解析、案件標籤�
   });
 
   it('reorderPhotos 與 updatePhotoLocation 可正確調整照片順序與地點備註', () => {
+    useEditorStore.getState().clearPhotos();
     const p1 = makeSamplePhoto({ id: 'p1', jobNo: '工-001', location: '崇德路' });
     const p2 = makeSamplePhoto({ id: 'p2', jobNo: '工-001', location: '崇德路' });
     const p3 = makeSamplePhoto({ id: 'p3', jobNo: '工-001', location: '崇德路' });
