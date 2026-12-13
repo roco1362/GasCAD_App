@@ -7,6 +7,8 @@ import {
   combinePartCode,
   COMMON_SPEC_PRESETS,
   composeSpecFromDiameterParts,
+  derivePartCodeSuffixFromDiameterParts,
+  derivePartCodeSuffixFromSpec,
   getCatalogEntriesForPrefix,
   getSpecQuickPickTargetSegment,
   isSpecQuickPickTokenDisabled,
@@ -489,5 +491,26 @@ describe('圖塊物料屬性與「集齊 6 屬性＝新設零件」引擎 (mater
     expect(splitPartCodeSuffixParts(matchedSuffix)).toEqual(['123', '456']);
     const reversedSpec = lookupSpecBySuffix(catalog, 'G06', '123456');
     expect(parseSpecDiameterParts(reversedSpec)).toEqual(['100', '25']);
+  });
+
+  it('規格 → 後 6 碼一對一左側補零映射與單口徑補 000 預設規則', () => {
+    expect(derivePartCodeSuffixFromDiameterParts('50', '32')).toBe('050032');
+    expect(derivePartCodeSuffixFromDiameterParts('100', '25')).toBe('100025');
+    expect(derivePartCodeSuffixFromDiameterParts('32', '')).toBe('032000');
+    expect(derivePartCodeSuffixFromDiameterParts('', '')).toBe('');
+
+    expect(derivePartCodeSuffixFromSpec('Ø50x32')).toBe('050032');
+    expect(derivePartCodeSuffixFromSpec('Ø100×25')).toBe('100025');
+    expect(derivePartCodeSuffixFromSpec('Ø32')).toBe('032000');
+    expect(derivePartCodeSuffixFromSpec('')).toBe('');
+
+    // 非 1~3 碼純整數（如小數、超長數字或非數字）不強行拼出非法後 6 碼
+    expect(derivePartCodeSuffixFromDiameterParts('12.5', '')).toBe('');
+    expect(derivePartCodeSuffixFromDiameterParts('1000', '25')).toBe('');
+    expect(derivePartCodeSuffixFromSpec('R1')).toBe('');
+
+    // 拆分至中 3 碼與末 3 碼輸入框
+    expect(splitPartCodeSuffixParts(derivePartCodeSuffixFromSpec('Ø50x32'))).toEqual(['050', '032']);
+    expect(splitPartCodeSuffixParts(derivePartCodeSuffixFromSpec('Ø32'))).toEqual(['032', '000']);
   });
 });
