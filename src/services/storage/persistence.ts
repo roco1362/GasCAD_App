@@ -420,18 +420,28 @@ export async function loadProjectsFromStorage(): Promise<SavedProject[]> {
 }
 
 export async function saveProjectsToStorage(projects: SavedProject[]): Promise<void> {
-  // 大型專案（含地圖照片）避免塞爆 5MB localStorage，保留配額給永久圖塊庫；IndexedDB 完整保存全部專案
+  // 大型專案（含地圖／現場照片）避免塞爆 5MB localStorage，保留配額給永久圖塊庫；IndexedDB 完整保存全部專案
+  let exceededLocalStorageLimit = false;
   try {
     if (typeof localStorage !== 'undefined') {
       const serialized = JSON.stringify(projects);
       if (serialized.length <= MAX_PROJECTS_LOCALSTORAGE_CHARS) {
         localStorage.setItem(PROJECTS_STORAGE_KEY, serialized);
+      } else {
+        exceededLocalStorageLimit = true;
       }
     }
   } catch {
-    // IndexedDB fallback succeeds even for large projects
+    exceededLocalStorageLimit = true;
   }
-  await idbSet(PROJECTS_STORAGE_KEY, projects);
+  const idbOk = await idbSet(PROJECTS_STORAGE_KEY, projects);
+  if (exceededLocalStorageLimit && idbOk) {
+    try {
+      localStorage?.removeItem(PROJECTS_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export function loadFoldersSyncFromLocalStorage(): ProjectFolder[] | null {

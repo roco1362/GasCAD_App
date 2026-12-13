@@ -1,4 +1,4 @@
-import { Check, Layers, PenTool, Ruler, Table2 } from 'lucide-react';
+import { Camera, Check, Layers, PenTool, Ruler, Table2 } from 'lucide-react';
 import { useMemo } from 'react';
 import { PX_PER_CM, WORKSPACE_MODE_MAP } from '../../constants/canvas';
 import { generateBomSummary } from '../../engine/bom';
@@ -20,6 +20,7 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
   const elements = useEditorStore((s) => s.elements);
   const stampElements = useEditorStore((s) => s.stampElements);
   const outputConfig = useEditorStore((s) => s.outputConfig);
+  const photos = useEditorStore((s) => s.photos);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
   const customBlocks = useLibraryStore((s) => s.customBlocks);
@@ -62,14 +63,22 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
   const modeMeta = WORKSPACE_MODE_MAP[workspaceMode];
 
   const ModeIcon =
-    workspaceMode === 'DRAW' ? PenTool : workspaceMode === 'STAMP' ? Layers : Table2;
+    workspaceMode === 'DRAW'
+      ? PenTool
+      : workspaceMode === 'STAMP'
+        ? Layers
+        : workspaceMode === 'OUTPUT'
+          ? Table2
+          : Camera;
 
   const badgeClass =
     workspaceMode === 'DRAW'
       ? 'text-blue-600'
       : workspaceMode === 'STAMP'
         ? 'text-slate-600'
-        : 'text-emerald-600';
+        : workspaceMode === 'OUTPUT'
+          ? 'text-emerald-600'
+          : 'text-amber-600';
 
   return (
     <footer
@@ -86,24 +95,36 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
           <ModeIcon className="w-3.5 h-3.5" />
         </span>
 
-        <button
-          type="button"
-          onClick={openSettingsModal}
-          data-tooltip="點擊調整圖面比例尺"
-          data-tooltip-pos="top"
-          className="inline-flex items-center gap-1 text-slate-700 hover:text-blue-600 font-mono text-[11px] font-medium transition"
-        >
-          <Ruler className="w-3 h-3 text-slate-400" />
-          <span>{scaleText}</span>
-        </button>
+        {workspaceMode === 'PHOTOS' ? (
+          <span
+            data-tooltip="此專案已留存的現場相片張數"
+            data-tooltip-pos="top"
+            className="font-mono text-amber-700 font-semibold"
+          >
+            {photos.length} 張相片
+          </span>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={openSettingsModal}
+              data-tooltip="點擊調整圖面比例尺"
+              data-tooltip-pos="top"
+              className="inline-flex items-center gap-1 text-slate-700 hover:text-blue-600 font-mono text-[11px] font-medium transition"
+            >
+              <Ruler className="w-3 h-3 text-slate-400" />
+              <span>{scaleText}</span>
+            </button>
 
-        <span
-          data-tooltip={workspaceMode === 'DRAW' ? '繪圖區草稿物件數' : '貼圖區物件數'}
-          data-tooltip-pos="top"
-          className="font-mono text-slate-600"
-        >
-          #{activeElements.length}
-        </span>
+            <span
+              data-tooltip={workspaceMode === 'DRAW' ? '繪圖區草稿物件數' : '貼圖區物件數'}
+              data-tooltip-pos="top"
+              className="font-mono text-slate-600"
+            >
+              #{activeElements.length}
+            </span>
+          </>
+        )}
 
         {outputBomSummary && (
           <button
@@ -119,7 +140,7 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
       </div>
 
       <div className="flex items-center gap-3 shrink-0 font-mono text-[11px]">
-        {workspaceMode !== 'OUTPUT' && (
+        {workspaceMode !== 'OUTPUT' && workspaceMode !== 'PHOTOS' && (
           <span
             data-tooltip="游標畫布座標 (cm)"
             data-tooltip-pos="top"

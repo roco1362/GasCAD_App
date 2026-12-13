@@ -3,8 +3,33 @@ import type { CanvasElement, FrameData } from './element';
 
 export type CanvasSizeKey = 'A4' | 'A3' | 'INFINITE';
 
-/** v2 三大工作區：繪圖區（繪製圖塊與表格）／貼圖區（圖塊貼上成圖）／出圖區（表格遮罩出圖） */
-export type WorkspaceMode = 'DRAW' | 'STAMP' | 'OUTPUT';
+/** 四大工作區：繪圖區（繪製圖塊與表格）／貼圖區（圖塊貼上成圖）／出圖區（表格遮罩出圖）／相片存留區（現場相片留存） */
+export type WorkspaceMode = 'DRAW' | 'STAMP' | 'OUTPUT' | 'PHOTOS';
+
+/** 相片存留區單張現場相片資料（壓縮後隨專案存於 IndexedDB 與 .giso） */
+export interface ProjectPhotoItem {
+  id: string;
+  /** 壓縮後的相片 Data URL（image/jpeg，最長邊約 1200px，約 360KB 以內） */
+  dataUrl: string;
+  /** 壓縮後寬度 (px) */
+  width: number;
+  /** 壓縮後高度 (px) */
+  height: number;
+  /** 估算檔案大小 (bytes) */
+  sizeBytes: number;
+  /** 原始檔案名稱 */
+  fileName: string;
+  /** 拍攝日期時間（ISO 字串；優先取 EXIF DateTimeOriginal，無則取檔案時間或匯入時間） */
+  takenAt: string;
+  /** 匯入時間（ISO 字串） */
+  addedAt: string;
+  /** 綁定的專案編號／案號（匯入或拍攝當下自動寫入） */
+  jobNo?: string;
+  /** 綁定的工程地點（匯入或拍攝當下自動寫入，手機拍照可附帶定位座標） */
+  location?: string;
+  /** 現場備註說明（選填） */
+  note?: string;
+}
 
 export type OutputPaperSize = 'A4' | 'A3_LANDSCAPE';
 
@@ -129,6 +154,8 @@ export interface ProjectPayload {
   drawConnections?: BlockConnectionEdge[];
   /** v5：貼圖區接續拓撲關聯圖 */
   stampConnections?: BlockConnectionEdge[];
+  /** v6：相片存留區現場相片（舊 .giso 檔無此欄位時預設為空陣列） */
+  photos?: ProjectPhotoItem[];
 }
 
 export interface SavedProject {
