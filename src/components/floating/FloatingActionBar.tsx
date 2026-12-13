@@ -1175,7 +1175,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       specActiveSegment
     );
     if (!resolved.valid) {
-      showToast('規格第一框（主口徑）數值須大於第二框（支口徑）');
+      showToast('支口徑須小於主口徑（角度 45、90 除外）');
       return;
     }
     setSpecPart1Draft(resolved.parts[0]);
@@ -1258,7 +1258,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     specHistoryPushedOnFocusRef.current = false;
     setSpecActiveSegment(null);
     if (!isValidSpecDiameterOrder(part1, part2)) {
-      showToast('規格第一框（主口徑）數值須大於第二框（支口徑）');
+      showToast('支口徑須小於主口徑（角度 45、90 除外）');
       setSpecPart1Draft(effectiveSpecPart1);
       setSpecPart2Draft(effectiveSpecPart2);
       return false;
@@ -4724,11 +4724,11 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       ) : null}
                     </div>
 
-                    {/* 5. 規格（Ø [主口徑] x [支口徑] 雙框 + 16 顆數字快選 + 清除按鈕） */}
+                    {/* 5. 規格（Ø [主口徑] x [支口徑] 雙框 + 17 顆數字快選 + 清除按鈕） */}
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
                         <label className="text-[10px] font-semibold text-slate-600">
-                          規格 <span className="text-slate-400 font-normal">（主口徑須大於支口徑，自動帶出後6碼）</span>
+                          規格 <span className="text-slate-400 font-normal">（主口徑 &gt; 支口徑，角度 45／90 除外）</span>
                         </label>
                       </div>
                       <div
@@ -4794,7 +4794,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       </div>
                       {!isDisplayedSpecOrderValid && (
                         <p className="text-[10px] text-red-600 font-medium">
-                          第一框（主口徑）數值須大於第二框（支口徑）
+                          支口徑須小於主口徑（角度 45、90 除外）
                         </p>
                       )}
                       <div className="flex flex-wrap gap-1 pt-0.5">
@@ -4804,24 +4804,25 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             [displayedSpecPart1, displayedSpecPart2],
                             specActiveSegment
                           );
-                          const isBtnDisabled = allLocked || isBlockedByOrder;
+                          const isBtnDimmed = allLocked || isBlockedByOrder;
                           return (
                             <button
                               key={`spec-num-${token}`}
                               type="button"
-                              disabled={isBtnDisabled}
+                              disabled={allLocked}
+                              aria-disabled={isBtnDimmed}
                               onMouseDown={(e) => {
                                 if (specFocusedRef.current) e.preventDefault();
                               }}
                               onClick={() => handleQuickPickSpecNumber(token)}
                               data-tooltip={
                                 isBlockedByOrder
-                                  ? '須符合「第一框數值大於第二框」'
+                                  ? '支口徑須小於主口徑（角度 45、90 除外）'
                                   : `填入規格數值 ${token}`
                               }
                               data-tooltip-pos="top"
                               className={`px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold transition ${
-                                isBtnDisabled
+                                isBtnDimmed
                                   ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
                                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:border-slate-300 active:scale-95 active:bg-blue-50 active:border-blue-400 active:text-blue-700'
                               }`}

@@ -17,12 +17,13 @@ import {
   type ElementColorRole,
 } from './elementColor';
 
-/** 規格快選數字按鍵清單（16 顆，依序排列；移除 Ø 與 x，依序填入主口徑／支口徑） */
+/** 規格快選數字按鍵清單（17 顆，依序排列；含角度 45／90，移除 Ø 與 x，依序填入主口徑／支口徑） */
 export const COMMON_SPEC_PRESETS = [
   '20',
   '25',
   '32',
   '40',
+  '45',
   '50',
   '65',
   '75',
@@ -121,12 +122,21 @@ export function derivePartCodeSuffixFromSpec(spec: string | undefined | null): s
   return derivePartCodeSuffixFromDiameterParts(p1, p2);
 }
 
+/** 彎頭角度例外值：第二框為 45 或 90 時不受「第一框 > 第二框」限制 */
+export const SPEC_ANGLE_EXCEPTION_VALUES = new Set([45, 90]);
+
+function isSpecAngleExceptionValue(val: number): boolean {
+  return SPEC_ANGLE_EXCEPTION_VALUES.has(val);
+}
+
 /**
  * 驗證規格雙框大小規則：
  * - 皆為空：有效
  * - 僅第一框有值：有效
  * - 僅第二框有值（缺第一框）：無效
- * - 兩框皆有值：第一框數值必須嚴格大於第二框數值（n1 > n2）
+ * - 兩框皆有值：
+ *   - 若第二框為 45 或 90（代表彎頭角度，如 Ø32x45、Ø20x90、Ø45x45）：豁免大小限制，只要第一框為有效數字即合法
+ *   - 其餘一般異徑管徑：第一框數值必須嚴格大於第二框數值（n1 > n2）
  */
 export function isValidSpecDiameterOrder(
   part1: string | undefined | null,
@@ -139,7 +149,9 @@ export function isValidSpecDiameterOrder(
   if (!p2) return true;
   const n1 = Number(p1);
   const n2 = Number(p2);
-  return Number.isFinite(n1) && Number.isFinite(n2) && n1 > n2;
+  if (!Number.isFinite(n1) || !Number.isFinite(n2)) return false;
+  if (isSpecAngleExceptionValue(n2)) return true;
+  return n1 > n2;
 }
 
 /** 判斷點擊規格快選數字按鍵時應填入第一框或第二框 */
@@ -153,7 +165,7 @@ export function getSpecQuickPickTargetSegment(
   return 2;
 }
 
-/** 判斷特定快選數字按鍵是否因「第一框須大於第二框」規則而應停用 */
+/** 判斷特定快選數字按鍵是否因「第一框須大於第二框（角度 45、90 除外）」規則而應標示為阻擋狀態 */
 export function isSpecQuickPickTokenDisabled(
   token: string,
   currentParts: readonly [string, string],
@@ -163,12 +175,14 @@ export function isSpecQuickPickTokenDisabled(
   if (!Number.isFinite(val)) return false;
   const target = getSpecQuickPickTargetSegment(currentParts, activeSegment);
   if (target === 2) {
+    if (isSpecAngleExceptionValue(val)) return false;
     const n1 = Number(currentParts[0].trim());
     return Number.isFinite(n1) && val >= n1;
   }
   const p2 = currentParts[1].trim();
   if (!p2) return false;
   const n2 = Number(p2);
+  if (Number.isFinite(n2) && isSpecAngleExceptionValue(n2)) return false;
   return Number.isFinite(n2) && val <= n2;
 }
 
