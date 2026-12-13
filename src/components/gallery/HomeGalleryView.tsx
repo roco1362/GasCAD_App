@@ -41,6 +41,13 @@ import {
   type ProjectTableSort,
   type ProjectTableSortField,
 } from '../../utils/projectCardHelpers';
+import {
+  DRAFT_SECTION_KEY,
+  normalizePersistedAccordionKey,
+  resolveSmartCreateTargetFolderId,
+  toggleAccordionSection,
+  type GalleryExpandedSectionKey,
+} from '../../utils/galleryAccordion';
 import { BrandLogo } from '../common/BrandLogo';
 import { CaseBasicInfoModal } from '../modals/CaseBasicInfoModal';
 import { FullBackupModal } from '../modals/FullBackupModal';
@@ -54,26 +61,37 @@ import {
 import { PROJECT_LIST_GRID_CLASS, ProjectCard } from './ProjectCard';
 import { useGalleryPointerDrag } from './useGalleryPointerDrag';
 
-const EXPANDED_SECTIONS_KEY = 'giso_expanded_sections_v1';
-const DRAFT_SECTION_EXPANDED_KEY = 'giso_draft_section_expanded_v1';
+const ACCORDION_SECTION_KEY = 'giso_accordion_expanded_key_v2';
+const LEGACY_EXPANDED_SECTIONS_KEY = 'giso_expanded_sections_v1';
+const LEGACY_DRAFT_SECTION_EXPANDED_KEY = 'giso_draft_section_expanded_v1';
 const VIEW_MODE_KEY = 'giso_gallery_view_mode_v1';
 
 type GalleryViewMode = 'preview' | 'list';
 
-function loadDraftSectionExpanded(): boolean {
+function loadAccordionKey(): string | null {
   try {
-    const raw = localStorage.getItem(DRAFT_SECTION_EXPANDED_KEY);
-    return raw === 'false' ? false : true;
+    return localStorage.getItem(ACCORDION_SECTION_KEY);
   } catch {
-    return true;
+    return null;
   }
 }
 
-function saveDraftSectionExpanded(expanded: boolean) {
+function saveAccordionKey(key: GalleryExpandedSectionKey) {
   try {
-    localStorage.setItem(DRAFT_SECTION_EXPANDED_KEY, String(expanded));
+    // 以空字串明確記錄「全部收合」，區分於尚未設定過（null）
+    localStorage.setItem(ACCORDION_SECTION_KEY, key ?? '');
   } catch {
     // ignore
+  }
+}
+
+function loadLegacyDraftSectionExpanded(): boolean | null {
+  try {
+    const raw = localStorage.getItem(LEGACY_DRAFT_SECTION_EXPANDED_KEY);
+    if (raw === null) return null;
+    return raw !== 'false';
+  } catch {
+    return null;
   }
 }
 
@@ -117,9 +135,9 @@ interface DeleteConfirmState {
   projectCount?: number;
 }
 
-function loadExpandedIds(): string[] | null {
+function loadLegacyExpandedIds(): string[] | null {
   try {
-    const raw = localStorage.getItem(EXPANDED_SECTIONS_KEY);
+    const raw = localStorage.getItem(LEGACY_EXPANDED_SECTIONS_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as string[]) : null;
@@ -128,20 +146,12 @@ function loadExpandedIds(): string[] | null {
   }
 }
 
-function saveExpandedIds(ids: string[]) {
-  try {
-    localStorage.setItem(EXPANDED_SECTIONS_KEY, JSON.stringify(ids));
-  } catch {
-    // ignore
-  }
-}
-
 /**
  * Concepts App iOS 風格啟始畫面：
  * - 柔和淺銀灰背景 (#d1d3d6) + 毛玻璃浮動頂部膠囊
- * - 根目錄：上方獨立圖檔 + 下方可折疊大分類群組（如 111 >、112 >、115 ⌄），展開顯示左大右二小三格拼貼子資料夾與圖檔
+ * - 根目錄：上方獨立圖檔 + 下方可折疊大分類群組（單一展開手風琴模式，如 111 >、既有竣工圖檔案 ⌄）
  * - 支援長按浮動操作膠囊、長按直接拖曳調整任意順序／移入任意資料夾，並支援拖曳至上下邊緣自動捲動
- * - 右下角純白圓形「＋」按鈕展開：新增檔案、新增資料夾、匯入 .giso
+ * - 右下角紅色圓形「＋」按鈕展開雙項卡片選單：新增竣工圖、新增資料夾（自動依目前展開群組決定建立位置）
  */
 export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGalleryViewProps) {
   const projects = useProjectStore((s) => s.projects);
@@ -227,10 +237,20 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const closeAction = useCallback(() => setActiveAction(null), []);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraftName, setSectionDraftName] = useState('');
-  const [expandedIds, setExpandedIds] = useState<string[]>(() => loadExpandedIds() ?? []);
-  const [draftSectionExpanded, setDraftSectionExpanded] = useState<boolean>(() =>
-    loadDraftSectionExpanded()
-  );
+  const [expandedSectionKey, setExpandedSectionKey] = useState<GalleryExpandedSectionKey>(() => {
+    const saved = loadAccordionKey();
+    if (saved !== null) {
+      return saved === '' ? null : saved;
+    }
+    const legacyIds = loadLegacyExpandedIds();
+    if (legacyIds && legacyIds.length > 0) {
+      return legacyIds[legacyIds.length - 1];
+    }
+    const legacyDraft = loadLegacyDraftSectionExpanded();
+    return legacyDraft === true ? DRAFT_SECTION_KEY : null;
+  });
+  const accordionInitializedRef = useRef(false);
+  const draftSectionExpanded = expandedSectionKey === DRAFT_SECTION_KEY;
   const [tableSort, setTableSort] = useState<ProjectTableSort | null>(null);
   const [viewMode, setViewModeState] = useState<GalleryViewMode>(() => loadViewMode());
 
@@ -239,13 +259,17 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
     saveViewMode(mode);
   };
 
-  const toggleDraftSection = useCallback(() => {
-    setDraftSectionExpanded((prev) => {
-      const next = !prev;
-      saveDraftSectionExpanded(next);
+  const toggleSectionExpand = useCallback((sectionKey: string) => {
+    setExpandedSectionKey((prev) => {
+      const next = toggleAccordionSection(prev, sectionKey);
+      saveAccordionKey(next);
       return next;
     });
   }, []);
+
+  const toggleDraftSection = useCallback(() => {
+    toggleSectionExpand(DRAFT_SECTION_KEY);
+  }, [toggleSectionExpand]);
 
   const toggleTableSort = useCallback((field: ProjectTableSortField) => {
     setTableSort((prev) => {
@@ -343,12 +367,20 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
     };
   }, [activeActionKey, closeAction]);
 
-  const ensureSectionExpanded = useCallback((sectionId: string) => {
-    setExpandedIds((prev) => {
-      if (prev.includes(sectionId)) return prev;
-      const next = [...prev, sectionId];
-      saveExpandedIds(next);
-      return next;
+  useEffect(() => {
+    if (!fabOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFabOpen(false);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [fabOpen]);
+
+  const ensureSectionExpanded = useCallback((sectionKey: string) => {
+    setExpandedSectionKey((prev) => {
+      if (prev === sectionKey) return prev;
+      saveAccordionKey(sectionKey);
+      return sectionKey;
     });
   }, []);
 
@@ -429,30 +461,66 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
     [getBreadcrumbPath, currentFolderId, folders]
   );
 
-  // 根目錄的頂層資料夾（作為可折疊群組區塊顯示，如 111 >、115 ⌄）
+  // 根目錄的頂層資料夾（作為可折疊群組區塊顯示，如 111 >、既有竣工圖檔案 ⌄）
   const rootSections = useMemo(() => {
     const list = folders.filter((f) => f.parentId === null);
     return sortFolders(list, sort, true);
   }, [folders, sort]);
 
-  // 若初次開啟尚未設定展開狀態，預設展開最後一個頂層群組（跟截圖中 115 ⌄ 一樣）
-  useEffect(() => {
-    if (rootSections.length > 0 && loadExpandedIds() === null && expandedIds.length === 0) {
-      const initial = [rootSections[rootSections.length - 1].id];
-      setExpandedIds(initial);
-      saveExpandedIds(initial);
-    }
-  }, [rootSections, expandedIds.length]);
+  const validRootFolderIds = useMemo(
+    () => new Set(rootSections.map((s) => s.id)),
+    [rootSections]
+  );
 
-  const toggleSectionExpand = (sectionId: string) => {
-    setExpandedIds((prev) => {
-      const next = prev.includes(sectionId)
-        ? prev.filter((id) => id !== sectionId)
-        : [...prev, sectionId];
-      saveExpandedIds(next);
-      return next;
-    });
-  };
+  // 首次載入資料夾完成後，套用單一展開遷移或初次預設展開（僅展開 1 個群組）
+  useEffect(() => {
+    if (accordionInitializedRef.current) return;
+    if (rootSections.length === 0 && projects.length === 0) return;
+    accordionInitializedRef.current = true;
+
+    const savedKey = loadAccordionKey();
+    const legacyIds = loadLegacyExpandedIds();
+    const legacyDraft = loadLegacyDraftSectionExpanded();
+    const hasAnyPersisted = savedKey !== null || legacyIds !== null || legacyDraft !== null;
+
+    if (hasAnyPersisted) {
+      const normalized = normalizePersistedAccordionKey({
+        savedAccordionKey: savedKey,
+        legacyExpandedIds: legacyIds,
+        legacyDraftExpanded: legacyDraft,
+        validRootFolderIds,
+      });
+      setExpandedSectionKey(normalized);
+      saveAccordionKey(normalized);
+      return;
+    }
+
+    // 全新使用者初次開啟：若有草稿專案則展開草稿區，否則展開最後一個頂層資料夾
+    const hasRootProjects = projects.some((p) => (p.folderId ?? null) === null);
+    const initialKey: GalleryExpandedSectionKey = hasRootProjects
+      ? DRAFT_SECTION_KEY
+      : rootSections.length > 0
+        ? rootSections[rootSections.length - 1].id
+        : null;
+    setExpandedSectionKey(initialKey);
+    saveAccordionKey(initialKey);
+  }, [rootSections, projects, validRootFolderIds]);
+
+  const smartCreateTargetFolderId = useMemo(
+    () =>
+      resolveSmartCreateTargetFolderId({
+        currentFolderId,
+        expandedSectionKey,
+        validRootFolderIds,
+      }),
+    [currentFolderId, expandedSectionKey, validRootFolderIds]
+  );
+
+  const smartCreateTargetLabel = useMemo(() => {
+    if (smartCreateTargetFolderId === null) return '最外層（根目錄）';
+    const targetFolder = folders.find((f) => f.id === smartCreateTargetFolderId);
+    return targetFolder ? targetFolder.name : '目前資料夾';
+  }, [smartCreateTargetFolderId, folders]);
 
   // 目前視圖的子資料夾與專案
   const visibleFolders = useMemo(
@@ -865,6 +933,17 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 <div className="w-px h-4 bg-zinc-300/80 mx-0.5" />
                 <button
                   type="button"
+                  onClick={() => importInputRef.current?.click()}
+                  data-tooltip={`匯入 .giso 檔案（至 ${smartCreateTargetLabel}）`}
+                  data-tooltip-pos="bottom"
+                  aria-label="匯入 .giso 檔案"
+                  className="w-8 h-8 rounded-full hover:bg-white text-zinc-700 hover:text-emerald-600 flex items-center justify-center transition"
+                >
+                  <FileUp className="w-4 h-4 shrink-0" />
+                </button>
+                <div className="w-px h-4 bg-zinc-300/80 mx-0.5" />
+                <button
+                  type="button"
                   onClick={() => setBackupModalOpen(true)}
                   data-tooltip="整站資料搬家／備份還原"
                   data-tooltip-pos="bottom"
@@ -930,8 +1009,14 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                   });
                 return;
               }
-              void importGisoFiles(droppedFiles, currentFolderId).then((count) => {
-                if (count > 0) showToast(`已匯入 ${count} 份 .giso 檔案`);
+              const targetFolder = smartCreateTargetFolderId;
+              void importGisoFiles(droppedFiles, targetFolder).then((count) => {
+                if (count > 0) {
+                  if (currentFolderId === null) {
+                    ensureSectionExpanded(targetFolder ?? DRAFT_SECTION_KEY);
+                  }
+                  showToast(`已匯入 ${count} 份 .giso 檔案至「${smartCreateTargetLabel}」`);
+                }
               });
             } else {
               setIsExternalDragOver(false);
@@ -1036,7 +1121,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 {/* 可展開／收合的頂層資料夾群組（如 111 >、112 >、115 ⌄） */}
                 <div className="space-y-4">
                   {rootSections.map((section, sectionIdx) => {
-                    const isExpanded = expandedIds.includes(section.id);
+                    const isExpanded = expandedSectionKey === section.id;
                     const { subFolders, subProjects } = getDirectChildrenOfFolder(section.id);
                     const isEditingThis = editingSectionId === section.id;
                     const sectionActionsOpen = activeActionKey === `section:${section.id}`;
@@ -1847,7 +1932,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         </div>
       )}
 
-      {/* 點擊右下角白色「＋」展開後的極淡遮罩 */}
+      {/* 點擊右下角紅色「＋」展開後的極淡遮罩 */}
       {fabOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/15 backdrop-blur-[1px]"
@@ -1855,91 +1940,42 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         />
       )}
 
-      {/* 右下角 Concepts 風格純白圓形「＋」按鈕與向上展開選單 */}
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-2.5">
+      {/* 右下角紅色圓形懸浮按鈕（FAB）與精簡雙項白底浮動卡片選單 */}
+      <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-3">
         {fabOpen && (
-          <div className="flex flex-col items-end gap-2 mb-1">
+          <div
+            role="menu"
+            aria-label="新增項目選單"
+            className="w-56 rounded-2xl bg-white/98 backdrop-blur-md border border-slate-200/90 shadow-[0_14px_38px_-10px_rgba(15,23,42,0.22)] p-1.5 overflow-hidden"
+          >
+            <div className="px-3 pt-1.5 pb-1 text-[10.5px] font-medium text-slate-400 truncate border-b border-slate-100 mb-1">
+              新增至：{smartCreateTargetLabel}
+            </div>
+
             <button
               type="button"
+              role="menuitem"
               onClick={() => {
                 setFabOpen(false);
-                importInputRef.current?.click();
+                openCreateCaseModal(smartCreateTargetFolderId);
               }}
-              className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-red-50/70 active:bg-red-50 text-left transition"
             >
-              <span>匯入 .giso 檔案</span>
-              <span className="w-7 h-7 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                <FileUp className="w-4 h-4" />
-              </span>
+              <FilePlus2 className="w-5 h-5 text-red-600 shrink-0 stroke-[2]" />
+              <span className="text-[14.5px] font-bold text-slate-900">新增竣工圖</span>
             </button>
 
-            {currentFolderId === null && (() => {
-              const expandedRoot =
-                rootSections.filter((s) => expandedIds.includes(s.id)).slice(-1)[0] ||
-                rootSections[rootSections.length - 1] ||
-                null;
-              return (
-                <>
-                  {expandedRoot && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFabOpen(false);
-                        handleQuickCreateFolder(expandedRoot.id);
-                      }}
-                      className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
-                    >
-                      <span>新增子資料夾（{expandedRoot.name}）</span>
-                      <span className="w-7 h-7 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
-                        <FolderPlus className="w-4 h-4" />
-                      </span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFabOpen(false);
-                      handleQuickCreateFolder(null);
-                    }}
-                    className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
-                  >
-                    <span>新增大群組</span>
-                    <span className="w-7 h-7 rounded-full bg-zinc-100 text-zinc-700 flex items-center justify-center">
-                      <Folder className="w-4 h-4" />
-                    </span>
-                  </button>
-                </>
-              );
-            })()}
-
-            {currentFolderId !== null && (
-              <button
-                type="button"
-                onClick={() => {
-                  setFabOpen(false);
-                  handleQuickCreateFolder(currentFolderId);
-                }}
-                className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
-              >
-                <span>新增子資料夾</span>
-                <span className="w-7 h-7 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
-                  <FolderPlus className="w-4 h-4" />
-                </span>
-              </button>
-            )}
-
             <button
               type="button"
+              role="menuitem"
               onClick={() => {
                 setFabOpen(false);
-                openCreateCaseModal(currentFolderId);
+                handleQuickCreateFolder(smartCreateTargetFolderId);
               }}
-              className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-amber-50/80 active:bg-amber-50 text-left transition"
             >
-              <span>新增檔案</span>
-              <span className="w-7 h-7 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
-                <FilePlus2 className="w-4 h-4" />
-              </span>
+              <FolderPlus className="w-5 h-5 text-amber-500 shrink-0 stroke-[2]" />
+              <span className="text-[14.5px] font-bold text-slate-900">新增資料夾</span>
             </button>
           </div>
         )}
@@ -1947,15 +1983,15 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         <button
           type="button"
           onClick={() => setFabOpen((o) => !o)}
-          data-tooltip={fabOpen ? '收合選單' : '新增檔案 / 資料夾 / 匯入'}
+          data-tooltip={fabOpen ? '收合選單' : '新增竣工圖 / 資料夾'}
           data-tooltip-pos="left"
           aria-expanded={fabOpen}
-          aria-label="新增功能選單"
-          className={`w-13 h-13 rounded-full bg-white/95 hover:bg-white active:scale-95 backdrop-blur-md border border-black/8 text-zinc-900 shadow-xl shadow-black/15 flex items-center justify-center transition-all duration-200 ${
+          aria-label={fabOpen ? '關閉新增選單' : '開啟新增選單'}
+          className={`w-14 h-14 rounded-full bg-red-600 hover:bg-red-700 active:scale-95 text-white shadow-xl shadow-red-600/30 flex items-center justify-center transition-all duration-200 ${
             fabOpen ? 'rotate-45' : ''
           }`}
         >
-          <Plus className="w-6 h-6 stroke-[2]" />
+          <Plus className="w-6 h-6 stroke-[2.4]" />
         </button>
       </div>
 
@@ -1969,9 +2005,16 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         onChange={(e) => {
           const files = e.target.files;
           if (files && files.length > 0) {
-            void importGisoFiles(Array.from(files), currentFolderId).then((count) => {
-              if (count > 0) showToast(`已匯入 ${count} 份 .giso 檔案`);
-              else showToast('未偵測到有效的 .giso 檔案');
+            const targetFolder = smartCreateTargetFolderId;
+            void importGisoFiles(Array.from(files), targetFolder).then((count) => {
+              if (count > 0) {
+                if (currentFolderId === null) {
+                  ensureSectionExpanded(targetFolder ?? DRAFT_SECTION_KEY);
+                }
+                showToast(`已匯入 ${count} 份 .giso 檔案至「${smartCreateTargetLabel}」`);
+              } else {
+                showToast('未偵測到有效的 .giso 檔案');
+              }
             });
           }
           e.target.value = '';
@@ -1984,20 +2027,26 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         onRestored={() => setViewModeState(loadViewMode())}
       />
 
-      {/* 首頁「新增檔案」輕量案件基本資料表單（可填完直接開檔或略過先畫圖） */}
+      {/* 首頁「新增竣工圖」案件基本資料表單（填完後返回專案總覽並展開目標區） */}
       <CaseBasicInfoModal
         open={Boolean(createCaseModal)}
         mode="create"
         initialValue={createCaseModal?.initialInfo ?? editingCaseInitialValue}
         onClose={() => setCreateCaseModal(null)}
         onSkipCreate={() => {
-          const folderId = createCaseModal?.targetFolderId ?? currentFolderId;
+          const folderId = createCaseModal?.targetFolderId ?? smartCreateTargetFolderId;
           setCreateCaseModal(null);
+          if (currentFolderId === null) {
+            ensureSectionExpanded(folderId ?? DRAFT_SECTION_KEY);
+          }
           onCreateBlankProject(folderId);
         }}
         onSubmit={(nextInfo) => {
-          const folderId = createCaseModal?.targetFolderId ?? currentFolderId;
+          const folderId = createCaseModal?.targetFolderId ?? smartCreateTargetFolderId;
           setCreateCaseModal(null);
+          if (currentFolderId === null) {
+            ensureSectionExpanded(folderId ?? DRAFT_SECTION_KEY);
+          }
           onCreateBlankProject(folderId, nextInfo);
         }}
       />
