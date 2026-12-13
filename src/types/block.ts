@@ -43,12 +43,13 @@ export interface SpecSuffixEntry {
 /** 規格 ↔ 物料編號-後6碼對照記憶庫（key 為正規化大寫前3碼，例：'A01'） */
 export type SpecSuffixCatalog = Record<string, SpecSuffixEntry[]>;
 
-/** 圖塊群／圖塊的 6 項物料屬性（名稱 / 前3碼 / 後6碼 / 分類 / 單位 / 規格）＋有屬性圖塊開關 */
+/** 圖塊群／圖塊的 6 項物料屬性（名稱 / 前3碼 / 後6碼 / 分類 / 單位 / 規格） */
 export interface GroupBaseMaterialAttributes {
   name?: string;
   partCodePrefix?: string;
   partCodeSuffix?: string;
-  category?: Exclude<LibraryCategoryId, 'FAVORITES'>;
+  category?: Exclude<LibraryCategoryId, 'FAVORITES'> | '';
+  baseCategory?: Exclude<LibraryCategoryId, 'FAVORITES'> | '';
   measureMode?: BlockMeasureMode;
   spec?: string;
   hasMaterialAttrs?: boolean;
@@ -64,12 +65,14 @@ export interface BlockAttributesConfig {
   partCodePrefix?: string;
   /** 物料編號-後6碼（例：000025） */
   partCodeSuffix?: string;
-  /** 是否為「有屬性圖塊」（false 代表無屬性圖塊，不計 BOM） */
+  /** @deprecated 保留舊資料欄位相容；新版已統一以「集齊 6 項屬性」作為新設零件與 BOM 判定依據 */
   hasMaterialAttrs?: boolean;
   spec?: string;
   material?: string;
   defaultColor?: string;
   category?: Exclude<LibraryCategoryId, 'FAVORITES'>;
+  /** 物料分類覆寫（空字串代表刻意留白未指定，不影響右側圖塊庫所在頁籤） */
+  baseCategory?: Exclude<LibraryCategoryId, 'FAVORITES'> | '';
   measureMode?: BlockMeasureMode;
   /** 自製接續點清單（相對於圖塊本地座標系） */
   connectionPoints?: ConnectionPoint[];
@@ -153,8 +156,8 @@ export interface LibraryBlockGroup {
   partCodePrefix?: string;
   /** 圖塊群共享物料編號-後6碼（屬性 3） */
   partCodeSuffix?: string;
-  /** 圖塊群共享物料分類（屬性 4） */
-  baseCategory?: Exclude<LibraryCategoryId, 'FAVORITES'>;
+  /** 圖塊群共享物料分類（屬性 4；空字串代表未指定） */
+  baseCategory?: Exclude<LibraryCategoryId, 'FAVORITES'> | '';
   /** 圖塊群共享單位（屬性 5：METER=M / UNIT=只） */
   measureMode?: BlockMeasureMode;
   /** 圖塊群共享規格（屬性 6） */

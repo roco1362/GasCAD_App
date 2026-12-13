@@ -1,5 +1,4 @@
 import {
-  AlertCircle,
   ArrowLeftRight,
   CheckCircle2,
   Copy,
@@ -1536,43 +1535,31 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const validCat =
       effectiveCategory && effectiveCategory !== 'FAVORITES'
         ? (effectiveCategory as Exclude<LibraryCategoryId, 'FAVORITES'>)
-        : undefined;
+        : '';
     const shouldUpdateSidebarCat =
-      validCat && (!ownerLibraryGroup || validCat === ownerLibraryGroup.category);
+      validCat !== '' && (!ownerLibraryGroup || validCat === ownerLibraryGroup.category);
     updateBlockMetadata(backingDefId, {
-      name: effectiveBlockName.trim() || backingDef?.name,
+      name: effectiveBlockName.trim(),
       partCodePrefix: normalizePartCodeSegment(effectivePartCodePrefix),
-      hasMaterialAttrs: materialState.hasMaterialAttrs,
-      ...(shouldUpdateSidebarCat ? { category: validCat } : {}),
+      baseCategory: validCat,
+      ...(shouldUpdateSidebarCat && validCat ? { category: validCat } : {}),
       measureMode: effectiveMeasureMode,
     });
     showToast(
-      `已將「${effectiveBlockName.trim() || backingDef?.name}」基礎 4 項屬性存回右側圖塊庫預設`
+      `已將「${effectiveBlockName.trim() || backingDef?.name || '圖塊'}」基礎 4 項屬性存回右側圖塊庫預設`
     );
   };
 
   const stampBomBadge = (() => {
-    if (!materialState.hasMaterialAttrs) {
-      return {
-        text: '無屬性・不計BOM',
-        cls: 'bg-slate-100 text-slate-600 border-slate-200',
-      };
-    }
-    if (!materialState.isCompletePart) {
-      return {
-        text: '屬性未完成',
-        cls: 'bg-amber-50 text-amber-800 border-amber-300',
-      };
-    }
     if (materialState.countsInBom) {
       return {
-        text: '有效零件・計入 BOM',
+        text: '新設零件・計入 BOM',
         cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
       };
     }
     return {
-      text: '僅供標示・不計 BOM',
-      cls: 'bg-blue-50 text-blue-700 border-blue-200',
+      text: '既設・不計 BOM',
+      cls: 'bg-slate-100 text-slate-600 border-slate-200',
     };
   })();
 
@@ -4150,30 +4137,25 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               {renderTransformControls()}
             </div>
           ) : (
-            /* ==================== 貼圖區：進階屬性面板（階段 2 補齊與新設/既設切換） ==================== */
+            /* ==================== 貼圖區：進階屬性面板（集齊 6 項屬性＝新設零件，其餘視為既設） ==================== */
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-100">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="font-bold text-slate-800 text-[11px] shrink-0">
                     {isMulti && !isSingleCustomBlockGroup
                       ? `多選圖塊 (${selectedElements.length})`
-                      : materialState.hasMaterialAttrs
-                        ? '物料屬性'
-                        : '無屬性圖塊'}
+                      : '物料屬性'}
                   </span>
                   <span
                     className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold flex items-center gap-1 shrink-0 ${stampBomBadge.cls}`}
                   >
-                    {materialState.hasMaterialAttrs && !materialState.isCompletePart && (
-                      <AlertCircle className="w-3 h-3 shrink-0" />
-                    )}
-                    {materialState.hasMaterialAttrs && materialState.isCompletePart && (
+                    {materialState.countsInBom && (
                       <CheckCircle2 className="w-3 h-3 shrink-0" />
                     )}
                     <span>{stampBomBadge.text}</span>
                   </span>
                 </div>
-                {materialState.hasMaterialAttrs && backingDefId && (
+                {backingDefId && (
                   <button
                     type="button"
                     onClick={handleSaveToLibraryDefaults}
@@ -4187,77 +4169,30 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 )}
               </div>
 
-              {!materialState.hasMaterialAttrs ? (
-                /* 無屬性圖塊（其他顏色）：隱藏 6 項物料欄位，不計入零件統計 */
-                <>
-                  <div className="rounded-xl bg-slate-50 border border-slate-200/90 px-2.5 py-2 text-[11px] text-slate-600 leading-relaxed">
-                    此圖塊為<strong>無屬性圖塊（其他顏色）</strong>，不具備 6 項物料屬性，不計入材料領料統計清單。
-                  </div>
-
-                  {selectionColorSummary.canColor && (
-                    <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80">
-                      <div className="text-[10px] font-semibold text-slate-500 mb-1.5">
-                        顯示顏色（其他顏色）
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {OTHER_COLOR_SWATCHES.map((sw) => (
-                          <button
-                            key={sw.hex}
-                            type="button"
-                            disabled={allLocked}
-                            onClick={() => applyColorChoice(sw.hex)}
-                            data-tooltip={sw.title}
-                            data-tooltip-pos="top"
-                            aria-label={sw.title}
-                            style={{ backgroundColor: sw.hex }}
-                            className={`w-5 h-5 rounded-full transition disabled:opacity-35 ${
-                              (selectionColorSummary.uniformHex?.toLowerCase() || '') === sw.hex
-                                ? 'ring-2 ring-offset-1 ring-slate-800 scale-110'
-                                : 'border border-black/15 opacity-90 hover:opacity-100'
-                            }`}
-                          />
-                        ))}
-                        {selectionColorSummary.hasRestorableOverride && (
-                          <button
-                            type="button"
-                            disabled={allLocked}
-                            onClick={() => applyColorChoice(undefined, '已恢復圖塊原色')}
-                            className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] text-slate-600 hover:bg-slate-100 disabled:opacity-35 flex items-center gap-0.5"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>原色</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                /* 有屬性圖塊：貼圖區畫布補齊規格與後6碼（含雙向記憶）+ 圖塊庫繼承 4 項基礎屬性 */
-                <>
-                  {/* 補齊「規格」與「物料編號-後6碼」（含規格↔後6碼雙向自動記憶） */}
-                  <div
-                    className={`rounded-xl p-2.5 border space-y-2 transition ${
-                      materialState.isCompletePart
-                        ? 'border-emerald-200/90 bg-emerald-50/30'
-                        : 'border-amber-300/90 bg-amber-50/45'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
-                        <Sparkles className="w-3 h-3 text-amber-600" />
-                        <span>規格與後 6 碼</span>
+              <>
+                {/* 補齊「規格」與「物料編號-後6碼」（含規格↔後6碼雙向自動記憶） */}
+                <div
+                  className={`rounded-xl p-2.5 border space-y-2 transition ${
+                    materialState.isCompletePart
+                      ? 'border-emerald-200/90 bg-emerald-50/30'
+                      : 'border-slate-200/90 bg-slate-50/60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-blue-600" />
+                      <span>規格與後 6 碼</span>
+                    </span>
+                    {materialState.isCompletePart && effectiveFullPartCode ? (
+                      <span className="text-[10px] font-mono font-bold text-emerald-700 bg-white/90 px-1.5 py-0.5 rounded border border-emerald-200">
+                        {effectiveFullPartCode}
                       </span>
-                      {effectiveFullPartCode ? (
-                        <span className="text-[10px] font-mono font-bold text-slate-700 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200">
-                          {effectiveFullPartCode}
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-semibold text-amber-700">
-                          缺：{materialState.missingFields.join('、')}
-                        </span>
-                      )}
-                    </div>
+                    ) : (
+                      <span className="text-[10px] font-medium text-slate-500 truncate">
+                        補齊 {materialState.missingFields.join('、')} 即轉新設
+                      </span>
+                    )}
+                  </div>
 
                     {/* 5. 規格（快選 + 手動輸入） */}
                     <div className="space-y-1">
@@ -4619,7 +4554,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     </div>
                   </div>
                 </>
-              )}
 
               {/* 圖塊外觀：線粗（線寬）與文字大小（字級）調整，完整寫入圖塊資料結構隨專案存讀 */}
               <div className="bg-slate-50/85 rounded-xl p-2 border border-slate-200/80 space-y-1.5">

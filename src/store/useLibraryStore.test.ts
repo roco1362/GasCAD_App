@@ -374,7 +374,7 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
       })
     ).toBe(true);
 
-    // 群內全體成員自動繼承 4 項基礎屬性，規格與後 6 碼留空待貼圖區畫布進階屬性補齊
+    // 群內全體成員自動繼承 4 項基礎屬性，規格與後 6 碼留空待貼圖區畫布進階屬性補齊（未集齊 6 項前預設為既設）
     const def90 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_90');
     const def45 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_45');
 
@@ -389,18 +389,20 @@ describe('圖塊庫拖曳排序與重開持久化保存', () => {
     expect(def90.partCodeSuffix).toBe('');
     expect(def90.diameter).toBe('');
     expect(def90.hasMaterialAttrs).toBe(true);
-    expect(def90.installStatus).toBe('NEW');
-    expect(def90.strokeColor).toBe('#dc2626');
+    expect(def90.installStatus).toBe('EXISTING');
 
-    // 個別圖塊仍可獨立微調，不影響群組其他成員
+    // 個別圖塊仍可獨立微調（包含留白分類與名稱），不影響群組其他成員
     useLibraryStore.getState().updateBlockMetadata('pe_elbow_45', {
       partCodePrefix: 'A05',
+      baseCategory: '',
       defaultColor: '#1d4ed8',
     });
     const updated90 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_90');
     const updated45 = useLibraryStore.getState().getBlockEffectiveDefaults('pe_elbow_45');
     expect(updated90.partCodePrefix).toBe('A02');
+    expect(updated90.blockCategory).toBe('PE');
     expect(updated45.partCodePrefix).toBe('A05');
+    expect(updated45.blockCategory).toBe('');
     expect(updated45.installStatus).toBe('EXISTING');
     expect(updated45.strokeColor).toBe('#1d4ed8');
   });

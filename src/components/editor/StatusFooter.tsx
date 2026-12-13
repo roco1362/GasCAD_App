@@ -130,7 +130,7 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
           <button
             type="button"
             onClick={openBomModal}
-            data-tooltip="出圖遮罩區內 BOM（僅計全紅且具物料編號圖塊，點擊檢視明細）"
+            data-tooltip="出圖遮罩區內 BOM（僅計集齊全部 6 項屬性之新設零件，點擊檢視明細）"
             data-tooltip-pos="top"
             className="font-mono font-semibold text-red-600 hover:text-red-700 transition"
           >
