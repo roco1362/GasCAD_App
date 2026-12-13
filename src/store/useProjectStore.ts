@@ -699,7 +699,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   duplicateProject: (id) => {
     const src = get().projects.find((p) => p.id === id);
     if (!src) return null;
-    const copyName = `${src.name} (副本)`;
+    const copyName = `${src.name}_副本`;
     const clonedPayload = JSON.parse(JSON.stringify(src.payload)) as ProjectPayload;
     if (clonedPayload.caseInfo) {
       clonedPayload.caseInfo = {

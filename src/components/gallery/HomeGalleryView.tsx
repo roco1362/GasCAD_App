@@ -131,7 +131,6 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const moveFolder = useProjectStore((s) => s.moveFolder);
   const reorderOrMoveFolder = useProjectStore((s) => s.reorderOrMoveFolder);
   const deleteFolder = useProjectStore((s) => s.deleteFolder);
-  const renameProject = useProjectStore((s) => s.renameProject);
   const updateProjectCaseInfo = useProjectStore((s) => s.updateProjectCaseInfo);
   const moveProjectToFolder = useProjectStore((s) => s.moveProjectToFolder);
   const reorderOrMoveProject = useProjectStore((s) => s.reorderOrMoveProject);
@@ -157,6 +156,13 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [searchOpen, setSearchOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [editingCaseProjectId, setEditingCaseProjectId] = useState<string | null>(null);
+  const handleMissingLocationNavigate = useCallback(
+    (project: SavedProject) => {
+      showToast('尚未填寫工程位置，請先於基本資料補填');
+      setEditingCaseProjectId(project.id);
+    },
+    [showToast]
+  );
   const [createCaseModal, setCreateCaseModal] = useState<{
     targetFolderId: string | null;
     initialInfo: CaseBasicInfo;
@@ -876,10 +882,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           onCloseActions={closeAction}
                           onOpen={onOpenProject}
                           onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
-                          onRename={(id, name) => {
-                            renameProject(id, name);
-                            showToast(`已更名為「${name}」`);
-                          }}
+                          onMissingLocationNavigate={handleMissingLocationNavigate}
                           onDuplicate={(id) => {
                             duplicateProject(id);
                             showToast('已建立副本');
@@ -1162,10 +1165,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                   onCloseActions={closeAction}
                                   onOpen={onOpenProject}
                                   onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
-                                  onRename={(id, name) => {
-                                    renameProject(id, name);
-                                    showToast(`已更名為「${name}」`);
-                                  }}
+                                  onMissingLocationNavigate={handleMissingLocationNavigate}
                                   onDuplicate={(id) => {
                                     duplicateProject(id);
                                     showToast('已建立副本');
@@ -1276,10 +1276,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           onCloseActions={closeAction}
                           onOpen={onOpenProject}
                           onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
-                          onRename={(id, name) => {
-                            renameProject(id, name);
-                            showToast(`已更名為「${name}」`);
-                          }}
+                          onMissingLocationNavigate={handleMissingLocationNavigate}
                           onDuplicate={(id) => {
                             duplicateProject(id);
                             showToast('已建立副本');
@@ -1418,7 +1415,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 <Trash2 className="w-4 h-4" />
               </div>
               <h3 className="text-sm font-bold text-zinc-900">
-                {deleteConfirm.kind === 'folder' ? '確定刪除資料夾？' : '確定刪除檔案？'}
+                {deleteConfirm.kind === 'folder' ? '確定刪除資料夾？' : '確定要刪除此專案嗎？'}
               </h3>
             </div>
 

@@ -1,0 +1,139 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createBlankProjectPayload } from '../data/demoProjects';
+import { createDefaultOutputConfig } from '../engine/outputComposer';
+import { useProjectStore } from '../store/useProjectStore';
+import type { SavedProject } from '../types/project';
+import {
+  buildGoogleMapsNavUrl,
+  formatProjectListSummary,
+  formatProjectUpdatedAt,
+  getProjectLocation,
+} from './projectCardHelpers';
+
+class MemoryStorage {
+  private map = new Map<string, string>();
+  getItem(key: string) {
+    return this.map.has(key) ? this.map.get(key)! : null;
+  }
+  setItem(key: string, value: string) {
+    this.map.set(key, String(value));
+  }
+  removeItem(key: string) {
+    this.map.delete(key);
+  }
+  clear() {
+    this.map.clear();
+  }
+}
+
+describe('圖庫卡片快捷導航、列表摘要與複製命名', () => {
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: new MemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
+    useProjectStore.setState({
+      loaded: true,
+      projects: [],
+      folders: [],
+      currentProjectId: null,
+      currentFolderId: null,
+      galleryNote: '',
+      sort: 'updated_desc',
+      searchQuery: '',
+    });
+  });
+
+  it('buildGoogleMapsNavUrl 產生正確的 Google Maps 通用導航連結，空白位置回傳 null', () => {
+    expect(buildGoogleMapsNavUrl('台中市西屯區西屯路二段103-12號')).toBe(
+      `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent('台中市西屯區西屯路二段103-12號')}`
+    );
+    expect(buildGoogleMapsNavUrl('   ')).toBeNull();
+    expect(buildGoogleMapsNavUrl('')).toBeNull();
+  });
+
+  it('getProjectLocation 優先讀取 caseInfo.projectLocation，舊檔無 caseInfo 時回退讀取 outputConfig.frameData.address', () => {
+    const newProj: SavedProject = {
+      id: 'p_new',
+      name: '新案',
+      status: 'PENDING',
+      updatedAt: '2026-12-13T06:00:00Z',
+      payload: createBlankProjectPayload({
+        projectLocation: '文心路三段88號',
+      }),
+    };
+    expect(getProjectLocation(newProj)).toBe('文心路三段88號');
+
+    const legacyProj: SavedProject = {
+      id: 'p_legacy',
+      name: '舊案',
+      status: 'DONE',
+      updatedAt: '2026-12-13T06:00:00Z',
+      payload: {
+        format: 'GISO_PROJECT',
+        version: '4.0',
+        canvasSize: 'INFINITE',
+        scaleCm: 1,
+        scaleM: 1,
+        nextId: 1,
+        nextGroupId: 1,
+        elements: [],
+        drawElements: [],
+        stampElements: [],
+        outputConfig: createDefaultOutputConfig({
+          frameData: {
+            zone: '711區',
+            date: '115.11.29',
+            permitNo: '',
+            dispatchNo: '',
+            jobNo: '工-15',
+            address: '中港路一段1號',
+            contractor: '欣中工程',
+          },
+        }),
+      },
+    };
+    expect(getProjectLocation(legacyProj)).toBe('中港路一段1號');
+  });
+
+  it('formatProjectListSummary 依序組合工程編號、圖區與更新時間，並自動略過空白欄位', () => {
+    const now = new Date(2026, 11, 13, 15, 0);
+    const updatedIso = new Date(2026, 11, 13, 14, 30).toISOString();
+    expect(formatProjectUpdatedAt(updatedIso, now)).toBe('12/13 14:30');
+
+    const fullProj: SavedProject = {
+      id: 'p_full',
+      name: '工-15 西屯路10號',
+      status: 'PENDING',
+      updatedAt: updatedIso,
+      payload: createBlankProjectPayload({
+        projectCode: '工-15',
+        drawingZone: 'A3-01',
+        projectLocation: '西屯路10號',
+      }),
+    };
+    expect(formatProjectListSummary(fullProj, now)).toBe('工-15 · A3-01 · 12/13 14:30');
+
+    const blankProj: SavedProject = {
+      id: 'p_blank',
+      name: '未命名竣工圖',
+      status: 'PENDING',
+      updatedAt: updatedIso,
+      payload: createBlankProjectPayload(),
+    };
+    expect(formatProjectListSummary(blankProj, now)).toBe('12/13 14:30');
+  });
+
+  it('duplicateProject 複製專案時自動加上 _副本 並同步更新 caseInfo.fileName', () => {
+    const src = useProjectStore.getState().createBlankProject(null, {
+      projectCode: '工-99',
+      projectLocation: '公益路二段50號',
+    });
+    const copy = useProjectStore.getState().duplicateProject(src.id);
+    expect(copy).not.toBeNull();
+    expect(copy?.name).toBe('工-99 公益路二段50號_副本');
+    expect(copy?.payload.caseInfo?.fileName).toBe('工-99 公益路二段50號_副本');
+    expect(copy?.payload.caseInfo?.projectLocation).toBe('公益路二段50號');
+  });
+});
