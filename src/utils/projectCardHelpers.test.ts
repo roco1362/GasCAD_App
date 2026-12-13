@@ -7,7 +7,10 @@ import {
   buildGoogleMapsNavUrl,
   formatProjectListSummary,
   formatProjectUpdatedAt,
+  getProjectCardMeta,
   getProjectLocation,
+  parseRocConstructionDateSortKey,
+  sortProjectsByTableColumn,
 } from './projectCardHelpers';
 
 class MemoryStorage {
@@ -26,7 +29,7 @@ class MemoryStorage {
   }
 }
 
-describe('圖庫卡片快捷導航、列表摘要與複製命名', () => {
+describe('圖庫卡片快捷導航、列表欄位摘要、表頭排序與複製命名', () => {
   beforeEach(() => {
     Object.defineProperty(globalThis, 'localStorage', {
       value: new MemoryStorage(),
@@ -53,17 +56,28 @@ describe('圖庫卡片快捷導航、列表摘要與複製命名', () => {
     expect(buildGoogleMapsNavUrl('')).toBeNull();
   });
 
-  it('getProjectLocation 優先讀取 caseInfo.projectLocation，舊檔無 caseInfo 時回退讀取 outputConfig.frameData.address', () => {
+  it('getProjectLocation 與 getProjectCardMeta 優先讀取 caseInfo，舊檔無 caseInfo 時回退讀取 frameData', () => {
     const newProj: SavedProject = {
       id: 'p_new',
       name: '新案',
       status: 'PENDING',
       updatedAt: '2026-12-13T06:00:00Z',
       payload: createBlankProjectPayload({
+        drawingZone: '408',
         projectLocation: '文心路三段88號',
+        constructionDate: '115.12.13~115.12.31',
+        projectCategory: '中壓接氣工程',
+        contractor: '相互關懷',
       }),
     };
     expect(getProjectLocation(newProj)).toBe('文心路三段88號');
+    expect(getProjectCardMeta(newProj)).toEqual({
+      location: '文心路三段88號',
+      drawingZone: '408',
+      constructionDate: '115.12.13~115.12.31',
+      projectCategory: '中壓接氣工程',
+      contractor: '相互關懷',
+    });
 
     const legacyProj: SavedProject = {
       id: 'p_legacy',
@@ -83,6 +97,7 @@ describe('圖庫卡片快捷導航、列表摘要與複製命名', () => {
         stampElements: [],
         outputConfig: createDefaultOutputConfig({
           frameData: {
+            projectTitle: '欣中天然氣公司管線竣工圖',
             zone: '711區',
             date: '115.11.29',
             permitNo: '',
@@ -95,6 +110,13 @@ describe('圖庫卡片快捷導航、列表摘要與複製命名', () => {
       },
     };
     expect(getProjectLocation(legacyProj)).toBe('中港路一段1號');
+    expect(getProjectCardMeta(legacyProj)).toEqual({
+      location: '中港路一段1號',
+      drawingZone: '711區',
+      constructionDate: '115.11.29',
+      projectCategory: '欣中天然氣公司管線竣工圖',
+      contractor: '欣中工程',
+    });
   });
 
   it('formatProjectListSummary 依序組合工程編號、圖區與更新時間，並自動略過空白欄位', () => {
@@ -123,6 +145,63 @@ describe('圖庫卡片快捷導航、列表摘要與複製命名', () => {
       payload: createBlankProjectPayload(),
     };
     expect(formatProjectListSummary(blankProj, now)).toBe('12/13 14:30');
+  });
+
+  it('parseRocConstructionDateSortKey 與 sortProjectsByTableColumn 支援民國單日／區間日期、圖區與檔名排序且空白置底', () => {
+    expect(parseRocConstructionDateSortKey('115.2.8')).toBe(20260208);
+    expect(parseRocConstructionDateSortKey('115.12.13~115.12.31')).toBe(20261213);
+    expect(parseRocConstructionDateSortKey('')).toBeNull();
+
+    const makeProj = (
+      id: string,
+      name: string,
+      drawingZone: string,
+      constructionDate: string
+    ): SavedProject => ({
+      id,
+      name,
+      status: 'PENDING',
+      updatedAt: '2026-12-13T06:00:00Z',
+      payload: createBlankProjectPayload({
+        fileName: name,
+        drawingZone,
+        constructionDate,
+      }),
+    });
+
+    const pA = makeProj('a', 'B案', '711區', '115.11.29');
+    const pB = makeProj('b', 'A案', '311區', '115.12.13~115.12.31');
+    const pC = makeProj('c', 'C案', '408', '115.2.8');
+    const pEmpty = makeProj('e', 'D空白案', '', '');
+
+    // 依施工日期降冪：115.12.13 -> 115.11.29 -> 115.2.8 -> 空白永遠排最後
+    expect(
+      sortProjectsByTableColumn([pEmpty, pC, pA, pB], {
+        field: 'constructionDate',
+        dir: 'desc',
+      }).map((p) => p.id)
+    ).toEqual(['b', 'a', 'c', 'e']);
+
+    // 依施工日期升冪：115.2.8 -> 115.11.29 -> 115.12.13 -> 空白永遠排最後
+    expect(
+      sortProjectsByTableColumn([pEmpty, pB, pA, pC], {
+        field: 'constructionDate',
+        dir: 'asc',
+      }).map((p) => p.id)
+    ).toEqual(['c', 'a', 'b', 'e']);
+
+    // 依圖區升冪（數字自然排序）：311區 -> 408 -> 711區 -> 空白最後
+    expect(
+      sortProjectsByTableColumn([pEmpty, pA, pC, pB], {
+        field: 'drawingZone',
+        dir: 'asc',
+      }).map((p) => p.id)
+    ).toEqual(['b', 'c', 'a', 'e']);
+
+    // 依檔名升冪
+    expect(
+      sortProjectsByTableColumn([pC, pA, pB], { field: 'name', dir: 'asc' }).map((p) => p.id)
+    ).toEqual(['b', 'a', 'c']);
   });
 
   it('duplicateProject 複製專案時自動加上 _副本 並同步更新 caseInfo.fileName', () => {
