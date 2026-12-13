@@ -196,7 +196,7 @@ export function TopToolbar({
   const syncExportPosition = () => {
     const rect = exportBtnRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const menuWidth = 192;
+    const menuWidth = 208;
     const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
     setExportPos({ left, top: rect.bottom + 6 });
   };
@@ -227,7 +227,7 @@ export function TopToolbar({
     const rect = modeBtnRef.current?.getBoundingClientRect();
     if (!rect) return;
     const margin = 12;
-    const menuWidth = Math.min(312, window.innerWidth - margin * 2);
+    const menuWidth = Math.min(340, window.innerWidth - margin * 2);
     const centeredLeft = rect.left + rect.width / 2 - menuWidth / 2;
     const left = Math.max(margin, Math.min(centeredLeft, window.innerWidth - menuWidth - margin));
     setModeMenuPos({ left: Math.round(left), top: Math.round(rect.bottom + 8), width: menuWidth });
@@ -271,39 +271,46 @@ export function TopToolbar({
     WORKSPACE_SWITCHER_ITEMS[0];
   const CurrentModeIcon = currentSwitcherItem.icon;
 
+  // 桌機／平板 1.5 倍放大、手機窄螢幕自適應之共用工具鈕尺寸樣式
+  const btnStdSize = 'w-9 h-9 md:w-12 md:h-12 rounded-xl';
+  const iconStdSize = 'w-[18px] h-[18px] md:w-6 md:h-6';
+  const btnGrpSize = 'w-8 h-8 md:w-10 md:h-10 rounded-lg';
+  const iconGrpSize = 'w-4 h-4 md:w-5 md:h-5';
+  const dividerCls = 'h-6 md:h-7 w-px bg-slate-200/90 mx-0.5 md:mx-1 shrink-0';
+
   return (
-    <header className="shrink-0 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-2 sm:px-3 flex md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 sm:gap-2 z-30 no-print">
-      {/* 左側固定區：返回專案總覽 LOGO + 檔名 */}
-      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink md:shrink-0">
+    <header className="shrink-0 h-14 md:h-[72px] bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-2.5 sm:px-3.5 md:px-4 flex md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 md:gap-3 z-30 no-print">
+      {/* 左側固定區：返回專案總覽 LOGO + 檔名（桌機 1.5 倍寬度與字級） */}
+      <div className="flex items-center gap-1.5 md:gap-2.5 min-w-0 shrink md:shrink-0">
         <button
           type="button"
           onClick={onReturnToGallery}
           data-tooltip="返回專案總覽"
           data-tooltip-pos="bottom"
           aria-label="返回專案總覽"
-          className="w-8 h-8 shrink-0 rounded-full hover:scale-105 active:scale-95 flex items-center justify-center transition"
+          className="w-9 h-9 md:w-12 md:h-12 shrink-0 rounded-full hover:scale-105 active:scale-95 flex items-center justify-center transition"
         >
-          <BrandLogo size={32} alt="專案總覽" />
+          <BrandLogo size={null} className="w-9 h-9 md:w-12 md:h-12" alt="專案總覽" />
         </button>
 
-        <div className="min-w-0 max-w-[78px] sm:max-w-[152px] md:max-w-[220px]">
+        <div className="min-w-0 max-w-[118px] sm:max-w-[228px] md:max-w-[330px] lg:max-w-[360px]">
           <button
             type="button"
             onClick={openCaseInfoModal}
             data-tooltip="點擊編輯案件基本資料與檔名"
             data-tooltip-pos="bottom"
             aria-label={`案件基本資料：${projectName}`}
-            className="group flex items-center gap-1 sm:gap-1.5 w-full px-1.5 sm:px-2 py-1 rounded-lg hover:bg-blue-50/80 border border-transparent hover:border-blue-200 text-left transition"
+            className="group flex items-center gap-1.5 md:gap-2 w-full px-1.5 sm:px-2 md:px-2.5 py-1.5 rounded-xl hover:bg-blue-50/80 border border-transparent hover:border-blue-200 text-left transition"
           >
-            <ClipboardList className="w-3.5 h-3.5 shrink-0 text-blue-600/80 group-hover:text-blue-700 transition hidden sm:block" />
-            <span className="text-xs font-semibold text-slate-800 group-hover:text-blue-700 truncate">
+            <ClipboardList className="w-4 h-4 md:w-5 md:h-5 shrink-0 text-blue-600/80 group-hover:text-blue-700 transition hidden sm:block" />
+            <span className="text-[13.5px] sm:text-[15px] md:text-[18px] font-semibold text-slate-800 group-hover:text-blue-700 truncate">
               {projectName}
             </span>
           </button>
         </div>
       </div>
 
-      {/* 中央固定區：置中工作區下拉切換膠囊按鈕 */}
+      {/* 中央固定區：置中工作區下拉切換膠囊按鈕（桌機 1.5 倍放大） */}
       <div className="shrink-0 flex items-center justify-center">
         <button
           ref={modeBtnRef}
@@ -317,18 +324,18 @@ export function TopToolbar({
           aria-label={`目前工作區：${currentSwitcherItem.label}，點擊切換`}
           aria-expanded={modeMenuOpen}
           aria-haspopup="menu"
-          className={`h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-xl bg-white border flex items-center gap-1.5 sm:gap-2 shrink-0 transition shadow-2xs ${
+          className={`h-10 md:h-[52px] px-3 sm:px-4 md:px-5 rounded-2xl bg-white border flex items-center gap-2 md:gap-2.5 shrink-0 transition shadow-2xs ${
             modeMenuOpen
               ? 'border-[#15345a] ring-2 ring-[#15345a]/15 bg-sky-50/35'
               : 'border-[#1d3b66]/80 hover:border-[#15345a] hover:bg-sky-50/30'
           }`}
         >
-          <CurrentModeIcon className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" active />
-          <span className="text-xs sm:text-[13.5px] font-bold tracking-wide text-[#15345a] whitespace-nowrap">
+          <CurrentModeIcon className="w-5 h-5 md:w-7 md:h-7 shrink-0" active />
+          <span className="text-[14px] sm:text-[16px] md:text-[20px] font-bold tracking-wide text-[#15345a] whitespace-nowrap">
             {currentSwitcherItem.label}
           </span>
           <ChevronDown
-            className={`w-3.5 h-3.5 text-[#15345a]/80 shrink-0 transition-transform duration-150 ${
+            className={`w-4 h-4 md:w-5 md:h-5 text-[#15345a]/80 shrink-0 transition-transform duration-150 ${
               modeMenuOpen ? 'rotate-180' : ''
             }`}
           />
@@ -359,7 +366,7 @@ export function TopToolbar({
           }}
           className="w-full overflow-x-auto toolbar-scroll-rail touch-pan-x"
         >
-          <div className="flex items-center gap-1 w-max ml-auto py-0.5 pr-0.5">
+          <div className="flex items-center gap-1 md:gap-1.5 w-max ml-auto py-0.5 pr-0.5">
             {isPhotosMode ? (
               <>
                 {/* 相片存留區精簡頂部按鈕 */}
@@ -370,9 +377,9 @@ export function TopToolbar({
                     data-tooltip="批次匯入現場相片（自動壓縮）"
                     data-tooltip-pos="bottom"
                     aria-label="批次匯入現場相片"
-                    className="h-8 px-2.5 rounded-xl border border-amber-500 bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1.5 text-xs font-semibold transition shrink-0 shadow-xs"
+                    className="h-9 md:h-12 px-3 md:px-4 rounded-xl border border-amber-500 bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1.5 md:gap-2 text-[13px] md:text-[16px] font-semibold transition shrink-0 shadow-xs"
                   >
-                    <ImagePlus className="w-4 h-4" />
+                    <ImagePlus className={iconStdSize} />
                     <span className="hidden sm:inline">匯入相片</span>
                   </button>
                 )}
@@ -387,13 +394,13 @@ export function TopToolbar({
                   data-tooltip="匯出專案 (.giso) 與列印"
                   data-tooltip-pos="bottom"
                   aria-label="匯出與列印"
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} flex items-center justify-center transition shrink-0 ${
                     exportOpen
                       ? 'bg-slate-900 text-white shadow-xs'
                       : 'bg-slate-800 text-white hover:bg-slate-700'
                   }`}
                 >
-                  <Download className="w-4 h-4" />
+                  <Download className={iconStdSize} />
                 </button>
 
                 <button
@@ -403,16 +410,16 @@ export function TopToolbar({
                   data-tooltip-pos="bottom"
                   aria-label={isFullscreen ? '退出全螢幕模式' : '切換全螢幕檢視模式'}
                   aria-pressed={isFullscreen}
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} border flex items-center justify-center transition shrink-0 ${
                     isFullscreen
                       ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
                       : 'border-transparent text-slate-600 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700'
                   }`}
                 >
                   {isFullscreen ? (
-                    <Minimize className="w-4 h-4" />
+                    <Minimize className={iconStdSize} />
                   ) : (
-                    <Maximize className="w-4 h-4" />
+                    <Maximize className={iconStdSize} />
                   )}
                 </button>
 
@@ -422,9 +429,9 @@ export function TopToolbar({
                   data-tooltip="比例與圖庫設定"
                   data-tooltip-pos="bottom"
                   aria-label="設定"
-                  className="w-8 h-8 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center transition shrink-0"
+                  className={`${btnStdSize} border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center transition shrink-0`}
                 >
-                  <Settings className="w-4 h-4" />
+                  <Settings className={iconStdSize} />
                 </button>
               </>
             ) : isOutputMode ? (
@@ -437,16 +444,16 @@ export function TopToolbar({
                   data-tooltip-pos="bottom"
                   aria-label={outputPanelOpen ? '隱藏表格功能區' : '展開表格功能區'}
                   aria-expanded={outputPanelOpen}
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} border flex items-center justify-center transition shrink-0 ${
                     outputPanelOpen
                       ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
                       : 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                   }`}
                 >
                   {outputPanelOpen ? (
-                    <PanelRightClose className="w-4 h-4" />
+                    <PanelRightClose className={iconStdSize} />
                   ) : (
-                    <PanelRightOpen className="w-4 h-4" />
+                    <PanelRightOpen className={iconStdSize} />
                   )}
                 </button>
 
@@ -460,13 +467,13 @@ export function TopToolbar({
                   data-tooltip="匯出與列印"
                   data-tooltip-pos="bottom"
                   aria-label="匯出與列印"
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} flex items-center justify-center transition shrink-0 ${
                     exportOpen
                       ? 'bg-slate-900 text-white shadow-xs'
                       : 'bg-slate-800 text-white hover:bg-slate-700'
                   }`}
                 >
-                  <Download className="w-4 h-4" />
+                  <Download className={iconStdSize} />
                 </button>
 
                 <button
@@ -476,20 +483,20 @@ export function TopToolbar({
                   data-tooltip-pos="bottom"
                   aria-label={isFullscreen ? '退出全螢幕模式' : '切換全螢幕作業模式'}
                   aria-pressed={isFullscreen}
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} border flex items-center justify-center transition shrink-0 ${
                     isFullscreen
                       ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
                       : 'border-transparent text-slate-600 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700'
                   }`}
                 >
                   {isFullscreen ? (
-                    <Minimize className="w-4 h-4" />
+                    <Minimize className={iconStdSize} />
                   ) : (
-                    <Maximize className="w-4 h-4" />
+                    <Maximize className={iconStdSize} />
                   )}
                 </button>
 
-                <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
+                <div className={dividerCls} />
 
                 {/* 顯示／隱藏與匯入左上角地圖相片小遮罩 */}
                 <button
@@ -503,13 +510,13 @@ export function TopToolbar({
                   data-tooltip-pos="bottom"
                   aria-label={showMapMask ? '隱藏地圖小遮罩' : '顯示地圖小遮罩'}
                   aria-pressed={showMapMask}
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} border flex items-center justify-center transition shrink-0 ${
                     showMapMask
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                       : 'border-transparent text-slate-400 hover:border-slate-200 hover:bg-slate-50 hover:text-slate-600'
                   }`}
                 >
-                  <MapIcon className="w-4 h-4" />
+                  <MapIcon className={iconStdSize} />
                 </button>
                 <button
                   type="button"
@@ -521,13 +528,13 @@ export function TopToolbar({
                   }
                   data-tooltip-pos="bottom"
                   aria-label="匯入地圖相片"
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} border flex items-center justify-center transition shrink-0 ${
                     mapPhoto
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                       : 'border-transparent text-slate-600 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700'
                   }`}
                 >
-                  <ImagePlus className="w-4 h-4" />
+                  <ImagePlus className={iconStdSize} />
                 </button>
                 {mapPhoto && (
                   <button
@@ -536,16 +543,16 @@ export function TopToolbar({
                     data-tooltip="移除地圖相片"
                     data-tooltip-pos="bottom"
                     aria-label="移除地圖相片"
-                    className="w-7 h-8 rounded-xl border border-transparent hover:border-rose-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition shrink-0"
+                    className="w-8 h-9 md:w-10 md:h-12 rounded-xl border border-transparent hover:border-rose-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition shrink-0"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className={iconGrpSize} />
                   </button>
                 )}
 
-                <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
+                <div className={dividerCls} />
 
                 {/* 拖曳模式切換：對位作品 vs 平移預覽視角 */}
-                <div className="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-0.5 gap-0.5 shrink-0">
+                <div className="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-0.5 md:p-1 gap-0.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setOutputDragTarget('artwork')}
@@ -553,13 +560,13 @@ export function TopToolbar({
                     data-tooltip-pos="bottom"
                     aria-label="拖曳移動貼圖作品對位"
                     aria-pressed={outputDragTarget === 'artwork'}
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
+                    className={`${btnGrpSize} flex items-center justify-center transition ${
                       outputDragTarget === 'artwork'
                         ? 'bg-white text-blue-600 shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    <Move className="w-3.5 h-3.5" />
+                    <Move className={iconGrpSize} />
                   </button>
                   <button
                     type="button"
@@ -568,13 +575,13 @@ export function TopToolbar({
                     data-tooltip-pos="bottom"
                     aria-label="拖曳平移預覽視角"
                     aria-pressed={outputDragTarget === 'view'}
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
+                    className={`${btnGrpSize} flex items-center justify-center transition ${
                       outputDragTarget === 'view'
                         ? 'bg-white text-blue-600 shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    <Hand className="w-3.5 h-3.5" />
+                    <Hand className={iconGrpSize} />
                   </button>
                 </div>
 
@@ -587,9 +594,9 @@ export function TopToolbar({
                   data-tooltip="自動置中適配表格視窗"
                   data-tooltip-pos="bottom"
                   aria-label="自動適配"
-                  className="w-8 h-8 rounded-xl border border-transparent hover:border-blue-200 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition shrink-0"
+                  className={`${btnStdSize} border border-transparent hover:border-blue-200 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition shrink-0`}
                 >
-                  <Sparkles className="w-4 h-4" />
+                  <Sparkles className={iconStdSize} />
                 </button>
 
                 <button
@@ -605,30 +612,30 @@ export function TopToolbar({
                   data-tooltip-pos="bottom"
                   aria-label="切換裁切外半透明透視"
                   aria-pressed={Boolean(outputConfig.showOverflowGhost)}
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} border flex items-center justify-center transition shrink-0 ${
                     outputConfig.showOverflowGhost
                       ? 'border-blue-200 bg-blue-50 text-blue-600'
                       : 'border-transparent text-slate-500 hover:border-slate-200 hover:bg-slate-50'
                   }`}
                 >
                   {outputConfig.showOverflowGhost ? (
-                    <Eye className="w-4 h-4" />
+                    <Eye className={iconStdSize} />
                   ) : (
-                    <EyeOff className="w-4 h-4" />
+                    <EyeOff className={iconStdSize} />
                   )}
                 </button>
 
                 {/* 預覽紙張縮放控制 */}
-                <div className="flex items-center gap-0.5 bg-slate-50 border border-slate-200/80 rounded-xl p-0.5 shrink-0">
+                <div className="flex items-center gap-0.5 bg-slate-50 border border-slate-200/80 rounded-xl p-0.5 md:p-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => onZoomStep(0.85)}
                     data-tooltip="縮小預覽"
                     data-tooltip-pos="bottom"
                     aria-label="縮小預覽"
-                    className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 flex items-center justify-center transition"
+                    className={`${btnGrpSize} hover:bg-white text-slate-600 flex items-center justify-center transition`}
                   >
-                    <ZoomOut className="w-3.5 h-3.5" />
+                    <ZoomOut className={iconGrpSize} />
                   </button>
                   <button
                     type="button"
@@ -636,7 +643,7 @@ export function TopToolbar({
                     data-tooltip="紙張適配視窗"
                     data-tooltip-pos="bottom"
                     aria-label="紙張適配視窗"
-                    className="px-1.5 h-7 rounded-lg hover:bg-white font-mono text-[11px] font-semibold text-slate-700 min-w-[40px] text-center transition"
+                    className="px-1.5 md:px-2 h-8 md:h-10 rounded-lg hover:bg-white font-mono text-[12px] md:text-[16px] font-semibold text-slate-700 min-w-[44px] md:min-w-[56px] text-center transition"
                   >
                     {Math.round(outputViewZoom * 100)}%
                   </button>
@@ -646,9 +653,9 @@ export function TopToolbar({
                     data-tooltip="放大預覽"
                     data-tooltip-pos="bottom"
                     aria-label="放大預覽"
-                    className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 flex items-center justify-center transition"
+                    className={`${btnGrpSize} hover:bg-white text-slate-600 flex items-center justify-center transition`}
                   >
-                    <ZoomIn className="w-3.5 h-3.5" />
+                    <ZoomIn className={iconGrpSize} />
                   </button>
                   <button
                     type="button"
@@ -656,13 +663,13 @@ export function TopToolbar({
                     data-tooltip="重置紙張檢視"
                     data-tooltip-pos="bottom"
                     aria-label="重置紙張檢視"
-                    className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 flex items-center justify-center transition"
+                    className={`${btnGrpSize} hover:bg-white text-slate-600 flex items-center justify-center transition`}
                   >
-                    <Maximize2 className="w-3.5 h-3.5" />
+                    <Maximize2 className={iconGrpSize} />
                   </button>
                 </div>
 
-                <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
+                <div className={dividerCls} />
 
                 <button
                   type="button"
@@ -670,9 +677,9 @@ export function TopToolbar({
                   data-tooltip="材料統計表 (BOM)"
                   data-tooltip-pos="bottom"
                   aria-label="材料統計表"
-                  className="w-8 h-8 rounded-xl border border-transparent hover:border-indigo-200 hover:bg-indigo-50 text-indigo-600 flex items-center justify-center transition shrink-0"
+                  className={`${btnStdSize} border border-transparent hover:border-indigo-200 hover:bg-indigo-50 text-indigo-600 flex items-center justify-center transition shrink-0`}
                 >
-                  <FileText className="w-4 h-4" />
+                  <FileText className={iconStdSize} />
                 </button>
 
                 <button
@@ -681,15 +688,15 @@ export function TopToolbar({
                   data-tooltip="比例與圖庫設定"
                   data-tooltip-pos="bottom"
                   aria-label="設定"
-                  className="w-8 h-8 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center transition shrink-0"
+                  className={`${btnStdSize} border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center transition shrink-0`}
                 >
-                  <Settings className="w-4 h-4" />
+                  <Settings className={iconStdSize} />
                 </button>
               </>
             ) : (
               <>
                 {/* 繪圖區／貼圖區：Undo / Redo / Grid / Snap */}
-                <div className="flex items-center gap-0.5 shrink-0">
+                <div className="flex items-center gap-0.5 md:gap-1 shrink-0">
                   <button
                     type="button"
                     disabled={past.length === 0}
@@ -699,9 +706,9 @@ export function TopToolbar({
                     data-tooltip="回上一步 (Ctrl+Z)"
                     data-tooltip-pos="bottom"
                     aria-label="回上一步"
-                    className="w-8 h-8 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-700 disabled:opacity-30 flex items-center justify-center transition"
+                    className={`${btnStdSize} border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-700 disabled:opacity-30 flex items-center justify-center transition`}
                   >
-                    <Undo2 className="w-4 h-4" />
+                    <Undo2 className={iconStdSize} />
                   </button>
                   <button
                     type="button"
@@ -712,9 +719,9 @@ export function TopToolbar({
                     data-tooltip="復原 (Ctrl+Y)"
                     data-tooltip-pos="bottom"
                     aria-label="復原"
-                    className="w-8 h-8 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-700 disabled:opacity-30 flex items-center justify-center transition"
+                    className={`${btnStdSize} border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-700 disabled:opacity-30 flex items-center justify-center transition`}
                   >
-                    <Redo2 className="w-4 h-4" />
+                    <Redo2 className={iconStdSize} />
                   </button>
                 </div>
 
@@ -727,13 +734,13 @@ export function TopToolbar({
                   data-tooltip-pos="bottom"
                   aria-label="節點磁性吸附"
                   aria-pressed={snapEnabled}
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} border flex items-center justify-center transition shrink-0 ${
                     snapEnabled
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                       : 'border-transparent text-slate-500 hover:border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  <Magnet className="w-4 h-4" />
+                  <Magnet className={iconStdSize} />
                 </button>
 
                 <button
@@ -743,32 +750,32 @@ export function TopToolbar({
                   data-tooltip-pos="bottom"
                   aria-label={isFullscreen ? '退出全螢幕模式' : '切換全螢幕繪圖模式'}
                   aria-pressed={isFullscreen}
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} border flex items-center justify-center transition shrink-0 ${
                     isFullscreen
                       ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
                       : 'border-transparent text-slate-600 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700'
                   }`}
                 >
                   {isFullscreen ? (
-                    <Minimize className="w-4 h-4" />
+                    <Minimize className={iconStdSize} />
                   ) : (
-                    <Maximize className="w-4 h-4" />
+                    <Maximize className={iconStdSize} />
                   )}
                 </button>
 
-                <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
+                <div className={dividerCls} />
 
                 {/* 畫布縮放控制 */}
-                <div className="flex items-center bg-slate-50 border border-slate-200/80 rounded-xl p-0.5 gap-0.5 shrink-0">
+                <div className="flex items-center bg-slate-50 border border-slate-200/80 rounded-xl p-0.5 md:p-1 gap-0.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => onZoomStep(0.8)}
                     data-tooltip="縮小畫布"
                     data-tooltip-pos="bottom"
                     aria-label="縮小畫布"
-                    className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 hover:text-slate-900 flex items-center justify-center transition"
+                    className={`${btnGrpSize} hover:bg-white text-slate-600 hover:text-slate-900 flex items-center justify-center transition`}
                   >
-                    <ZoomOut className="w-3.5 h-3.5" />
+                    <ZoomOut className={iconGrpSize} />
                   </button>
                   <button
                     type="button"
@@ -776,7 +783,7 @@ export function TopToolbar({
                     data-tooltip="恢復最適視角 (0)"
                     data-tooltip-pos="bottom"
                     aria-label="恢復最適視角"
-                    className="px-1.5 h-7 rounded-lg hover:bg-white text-[11px] font-mono font-semibold text-slate-700 min-w-[42px] text-center transition"
+                    className="px-1.5 md:px-2 h-8 md:h-10 rounded-lg hover:bg-white text-[12px] md:text-[16px] font-mono font-semibold text-slate-700 min-w-[46px] md:min-w-[58px] text-center transition"
                   >
                     {Math.round(zoom * 100)}%
                   </button>
@@ -786,9 +793,9 @@ export function TopToolbar({
                     data-tooltip="放大畫布"
                     data-tooltip-pos="bottom"
                     aria-label="放大畫布"
-                    className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 hover:text-slate-900 flex items-center justify-center transition"
+                    className={`${btnGrpSize} hover:bg-white text-slate-600 hover:text-slate-900 flex items-center justify-center transition`}
                   >
-                    <ZoomIn className="w-3.5 h-3.5" />
+                    <ZoomIn className={iconGrpSize} />
                   </button>
                   <button
                     type="button"
@@ -796,14 +803,14 @@ export function TopToolbar({
                     data-tooltip="置中適配視角"
                     data-tooltip-pos="bottom"
                     aria-label="置中適配視角"
-                    className="w-7 h-7 rounded-lg hover:bg-white text-blue-600 flex items-center justify-center transition"
+                    className={`${btnGrpSize} hover:bg-white text-blue-600 flex items-center justify-center transition`}
                   >
-                    <Maximize2 className="w-3.5 h-3.5" />
+                    <Maximize2 className={iconGrpSize} />
                   </button>
                 </div>
 
                 {/* 畫布角度純圖標群組（窄螢幕亦可手指滑出使用） */}
-                <div className="flex items-center bg-slate-50 border border-slate-200/80 rounded-xl p-0.5 gap-0.5 shrink-0">
+                <div className="flex items-center bg-slate-50 border border-slate-200/80 rounded-xl p-0.5 md:p-1 gap-0.5 shrink-0">
                   <button
                     type="button"
                     disabled={angleLocked}
@@ -811,9 +818,9 @@ export function TopToolbar({
                     data-tooltip="逆時針旋轉 15°"
                     data-tooltip-pos="bottom"
                     aria-label="逆時針旋轉 15 度"
-                    className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 disabled:opacity-35 flex items-center justify-center transition"
+                    className={`${btnGrpSize} hover:bg-white text-slate-600 disabled:opacity-35 flex items-center justify-center transition`}
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className={iconGrpSize} />
                   </button>
                   <button
                     type="button"
@@ -822,7 +829,7 @@ export function TopToolbar({
                     data-tooltip="畫布角度歸零"
                     data-tooltip-pos="bottom"
                     aria-label="畫布角度歸零"
-                    className="px-1.5 h-7 rounded-lg hover:bg-white text-[11px] font-mono font-semibold text-slate-600 disabled:opacity-40 min-w-[34px] text-center transition"
+                    className="px-1.5 md:px-2 h-8 md:h-10 rounded-lg hover:bg-white text-[12px] md:text-[16px] font-mono font-semibold text-slate-600 disabled:opacity-40 min-w-[38px] md:min-w-[48px] text-center transition"
                   >
                     {canvasAngle}°
                   </button>
@@ -833,9 +840,9 @@ export function TopToolbar({
                     data-tooltip="順時針旋轉 15°"
                     data-tooltip-pos="bottom"
                     aria-label="順時針旋轉 15 度"
-                    className="w-7 h-7 rounded-lg hover:bg-white text-slate-600 disabled:opacity-35 flex items-center justify-center transition"
+                    className={`${btnGrpSize} hover:bg-white text-slate-600 disabled:opacity-35 flex items-center justify-center transition`}
                   >
-                    <RotateCw className="w-3.5 h-3.5" />
+                    <RotateCw className={iconGrpSize} />
                   </button>
                   <button
                     type="button"
@@ -844,21 +851,21 @@ export function TopToolbar({
                     data-tooltip-pos="bottom"
                     aria-label={angleLocked ? '解鎖畫布角度' : '鎖定畫布角度'}
                     aria-pressed={angleLocked}
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
+                    className={`${btnGrpSize} flex items-center justify-center transition ${
                       angleLocked
                         ? 'bg-slate-900 text-white'
                         : 'text-slate-500 hover:bg-white hover:text-slate-800'
                     }`}
                   >
                     {angleLocked ? (
-                      <Lock className="w-3.5 h-3.5" />
+                      <Lock className={iconGrpSize} />
                     ) : (
-                      <Unlock className="w-3.5 h-3.5" />
+                      <Unlock className={iconGrpSize} />
                     )}
                   </button>
                 </div>
 
-                <div className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" />
+                <div className={dividerCls} />
 
                 {/* 設定 / 匯出 / 清空（BOM 僅於出圖區統計顯示） */}
                 <button
@@ -867,9 +874,9 @@ export function TopToolbar({
                   data-tooltip="比例與圖庫設定"
                   data-tooltip-pos="bottom"
                   aria-label="設定"
-                  className="w-8 h-8 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center transition shrink-0"
+                  className={`${btnStdSize} border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center transition shrink-0`}
                 >
-                  <Settings className="w-4 h-4" />
+                  <Settings className={iconStdSize} />
                 </button>
 
                 <button
@@ -882,13 +889,13 @@ export function TopToolbar({
                   data-tooltip="匯出與列印"
                   data-tooltip-pos="bottom"
                   aria-label="匯出與列印"
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition shrink-0 ${
+                  className={`${btnStdSize} flex items-center justify-center transition shrink-0 ${
                     exportOpen
                       ? 'bg-slate-900 text-white shadow-xs'
                       : 'bg-slate-800 text-white hover:bg-slate-700'
                   }`}
                 >
-                  <Download className="w-4 h-4" />
+                  <Download className={iconStdSize} />
                 </button>
 
                 <button
@@ -897,9 +904,9 @@ export function TopToolbar({
                   data-tooltip={`清空${WORKSPACE_MODE_MAP[workspaceMode].label}`}
                   data-tooltip-pos="bottom"
                   aria-label={`清空${WORKSPACE_MODE_MAP[workspaceMode].label}`}
-                  className="w-8 h-8 rounded-xl border border-transparent hover:border-rose-200 hover:bg-rose-50 text-rose-500 hover:text-rose-600 flex items-center justify-center transition shrink-0"
+                  className={`${btnStdSize} border border-transparent hover:border-rose-200 hover:bg-rose-50 text-rose-500 hover:text-rose-600 flex items-center justify-center transition shrink-0`}
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className={iconStdSize} />
                 </button>
               </>
             )}
@@ -913,7 +920,7 @@ export function TopToolbar({
           <div
             ref={exportMenuRef}
             style={{ left: exportPos.left, top: exportPos.top }}
-            className="fixed w-48 bg-white/98 backdrop-blur-md border border-slate-200 rounded-xl shadow-xl py-1 z-50"
+            className="fixed w-52 bg-white/98 backdrop-blur-md border border-slate-200 rounded-xl shadow-xl py-1.5 z-50"
           >
             <button
               type="button"
@@ -921,7 +928,7 @@ export function TopToolbar({
                 setExportOpen(false);
                 onExportGiso();
               }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700"
+              className="w-full text-left px-3.5 py-2 text-[13px] hover:bg-slate-50 text-slate-700"
             >
               下載 .giso 專案檔
             </button>
@@ -931,7 +938,7 @@ export function TopToolbar({
                 setExportOpen(false);
                 onExportPng();
               }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700"
+              className="w-full text-left px-3.5 py-2 text-[13px] hover:bg-slate-50 text-slate-700"
             >
               匯出出圖區 PNG 圖檔
             </button>
@@ -941,7 +948,7 @@ export function TopToolbar({
                 setExportOpen(false);
                 onExportSvg();
               }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 text-slate-700"
+              className="w-full text-left px-3.5 py-2 text-[13px] hover:bg-slate-50 text-slate-700"
             >
               匯出出圖區 SVG 向量檔
             </button>
@@ -952,7 +959,7 @@ export function TopToolbar({
                 setExportOpen(false);
                 onPrintPdf();
               }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 text-blue-700 font-semibold"
+              className="w-full text-left px-3.5 py-2 text-[13px] hover:bg-blue-50 text-blue-700 font-semibold"
             >
               直接列印 / 另存 PDF
             </button>
@@ -971,7 +978,7 @@ export function TopToolbar({
               top: modeMenuPos.top,
               width: modeMenuPos.width,
             }}
-            className="fixed bg-white/98 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-[0_14px_38px_-10px_rgba(15,23,42,0.22)] py-1.5 z-50 overflow-hidden no-print"
+            className="fixed bg-white/98 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-[0_14px_38px_-10px_rgba(15,23,42,0.22)] py-2 z-50 overflow-hidden no-print"
           >
             {WORKSPACE_SWITCHER_ITEMS.map(({ id, label, desc, icon: Icon }) => {
               const active = activeSwitcherId === id;
@@ -993,27 +1000,27 @@ export function TopToolbar({
                       showToast(`${label} · ${desc}`);
                     }
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition ${
+                  className={`w-full flex items-center gap-3.5 px-4 py-3 text-left transition ${
                     active ? 'bg-sky-50/90' : 'hover:bg-slate-50/90'
                   }`}
                 >
-                  <span className="w-6 h-6 shrink-0 flex items-center justify-center">
-                    <Icon className="w-[22px] h-[22px]" active={active} />
+                  <span className="w-7 h-7 shrink-0 flex items-center justify-center">
+                    <Icon className="w-6 h-6" active={active} />
                   </span>
                   <span className="flex-1 min-w-0">
                     <span
-                      className={`block text-[14px] font-bold leading-snug ${
+                      className={`block text-[15.5px] font-bold leading-snug ${
                         active ? 'text-[#0f3460]' : 'text-slate-900'
                       }`}
                     >
                       {label}
                     </span>
-                    <span className="block text-[11.5px] text-slate-500 truncate mt-0.5 leading-tight">
+                    <span className="block text-[12px] text-slate-500 truncate mt-0.5 leading-tight">
                       {desc}
                     </span>
                   </span>
                   {active && (
-                    <Check className="w-4 h-4 shrink-0 text-[#15345a] stroke-[2.2]" />
+                    <Check className="w-5 h-5 shrink-0 text-[#15345a] stroke-[2.2]" />
                   )}
                 </button>
               );
