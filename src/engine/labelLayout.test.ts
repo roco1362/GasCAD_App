@@ -194,4 +194,35 @@ describe('非線性圖塊兩段式折線引線標示與自動左右切換', () =
     expect(pipeSvg).toContain('font-size="15"');
     expect(pipeSvg).toContain('PE Ø25-3.0');
   });
+
+  it('支援獨立文字顏色（labelColor）與線型標註水平方向切換（labelOrientation）', () => {
+    const pipeDef = getDefById('pe_pipe_iso');
+    const angledPipe = makeEl({
+      defId: 'pe_pipe_iso',
+      angle: 45,
+      strokeColor: '#dc2626',
+      labelOrientation: 'horizontal',
+      labelColor: '#1d4ed8',
+    });
+
+    const layout = computeLinearLabelLayout(angledPipe, pipeDef, DEFAULT_SCALE);
+    expect(layout.angleDeg).toBe(0);
+
+    const svg = renderElementLabelAndLeaderSvg(angledPipe, pipeDef, DEFAULT_SCALE);
+    expect(svg).toContain('rotate(0.00)');
+    expect(svg).toContain('fill="#1d4ed8"');
+    expect(svg).not.toContain('fill="#dc2626"');
+
+    // 未設定 labelColor 且切回 parallel 時，恢復跟隨線條顏色與沿線角度
+    const parallelPipe = makeEl({
+      defId: 'pe_pipe_iso',
+      angle: 45,
+      strokeColor: '#dc2626',
+      labelOrientation: 'parallel',
+    });
+    expect(computeLinearLabelLayout(parallelPipe, pipeDef, DEFAULT_SCALE).angleDeg).toBe(45);
+    expect(renderElementLabelAndLeaderSvg(parallelPipe, pipeDef, DEFAULT_SCALE)).toContain(
+      'fill="#dc2626"'
+    );
+  });
 });

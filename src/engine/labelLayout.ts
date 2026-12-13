@@ -270,7 +270,8 @@ export function computeLinearLabelLayout(
         : el.angle || 0;
   }
 
-  const angleDeg = normalizeReadableLineAngle(rawDeg);
+  const angleDeg =
+    el.labelOrientation === 'horizontal' ? 0 : normalizeReadableLineAngle(rawDeg);
   const rad = (angleDeg * Math.PI) / 180;
   const unitTangent: Point = { x: Math.cos(rad), y: Math.sin(rad) };
   const unitNormal: Point = { x: -Math.sin(rad), y: Math.cos(rad) };
