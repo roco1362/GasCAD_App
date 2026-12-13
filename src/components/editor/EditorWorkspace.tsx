@@ -29,12 +29,17 @@ import { SettingsModal } from '../modals/SettingsModal';
 import { CanvasViewport, type CanvasViewportHandle } from './CanvasViewport';
 import { LeftDrawToolbar } from './LeftDrawToolbar';
 import { OutputWorkspace, type OutputWorkspaceHandle } from './OutputWorkspace';
+import {
+  PhotoArchiveWorkspace,
+  type PhotoArchiveWorkspaceHandle,
+} from './PhotoArchiveWorkspace';
 import { StatusFooter } from './StatusFooter';
 import { TopToolbar } from './TopToolbar';
 
 export function EditorWorkspace() {
   const canvasRef = useRef<CanvasViewportHandle>(null);
   const outputRef = useRef<OutputWorkspaceHandle>(null);
+  const photoWorkspaceRef = useRef<PhotoArchiveWorkspaceHandle>(null);
   const libraryRef = useRef<RightLibraryPanelHandle>(null);
   const libFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -48,6 +53,7 @@ export function EditorWorkspace() {
   const drawElements = useEditorStore((s) => s.drawElements);
   const stampElements = useEditorStore((s) => s.stampElements);
   const outputConfig = useEditorStore((s) => s.outputConfig);
+  const photos = useEditorStore((s) => s.photos);
   const canvasSize = useEditorStore((s) => s.canvasSize);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
@@ -148,7 +154,7 @@ export function EditorWorkspace() {
 
   // 追蹤中央畫布容器尺寸（供浮動功能列邊界 clamp）並於首次進入繪圖／貼圖區時置中視角
   useEffect(() => {
-    if (workspaceMode === 'OUTPUT') return;
+    if (workspaceMode === 'OUTPUT' || workspaceMode === 'PHOTOS') return;
     const syncSize = () => {
       const rect = canvasRef.current?.getContainerRect();
       if (rect) setContainerSize({ width: rect.width, height: rect.height });
@@ -206,7 +212,7 @@ export function EditorWorkspace() {
     persistCurrentProject(true);
   }, [projectId, persistCurrentProject]);
 
-  // 2) 新增物件、切換工作區、更動圖塊類別或調整出圖區表格設定後即時自動儲存（150ms 防抖動）
+  // 2) 新增物件、切換工作區、更動圖塊類別、調整出圖區設定或變更相片後即時自動儲存（150ms 防抖動）
   useEffect(() => {
     if (!projectId) return;
     setAutoSaveState('saving');
@@ -222,6 +228,7 @@ export function EditorWorkspace() {
     drawElements,
     stampElements,
     outputConfig,
+    photos,
     canvasSize,
     scaleCm,
     scaleM,
@@ -272,8 +279,8 @@ export function EditorWorkspace() {
         return;
       }
 
-      // 出圖區僅保留儲存與退出全螢幕快捷鍵，避免誤刪或誤觸畫布工具
-      if (st.workspaceMode === 'OUTPUT') return;
+      // 出圖區與相片存留區僅保留儲存與退出全螢幕快捷鍵，避免誤刪或誤觸畫布工具
+      if (st.workspaceMode === 'OUTPUT' || st.workspaceMode === 'PHOTOS') return;
 
       if (ctrl && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -697,6 +704,7 @@ export function EditorWorkspace() {
           onOutputImportMap={() => outputRef.current?.openMapFilePicker()}
           onOutputClearMap={() => outputRef.current?.clearMapPhoto()}
           onOutputToggleMapMask={() => outputRef.current?.toggleMapMask()}
+          onImportPhotos={() => photoWorkspaceRef.current?.openPhotoPicker()}
           onToggleFullscreen={toggleFullscreenMode}
         />
       )}
@@ -719,7 +727,9 @@ export function EditorWorkspace() {
       )}
 
       <main id="editor-main" className="flex-1 flex min-h-0 overflow-hidden relative">
-        {workspaceMode === 'OUTPUT' ? (
+        {workspaceMode === 'PHOTOS' ? (
+          <PhotoArchiveWorkspace ref={photoWorkspaceRef} />
+        ) : workspaceMode === 'OUTPUT' ? (
           <OutputWorkspace
             ref={outputRef}
             onExportPng={handleExportOutputPng}

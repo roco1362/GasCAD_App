@@ -1,4 +1,5 @@
 import {
+  Camera,
   Check,
   ChevronDown,
   Download,
@@ -53,6 +54,7 @@ interface TopToolbarProps {
   onOutputImportMap: () => void;
   onOutputClearMap: () => void;
   onOutputToggleMapMask: () => void;
+  onImportPhotos?: () => void;
   onToggleFullscreen: () => void;
 }
 
@@ -80,6 +82,12 @@ const MODE_BUTTONS: Array<{
     triggerClass: 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700',
     itemIconClass: 'bg-emerald-50 text-emerald-700',
   },
+  {
+    id: 'PHOTOS',
+    icon: Camera,
+    triggerClass: 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600',
+    itemIconClass: 'bg-amber-50 text-amber-700',
+  },
 ];
 
 export function TopToolbar({
@@ -93,6 +101,7 @@ export function TopToolbar({
   onOutputImportMap,
   onOutputClearMap,
   onOutputToggleMapMask,
+  onImportPhotos,
   onToggleFullscreen,
 }: TopToolbarProps) {
   const {
@@ -259,6 +268,7 @@ export function TopToolbar({
   }, [modeMenuOpen]);
 
   const isOutputMode = workspaceMode === 'OUTPUT';
+  const isPhotosMode = workspaceMode === 'PHOTOS';
   const showMapMask = outputConfig.showMapMask !== false;
   const mapPhoto = outputConfig.mapPhoto || null;
   const mapSizeCm = getMapInsetMaskSizeCm(outputConfig.paperSize);
@@ -321,7 +331,7 @@ export function TopToolbar({
           )}
         </div>
 
-        {/* 三大工作區下拉式切換：僅顯示目前一區圖標，固定於檔名右側 */}
+        {/* 四大工作區下拉式切換：僅顯示目前一區圖標，固定於檔名右側 */}
         <button
           ref={modeBtnRef}
           type="button"
@@ -370,7 +380,74 @@ export function TopToolbar({
           className="w-full overflow-x-auto toolbar-scroll-rail touch-pan-x"
         >
           <div className="flex items-center gap-1 w-max ml-auto py-0.5 pr-0.5">
-            {isOutputMode ? (
+            {isPhotosMode ? (
+              <>
+                {/* 相片存留區精簡頂部按鈕 */}
+                {onImportPhotos && (
+                  <button
+                    type="button"
+                    onClick={onImportPhotos}
+                    data-tooltip="批次匯入現場相片（自動壓縮）"
+                    data-tooltip-pos="bottom"
+                    aria-label="批次匯入現場相片"
+                    className="h-8 px-2.5 rounded-xl border border-amber-500 bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1.5 text-xs font-semibold transition shrink-0 shadow-xs"
+                  >
+                    <ImagePlus className="w-4 h-4" />
+                    <span className="hidden sm:inline">匯入相片</span>
+                  </button>
+                )}
+
+                <button
+                  ref={exportBtnRef}
+                  type="button"
+                  onClick={() => {
+                    if (!exportOpen) syncExportPosition();
+                    setExportOpen((o) => !o);
+                  }}
+                  data-tooltip="匯出專案 (.giso) 與列印"
+                  data-tooltip-pos="bottom"
+                  aria-label="匯出與列印"
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition shrink-0 ${
+                    exportOpen
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'bg-slate-800 text-white hover:bg-slate-700'
+                  }`}
+                >
+                  <Download className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  data-tooltip={isFullscreen ? '退出全螢幕模式 (Esc)' : '全螢幕檢視模式 (Esc 退出)'}
+                  data-tooltip-pos="bottom"
+                  aria-label={isFullscreen ? '退出全螢幕模式' : '切換全螢幕檢視模式'}
+                  aria-pressed={isFullscreen}
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition shrink-0 ${
+                    isFullscreen
+                      ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                      : 'border-transparent text-slate-600 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700'
+                  }`}
+                >
+                  {isFullscreen ? (
+                    <Minimize className="w-4 h-4" />
+                  ) : (
+                    <Maximize className="w-4 h-4" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openSettingsModal}
+                  data-tooltip="比例與圖庫設定"
+                  data-tooltip-pos="bottom"
+                  aria-label="設定"
+                  className="w-8 h-8 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center transition shrink-0"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+              </>
+            ) : isOutputMode ? (
               <>
                 {/* 出圖區核心功能（全部整合至單一功能列） */}
                 <button
@@ -903,7 +980,7 @@ export function TopToolbar({
           document.body
         )}
 
-      {/* 三大圖區下拉切換選單（以 Portal 固定定位） */}
+      {/* 四大工作區下拉切換選單（以 Portal 固定定位） */}
       {modeMenuOpen &&
         createPortal(
           <div

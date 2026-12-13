@@ -74,10 +74,12 @@ import type {
   CanvasSizeKey,
   OutputTableConfig,
   ProjectPayload,
+  ProjectPhotoItem,
   ProjectStatus,
   SavedProject,
   WorkspaceMode,
 } from '../types/project';
+import { normalizeProjectPhotos } from '../utils/projectPhoto';
 
 const MAX_HISTORY = 80;
 const GRID_PREFS_KEY = 'giso_grid_prefs_v1';
@@ -256,6 +258,8 @@ export interface EditorState {
   drawConnections: BlockConnectionEdge[];
   stampConnections: BlockConnectionEdge[];
   outputConfig: OutputTableConfig;
+  /** 相片存留區現場相片清單 */
+  photos: ProjectPhotoItem[];
   selectedIds: string[];
   nextId: number;
   nextGroupId: number;
@@ -286,6 +290,15 @@ export interface EditorState {
   updateOutputFrameField: (field: keyof FrameData, value: string) => void;
   resetOutputArtworkTransform: () => void;
   autoFitOutputArtwork: (customBlocks?: CustomBlockRecord[]) => void;
+
+  // 相片存留區控制
+  addPhotos: (items: ProjectPhotoItem[]) => void;
+  deletePhoto: (photoId: string) => void;
+  reorderPhotos: (fromIndex: number, toIndex: number) => void;
+  updatePhotoNote: (photoId: string, note: string) => void;
+  updatePhotoLocation: (photoId: string, location: string) => void;
+  updatePhotoTakenAt: (photoId: string, takenAt: string) => void;
+  clearPhotos: () => void;
 
   // 視角與設定控制
   setCanvasSize: (size: CanvasSizeKey) => void;
@@ -569,6 +582,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   drawConnections: [],
   stampConnections: [],
   outputConfig: createDefaultOutputConfig(),
+  photos: [],
   selectedIds: [],
   nextId: 1,
   nextGroupId: 1,
@@ -593,10 +607,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const clonedStamp = cloneElements(stampElements);
     const clonedDrawConns = cloneConnections(p.drawConnections);
     const clonedStampConns = cloneConnections(p.stampConnections ?? p.connections);
+    const normalizedPhotos = normalizeProjectPhotos(p.photos);
 
     const savedMode = p.workspaceMode;
     const initialMode: WorkspaceMode =
-      savedMode === 'DRAW' || savedMode === 'STAMP' || savedMode === 'OUTPUT'
+      savedMode === 'DRAW' ||
+      savedMode === 'STAMP' ||
+      savedMode === 'OUTPUT' ||
+      savedMode === 'PHOTOS'
         ? savedMode
         : clonedStamp.length > 0
           ? 'STAMP'
@@ -622,6 +640,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       drawConnections: clonedDrawConns,
       stampConnections: clonedStampConns,
       outputConfig,
+      photos: normalizedPhotos,
       activeTool: 'SELECT',
       nextId: Math.max(p.nextId || 1, maxCount + 1),
       nextGroupId: p.nextGroupId || 1,
@@ -665,6 +684,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       drawConnections: finalDrawConns,
       stampConnections: finalStampConns,
       outputConfig: JSON.parse(JSON.stringify(s.outputConfig)) as OutputTableConfig,
+      photos: s.photos.map((photo) => ({ ...photo })),
     };
   },
 
@@ -765,9 +785,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return;
     }
 
-    // OUTPUT 模式
+    // OUTPUT / PHOTOS 模式（完整保留繪圖區與貼圖區資料）
     set({
-      workspaceMode: 'OUTPUT',
+      workspaceMode: nextMode,
       elements: nextStampElements,
       drawElements: nextDrawElements,
       stampElements: nextStampElements,
@@ -784,6 +804,50 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       floatDetailsOpen: false,
     });
   },
+
+  addPhotos: (items) =>
+    set((s) => ({
+      photos: items.length > 0 ? [...s.photos, ...items] : s.photos,
+    })),
+
+  deletePhoto: (photoId) =>
+    set((s) => ({
+      photos: s.photos.filter((p) => p.id !== photoId),
+    })),
+
+  reorderPhotos: (fromIndex, toIndex) =>
+    set((s) => {
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= s.photos.length ||
+        toIndex >= s.photos.length
+      ) {
+        return s;
+      }
+      const next = [...s.photos];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return { photos: next };
+    }),
+
+  updatePhotoNote: (photoId, note) =>
+    set((s) => ({
+      photos: s.photos.map((p) => (p.id === photoId ? { ...p, note } : p)),
+    })),
+
+  updatePhotoLocation: (photoId, location) =>
+    set((s) => ({
+      photos: s.photos.map((p) => (p.id === photoId ? { ...p, location } : p)),
+    })),
+
+  updatePhotoTakenAt: (photoId, takenAt) =>
+    set((s) => ({
+      photos: s.photos.map((p) => (p.id === photoId ? { ...p, takenAt } : p)),
+    })),
+
+  clearPhotos: () => set({ photos: [] }),
 
   updateOutputConfig: (patch) =>
     set((s) => ({
