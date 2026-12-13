@@ -93,8 +93,9 @@ export default function App() {
 
   const handleOpenProject = (proj: SavedProject) => {
     setCurrentProjectId(proj.id);
-    loadProjectIntoEditor(proj, useLibraryStore.getState().customBlocks);
+    loadProjectIntoEditor(proj, useLibraryStore.getState().customBlocks, 'OUTPUT');
     useLibraryStore.getState().restoreCategoryForProject(proj.payload.lastLibraryCategory);
+    useUiStore.getState().closeBomModal();
     setActiveView('editor');
     showToast(`已開啟：${proj.name}`);
   };
@@ -104,11 +105,8 @@ export default function App() {
     initialCaseInfo?: Partial<CaseBasicInfo>
   ) => {
     const proj = createBlankProject(targetFolderId, initialCaseInfo);
-    setCurrentProjectId(proj.id);
-    loadProjectIntoEditor(proj, useLibraryStore.getState().customBlocks);
-    useLibraryStore.getState().restoreCategoryForProject(proj.payload.lastLibraryCategory);
-    setActiveView('editor');
-    showToast(`已建立並開啟：${proj.name}`);
+    setActiveView('gallery');
+    showToast(`已新增案件至專案總覽：${proj.name}`);
   };
 
   return (

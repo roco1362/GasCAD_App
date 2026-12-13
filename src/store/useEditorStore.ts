@@ -290,7 +290,11 @@ export interface EditorState {
 
   // 載入 / 序列化
   lastLibraryCategory?: LibraryCategoryId;
-  loadProject: (project: SavedProject, customBlocks?: CustomBlockRecord[]) => void;
+  loadProject: (
+    project: SavedProject,
+    customBlocks?: CustomBlockRecord[],
+    initialModeOverride?: WorkspaceMode
+  ) => void;
   buildPayload: (lastLibraryCategory?: LibraryCategoryId) => ProjectPayload;
   setProjectMeta: (name: string, status: ProjectStatus) => void;
   /** 更新案件基本資料主資料，同步檔名並單向更新未手動覆寫的出圖表欄位 */
@@ -618,7 +622,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   future: [],
   lastLibraryCategory: undefined,
 
-  loadProject: (project, customBlocks = []) => {
+  loadProject: (project, customBlocks = [], initialModeOverride) => {
     const p = project.payload;
     const { drawElements, stampElements, outputConfig } = resolveProjectLayers(p, customBlocks);
     const clonedDraw = cloneElements(drawElements);
@@ -632,14 +636,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const savedMode = p.workspaceMode;
     const initialMode: WorkspaceMode =
-      savedMode === 'DRAW' ||
+      initialModeOverride ??
+      (savedMode === 'DRAW' ||
       savedMode === 'STAMP' ||
       savedMode === 'OUTPUT' ||
       savedMode === 'PHOTOS'
         ? savedMode
         : clonedStamp.length > 0
           ? 'STAMP'
-          : 'DRAW';
+          : 'DRAW');
 
     const activeElements = initialMode === 'DRAW' ? clonedDraw : clonedStamp;
     const activeConns = initialMode === 'DRAW' ? clonedDrawConns : clonedStampConns;
