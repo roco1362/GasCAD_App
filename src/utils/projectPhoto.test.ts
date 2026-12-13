@@ -10,9 +10,11 @@ import {
   buildA4PhotoReportHtml,
   buildSinglePhotoExportBlob,
   buildSinglePhotoExportFilename,
+  clampGalleryColumns,
   clampPhotosPerPage,
   composePhotoLocationText,
   computeA4PhotoGridLayout,
+  computeNextPinchColumns,
   computeScaledDimensions,
   estimateDataUrlBytes,
   formatCaseLabel,
@@ -22,6 +24,7 @@ import {
   PHOTO_MAX_LONGEST_EDGE,
   PHOTO_TARGET_MAX_BYTES,
   resolvePhotoTakenAt,
+  sortPhotosNewestFirst,
 } from './projectPhoto';
 
 /** 建構最小合法 JPEG APP1 EXIF 緩衝區（含 DateTimeOriginal 0x9003）供 EXIF 解析測試 */
@@ -273,6 +276,37 @@ describe('相片工具函式（縮放規格、EXIF 時間解析、案件標籤�
 
     const filename = buildSinglePhotoExportFilename('15/540344:崇德路', photo);
     expect(filename).toMatch(/^15_540344_崇德路_\d{8}_\d{6}\.jpg$/);
+  });
+
+  it('最新拍攝置頂（由新到舊）與雙指捏放 1～4 欄縮放計算正確', () => {
+    useEditorStore.getState().clearPhotos();
+    const older = makeSamplePhoto({ id: 'old', takenAt: '2026-12-01T08:00:00.000Z' });
+    const mid = makeSamplePhoto({ id: 'mid', takenAt: '2026-12-05T10:00:00.000Z' });
+    const newest = makeSamplePhoto({ id: 'new', takenAt: '2026-12-12T15:30:00.000Z' });
+
+    useEditorStore.getState().addPhotos([older, newest, mid]);
+    expect(useEditorStore.getState().photos.map((p) => p.id)).toEqual(['new', 'mid', 'old']);
+
+    // 手動拖曳改變順序後，可一鍵切回最新拍攝優先
+    useEditorStore.getState().reorderPhotos(2, 0);
+    expect(useEditorStore.getState().photos[0].id).toBe('old');
+    useEditorStore.getState().sortPhotosNewestFirst();
+    expect(useEditorStore.getState().photos.map((p) => p.id)).toEqual(['new', 'mid', 'old']);
+
+    // 雙指捏放欄數控制（預設 3 欄，範圍 1～4）
+    expect(clampGalleryColumns(0)).toBe(1);
+    expect(clampGalleryColumns(9)).toBe(4);
+    expect(computeNextPinchColumns(3, 1.3)).toBe(2); // 張開放大縮圖（欄數減少）
+    expect(computeNextPinchColumns(1, 1.3)).toBe(1);
+    expect(computeNextPinchColumns(3, 0.75)).toBe(4); // 捏合縮小縮圖（欄數增加）
+    expect(computeNextPinchColumns(4, 0.75)).toBe(4);
+    expect(computeNextPinchColumns(3, 1.05)).toBe(3); // 閾值內不誤觸
+
+    expect(sortPhotosNewestFirst([older, mid, newest]).map((p) => p.id)).toEqual([
+      'new',
+      'mid',
+      'old',
+    ]);
   });
 
   it('reorderPhotos 與 updatePhotoLocation 可正確調整照片順序與地點備註', () => {

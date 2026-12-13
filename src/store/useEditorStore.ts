@@ -79,7 +79,7 @@ import type {
   SavedProject,
   WorkspaceMode,
 } from '../types/project';
-import { normalizeProjectPhotos } from '../utils/projectPhoto';
+import { normalizeProjectPhotos, sortPhotosNewestFirst } from '../utils/projectPhoto';
 
 const MAX_HISTORY = 80;
 const GRID_PREFS_KEY = 'giso_grid_prefs_v1';
@@ -295,6 +295,7 @@ export interface EditorState {
   addPhotos: (items: ProjectPhotoItem[]) => void;
   deletePhoto: (photoId: string) => void;
   reorderPhotos: (fromIndex: number, toIndex: number) => void;
+  sortPhotosNewestFirst: () => void;
   updatePhotoNote: (photoId: string, note: string) => void;
   updatePhotoLocation: (photoId: string, location: string) => void;
   updatePhotoTakenAt: (photoId: string, takenAt: string) => void;
@@ -807,7 +808,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   addPhotos: (items) =>
     set((s) => ({
-      photos: items.length > 0 ? [...s.photos, ...items] : s.photos,
+      photos: items.length > 0 ? sortPhotosNewestFirst([...items, ...s.photos]) : s.photos,
     })),
 
   deletePhoto: (photoId) =>
@@ -831,6 +832,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       next.splice(toIndex, 0, moved);
       return { photos: next };
     }),
+
+  sortPhotosNewestFirst: () =>
+    set((s) => ({
+      photos: sortPhotosNewestFirst(s.photos),
+    })),
 
   updatePhotoNote: (photoId, note) =>
     set((s) => ({
