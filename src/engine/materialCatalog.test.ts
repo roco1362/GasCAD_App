@@ -4,23 +4,29 @@ import type { LibraryBlockGroup, LibraryStoragePayload, SpecSuffixCatalog } from
 import type { CanvasElement } from '../types/element';
 import { generateBomSummary } from './bom';
 import {
-  appendSpecToken,
   combinePartCode,
   COMMON_SPEC_PRESETS,
+  composeSpecFromDiameterParts,
   getCatalogEntriesForPrefix,
+  getSpecQuickPickTargetSegment,
+  isSpecQuickPickTokenDisabled,
   isValidPartCodePrefix,
   isValidPartCodeSuffix,
+  isValidSpecDiameterOrder,
   lookupSpecBySuffix,
   lookupSuffixBySpec,
   mergePartCodeSuffixParts,
   mergeSpecSuffixCatalogs,
   migrateLibraryPartCodes,
+  parseSpecDiameterParts,
   PART_CODE_MIGRATION_VERSION,
   resolveElementMaterialState,
   resolvePartCodeSuffixSegmentInput,
+  resolveSpecQuickPickApply,
   sanitizePartCodePrefixInput,
   sanitizePartCodeSuffixInput,
   sanitizePartCodeSuffixPartInput,
+  sanitizeSpecDiameterPartInput,
   splitLegacyPartCode,
   splitPartCodeSuffixParts,
   upsertSpecSuffixMemory,
@@ -391,10 +397,8 @@ describe('圖塊物料屬性與「集齊 6 屬性＝新設零件」引擎 (mater
     });
   });
 
-  it('規格快選 18 顆接龍按鍵順序、累加組合與已記憶後 6 碼自動帶出', () => {
+  it('規格雙框解析／組合、16 顆數字快選依序填入與「第一框須大於第二框」嚴格驗證', () => {
     expect([...COMMON_SPEC_PRESETS]).toEqual([
-      'Ø',
-      'x',
       '20',
       '25',
       '32',
@@ -413,15 +417,77 @@ describe('圖塊物料屬性與「集齊 6 屬性＝新設零件」引擎 (mater
       '250',
     ]);
 
-    let chained = '';
-    for (const token of ['Ø', '50', 'x', '32']) {
-      chained = appendSpecToken(chained, token);
-    }
-    expect(chained).toBe('Ø50x32');
+    expect(sanitizeSpecDiameterPartInput('Ø50a')).toBe('50');
+    expect(sanitizeSpecDiameterPartInput('12.5.3')).toBe('12.53');
+    expect(sanitizeSpecDiameterPartInput('.5')).toBe('5');
 
-    const catalog = upsertSpecSuffixMemory({}, 'G06', 'Ø50X32', '123456');
-    const matchedSuffix = lookupSuffixBySpec(catalog, 'G06', chained);
+    // 解析與組合（相容全形 × 與舊非數字規格）
+    expect(parseSpecDiameterParts('Ø50x32')).toEqual(['50', '32']);
+    expect(parseSpecDiameterParts('Ø100×25')).toEqual(['100', '25']);
+    expect(parseSpecDiameterParts('Ø32')).toEqual(['32', '']);
+    expect(parseSpecDiameterParts('R1')).toEqual(['R1', '']);
+    expect(parseSpecDiameterParts('')).toEqual(['', '']);
+
+    expect(composeSpecFromDiameterParts('32', '')).toBe('Ø32');
+    expect(composeSpecFromDiameterParts('50', '32')).toBe('Ø50x32');
+    expect(composeSpecFromDiameterParts('', '')).toBe('');
+    expect(composeSpecFromDiameterParts('', '32')).toBe('');
+
+    // 大小規則驗證（第一框數值須嚴格大於第二框）
+    expect(isValidSpecDiameterOrder('', '')).toBe(true);
+    expect(isValidSpecDiameterOrder('50', '')).toBe(true);
+    expect(isValidSpecDiameterOrder('50', '32')).toBe(true);
+    expect(isValidSpecDiameterOrder('50', '50')).toBe(false);
+    expect(isValidSpecDiameterOrder('32', '50')).toBe(false);
+    expect(isValidSpecDiameterOrder('', '32')).toBe(false);
+
+    // 快選目標與停用狀態：空框先填第一框 -> 再填第二框且 >= 第一框的按鈕停用
+    expect(getSpecQuickPickTargetSegment(['', ''], null)).toBe(1);
+    const step1 = resolveSpecQuickPickApply('50', ['', ''], null);
+    expect(step1).toEqual({
+      valid: true,
+      parts: ['50', ''],
+      composed: 'Ø50',
+      targetSegment: 1,
+    });
+
+    expect(getSpecQuickPickTargetSegment(['50', ''], null)).toBe(2);
+    expect(isSpecQuickPickTokenDisabled('40', ['50', ''], null)).toBe(false);
+    expect(isSpecQuickPickTokenDisabled('50', ['50', ''], null)).toBe(true);
+    expect(isSpecQuickPickTokenDisabled('65', ['50', ''], null)).toBe(true);
+
+    // 嚴格阻擋 >= 第一框的點選
+    const blockedEqual = resolveSpecQuickPickApply('50', ['50', ''], null);
+    expect(blockedEqual.valid).toBe(false);
+    expect(blockedEqual.parts).toEqual(['50', '']);
+
+    // 合法第二框填入 -> Ø50x32
+    const step2 = resolveSpecQuickPickApply('32', ['50', ''], null);
+    expect(step2).toEqual({
+      valid: true,
+      parts: ['50', '32'],
+      composed: 'Ø50x32',
+      targetSegment: 2,
+    });
+
+    // 焦點切回第一框時，<= 第二框的按鈕停用；選 100 則更新為 Ø100x32
+    expect(isSpecQuickPickTokenDisabled('32', ['50', '32'], 1)).toBe(true);
+    expect(isSpecQuickPickTokenDisabled('25', ['50', '32'], 1)).toBe(true);
+    expect(isSpecQuickPickTokenDisabled('100', ['50', '32'], 1)).toBe(false);
+    const step3 = resolveSpecQuickPickApply('100', ['50', '32'], 1);
+    expect(step3).toEqual({
+      valid: true,
+      parts: ['100', '32'],
+      composed: 'Ø100x32',
+      targetSegment: 1,
+    });
+
+    // 雙向反查：組合字串 Ø100x25 可命中舊記憶 Ø100×25，且後 6 碼反查回填雙框
+    const catalog = upsertSpecSuffixMemory({}, 'G06', 'Ø100×25', '123456');
+    const matchedSuffix = lookupSuffixBySpec(catalog, 'G06', composeSpecFromDiameterParts('100', '25'));
     expect(matchedSuffix).toBe('123456');
     expect(splitPartCodeSuffixParts(matchedSuffix)).toEqual(['123', '456']);
+    const reversedSpec = lookupSpecBySuffix(catalog, 'G06', '123456');
+    expect(parseSpecDiameterParts(reversedSpec)).toEqual(['100', '25']);
   });
 });
