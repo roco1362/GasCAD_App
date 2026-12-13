@@ -4,6 +4,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  MoreHorizontal,
   RotateCcw,
   RotateCw,
   SlidersHorizontal,
@@ -207,6 +208,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [manualDrawerPos, setManualDrawerPos] = useState<Point | null>(null);
   const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
   const [stampAttrTab, setStampAttrTab] = useState<'material' | 'object' | 'text'>('material');
+  const [secondaryBarOpen, setSecondaryBarOpen] = useState(false);
   const [lineUnit, setLineUnit] = useState<'m' | 'cm' | 'mm'>(defaultDimUnit);
 
   useEffect(() => {
@@ -318,6 +320,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     specInitialValueRef.current = '';
     specInitialSuffixRef.current = '';
     setSpecActiveSegment(null);
+    setSecondaryBarOpen(false);
     isCommittingTransformRef.current = false;
     setScalePercentDraft('100');
     setDxCmDraft('0');
@@ -786,8 +789,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         selectionBox,
         containerSize,
         barSize: {
-          width: barRef.current?.offsetWidth || 316,
-          height: barRef.current?.offsetHeight || 44,
+          width: barRef.current?.offsetWidth || 240,
+          height: barRef.current?.offsetHeight || (secondaryBarOpen ? 94 : 44),
         },
         cursor: cursorRef.current,
         currentSide: dodgeSide,
@@ -801,6 +804,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         top: `${tp}px`,
         centerX: cx,
         topNum: tp,
+        secondaryPlacement: 'above' as const,
       };
     }
 
@@ -808,7 +812,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const ch = containerSize.height || 600;
     const bounds = getUnionBounds(selectedElements, { scaleCm, scaleM }, customBlocks, blockMetadata);
     if (!bounds) {
-      return { left: '50%', top: '10px', centerX: cw / 2, topNum: 10 };
+      return {
+        left: '50%',
+        top: '10px',
+        centerX: cw / 2,
+        topNum: 10,
+        secondaryPlacement: 'below' as const,
+      };
     }
 
     const topCenter = worldToContainerPoint((bounds.minX + bounds.maxX) / 2, bounds.minY, {
@@ -818,21 +828,30 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       canvasAngle,
     });
 
-    const halfBarW = Math.min(cw / 2 - 8, (barRef.current?.offsetWidth || 316) / 2 + 8);
+    const halfBarW = Math.min(cw / 2 - 8, (barRef.current?.offsetWidth || 240) / 2 + 8);
     const clampedX = Math.max(halfBarW, Math.min(cw - halfBarW, topCenter.x));
-    const clampedY = Math.max(8, Math.min(ch - 56, topCenter.y - 54));
+    const secondaryOffset = secondaryBarOpen ? 50 : 0;
+    const desiredLayer1Top = topCenter.y - 54;
+    const canPlaceSecondaryAbove = desiredLayer1Top - secondaryOffset >= 8;
+    const secondaryPlacement: 'above' | 'below' = canPlaceSecondaryAbove ? 'above' : 'below';
+    const maxTop = Math.max(8, ch - (secondaryBarOpen ? 104 : 56));
+    const rawTop =
+      secondaryPlacement === 'above' ? desiredLayer1Top - secondaryOffset : desiredLayer1Top;
+    const clampedY = Math.max(8, Math.min(maxTop, rawTop));
 
     return {
       left: `${clampedX.toFixed(0)}px`,
       top: `${clampedY.toFixed(0)}px`,
       centerX: clampedX,
       topNum: clampedY,
+      secondaryPlacement,
     };
   }, [
     selectedElements,
     scaleCm,
     scaleM,
     customBlocks,
+    blockMetadata,
     panX,
     panY,
     zoom,
@@ -842,19 +861,20 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     dodgeSide,
     selectionBox,
     floatDetailsOpen,
+    secondaryBarOpen,
   ]);
 
   const capsuleBox = useMemo<ScreenBox | null>(() => {
     if (!positionStyle) return null;
-    const barW = barRef.current?.offsetWidth || 316;
-    const barH = barRef.current?.offsetHeight || 44;
+    const barW = barRef.current?.offsetWidth || 240;
+    const barH = barRef.current?.offsetHeight || (secondaryBarOpen ? 94 : 44);
     return {
       minX: positionStyle.centerX - barW / 2,
       maxX: positionStyle.centerX + barW / 2,
       minY: positionStyle.topNum,
       maxY: positionStyle.topNum + barH,
     };
-  }, [positionStyle]);
+  }, [positionStyle, secondaryBarOpen]);
 
   const drawerRenderLayout = useMemo(() => {
     if (!floatDetailsOpen || selectedElements.length === 0) return null;
@@ -2472,7 +2492,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       <div
         id="floating-prop-bar"
         ref={barRef}
-        className={`no-print absolute z-30 flex flex-col items-center transition-[left,top] duration-150 ease-out ${
+        className={`no-print absolute z-30 flex ${
+          positionStyle.secondaryPlacement === 'below' ? 'flex-col-reverse' : 'flex-col'
+        } items-center gap-1.5 max-w-[95vw] transition-[left,top] duration-150 ease-out ${
           isHoldingDraw ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
         style={{
@@ -2482,8 +2504,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         }}
         onPointerDown={(e) => e.stopPropagation()}
       >
-      {/* 主極簡小圖示膠囊列（加大 2/3，兼顧觸控好點與精簡視覺） */}
-      <div className="flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-lg px-1.5 py-1 gap-1 max-w-[95vw] overflow-x-auto no-scrollbar [&>*]:shrink-0">
+      {/* 第二層（次要操作列）：收納群組、鎖定、刪除、三向鎖定、快速尺寸與屬性面板入口 */}
+      {secondaryBarOpen && (
+      <div className="flex flex-wrap items-center justify-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-lg px-1.5 py-1 gap-1 max-w-[95vw] [&>*]:shrink-0">
         {/* 多選或自訂圖塊時自動顯示：鎖定群組 / 解除群組（拆解自訂圖塊） */}
         {showGroupBtn && (
           <button
@@ -2524,23 +2547,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             </svg>
           </button>
         )}
-
-        {/* 複製 */}
-        <button
-          type="button"
-          onClick={() => {
-            duplicateSelected();
-            showToast('已複製物件');
-          }}
-          data-tooltip="複製 (Ctrl+D)"
-          data-tooltip-pos="top"
-          aria-label="複製"
-          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 transition"
-        >
-          <Copy className="w-5 h-5" />
-        </button>
-
-        <div className="w-px h-5 bg-slate-200 mx-0.5" />
 
         {/* 鎖定 / 解鎖（鎖定時鎖頭必須封閉且實心反黑） */}
         <button
@@ -2595,76 +2601,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35 transition"
         >
           <Trash2 className="w-5 h-5" />
-        </button>
-
-        <div className="w-px h-5 bg-slate-200 mx-0.5" />
-
-        {/* 左右翻轉（水平鏡像；已接合時以接合點為軸心） */}
-        <button
-          type="button"
-          disabled={allLocked}
-          onClick={() => mirrorSelected('X', customBlocks, blockMetadata)}
-          data-tooltip="左右翻轉（已接合時固定接合點）"
-          data-tooltip-pos="top"
-          aria-label="左右翻轉"
-          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
-        >
-          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
-            <line x1="12" y1="3" x2="12" y2="21" strokeDasharray="2.5 2" />
-            <polygon points="9,6 4,18 9,18" fill="currentColor" />
-            <polygon points="15,6 20,18 15,18" fill="none" />
-          </svg>
-        </button>
-
-        {/* 上下翻轉（垂直鏡像；已接合時以接合點為軸心） */}
-        <button
-          type="button"
-          disabled={allLocked}
-          onClick={() => mirrorSelected('Y', customBlocks, blockMetadata)}
-          data-tooltip="上下翻轉（已接合時固定接合點）"
-          data-tooltip-pos="top"
-          aria-label="上下翻轉"
-          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
-        >
-          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
-            <line x1="3" y1="12" x2="21" y2="12" strokeDasharray="2.5 2" />
-            <polygon points="6,9 18,4 18,9" fill="currentColor" />
-            <polygon points="6,15 18,20 18,15" fill="none" />
-          </svg>
-        </button>
-
-        {/* 向左轉（逆時針 ↺；三向鎖定時 0°→270°→225°→180°→90°→45°→0°，自由模式 -15°，快捷鍵 Shift+R） */}
-        <button
-          type="button"
-          disabled={allLocked}
-          onClick={() => rotateSelectedByDirection('ccw', customBlocks, blockMetadata)}
-          data-tooltip={
-            triAxisLock
-              ? '向左轉（逆時針・0°→270°→225°→180°→90°→45° · Shift+R）'
-              : '向左轉（逆時針 -15° 自由旋轉 · Shift+R）'
-          }
-          data-tooltip-pos="top"
-          aria-label="向左轉（逆時針）"
-          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition shrink-0"
-        >
-          <RotateCcw className="w-5 h-5" />
-        </button>
-
-        {/* 向右轉（順時針 ↻；三向鎖定時 0°→45°→90°→180°→225°→270°→0°，自由模式 +15°，快捷鍵 R） */}
-        <button
-          type="button"
-          disabled={allLocked}
-          onClick={() => rotateSelectedByDirection('cw', customBlocks, blockMetadata)}
-          data-tooltip={
-            triAxisLock
-              ? '向右轉（順時針・0°→45°→90°→180°→225°→270° · R）'
-              : '向右轉（順時針 +15° 自由旋轉 · R）'
-          }
-          data-tooltip-pos="top"
-          aria-label="向右轉（順時針）"
-          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition shrink-0"
-        >
-          <RotateCw className="w-5 h-5" />
         </button>
 
         {/* 三向角度鎖定開關（與左側繪圖工具列同步，繪圖區與貼圖區皆可即時切換） */}
@@ -3241,6 +3177,121 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               aria-hidden="true"
             />
           )}
+        </button>
+      </div>
+      )}
+
+      {/* 第一層（主操作列）：僅保留 5 個核心按鈕（複製、水平翻轉、垂直翻轉、逆時針旋轉、順時針旋轉）+ 展開第二層切換鍵 */}
+      <div className="flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-lg px-1.5 py-1 gap-1 max-w-[95vw] [&>*]:shrink-0">
+        {/* 1. 複製 */}
+        <button
+          type="button"
+          onClick={() => {
+            duplicateSelected();
+            showToast('已複製物件');
+          }}
+          data-tooltip="複製 (Ctrl+D)"
+          data-tooltip-pos="top"
+          aria-label="複製"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 transition"
+        >
+          <Copy className="w-5 h-5" />
+        </button>
+
+        {/* 2. 水平翻轉（左右翻轉；已接合時以接合點為軸心） */}
+        <button
+          type="button"
+          disabled={allLocked}
+          onClick={() => mirrorSelected('X', customBlocks, blockMetadata)}
+          data-tooltip="水平翻轉（已接合時固定接合點）"
+          data-tooltip-pos="top"
+          aria-label="水平翻轉"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
+        >
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+            <line x1="12" y1="3" x2="12" y2="21" strokeDasharray="2.5 2" />
+            <polygon points="9,6 4,18 9,18" fill="currentColor" />
+            <polygon points="15,6 20,18 15,18" fill="none" />
+          </svg>
+        </button>
+
+        {/* 3. 垂直翻轉（上下翻轉；已接合時以接合點為軸心） */}
+        <button
+          type="button"
+          disabled={allLocked}
+          onClick={() => mirrorSelected('Y', customBlocks, blockMetadata)}
+          data-tooltip="垂直翻轉（已接合時固定接合點）"
+          data-tooltip-pos="top"
+          aria-label="垂直翻轉"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition"
+        >
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+            <line x1="3" y1="12" x2="21" y2="12" strokeDasharray="2.5 2" />
+            <polygon points="6,9 18,4 18,9" fill="currentColor" />
+            <polygon points="6,15 18,20 18,15" fill="none" />
+          </svg>
+        </button>
+
+        {/* 4. 逆時針旋轉（向左轉 ↺） */}
+        <button
+          type="button"
+          disabled={allLocked}
+          onClick={() => rotateSelectedByDirection('ccw', customBlocks, blockMetadata)}
+          data-tooltip={
+            triAxisLock
+              ? '逆時針旋轉（0°→270°→225°→180°→90°→45° · Shift+R）'
+              : '逆時針旋轉（-15° 自由旋轉 · Shift+R）'
+          }
+          data-tooltip-pos="top"
+          aria-label="逆時針旋轉"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition shrink-0"
+        >
+          <RotateCcw className="w-5 h-5" />
+        </button>
+
+        {/* 5. 順時針旋轉（向右轉 ↻） */}
+        <button
+          type="button"
+          disabled={allLocked}
+          onClick={() => rotateSelectedByDirection('cw', customBlocks, blockMetadata)}
+          data-tooltip={
+            triAxisLock
+              ? '順時針旋轉（0°→45°→90°→180°→225°→270° · R）'
+              : '順時針旋轉（+15° 自由旋轉 · R）'
+          }
+          data-tooltip-pos="top"
+          aria-label="順時針旋轉"
+          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition shrink-0"
+        >
+          <RotateCw className="w-5 h-5" />
+        </button>
+
+        <div className="w-px h-5 bg-slate-200 mx-0.5" />
+
+        {/* 展開 / 收合第二層次要操作列 */}
+        <button
+          type="button"
+          onClick={() => setSecondaryBarOpen((prev) => !prev)}
+          data-tooltip={secondaryBarOpen ? '收合更多操作' : '展開更多操作（鎖定、刪除、尺寸、屬性）'}
+          data-tooltip-pos="top"
+          aria-label={secondaryBarOpen ? '收合更多操作' : '展開更多操作'}
+          aria-expanded={secondaryBarOpen}
+          className={`relative w-[34px] h-[34px] rounded-lg flex items-center justify-center transition ${
+            secondaryBarOpen
+              ? 'bg-blue-600 text-white shadow-xs hover:bg-blue-700'
+              : 'text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <MoreHorizontal className="w-5 h-5" />
+          {workspaceMode === 'STAMP' &&
+            materialState.showIncompleteHint &&
+            !floatDetailsOpen &&
+            !secondaryBarOpen && (
+              <span
+                className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white"
+                aria-hidden="true"
+              />
+            )}
         </button>
       </div>
       </div>
