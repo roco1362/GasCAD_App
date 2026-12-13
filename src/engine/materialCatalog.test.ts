@@ -4,7 +4,9 @@ import type { LibraryBlockGroup, LibraryStoragePayload, SpecSuffixCatalog } from
 import type { CanvasElement } from '../types/element';
 import { generateBomSummary } from './bom';
 import {
+  appendSpecToken,
   combinePartCode,
+  COMMON_SPEC_PRESETS,
   getCatalogEntriesForPrefix,
   isValidPartCodePrefix,
   isValidPartCodeSuffix,
@@ -387,5 +389,39 @@ describe('圖塊物料屬性與「集齊 6 屬性＝新設零件」引擎 (mater
       shouldFocusSecond: true,
       combined: '1234',
     });
+  });
+
+  it('規格快選 18 顆接龍按鍵順序、累加組合與已記憶後 6 碼自動帶出', () => {
+    expect([...COMMON_SPEC_PRESETS]).toEqual([
+      'Ø',
+      'x',
+      '20',
+      '25',
+      '32',
+      '40',
+      '50',
+      '65',
+      '75',
+      '80',
+      '90',
+      '100',
+      '110',
+      '150',
+      '160',
+      '200',
+      '225',
+      '250',
+    ]);
+
+    let chained = '';
+    for (const token of ['Ø', '50', 'x', '32']) {
+      chained = appendSpecToken(chained, token);
+    }
+    expect(chained).toBe('Ø50x32');
+
+    const catalog = upsertSpecSuffixMemory({}, 'G06', 'Ø50X32', '123456');
+    const matchedSuffix = lookupSuffixBySpec(catalog, 'G06', chained);
+    expect(matchedSuffix).toBe('123456');
+    expect(splitPartCodeSuffixParts(matchedSuffix)).toEqual(['123', '456']);
   });
 });
