@@ -5,14 +5,21 @@ import type { CustomBlockRecord } from '../../types/block';
 import type { SavedProject } from '../../types/project';
 import {
   buildGoogleMapsNavUrl,
-  formatProjectListSummary,
-  getProjectLocation,
+  getProjectCardMeta,
 } from '../../utils/projectCardHelpers';
 import {
   type FloatingAnchorPoint,
   type GalleryDragPayload,
 } from './galleryDragTypes';
 import { ProjectActionMenu } from './ProjectActionMenu';
+
+/**
+ * 清單模式共用欄寬對齊定義：
+ * - 手機（< md）：純粹顯示「檔名 / 工程位置」＋右側「操作」（導航與 ...），給檔名最大閱讀空間
+ * - 平板／桌機（md+）：完整 7 欄（預覽｜圖區｜檔名 / 工程位置｜施工日期｜工程類別｜承裝商｜操作）
+ */
+export const PROJECT_LIST_GRID_CLASS =
+  'grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[56px_76px_minmax(180px,1.8fr)_minmax(118px,1fr)_minmax(136px,1.2fr)_minmax(88px,0.8fr)_76px] items-center gap-x-2.5 md:gap-x-3';
 
 interface ProjectCardProps {
   project: SavedProject;
@@ -38,10 +45,9 @@ interface ProjectCardProps {
 }
 
 /**
- * 專案圖檔卡片（支援網格檢視與列表檢視）：
- * - 網格檢視：縮圖右下角「...」更多操作按鈕；下方檔名單行截斷＋正右側 Google 地圖導航圖示
- * - 列表檢視：左側小縮圖、中間兩行（檔名＋導航圖示／工程編號與更新時間摘要）、最右側「...」按鈕
- * - 支援點擊「...」、右鍵或長按開啟統一動作選單，並保留長按不放直接拖曳排序／移入資料夾
+ * 專案圖檔卡片（格狀模式與清單模式）：
+ * - 格狀模式：純白一體化圓角卡（預覽左上圖區膠囊、右上「...」、下方檔名＋施工日期副標＋右側 Google 地圖導航）
+ * - 清單模式：桌機／平板為 7 欄表格對齊列與整列 Hover 高亮；手機版純粹以檔名＋右側操作為主
  */
 export function ProjectCard({
   project,
@@ -70,12 +76,8 @@ export function ProjectCard({
     [project.payload, customBlocks]
   );
 
-  const projectLocation = useMemo(() => getProjectLocation(project), [project]);
-  const googleMapsUrl = useMemo(() => buildGoogleMapsNavUrl(projectLocation), [projectLocation]);
-  const listSummary = useMemo(
-    () => (viewMode === 'list' ? formatProjectListSummary(project) : ''),
-    [viewMode, project]
-  );
+  const meta = useMemo(() => getProjectCardMeta(project), [project]);
+  const googleMapsUrl = useMemo(() => buildGoogleMapsNavUrl(meta.location), [meta.location]);
 
   const stopInteractivePointer = (e: React.SyntheticEvent) => {
     e.stopPropagation();
@@ -127,10 +129,10 @@ export function ProjectCard({
       onPointerDown={stopInteractivePointer}
       onMouseDown={stopInteractivePointer}
       onClick={(e) => e.stopPropagation()}
-      data-tooltip={`Google 地圖導航：${projectLocation}`}
+      data-tooltip={`Google 地圖導航：${meta.location}`}
       data-tooltip-pos="top"
-      aria-label={`開啟 Google 地圖導航至 ${projectLocation}`}
-      className="w-6 h-6 sm:w-7 sm:h-7 rounded-full shrink-0 bg-blue-50/95 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200/80 flex items-center justify-center transition shadow-2xs"
+      aria-label={`開啟 Google 地圖導航至 ${meta.location}`}
+      className="w-7 h-7 rounded-full shrink-0 bg-blue-50/95 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200/80 flex items-center justify-center transition shadow-2xs"
     >
       <Navigation className="w-3.5 h-3.5" />
     </a>
@@ -146,7 +148,7 @@ export function ProjectCard({
       data-tooltip="尚未填寫工程位置（點擊補填）"
       data-tooltip-pos="top"
       aria-label="尚未填寫工程位置，點擊補填"
-      className="w-6 h-6 sm:w-7 sm:h-7 rounded-full shrink-0 bg-zinc-200/70 hover:bg-zinc-300/85 text-zinc-500 opacity-50 hover:opacity-90 flex items-center justify-center transition"
+      className="w-7 h-7 rounded-full shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-400 hover:text-slate-600 border border-slate-200/70 opacity-65 hover:opacity-100 flex items-center justify-center transition"
     >
       <Navigation className="w-3.5 h-3.5" />
     </button>
@@ -165,7 +167,7 @@ export function ProjectCard({
     />
   );
 
-  // ============ 列表檢視（左側小縮圖 + 中間兩行資訊與導航 + 最右側「...」） ============
+  // ============ 清單模式（桌機 7 欄表格對齊列；手機純粹顯示檔名＋右側操作） ============
   if (viewMode === 'list') {
     return (
       <article
@@ -174,12 +176,12 @@ export function ProjectCard({
         data-item-index={orderIndex}
         data-layout="list"
         {...commonPointerHandlers}
-        className={`group relative cursor-pointer flex items-center gap-3 px-3 py-2.5 select-none transition-colors ${
+        className={`group relative cursor-pointer px-3.5 py-2.5 select-none transition-colors ${PROJECT_LIST_GRID_CLASS} ${
           isDragging
-            ? 'opacity-35 bg-zinc-100'
+            ? 'opacity-35 bg-slate-100'
             : actionsOpen
-              ? 'bg-zinc-100/90'
-              : 'hover:bg-black/[0.035]'
+              ? 'bg-blue-50/80'
+              : 'hover:bg-blue-50/60'
         }`}
       >
         {/* 上下插入位置指示線 */}
@@ -194,61 +196,83 @@ export function ProjectCard({
           </div>
         )}
 
-        {/* 左側小型專案預覽縮圖 */}
-        <div className="w-14 h-[42px] sm:w-16 sm:h-12 rounded-md bg-white border border-black/10 overflow-hidden shrink-0 shadow-2xs pointer-events-none">
-          <div className="w-full h-full" dangerouslySetInnerHTML={{ __html: thumbSvg }} />
+        {/* 欄 1：預覽小縮圖（桌機／平板顯示） */}
+        <div className="hidden md:flex items-center">
+          <div className="w-12 h-9 rounded-md bg-white border border-slate-200/90 overflow-hidden shadow-2xs pointer-events-none">
+            <div className="w-full h-full" dangerouslySetInnerHTML={{ __html: thumbSvg }} />
+          </div>
         </div>
 
-        {/* 中間兩行資訊區 */}
-        <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
-          {/* 第一行：案件檔名 ＋ 正右側緊接導航圖示 */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span
-              title={project.name}
-              className="text-[13.5px] font-semibold text-zinc-900 truncate"
-            >
-              {project.name}
+        {/* 欄 2：圖區膠囊標籤（桌機／平板顯示） */}
+        <div className="hidden md:flex items-center min-w-0">
+          {meta.drawingZone ? (
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200/90 text-slate-600 text-[11px] font-semibold truncate max-w-full">
+              {meta.drawingZone}
             </span>
-            {navButton}
-          </div>
-
-          {/* 第二行：工程編號／圖區摘要與更新時間 */}
-          <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-zinc-500">
-            {listSummary && <span className="truncate">{listSummary}</span>}
-            {pathHint && (
-              <span className="px-1.5 py-0.5 rounded-full bg-zinc-100 text-zinc-600 text-[10px] font-medium truncate shrink-0 max-w-[40%]">
-                {pathHint}
-              </span>
-            )}
-          </div>
+          ) : (
+            <span className="text-xs text-slate-300">—</span>
+          )}
         </div>
 
-        {/* 最右側「...」更多操作按鈕 */}
-        <button
-          type="button"
-          onPointerDown={stopInteractivePointer}
-          onMouseDown={stopInteractivePointer}
-          onClick={handleMoreButtonClick}
-          data-tooltip="更多操作"
-          data-tooltip-pos="top"
-          aria-label={`${project.name} 更多操作`}
-          aria-expanded={actionsOpen}
-          aria-haspopup="menu"
-          className={`w-8 h-8 rounded-full shrink-0 flex items-center justify-center transition ${
-            actionsOpen
-              ? 'bg-zinc-900 text-white shadow-xs'
-              : 'bg-zinc-100/80 hover:bg-zinc-200/90 text-zinc-600 hover:text-zinc-900'
-          }`}
-        >
-          <MoreHorizontal className="w-4 h-4" />
-        </button>
+        {/* 欄 3：檔名 / 工程位置（全裝置顯示；手機版為左側唯一主欄位） */}
+        <div className="min-w-0 flex items-center gap-1.5">
+          <span
+            title={project.name}
+            className="text-[13.5px] font-bold text-slate-900 truncate"
+          >
+            {project.name}
+          </span>
+          {pathHint && (
+            <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-medium truncate shrink-0 max-w-[35%]">
+              {pathHint}
+            </span>
+          )}
+        </div>
+
+        {/* 欄 4：施工日期（桌機／平板顯示） */}
+        <div className="hidden md:block min-w-0 text-xs text-slate-500 truncate">
+          {meta.constructionDate || <span className="text-slate-300">—</span>}
+        </div>
+
+        {/* 欄 5：工程類別（桌機／平板顯示） */}
+        <div className="hidden md:block min-w-0 text-xs text-slate-600 truncate">
+          {meta.projectCategory || <span className="text-slate-300">—</span>}
+        </div>
+
+        {/* 欄 6：承裝商（桌機／平板顯示） */}
+        <div className="hidden md:block min-w-0 text-xs text-slate-600 truncate">
+          {meta.contractor || <span className="text-slate-300">—</span>}
+        </div>
+
+        {/* 欄 7：操作（右側對齊：藍色導航按鈕 ＋「...」選單按鈕） */}
+        <div className="flex items-center justify-end gap-1.5 shrink-0">
+          {navButton}
+          <button
+            type="button"
+            onPointerDown={stopInteractivePointer}
+            onMouseDown={stopInteractivePointer}
+            onClick={handleMoreButtonClick}
+            data-tooltip="更多操作"
+            data-tooltip-pos="top"
+            aria-label={`${project.name} 更多操作`}
+            aria-expanded={actionsOpen}
+            aria-haspopup="menu"
+            className={`w-7 h-7 rounded-full shrink-0 flex items-center justify-center transition ${
+              actionsOpen
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-500 hover:bg-slate-200/80 hover:text-slate-900'
+            }`}
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
+        </div>
 
         {actionMenu}
       </article>
     );
   }
 
-  // ============ 網格檢視（縮圖卡片：右下角「...」+ 下方檔名右側導航） ============
+  // ============ 格狀模式（一體化純白圓角卡：左上圖區膠囊、右上「...」、下方檔名＋施工日期＋導航鈕） ============
   return (
     <article
       data-project-card={project.id}
@@ -256,43 +280,48 @@ export function ProjectCard({
       data-item-index={orderIndex}
       data-layout="preview"
       {...commonPointerHandlers}
-      className={`group relative cursor-pointer flex flex-col select-none transition-all duration-150 ${
-        isDragging ? 'opacity-30 scale-[0.95]' : ''
+      className={`group relative cursor-pointer flex flex-col rounded-xl bg-white border overflow-hidden select-none transition-all duration-150 ${
+        isDragging
+          ? 'opacity-30 scale-[0.95] border-slate-200'
+          : actionsOpen
+            ? 'border-blue-400 ring-2 ring-blue-500/20 shadow-md scale-[0.99]'
+            : 'border-slate-200/85 shadow-xs hover:shadow-md hover:border-blue-300/85 hover:-translate-y-[1px]'
       }`}
     >
       {/* 左右插入位置指示線（自訂位置拖曳用） */}
       {dropEdge === 'before' && (
-        <div className="pointer-events-none absolute -left-3 top-0 bottom-6 w-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
-          <span className="absolute -top-1 -left-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+        <div className="pointer-events-none absolute -left-2.5 top-0 bottom-0 w-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
+          <span className="absolute top-1 -left-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
         </div>
       )}
       {dropEdge === 'after' && (
-        <div className="pointer-events-none absolute -right-3 top-0 bottom-6 w-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
-          <span className="absolute -top-1 -left-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+        <div className="pointer-events-none absolute -right-2.5 top-0 bottom-0 w-1 rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] z-30">
+          <span className="absolute top-1 -left-[3px] w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
         </div>
       )}
 
-      {/* 白底圓角縮圖框 + 右下角「...」更多操作按鈕 */}
-      <div
-        className={`relative aspect-[4/3] w-full rounded-lg bg-white overflow-hidden transition-all duration-150 ${
-          actionsOpen
-            ? 'ring-2 ring-zinc-900/25 scale-[0.98] shadow-lg'
-            : 'shadow-xs group-hover:shadow-md'
-        }`}
-      >
+      {/* 上方預覽區：左上圖區膠囊 ＋ 右上「...」按鈕 */}
+      <div className="relative aspect-[4/3] w-full bg-slate-50/40 overflow-hidden">
         <div
           className="w-full h-full pointer-events-none transition-transform duration-200 group-hover:scale-[1.02]"
           dangerouslySetInnerHTML={{ __html: thumbSvg }}
         />
 
-        {/* 全域搜尋時低調顯示所在資料夾路徑 */}
+        {/* 預覽區左上角：圖區圓角膠囊標籤（未填寫時自動隱藏） */}
+        {meta.drawingZone && (
+          <div className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded-full bg-slate-100/95 backdrop-blur-xs border border-slate-200/90 text-slate-600 text-[10.5px] font-semibold leading-tight max-w-[55%] truncate shadow-2xs pointer-events-none">
+            {meta.drawingZone}
+          </div>
+        )}
+
+        {/* 全域搜尋時低調顯示所在資料夾路徑（置於左下避免與左上圖區重疊） */}
         {pathHint && (
-          <div className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-white/90 text-zinc-700 text-[10px] font-medium max-w-[65%] truncate shadow-xs pointer-events-none">
+          <div className="absolute bottom-1.5 left-2 z-10 px-2 py-0.5 rounded-full bg-white/90 border border-slate-200/70 text-slate-600 text-[10px] font-medium max-w-[75%] truncate shadow-2xs pointer-events-none">
             {pathHint}
           </div>
         )}
 
-        {/* 縮圖內部右下角「...」更多操作按鈕 */}
+        {/* 預覽區右上角：「...」更多操作按鈕 */}
         <button
           type="button"
           onPointerDown={stopInteractivePointer}
@@ -303,10 +332,10 @@ export function ProjectCard({
           aria-label={`${project.name} 更多操作`}
           aria-expanded={actionsOpen}
           aria-haspopup="menu"
-          className={`absolute bottom-1.5 right-1.5 z-20 w-7 h-7 rounded-full backdrop-blur-sm border flex items-center justify-center shadow-sm transition ${
+          className={`absolute top-2 right-2 z-20 w-7 h-7 rounded-lg backdrop-blur-xs border flex items-center justify-center shadow-2xs transition ${
             actionsOpen
-              ? 'bg-zinc-900/90 border-zinc-900 text-white'
-              : 'bg-white/88 hover:bg-white border-black/12 text-zinc-700 hover:text-zinc-950'
+              ? 'bg-slate-900 border-slate-900 text-white'
+              : 'bg-white/90 hover:bg-white border-slate-200/90 text-slate-600 hover:text-slate-900'
           }`}
         >
           <MoreHorizontal className="w-4 h-4" />
@@ -315,14 +344,21 @@ export function ProjectCard({
 
       {actionMenu}
 
-      {/* 下方檔名（單行省略）＋ 正右側 Google 地圖導航圖示 */}
-      <div className="pt-2 px-0.5 flex items-center gap-1.5 min-w-0">
-        <h3
-          title={project.name}
-          className="flex-1 min-w-0 text-[13px] sm:text-sm font-semibold text-zinc-900 truncate"
-        >
-          {project.name}
-        </h3>
+      {/* 下方資訊列：左側「粗體檔名 ＋ 灰色施工日期副標」，右側對齊藍色導航按鈕 */}
+      <div className="px-3 py-2.5 border-t border-slate-100 bg-white flex items-center gap-2 min-w-0">
+        <div className="flex-1 min-w-0">
+          <h3
+            title={project.name}
+            className="text-[13px] sm:text-[13.5px] font-bold text-slate-900 truncate leading-snug"
+          >
+            {project.name}
+          </h3>
+          {meta.constructionDate && (
+            <p className="text-[11px] text-slate-500 truncate mt-0.5 leading-tight">
+              施工日期：{meta.constructionDate}
+            </p>
+          )}
+        </div>
         {navButton}
       </div>
     </article>

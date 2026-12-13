@@ -22,7 +22,7 @@ export function BrandLogo({
       height={size}
       draggable={false}
       style={{ width: size, height: size }}
-      className={`rounded-full bg-white object-cover ring-1 ring-slate-900/10 shadow-xs shrink-0 select-none ${className}`}
+      className={`rounded-full bg-white object-cover ring-1 ring-slate-300/95 shadow-sm shrink-0 select-none ${className}`}
     />
   );
 }

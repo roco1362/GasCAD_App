@@ -1,4 +1,7 @@
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -33,6 +36,11 @@ import {
   normalizeCaseBasicInfo,
   type CaseBasicInfo,
 } from '../../types/caseInfo';
+import {
+  sortProjectsByTableColumn,
+  type ProjectTableSort,
+  type ProjectTableSortField,
+} from '../../utils/projectCardHelpers';
 import { BrandLogo } from '../common/BrandLogo';
 import { CaseBasicInfoModal } from '../modals/CaseBasicInfoModal';
 import { FullBackupModal } from '../modals/FullBackupModal';
@@ -43,13 +51,31 @@ import {
   type GalleryDragPayload,
   type GalleryDropTarget,
 } from './galleryDragTypes';
-import { ProjectCard } from './ProjectCard';
+import { PROJECT_LIST_GRID_CLASS, ProjectCard } from './ProjectCard';
 import { useGalleryPointerDrag } from './useGalleryPointerDrag';
 
 const EXPANDED_SECTIONS_KEY = 'giso_expanded_sections_v1';
+const DRAFT_SECTION_EXPANDED_KEY = 'giso_draft_section_expanded_v1';
 const VIEW_MODE_KEY = 'giso_gallery_view_mode_v1';
 
 type GalleryViewMode = 'preview' | 'list';
+
+function loadDraftSectionExpanded(): boolean {
+  try {
+    const raw = localStorage.getItem(DRAFT_SECTION_EXPANDED_KEY);
+    return raw === 'false' ? false : true;
+  } catch {
+    return true;
+  }
+}
+
+function saveDraftSectionExpanded(expanded: boolean) {
+  try {
+    localStorage.setItem(DRAFT_SECTION_EXPANDED_KEY, String(expanded));
+  } catch {
+    // ignore
+  }
+}
 
 function loadViewMode(): GalleryViewMode {
   try {
@@ -202,12 +228,95 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraftName, setSectionDraftName] = useState('');
   const [expandedIds, setExpandedIds] = useState<string[]>(() => loadExpandedIds() ?? []);
+  const [draftSectionExpanded, setDraftSectionExpanded] = useState<boolean>(() =>
+    loadDraftSectionExpanded()
+  );
+  const [tableSort, setTableSort] = useState<ProjectTableSort | null>(null);
   const [viewMode, setViewModeState] = useState<GalleryViewMode>(() => loadViewMode());
 
   const setViewMode = (mode: GalleryViewMode) => {
     setViewModeState(mode);
     saveViewMode(mode);
   };
+
+  const toggleDraftSection = useCallback(() => {
+    setDraftSectionExpanded((prev) => {
+      const next = !prev;
+      saveDraftSectionExpanded(next);
+      return next;
+    });
+  }, []);
+
+  const toggleTableSort = useCallback((field: ProjectTableSortField) => {
+    setTableSort((prev) => {
+      if (prev && prev.field === field) {
+        return { field, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      return { field, dir: field === 'constructionDate' ? 'desc' : 'asc' };
+    });
+  }, []);
+
+  const applyListSort = useCallback(
+    (list: SavedProject[]) =>
+      viewMode === 'list' && tableSort ? sortProjectsByTableColumn(list, tableSort) : list,
+    [viewMode, tableSort]
+  );
+
+  const renderSortIcon = (field: ProjectTableSortField) => {
+    if (!tableSort || tableSort.field !== field) {
+      return <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover/th:opacity-100" />;
+    }
+    return tableSort.dir === 'asc' ? (
+      <ArrowUp className="w-3 h-3 text-blue-600" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-blue-600" />
+    );
+  };
+
+  const renderListTableHeader = () => (
+    <div
+      className={`${PROJECT_LIST_GRID_CLASS} px-3.5 py-2 bg-slate-50/95 border-b border-slate-200/80 text-[11.5px] font-semibold text-slate-600 select-none`}
+    >
+      <div className="hidden md:block">預覽</div>
+
+      <button
+        type="button"
+        onClick={() => toggleTableSort('drawingZone')}
+        className={`group/th hidden md:inline-flex items-center gap-1 text-left transition hover:text-blue-700 ${
+          tableSort?.field === 'drawingZone' ? 'text-blue-700' : ''
+        }`}
+      >
+        <span>圖區</span>
+        {renderSortIcon('drawingZone')}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => toggleTableSort('name')}
+        className={`group/th inline-flex items-center gap-1 text-left transition hover:text-blue-700 min-w-0 ${
+          tableSort?.field === 'name' ? 'text-blue-700' : ''
+        }`}
+      >
+        <span className="truncate">檔名 / 工程位置</span>
+        {renderSortIcon('name')}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => toggleTableSort('constructionDate')}
+        className={`group/th hidden md:inline-flex items-center gap-1 text-left transition hover:text-blue-700 ${
+          tableSort?.field === 'constructionDate' ? 'text-blue-700' : ''
+        }`}
+      >
+        <span>施工日期</span>
+        {renderSortIcon('constructionDate')}
+      </button>
+
+      <div className="hidden md:block">工程類別</div>
+      <div className="hidden md:block">承裝商</div>
+      <div className="text-right">操作</div>
+    </div>
+  );
 
   const importInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -256,6 +365,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         if (target.type === 'reorder-project') {
           const ok = reorderOrMoveProject(drag.id, target.parentId, target.index);
           if (ok) {
+            setTableSort(null);
             showToast('已調整檔案位置');
           }
           return;
@@ -692,7 +802,10 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 </div>
                 <select
                   value={sort}
-                  onChange={(e) => setSort(e.target.value as GallerySort)}
+                  onChange={(e) => {
+                    setTableSort(null);
+                    setSort(e.target.value as GallerySort);
+                  }}
                   data-tooltip="切換排序方式"
                   data-tooltip-pos="bottom"
                   aria-label="排序方式"
@@ -828,8 +941,8 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
             isExternalDragOver ? 'bg-blue-200/50 ring-2 ring-inset ring-blue-500' : ''
           }`}
         >
-          <div className="max-w-5xl mx-auto space-y-6">
-            {/* ============ 視圖 A：根目錄（Concepts 風格：上方獨立圖檔 + 下方可折疊群組如 111 >、115 ⌄） ============ */}
+          <div className="max-w-6xl mx-auto space-y-6">
+            {/* ============ 視圖 A：根目錄（上方「進行中 / 草稿專案」+ 下方可折疊群組如「既有竣工圖檔案」） ============ */}
             {isRootView && (
               <>
                 {/* 拖曳子資料夾或內部圖檔時，頂端顯示「移至最外層」投放區 */}
@@ -848,54 +961,75 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                   </div>
                 )}
 
-                {/* 頂端獨立圖檔（未放入資料夾的檔案，類似截圖最上方的「畫作」） */}
+                {/* 頂端分區：進行中 / 草稿專案（可收合，與下方「既有竣工圖檔案」結構對稱） */}
                 {visibleProjects.length > 0 && (
-                  <section
-                    className={
-                      viewMode === 'list'
-                        ? 'flex flex-col rounded-xl bg-white/85 backdrop-blur-sm border border-black/[0.06] divide-y divide-black/[0.06] shadow-xs'
-                        : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5'
-                    }
-                  >
-                    {visibleProjects.map((proj, projIdx) => {
-                      const { isDragging, dropEdge } = getProjectDropProps(proj.id);
-                      return (
-                        <ProjectCard
-                          key={proj.id}
-                          project={proj}
-                          parentId={null}
-                          orderIndex={projIdx}
-                          viewMode={viewMode}
-                          customBlocks={customBlocks}
-                          actionsOpen={activeActionKey === `project:${proj.id}`}
-                          actionAnchor={
-                            activeActionKey === `project:${proj.id}` ? activeAction?.anchor : null
-                          }
-                          isDragging={isDragging}
-                          dropEdge={dropEdge}
-                          onBeginPointerPress={beginPointerPress}
-                          shouldSuppressClick={shouldSuppressClick}
-                          onOpenActions={(pid, anchor) => openAction(`project:${pid}`, anchor)}
-                          onCloseActions={closeAction}
-                          onOpen={onOpenProject}
-                          onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
-                          onMissingLocationNavigate={handleMissingLocationNavigate}
-                          onDuplicate={(id) => {
-                            duplicateProject(id);
-                            showToast('已建立副本');
-                          }}
-                          onDelete={handleDeleteProject}
-                          onOpenMoveMenu={(pid, rect) =>
-                            setMoveMenu({
-                              kind: 'project',
-                              id: pid,
-                              x: Math.min(rect.left, window.innerWidth - 230),
-                              y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                            })
-                          }
-                        />
-                      );
-                    })}
+                  <section className="space-y-2.5">
+                    <div className="flex items-center">
+                      <button
+                        type="button"
+                        onClick={toggleDraftSection}
+                        aria-expanded={draftSectionExpanded}
+                        className="inline-flex items-center gap-1.5 text-[15px] font-bold text-slate-800 hover:text-slate-950 transition select-none"
+                      >
+                        <span>進行中 / 草稿專案</span>
+                        {draftSectionExpanded ? (
+                          <ChevronDown className="w-4 h-4 text-slate-500" />
+                        ) : (
+                          <ChevronRight className="w-4 h-4 text-slate-500" />
+                        )}
+                      </button>
+                    </div>
+
+                    {draftSectionExpanded && (
+                      <div
+                        className={
+                          viewMode === 'list'
+                            ? 'flex flex-col rounded-xl bg-white border border-slate-200/90 divide-y divide-slate-100 shadow-xs overflow-hidden'
+                            : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5'
+                        }
+                      >
+                        {viewMode === 'list' && renderListTableHeader()}
+                        {applyListSort(visibleProjects).map((proj, projIdx) => {
+                          const { isDragging, dropEdge } = getProjectDropProps(proj.id);
+                          return (
+                            <ProjectCard
+                              key={proj.id}
+                              project={proj}
+                              parentId={null}
+                              orderIndex={projIdx}
+                              viewMode={viewMode}
+                              customBlocks={customBlocks}
+                              actionsOpen={activeActionKey === `project:${proj.id}`}
+                              actionAnchor={
+                                activeActionKey === `project:${proj.id}` ? activeAction?.anchor : null
+                              }
+                              isDragging={isDragging}
+                              dropEdge={dropEdge}
+                              onBeginPointerPress={beginPointerPress}
+                              shouldSuppressClick={shouldSuppressClick}
+                              onOpenActions={(pid, anchor) => openAction(`project:${pid}`, anchor)}
+                              onCloseActions={closeAction}
+                              onOpen={onOpenProject}
+                              onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
+                              onMissingLocationNavigate={handleMissingLocationNavigate}
+                              onDuplicate={(id) => {
+                                const copy = duplicateProject(id);
+                                showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
+                              }}
+                              onDelete={handleDeleteProject}
+                              onOpenMoveMenu={(pid, rect) =>
+                                setMoveMenu({
+                                  kind: 'project',
+                                  id: pid,
+                                  x: Math.min(rect.left, window.innerWidth - 230),
+                                  y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                })
+                              }
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
                   </section>
                 )}
 
@@ -1080,105 +1214,207 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           })()}
                         </div>
 
-                        {/* 展開該群組內容：預覽模式為 3 格拼貼卡片／詳細資料模式為精簡檔名列表 */}
+                        {/* 展開該群組內容：格狀模式為一體化卡片／清單模式為 7 欄對齊表格 */}
                         {isExpanded && (subFolders.length > 0 || subProjects.length > 0) && (
                           <div
                             data-section-body={section.id}
                             data-section-name={section.name}
                             className={
                               viewMode === 'list'
-                                ? 'flex flex-col rounded-xl bg-white/85 backdrop-blur-sm border border-black/[0.06] divide-y divide-black/[0.06] shadow-xs'
-                                : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5'
+                                ? 'space-y-3'
+                                : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5'
                             }
                           >
-                            {subFolders.map((sub, subIdx) => {
-                              const stats = getFolderStats(sub.id);
-                              const { isDragging, isDropInside, dropEdge } = getFolderDropProps(sub.id);
-                              return (
-                                <FolderCard
-                                  key={sub.id}
-                                  folder={sub}
-                                  parentId={section.id}
-                                  orderIndex={subIdx}
-                                  viewMode={viewMode}
-                                  previewProjects={stats.previewProjects}
-                                  customBlocks={customBlocks}
-                                  actionsOpen={activeActionKey === `folder:${sub.id}`}
-                                  actionAnchor={
-                                    activeActionKey === `folder:${sub.id}`
-                                      ? activeAction?.anchor
-                                      : null
-                                  }
-                                  isDragging={isDragging}
-                                  isDropInside={isDropInside}
-                                  dropEdge={dropEdge}
-                                  onBeginPointerPress={beginPointerPress}
-                                  shouldSuppressClick={shouldSuppressClick}
-                                  onOpenActions={(fid, anchor) =>
-                                    openAction(`folder:${fid}`, anchor)
-                                  }
-                                  onCloseActions={closeAction}
-                                  onOpen={(fid) => setCurrentFolderId(fid)}
-                                  onRename={(fid, name) => {
-                                    renameFolder(fid, name);
-                                    showToast(`已更名為「${name}」`);
-                                  }}
-                                  onDelete={handleDeleteFolder}
-                                  onOpenMoveMenu={(fid, rect) =>
-                                    setMoveMenu({
-                                      kind: 'folder',
-                                      id: fid,
-                                      x: Math.min(rect.left, window.innerWidth - 230),
-                                      y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                                    })
-                                  }
-                                />
-                              );
-                            })}
+                            {subFolders.length > 0 &&
+                              (viewMode === 'list' ? (
+                                <div className="flex flex-col rounded-xl bg-white border border-slate-200/90 divide-y divide-slate-100 shadow-xs overflow-hidden">
+                                  {subFolders.map((sub, subIdx) => {
+                                    const stats = getFolderStats(sub.id);
+                                    const { isDragging, isDropInside, dropEdge } =
+                                      getFolderDropProps(sub.id);
+                                    return (
+                                      <FolderCard
+                                        key={sub.id}
+                                        folder={sub}
+                                        parentId={section.id}
+                                        orderIndex={subIdx}
+                                        viewMode={viewMode}
+                                        previewProjects={stats.previewProjects}
+                                        customBlocks={customBlocks}
+                                        actionsOpen={activeActionKey === `folder:${sub.id}`}
+                                        actionAnchor={
+                                          activeActionKey === `folder:${sub.id}`
+                                            ? activeAction?.anchor
+                                            : null
+                                        }
+                                        isDragging={isDragging}
+                                        isDropInside={isDropInside}
+                                        dropEdge={dropEdge}
+                                        onBeginPointerPress={beginPointerPress}
+                                        shouldSuppressClick={shouldSuppressClick}
+                                        onOpenActions={(fid, anchor) =>
+                                          openAction(`folder:${fid}`, anchor)
+                                        }
+                                        onCloseActions={closeAction}
+                                        onOpen={(fid) => setCurrentFolderId(fid)}
+                                        onRename={(fid, name) => {
+                                          renameFolder(fid, name);
+                                          showToast(`已更名為「${name}」`);
+                                        }}
+                                        onDelete={handleDeleteFolder}
+                                        onOpenMoveMenu={(fid, rect) =>
+                                          setMoveMenu({
+                                            kind: 'folder',
+                                            id: fid,
+                                            x: Math.min(rect.left, window.innerWidth - 230),
+                                            y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                          })
+                                        }
+                                      />
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                subFolders.map((sub, subIdx) => {
+                                  const stats = getFolderStats(sub.id);
+                                  const { isDragging, isDropInside, dropEdge } =
+                                    getFolderDropProps(sub.id);
+                                  return (
+                                    <FolderCard
+                                      key={sub.id}
+                                      folder={sub}
+                                      parentId={section.id}
+                                      orderIndex={subIdx}
+                                      viewMode={viewMode}
+                                      previewProjects={stats.previewProjects}
+                                      customBlocks={customBlocks}
+                                      actionsOpen={activeActionKey === `folder:${sub.id}`}
+                                      actionAnchor={
+                                        activeActionKey === `folder:${sub.id}`
+                                          ? activeAction?.anchor
+                                          : null
+                                      }
+                                      isDragging={isDragging}
+                                      isDropInside={isDropInside}
+                                      dropEdge={dropEdge}
+                                      onBeginPointerPress={beginPointerPress}
+                                      shouldSuppressClick={shouldSuppressClick}
+                                      onOpenActions={(fid, anchor) =>
+                                        openAction(`folder:${fid}`, anchor)
+                                      }
+                                      onCloseActions={closeAction}
+                                      onOpen={(fid) => setCurrentFolderId(fid)}
+                                      onRename={(fid, name) => {
+                                        renameFolder(fid, name);
+                                        showToast(`已更名為「${name}」`);
+                                      }}
+                                      onDelete={handleDeleteFolder}
+                                      onOpenMoveMenu={(fid, rect) =>
+                                        setMoveMenu({
+                                          kind: 'folder',
+                                          id: fid,
+                                          x: Math.min(rect.left, window.innerWidth - 230),
+                                          y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                        })
+                                      }
+                                    />
+                                  );
+                                })
+                              ))}
 
-                            {subProjects.map((proj, projIdx) => {
-                              const { isDragging, dropEdge } = getProjectDropProps(proj.id);
-                              return (
-                                <ProjectCard
-                                  key={proj.id}
-                                  project={proj}
-                                  parentId={section.id}
-                                  orderIndex={projIdx}
-                                  viewMode={viewMode}
-                                  customBlocks={customBlocks}
-                                  actionsOpen={activeActionKey === `project:${proj.id}`}
-                                  actionAnchor={
-                                    activeActionKey === `project:${proj.id}`
-                                      ? activeAction?.anchor
-                                      : null
-                                  }
-                                  isDragging={isDragging}
-                                  dropEdge={dropEdge}
-                                  onBeginPointerPress={beginPointerPress}
-                                  shouldSuppressClick={shouldSuppressClick}
-                                  onOpenActions={(pid, anchor) =>
-                                    openAction(`project:${pid}`, anchor)
-                                  }
-                                  onCloseActions={closeAction}
-                                  onOpen={onOpenProject}
-                                  onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
-                                  onMissingLocationNavigate={handleMissingLocationNavigate}
-                                  onDuplicate={(id) => {
-                                    duplicateProject(id);
-                                    showToast('已建立副本');
-                                  }}
-                                  onDelete={handleDeleteProject}
-                                  onOpenMoveMenu={(pid, rect) =>
-                                    setMoveMenu({
-                                      kind: 'project',
-                                      id: pid,
-                                      x: Math.min(rect.left, window.innerWidth - 230),
-                                      y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                                    })
-                                  }
-                                />
-                              );
-                            })}
+                            {subProjects.length > 0 &&
+                              (viewMode === 'list' ? (
+                                <div className="flex flex-col rounded-xl bg-white border border-slate-200/90 divide-y divide-slate-100 shadow-xs overflow-hidden">
+                                  {renderListTableHeader()}
+                                  {applyListSort(subProjects).map((proj, projIdx) => {
+                                    const { isDragging, dropEdge } = getProjectDropProps(proj.id);
+                                    return (
+                                      <ProjectCard
+                                        key={proj.id}
+                                        project={proj}
+                                        parentId={section.id}
+                                        orderIndex={projIdx}
+                                        viewMode={viewMode}
+                                        customBlocks={customBlocks}
+                                        actionsOpen={activeActionKey === `project:${proj.id}`}
+                                        actionAnchor={
+                                          activeActionKey === `project:${proj.id}`
+                                            ? activeAction?.anchor
+                                            : null
+                                        }
+                                        isDragging={isDragging}
+                                        dropEdge={dropEdge}
+                                        onBeginPointerPress={beginPointerPress}
+                                        shouldSuppressClick={shouldSuppressClick}
+                                        onOpenActions={(pid, anchor) =>
+                                          openAction(`project:${pid}`, anchor)
+                                        }
+                                        onCloseActions={closeAction}
+                                        onOpen={onOpenProject}
+                                        onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
+                                        onMissingLocationNavigate={handleMissingLocationNavigate}
+                                        onDuplicate={(id) => {
+                                          const copy = duplicateProject(id);
+                                          showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
+                                        }}
+                                        onDelete={handleDeleteProject}
+                                        onOpenMoveMenu={(pid, rect) =>
+                                          setMoveMenu({
+                                            kind: 'project',
+                                            id: pid,
+                                            x: Math.min(rect.left, window.innerWidth - 230),
+                                            y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                          })
+                                        }
+                                      />
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                subProjects.map((proj, projIdx) => {
+                                  const { isDragging, dropEdge } = getProjectDropProps(proj.id);
+                                  return (
+                                    <ProjectCard
+                                      key={proj.id}
+                                      project={proj}
+                                      parentId={section.id}
+                                      orderIndex={projIdx}
+                                      viewMode={viewMode}
+                                      customBlocks={customBlocks}
+                                      actionsOpen={activeActionKey === `project:${proj.id}`}
+                                      actionAnchor={
+                                        activeActionKey === `project:${proj.id}`
+                                          ? activeAction?.anchor
+                                          : null
+                                      }
+                                      isDragging={isDragging}
+                                      dropEdge={dropEdge}
+                                      onBeginPointerPress={beginPointerPress}
+                                      shouldSuppressClick={shouldSuppressClick}
+                                      onOpenActions={(pid, anchor) =>
+                                        openAction(`project:${pid}`, anchor)
+                                      }
+                                      onCloseActions={closeAction}
+                                      onOpen={onOpenProject}
+                                      onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
+                                      onMissingLocationNavigate={handleMissingLocationNavigate}
+                                      onDuplicate={(id) => {
+                                        const copy = duplicateProject(id);
+                                        showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
+                                      }}
+                                      onDelete={handleDeleteProject}
+                                      onOpenMoveMenu={(pid, rect) =>
+                                        setMoveMenu({
+                                          kind: 'project',
+                                          id: pid,
+                                          x: Math.min(rect.left, window.innerWidth - 230),
+                                          y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                        })
+                                      }
+                                    />
+                                  );
+                                })
+                              ))}
                           </div>
                         )}
                       </section>
@@ -1201,95 +1437,208 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                   <div
                     className={
                       viewMode === 'list'
-                        ? 'flex flex-col rounded-xl bg-white/85 backdrop-blur-sm border border-black/[0.06] divide-y divide-black/[0.06] shadow-xs'
-                        : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5'
+                        ? 'space-y-3'
+                        : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5'
                     }
                   >
-                    {visibleFolders.map((folder, folderIdx) => {
-                      const stats = getFolderStats(folder.id);
-                      const { isDragging, isDropInside, dropEdge } = getFolderDropProps(folder.id);
-                      return (
-                        <FolderCard
-                          key={folder.id}
-                          folder={folder}
-                          parentId={isSearching ? folder.parentId : currentFolderId}
-                          orderIndex={folderIdx}
-                          viewMode={viewMode}
-                          previewProjects={stats.previewProjects}
-                          customBlocks={customBlocks}
-                          pathHint={isSearching ? getFolderPathText(folder.parentId) : undefined}
-                          actionsOpen={activeActionKey === `folder:${folder.id}`}
-                          actionAnchor={
-                            activeActionKey === `folder:${folder.id}` ? activeAction?.anchor : null
-                          }
-                          isDragging={isDragging}
-                          isDropInside={isDropInside}
-                          dropEdge={dropEdge}
-                          onBeginPointerPress={beginPointerPress}
-                          shouldSuppressClick={shouldSuppressClick}
-                          onOpenActions={(fid, anchor) => openAction(`folder:${fid}`, anchor)}
-                          onCloseActions={closeAction}
-                          onOpen={(fid) => {
-                            setSearchQuery('');
-                            setCurrentFolderId(fid);
-                          }}
-                          onRename={(fid, name) => {
-                            renameFolder(fid, name);
-                            showToast(`已更名為「${name}」`);
-                          }}
-                          onDelete={handleDeleteFolder}
-                          onOpenMoveMenu={(fid, rect) =>
-                            setMoveMenu({
-                              kind: 'folder',
-                              id: fid,
-                              x: Math.min(rect.left, window.innerWidth - 230),
-                              y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                            })
-                          }
-                        />
-                      );
-                    })}
+                    {visibleFolders.length > 0 &&
+                      (viewMode === 'list' ? (
+                        <div className="flex flex-col rounded-xl bg-white border border-slate-200/90 divide-y divide-slate-100 shadow-xs overflow-hidden">
+                          {visibleFolders.map((folder, folderIdx) => {
+                            const stats = getFolderStats(folder.id);
+                            const { isDragging, isDropInside, dropEdge } = getFolderDropProps(
+                              folder.id
+                            );
+                            return (
+                              <FolderCard
+                                key={folder.id}
+                                folder={folder}
+                                parentId={isSearching ? folder.parentId : currentFolderId}
+                                orderIndex={folderIdx}
+                                viewMode={viewMode}
+                                previewProjects={stats.previewProjects}
+                                customBlocks={customBlocks}
+                                pathHint={
+                                  isSearching ? getFolderPathText(folder.parentId) : undefined
+                                }
+                                actionsOpen={activeActionKey === `folder:${folder.id}`}
+                                actionAnchor={
+                                  activeActionKey === `folder:${folder.id}`
+                                    ? activeAction?.anchor
+                                    : null
+                                }
+                                isDragging={isDragging}
+                                isDropInside={isDropInside}
+                                dropEdge={dropEdge}
+                                onBeginPointerPress={beginPointerPress}
+                                shouldSuppressClick={shouldSuppressClick}
+                                onOpenActions={(fid, anchor) => openAction(`folder:${fid}`, anchor)}
+                                onCloseActions={closeAction}
+                                onOpen={(fid) => {
+                                  setSearchQuery('');
+                                  setCurrentFolderId(fid);
+                                }}
+                                onRename={(fid, name) => {
+                                  renameFolder(fid, name);
+                                  showToast(`已更名為「${name}」`);
+                                }}
+                                onDelete={handleDeleteFolder}
+                                onOpenMoveMenu={(fid, rect) =>
+                                  setMoveMenu({
+                                    kind: 'folder',
+                                    id: fid,
+                                    x: Math.min(rect.left, window.innerWidth - 230),
+                                    y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                  })
+                                }
+                              />
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        visibleFolders.map((folder, folderIdx) => {
+                          const stats = getFolderStats(folder.id);
+                          const { isDragging, isDropInside, dropEdge } = getFolderDropProps(
+                            folder.id
+                          );
+                          return (
+                            <FolderCard
+                              key={folder.id}
+                              folder={folder}
+                              parentId={isSearching ? folder.parentId : currentFolderId}
+                              orderIndex={folderIdx}
+                              viewMode={viewMode}
+                              previewProjects={stats.previewProjects}
+                              customBlocks={customBlocks}
+                              pathHint={
+                                isSearching ? getFolderPathText(folder.parentId) : undefined
+                              }
+                              actionsOpen={activeActionKey === `folder:${folder.id}`}
+                              actionAnchor={
+                                activeActionKey === `folder:${folder.id}`
+                                  ? activeAction?.anchor
+                                  : null
+                              }
+                              isDragging={isDragging}
+                              isDropInside={isDropInside}
+                              dropEdge={dropEdge}
+                              onBeginPointerPress={beginPointerPress}
+                              shouldSuppressClick={shouldSuppressClick}
+                              onOpenActions={(fid, anchor) => openAction(`folder:${fid}`, anchor)}
+                              onCloseActions={closeAction}
+                              onOpen={(fid) => {
+                                setSearchQuery('');
+                                setCurrentFolderId(fid);
+                              }}
+                              onRename={(fid, name) => {
+                                renameFolder(fid, name);
+                                showToast(`已更名為「${name}」`);
+                              }}
+                              onDelete={handleDeleteFolder}
+                              onOpenMoveMenu={(fid, rect) =>
+                                setMoveMenu({
+                                  kind: 'folder',
+                                  id: fid,
+                                  x: Math.min(rect.left, window.innerWidth - 230),
+                                  y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                })
+                              }
+                            />
+                          );
+                        })
+                      ))}
 
-                    {visibleProjects.map((proj, projIdx) => {
-                      const { isDragging, dropEdge } = getProjectDropProps(proj.id);
-                      return (
-                        <ProjectCard
-                          key={proj.id}
-                          project={proj}
-                          parentId={isSearching ? proj.folderId ?? null : currentFolderId}
-                          orderIndex={projIdx}
-                          viewMode={viewMode}
-                          customBlocks={customBlocks}
-                          pathHint={isSearching ? getFolderPathText(proj.folderId) : undefined}
-                          actionsOpen={activeActionKey === `project:${proj.id}`}
-                          actionAnchor={
-                            activeActionKey === `project:${proj.id}` ? activeAction?.anchor : null
-                          }
-                          isDragging={isDragging}
-                          dropEdge={dropEdge}
-                          onBeginPointerPress={beginPointerPress}
-                          shouldSuppressClick={shouldSuppressClick}
-                          onOpenActions={(pid, anchor) => openAction(`project:${pid}`, anchor)}
-                          onCloseActions={closeAction}
-                          onOpen={onOpenProject}
-                          onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
-                          onMissingLocationNavigate={handleMissingLocationNavigate}
-                          onDuplicate={(id) => {
-                            duplicateProject(id);
-                            showToast('已建立副本');
-                          }}
-                          onDelete={handleDeleteProject}
-                          onOpenMoveMenu={(pid, rect) =>
-                            setMoveMenu({
-                              kind: 'project',
-                              id: pid,
-                              x: Math.min(rect.left, window.innerWidth - 230),
-                              y: Math.min(rect.bottom + 6, window.innerHeight - 260),
-                            })
-                          }
-                        />
-                      );
-                    })}
+                    {visibleProjects.length > 0 &&
+                      (viewMode === 'list' ? (
+                        <div className="flex flex-col rounded-xl bg-white border border-slate-200/90 divide-y divide-slate-100 shadow-xs overflow-hidden">
+                          {renderListTableHeader()}
+                          {applyListSort(visibleProjects).map((proj, projIdx) => {
+                            const { isDragging, dropEdge } = getProjectDropProps(proj.id);
+                            return (
+                              <ProjectCard
+                                key={proj.id}
+                                project={proj}
+                                parentId={isSearching ? proj.folderId ?? null : currentFolderId}
+                                orderIndex={projIdx}
+                                viewMode={viewMode}
+                                customBlocks={customBlocks}
+                                pathHint={isSearching ? getFolderPathText(proj.folderId) : undefined}
+                                actionsOpen={activeActionKey === `project:${proj.id}`}
+                                actionAnchor={
+                                  activeActionKey === `project:${proj.id}`
+                                    ? activeAction?.anchor
+                                    : null
+                                }
+                                isDragging={isDragging}
+                                dropEdge={dropEdge}
+                                onBeginPointerPress={beginPointerPress}
+                                shouldSuppressClick={shouldSuppressClick}
+                                onOpenActions={(pid, anchor) => openAction(`project:${pid}`, anchor)}
+                                onCloseActions={closeAction}
+                                onOpen={onOpenProject}
+                                onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
+                                onMissingLocationNavigate={handleMissingLocationNavigate}
+                                onDuplicate={(id) => {
+                                  const copy = duplicateProject(id);
+                                  showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
+                                }}
+                                onDelete={handleDeleteProject}
+                                onOpenMoveMenu={(pid, rect) =>
+                                  setMoveMenu({
+                                    kind: 'project',
+                                    id: pid,
+                                    x: Math.min(rect.left, window.innerWidth - 230),
+                                    y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                  })
+                                }
+                              />
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        visibleProjects.map((proj, projIdx) => {
+                          const { isDragging, dropEdge } = getProjectDropProps(proj.id);
+                          return (
+                            <ProjectCard
+                              key={proj.id}
+                              project={proj}
+                              parentId={isSearching ? proj.folderId ?? null : currentFolderId}
+                              orderIndex={projIdx}
+                              viewMode={viewMode}
+                              customBlocks={customBlocks}
+                              pathHint={isSearching ? getFolderPathText(proj.folderId) : undefined}
+                              actionsOpen={activeActionKey === `project:${proj.id}`}
+                              actionAnchor={
+                                activeActionKey === `project:${proj.id}`
+                                  ? activeAction?.anchor
+                                  : null
+                              }
+                              isDragging={isDragging}
+                              dropEdge={dropEdge}
+                              onBeginPointerPress={beginPointerPress}
+                              shouldSuppressClick={shouldSuppressClick}
+                              onOpenActions={(pid, anchor) => openAction(`project:${pid}`, anchor)}
+                              onCloseActions={closeAction}
+                              onOpen={onOpenProject}
+                              onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
+                              onMissingLocationNavigate={handleMissingLocationNavigate}
+                              onDuplicate={(id) => {
+                                const copy = duplicateProject(id);
+                                showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
+                              }}
+                              onDelete={handleDeleteProject}
+                              onOpenMoveMenu={(pid, rect) =>
+                                setMoveMenu({
+                                  kind: 'project',
+                                  id: pid,
+                                  x: Math.min(rect.left, window.innerWidth - 230),
+                                  y: Math.min(rect.bottom + 6, window.innerHeight - 260),
+                                })
+                              }
+                            />
+                          );
+                        })
+                      ))}
                   </div>
                 )}
               </>
