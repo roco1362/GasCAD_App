@@ -166,7 +166,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const toggleStretchUnlockSelected = useEditorStore((s) => s.toggleStretchUnlockSelected);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const mirrorSelected = useEditorStore((s) => s.mirrorSelected);
-  const rotateSelectedByDirection = useEditorStore((s) => s.rotateSelectedByDirection);
   const triAxisLock = useEditorStore((s) => s.triAxisLock);
   const toggleTriAxisLock = useEditorStore((s) => s.toggleTriAxisLock);
   const resizePipeElementWithTopology = useEditorStore((s) => s.resizePipeElementWithTopology);
