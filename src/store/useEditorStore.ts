@@ -434,6 +434,8 @@ export interface EditorState {
   toggleSelectedLabelVisibility: () => void;
   alignSelectedLabelToBlock: () => void;
   toggleLockSelected: () => boolean;
+  toggleRotationLockSelected: () => boolean;
+  toggleStretchUnlockSelected: () => boolean;
   duplicateSelected: () => void;
   deleteSelected: () => void;
   deleteElementById: (id: string) => void;
@@ -461,7 +463,8 @@ export interface EditorState {
   rotateSelected: (
     deltaDeg: number,
     customBlocks?: CustomBlockRecord[],
-    blockMetadata?: Record<string, BlockAttributesConfig>
+    blockMetadata?: Record<string, BlockAttributesConfig>,
+    recordHistory?: boolean
   ) => void;
   rotateSelectedByDirection: (
     direction: RotationDirection,
@@ -1962,6 +1965,38 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     return nextLocked;
   },
 
+  toggleRotationLockSelected: () => {
+    const s = get();
+    if (s.selectedIds.length === 0) return false;
+    s.pushHistory();
+    const selSet = new Set(s.selectedIds);
+    const selEls = s.elements.filter((el) => selSet.has(el.id));
+    const allRotLocked = selEls.every((el) => Boolean(el.rotationLocked));
+    const nextRotLocked = !allRotLocked;
+    set({
+      elements: s.elements.map((el) =>
+        selSet.has(el.id) ? { ...el, rotationLocked: nextRotLocked } : el
+      ),
+    });
+    return nextRotLocked;
+  },
+
+  toggleStretchUnlockSelected: () => {
+    const s = get();
+    if (s.selectedIds.length === 0) return false;
+    s.pushHistory();
+    const selSet = new Set(s.selectedIds);
+    const selEls = s.elements.filter((el) => selSet.has(el.id));
+    const allUnlocked = selEls.every((el) => Boolean(el.stretchUnlocked));
+    const nextUnlocked = !allUnlocked;
+    set({
+      elements: s.elements.map((el) =>
+        selSet.has(el.id) ? { ...el, stretchUnlocked: nextUnlocked } : el
+      ),
+    });
+    return nextUnlocked;
+  },
+
   duplicateSelected: () => {
     const s = get();
     if (s.selectedIds.length === 0) return;
@@ -2210,12 +2245,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ elements: bakedElements, connections: reconciled.connections });
   },
 
-  rotateSelected: (deltaDeg, customBlocks = [], blockMetadata = {}) => {
+  rotateSelected: (deltaDeg, customBlocks = [], blockMetadata = {}, recordHistory = true) => {
     const s = get();
     const selSet = new Set(s.selectedIds);
-    const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked);
+    const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked && !el.rotationLocked);
     if (movable.length === 0) return;
-    s.pushHistory();
+    if (recordHistory) {
+      s.pushHistory();
+    }
 
     const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
     const movableIds = new Set(movable.map((m) => m.id));
@@ -2288,7 +2325,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   rotateSelectedByDirection: (direction, customBlocks = [], blockMetadata = {}) => {
     const s = get();
     const selSet = new Set(s.selectedIds);
-    const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked);
+    const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked && !el.rotationLocked);
     if (movable.length === 0) return;
 
     // 關閉三向角度鎖定：自由步進旋轉（SVG +Y 向下：順時針 +15°、逆時針 -15°）

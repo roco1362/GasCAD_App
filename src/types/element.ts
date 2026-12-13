@@ -30,6 +30,10 @@ export interface CanvasElement {
   /** 非「紅・新設」物件之等比例縮放倍率（預設 1，範圍 0.2～5.0，即 20%～500%） */
   scale?: number;
   locked: boolean;
+  /** 旋轉鎖定開關：undefined / false 代表「旋轉解鎖（可旋轉）」；true 代表鎖定禁止旋轉 */
+  rotationLocked?: boolean;
+  /** 拉伸鎖定開關：undefined / false 代表「拉伸鎖定（禁止拉伸，預設）」；true 代表解鎖允許端點拉伸 */
+  stretchUnlocked?: boolean;
   groupId: string | null;
 
   // 管線 / 管件規格

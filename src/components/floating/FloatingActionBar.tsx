@@ -162,6 +162,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const areSelectedInSingleGroup = useEditorStore((s) => s.areSelectedInSingleGroup);
   const duplicateSelected = useEditorStore((s) => s.duplicateSelected);
   const toggleLockSelected = useEditorStore((s) => s.toggleLockSelected);
+  const toggleRotationLockSelected = useEditorStore((s) => s.toggleRotationLockSelected);
+  const toggleStretchUnlockSelected = useEditorStore((s) => s.toggleStretchUnlockSelected);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const mirrorSelected = useEditorStore((s) => s.mirrorSelected);
   const rotateSelectedByDirection = useEditorStore((s) => s.rotateSelectedByDirection);
@@ -925,6 +927,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const singleEl = selectedElements.length === 1 ? selectedElements[0] : null;
   const singleDef = singleEl ? getDefById(singleEl.defId, customBlocks) : undefined;
   const allLocked = selectedElements.every((el) => el.locked);
+  const allRotationLocked = selectedElements.every((el) => Boolean(el.rotationLocked));
+  const allStretchUnlocked = selectedElements.every((el) => Boolean(el.stretchUnlocked));
+  const hasStretchableSelected = selectedElements.some((el) => {
+    if (el.defId === 'draw_line' || el.defId === 'draw_curve') return true;
+    return isBlockResizablePipe(getDefById(el.defId, customBlocks), blockMetadata);
+  });
   const isSingleGroup = isMulti && areSelectedInSingleGroup();
   const canUngroupCustomBlock = Boolean(singleEl && singleDef?.isCustom && !singleEl.locked);
   const showGroupBtn = isMulti || canUngroupCustomBlock;
@@ -3232,38 +3240,97 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           </svg>
         </button>
 
-        {/* 4. 逆時針旋轉（向左轉 ↺） */}
+        {/* 4. 旋轉鎖定開關（點擊僅切換可旋轉 / 鎖定旋轉狀態，預設解鎖可旋轉） */}
         <button
           type="button"
           disabled={allLocked}
-          onClick={() => rotateSelectedByDirection('ccw', customBlocks, blockMetadata)}
+          onClick={() => {
+            const locked = toggleRotationLockSelected();
+            showToast(
+              locked
+                ? '已鎖定旋轉（隱藏旋轉控點，避免誤觸）'
+                : '已解鎖旋轉（可拖曳畫布旋轉控制柄）'
+            );
+          }}
           data-tooltip={
-            triAxisLock
-              ? '逆時針旋轉（0°→270°→225°→180°→90°→45° · Shift+R）'
-              : '逆時針旋轉（-15° 自由旋轉 · Shift+R）'
+            allRotationLocked
+              ? '旋轉已鎖定（點擊解鎖旋轉）'
+              : '旋轉已解鎖（點擊鎖定旋轉）'
           }
           data-tooltip-pos="top"
-          aria-label="逆時針旋轉"
-          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition shrink-0"
+          aria-label={allRotationLocked ? '旋轉已鎖定，點擊解鎖' : '旋轉已解鎖，點擊鎖定'}
+          aria-pressed={!allRotationLocked}
+          className={`relative w-[34px] h-[34px] rounded-lg border flex items-center justify-center transition disabled:opacity-35 shrink-0 ${
+            allRotationLocked
+              ? 'border-slate-700 bg-slate-800 text-white hover:bg-slate-700'
+              : 'border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100'
+          }`}
         >
-          <RotateCcw className="w-5 h-5" />
+          <RotateCw className="w-[18px] h-[18px]" />
+          {allRotationLocked && (
+            <span
+              className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-slate-950 text-white border border-white flex items-center justify-center"
+              aria-hidden="true"
+            >
+              <svg className="w-2 h-2" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2Zm-7-3a2 2 0 1 1 4 0v3h-4V7Z" />
+              </svg>
+            </span>
+          )}
         </button>
 
-        {/* 5. 順時針旋轉（向右轉 ↻） */}
+        {/* 5. 拉伸鎖定開關（點擊僅切換可拉伸 / 鎖定拉伸狀態，預設鎖定禁止拉伸） */}
         <button
           type="button"
           disabled={allLocked}
-          onClick={() => rotateSelectedByDirection('cw', customBlocks, blockMetadata)}
+          aria-disabled={allLocked || !hasStretchableSelected}
+          onClick={() => {
+            if (!hasStretchableSelected) {
+              showToast('此圖塊為固定尺寸，不支援拉伸');
+              return;
+            }
+            const unlocked = toggleStretchUnlockSelected();
+            showToast(
+              unlocked
+                ? '已解鎖拉伸（可單指拖曳兩端藍色控點）'
+                : '已鎖定拉伸（單指拖曳僅整體移動）'
+            );
+          }}
           data-tooltip={
-            triAxisLock
-              ? '順時針旋轉（0°→45°→90°→180°→225°→270° · R）'
-              : '順時針旋轉（+15° 自由旋轉 · R）'
+            !hasStretchableSelected
+              ? '此圖塊為固定尺寸，不支援拉伸'
+              : allStretchUnlocked
+                ? '拉伸已解鎖（點擊鎖定拉伸）'
+                : '拉伸已鎖定（點擊解鎖端點拉伸）'
           }
           data-tooltip-pos="top"
-          aria-label="順時針旋轉"
-          className="w-[34px] h-[34px] rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-35 transition shrink-0"
+          aria-label={
+            !hasStretchableSelected
+              ? '固定尺寸不支援拉伸'
+              : allStretchUnlocked
+                ? '拉伸已解鎖，點擊鎖定'
+                : '拉伸已鎖定，點擊解鎖'
+          }
+          aria-pressed={hasStretchableSelected && allStretchUnlocked}
+          className={`relative w-[34px] h-[34px] rounded-lg border flex items-center justify-center transition disabled:opacity-35 shrink-0 ${
+            !hasStretchableSelected
+              ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+              : allStretchUnlocked
+                ? 'border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100'
+                : 'border-slate-700 bg-slate-800 text-white hover:bg-slate-700'
+          }`}
         >
-          <RotateCw className="w-5 h-5" />
+          <ArrowLeftRight className="w-[18px] h-[18px]" />
+          {hasStretchableSelected && !allStretchUnlocked && (
+            <span
+              className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-slate-950 text-white border border-white flex items-center justify-center"
+              aria-hidden="true"
+            >
+              <svg className="w-2 h-2" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2Zm-7-3a2 2 0 1 1 4 0v3h-4V7Z" />
+              </svg>
+            </span>
+          )}
         </button>
 
         <div className="w-px h-5 bg-slate-200 mx-0.5" />

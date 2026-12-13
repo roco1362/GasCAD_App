@@ -13,6 +13,7 @@ import {
   getNextTriAxisAngle,
   isBlockResizablePipe,
   reconcileConnections,
+  snapDragRotationAngle,
 } from './connectionTopology';
 import { localToWorld } from './geometry';
 import { getElementNodes } from './nodes';
@@ -160,6 +161,19 @@ describe('自製接續點、三向軸心旋轉翻轉與管段拓撲推移引擎'
     expect(computeDirectionalDeltaDeg(0, 45, 'cw')).toBe(45);
     expect(computeDirectionalDeltaDeg(0, 270, 'ccw')).toBe(-90);
     expect(computeDirectionalDeltaDeg(45, 0, 'ccw')).toBe(-45);
+
+    // 觸控拖曳連續旋轉吸附：三向鎖定吸附至最近標準角、解鎖時 1° 平滑自由旋轉
+    expect(snapDragRotationAngle(18, true)).toBe(0);
+    expect(snapDragRotationAngle(30, true)).toBe(45);
+    expect(snapDragRotationAngle(70, true)).toBe(90);
+    expect(snapDragRotationAngle(150, true)).toBe(180);
+    expect(snapDragRotationAngle(210, true)).toBe(225);
+    expect(snapDragRotationAngle(320, true)).toBe(0);
+    expect(snapDragRotationAngle(-30, true)).toBe(0);
+    expect(snapDragRotationAngle(-80, true)).toBe(270);
+    expect(snapDragRotationAngle(37.4, false)).toBe(37);
+    expect(snapDragRotationAngle(-15.2, false)).toBe(345);
+    expect(snapDragRotationAngle(360, false)).toBe(0);
 
     const elbowRec = makeCustomBlock(
       'custom_elbow',

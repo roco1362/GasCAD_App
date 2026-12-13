@@ -16,10 +16,12 @@ import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
   buildEffectiveConnectionsForTopology,
   collectDownstreamElementsBFS,
+  findTransformPivotForElement,
   getElementConnectionWorldPoints,
   getInitialPipeLengthM,
   isBlockResizablePipe,
   resolvePipeFixedEndIndex,
+  snapDragRotationAngle,
 } from '../../engine/connectionTopology';
 import {
   computeCurvePatchFromWorldPoints,
@@ -135,6 +137,7 @@ type InteractionMode =
   | 'RESIZE_PIPE'
   | 'RESIZE_LINE'
   | 'RESIZE_CURVE'
+  | 'ROTATE_EL'
   | 'DRAG_LINEAR_LABEL'
   | 'DRAG_LEADER_ELBOW'
   | 'DRAG_LEADER_TEXT'
@@ -164,6 +167,10 @@ interface PointerInteractionRef {
   resizeElId: string | null;
   resizeSide: 1 | 2;
   resizeCurveHandle: '1' | '2' | 'ctrl';
+  rotatePivotWorld: Point;
+  rotateStartPointerAngleDeg: number;
+  rotateStartElAngleDeg: number;
+  rotateLastAppliedAngleDeg: number;
   curveP1: Point;
   curveP2: Point;
   curveCtrl: Point;
@@ -576,6 +583,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     resizeElId: null,
     resizeSide: 2,
     resizeCurveHandle: 'ctrl',
+    rotatePivotWorld: { x: 0, y: 0 },
+    rotateStartPointerAngleDeg: 0,
+    rotateStartElAngleDeg: 0,
+    rotateLastAppliedAngleDeg: 0,
     curveP1: { x: 0, y: 0 },
     curveP2: { x: 0, y: 0 },
     curveCtrl: { x: 0, y: 0 },
@@ -1952,42 +1963,93 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // A. 可伸縮管線端點手把（僅 isResizablePipe === true 的管子圖塊才會顯示此手把）
+    // 0. 畫布旋轉控制柄（未鎖定且旋轉未鎖定時顯示；支援單指拖曳即時旋轉並連動三向吸附）
+    const rotateHandle = target?.closest?.('[data-rotate-handle]');
+    if (rotateHandle && st.selectedIds.length > 0) {
+      const rotatable = st.elements.filter(
+        (el) => st.selectedIds.includes(el.id) && !el.locked && !el.rotationLocked
+      );
+      if (rotatable.length > 0) {
+        let pivotWorld: Point;
+        if (rotatable.length === 1) {
+          const pivotInfo = findTransformPivotForElement(
+            rotatable[0],
+            st.connections,
+            cBlocks,
+            bMeta,
+            sc
+          );
+          pivotWorld = { x: pivotInfo.x, y: pivotInfo.y };
+        } else {
+          const union = getUnionBounds(rotatable, sc, cBlocks, bMeta);
+          pivotWorld = union
+            ? { x: (union.minX + union.maxX) / 2, y: (union.minY + union.maxY) / 2 }
+            : { x: rotatable[0].x, y: rotatable[0].y };
+        }
+        const startPtrAngle =
+          (Math.atan2(worldPt.y - pivotWorld.y, worldPt.x - pivotWorld.x) * 180) / Math.PI;
+        const startElAngle = rotatable[0].angle || 0;
+        inter.mode = 'ROTATE_EL';
+        inter.rotatePivotWorld = pivotWorld;
+        inter.rotateStartPointerAngleDeg = startPtrAngle;
+        inter.rotateStartElAngleDeg = startElAngle;
+        inter.rotateLastAppliedAngleDeg = startElAngle;
+        inter.dragMoved = false;
+        inter.historyPushed = false;
+        try {
+          svg.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+    }
+
+    // A. 可伸縮管線端點手把（僅 isResizablePipe 且已解鎖拉伸 stretchUnlocked === true 時顯示與作動）
     const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
     if (pipeHandle && st.selectedIds.length === 1) {
-      inter.mode = 'RESIZE_PIPE';
-      inter.resizeElId = st.selectedIds[0];
-      inter.resizeSide = pipeHandle.getAttribute('data-pipe-resize-side') === '1' ? 1 : 2;
-      inter.dragMoved = false;
-      inter.historyPushed = false;
-      inter.loopWarned = false;
-      svg.setPointerCapture(e.pointerId);
-      return;
+      const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
+      if (targetEl && !targetEl.locked && targetEl.stretchUnlocked) {
+        inter.mode = 'RESIZE_PIPE';
+        inter.resizeElId = targetEl.id;
+        inter.resizeSide = pipeHandle.getAttribute('data-pipe-resize-side') === '1' ? 1 : 2;
+        inter.dragMoved = false;
+        inter.historyPushed = false;
+        inter.loopWarned = false;
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
     }
 
-    // B. 獨立直線端點手把
+    // B. 獨立直線端點手把（已解鎖拉伸時作動）
     const lineHandle = target?.closest?.('[data-line-resize-side]');
     if (lineHandle && st.selectedIds.length === 1) {
-      inter.mode = 'RESIZE_LINE';
-      inter.resizeElId = st.selectedIds[0];
-      inter.resizeSide = lineHandle.getAttribute('data-line-resize-side') === '1' ? 1 : 2;
-      inter.dragMoved = false;
-      inter.historyPushed = false;
-      svg.setPointerCapture(e.pointerId);
-      return;
+      const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
+      if (targetEl && !targetEl.locked && targetEl.stretchUnlocked) {
+        inter.mode = 'RESIZE_LINE';
+        inter.resizeElId = targetEl.id;
+        inter.resizeSide = lineHandle.getAttribute('data-line-resize-side') === '1' ? 1 : 2;
+        inter.dragMoved = false;
+        inter.historyPushed = false;
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
     }
 
-    // B2. 曲線端點與彎曲中點手把
+    // B2. 曲線端點與彎曲中點手把（已解鎖拉伸時作動）
     const curveHandle = target?.closest?.('[data-curve-handle]');
     if (curveHandle && st.selectedIds.length === 1) {
-      const rawHandle = curveHandle.getAttribute('data-curve-handle');
-      inter.mode = 'RESIZE_CURVE';
-      inter.resizeElId = st.selectedIds[0];
-      inter.resizeCurveHandle = rawHandle === '1' ? '1' : rawHandle === '2' ? '2' : 'ctrl';
-      inter.dragMoved = false;
-      inter.historyPushed = false;
-      svg.setPointerCapture(e.pointerId);
-      return;
+      const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
+      if (targetEl && !targetEl.locked && targetEl.stretchUnlocked) {
+        const rawHandle = curveHandle.getAttribute('data-curve-handle');
+        inter.mode = 'RESIZE_CURVE';
+        inter.resizeElId = targetEl.id;
+        inter.resizeCurveHandle = rawHandle === '1' ? '1' : rawHandle === '2' ? '2' : 'ctrl';
+        inter.dragMoved = false;
+        inter.historyPushed = false;
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
     }
 
     // C. 優先判定：游標命中「目前已選取的物件／多選群組熱區／選取外框包圍盒內」
@@ -3120,6 +3182,43 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
+    if (inter.mode === 'ROTATE_EL') {
+      const pivot = inter.rotatePivotWorld;
+      const curPtrAngle =
+        (Math.atan2(worldPt.y - pivot.y, worldPt.x - pivot.x) * 180) / Math.PI;
+      let deltaPtr = curPtrAngle - inter.rotateStartPointerAngleDeg;
+      while (deltaPtr > 180) deltaPtr -= 360;
+      while (deltaPtr <= -180) deltaPtr += 360;
+
+      const rawTargetAngle = inter.rotateStartElAngleDeg + deltaPtr;
+      const snappedTarget = snapDragRotationAngle(rawTargetAngle, st.triAxisLock);
+      let stepDelta = snappedTarget - inter.rotateLastAppliedAngleDeg;
+      while (stepDelta > 180) stepDelta -= 360;
+      while (stepDelta <= -180) stepDelta += 360;
+
+      if (!inter.dragMoved && Math.abs(deltaPtr) >= 1) {
+        inter.dragMoved = true;
+      }
+      if (!useUiStore.getState().isCanvasDraggingElement) {
+        useUiStore.getState().setCanvasDraggingElement(true);
+      }
+
+      if (Math.abs(stepDelta) >= 0.01) {
+        if (!inter.historyPushed) {
+          st.pushHistory();
+          inter.historyPushed = true;
+        }
+        inter.dragMoved = true;
+        st.rotateSelected(stepDelta, cBlocks, bMeta, false);
+        inter.rotateLastAppliedAngleDeg = snappedTarget;
+      }
+
+      setHudText(
+        st.triAxisLock ? `三向吸附 ${snappedTarget}°` : `旋轉 ${snappedTarget}°`
+      );
+      return;
+    }
+
     // 9. 線型圖塊標示文字沿線平行滑動微調（投影鎖定於線段平行軸線，跨過中心線自動切換上下側）
     if (inter.mode === 'DRAG_LINEAR_LABEL' && inter.resizeElId) {
       const el = st.elements.find((item) => item.id === inter.resizeElId);
@@ -3354,6 +3453,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const affectedIds = [inter.resizeElId, ...(inter.pipeMovedDownstreamIds || [])];
       inter.pipeMovedDownstreamIds = undefined;
       st.reconcileElementConnections(affectedIds, cBlocks, bMeta);
+    } else if (inter.mode === 'ROTATE_EL') {
+      blankDoubleTapRef.current = null;
     }
 
     // B. AutoCAD 雙向框選結束（空白處左鍵雙擊／單指快點 2 下觸發全圖置中 Zoom Extents）
@@ -4419,6 +4520,70 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 />
               </g>
             )}
+
+            {/* 畫布旋轉控制柄：僅於物件未鎖定且旋轉未鎖定（!el.rotationLocked）時顯示於物件正下方，避免與上方懸浮工具列重疊 */}
+            {!transformPreview &&
+              selectedElements.length > 0 &&
+              (() => {
+                const rotatable = selectedElements.filter((el) => {
+                  if (el.locked || el.rotationLocked) return false;
+                  const def = getDefById(el.defId, customBlocks);
+                  return !def?.isFrame;
+                });
+                if (rotatable.length === 0) return null;
+                const union = getUnionBounds(rotatable, scaleCtx, customBlocks, blockMetadata);
+                if (!union) return null;
+                const invZoom = 1 / Math.max(0.35, zoom);
+                const cx = (union.minX + union.maxX) / 2;
+                const stemStartY = union.maxY + 2 * invZoom;
+                const handleY = union.maxY + 24 * invZoom;
+                const rVis = 8.5 * invZoom;
+                const rHit = 17 * invZoom;
+                return (
+                  <g className="no-print">
+                    <line
+                      x1={cx}
+                      y1={stemStartY}
+                      x2={cx}
+                      y2={handleY - rVis}
+                      stroke="#2563eb"
+                      strokeWidth={1.4 * invZoom}
+                      strokeDasharray={`${3 * invZoom} ${2 * invZoom}`}
+                      className="pointer-events-none"
+                    />
+                    <circle
+                      cx={cx}
+                      cy={handleY}
+                      r={rHit}
+                      fill="transparent"
+                      data-rotate-handle="true"
+                      style={{ cursor: 'grab' }}
+                    />
+                    <circle
+                      cx={cx}
+                      cy={handleY}
+                      r={rVis}
+                      fill="#ffffff"
+                      stroke="#2563eb"
+                      strokeWidth={1.6 * invZoom}
+                      className="pointer-events-none"
+                    />
+                    <path
+                      d={`M ${cx - 3.6 * invZoom} ${handleY - 1.2 * invZoom} A ${3.8 * invZoom} ${3.8 * invZoom} 0 1 1 ${cx + 2.8 * invZoom} ${handleY + 2.6 * invZoom}`}
+                      fill="none"
+                      stroke="#2563eb"
+                      strokeWidth={1.5 * invZoom}
+                      strokeLinecap="round"
+                      className="pointer-events-none"
+                    />
+                    <polygon
+                      points={`${cx + 3.6 * invZoom},${handleY - 2.6 * invZoom} ${cx + 4.4 * invZoom},${handleY + 0.6 * invZoom} ${cx + 1.3 * invZoom},${handleY - 0.3 * invZoom}`}
+                      fill="#2563eb"
+                      className="pointer-events-none"
+                    />
+                  </g>
+                );
+              })()}
 
             {/* 縮放 / 位移 / 旋轉 即時半透明幽靈預覽（Ghost Preview） */}
             {transformPreview &&
@@ -5759,7 +5924,7 @@ function SingleElementOverlay({
           strokeLinecap="round"
           className="pointer-events-none"
         />
-        {isSingleSelected && !el.locked && (
+        {isSingleSelected && !el.locked && Boolean(el.stretchUnlocked) && (
           <>
             <circle
               cx={p1.x}
@@ -5840,7 +6005,7 @@ function SingleElementOverlay({
           strokeLinecap="round"
           className="pointer-events-none"
         />
-        {isSingleSelected && !el.locked && (
+        {isSingleSelected && !el.locked && Boolean(el.stretchUnlocked) && (
           <>
             <line
               x1={p1.x}
@@ -5990,7 +6155,7 @@ function SingleElementOverlay({
             </text>
           </g>
         )}
-        {isSingleSelected && !el.locked && (
+        {isSingleSelected && !el.locked && Boolean(el.stretchUnlocked) && (
           <>
             <circle
               cx={p1.x}

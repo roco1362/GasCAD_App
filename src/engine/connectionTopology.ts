@@ -580,6 +580,30 @@ export function getNextTriAxisAngle(
   return getNextIsometricAngle(currentAngle, direction);
 }
 
+/**
+ * 將觸控拖曳旋轉角度依三向鎖定狀態吸附：
+ * - triAxisLock === true：以圓周最短角距吸附至最近的 ISOMETRIC_ANGLES（0° / 45° / 90° / 180° / 225° / 270°）
+ * - triAxisLock === false：正規化至 [0, 360) 並以 1° 為單位平滑自由旋轉
+ */
+export function snapDragRotationAngle(rawDeg: number, triAxisLock: boolean): number {
+  const norm = normalizeAngle360(rawDeg || 0);
+  if (!triAxisLock) {
+    const rounded = Math.round(norm) % 360;
+    return rounded < 0 ? rounded + 360 : rounded;
+  }
+  let best: number = ISOMETRIC_ANGLES[0];
+  let bestDist = Infinity;
+  for (const candidate of ISOMETRIC_ANGLES) {
+    const rawDiff = Math.abs(norm - candidate);
+    const circDist = Math.min(rawDiff, 360 - rawDiff);
+    if (circDist < bestDist) {
+      bestDist = circDist;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 /** 尋找單一圖塊變換（旋轉／翻轉）時的智慧軸心：已接合則取接合點世界座標，否則取幾何中心 */
 export function findTransformPivotForElement(
   el: CanvasElement,
