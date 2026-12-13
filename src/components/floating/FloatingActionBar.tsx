@@ -6,7 +6,6 @@ import {
   EyeOff,
   RotateCcw,
   RotateCw,
-  Save,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -43,7 +42,6 @@ import {
   TEXT_FONT_OPTIONS,
   TEXT_FONT_WEIGHT_OPTIONS,
 } from '../../constants/canvas';
-import { LIBRARY_CATEGORIES } from '../../constants/categories';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
@@ -70,6 +68,7 @@ import {
   formatPipeLabelText,
   getDrawCurveMetrics,
   getDrawLineMetrics,
+  getElementLabelColor,
   getElementScale,
   getUnionBounds,
   resolvePipeMaterialCode,
@@ -79,14 +78,12 @@ import {
   combinePartCode,
   COMMON_SPEC_PRESETS,
   getCatalogEntriesForPrefix,
-  isValidPartCodePrefix,
   isValidPartCodeSuffix,
   lookupSpecBySuffix,
   lookupSuffixBySpec,
   normalizePartCodeSegment,
   normalizeSpecKey,
   resolveElementMaterialState,
-  sanitizePartCodePrefixInput,
   sanitizePartCodeSuffixInput,
 } from '../../engine/materialCatalog';
 import {
@@ -103,7 +100,7 @@ import { worldToContainerPoint } from '../../engine/viewport';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
-import type { BlockMeasureMode, LibraryCategoryId } from '../../types/block';
+import type { BlockMeasureMode } from '../../types/block';
 import type { Point } from '../../types/element';
 import type { DrawTool } from '../../types/interaction';
 
@@ -178,9 +175,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
   const blockGroups = useLibraryStore((s) => s.blockGroups);
   const customCategories = useLibraryStore((s) => s.customCategories);
-  const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
   const specSuffixCatalog = useLibraryStore((s) => s.specSuffixCatalog);
-  const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
   const recordSpecSuffixMapping = useLibraryStore((s) => s.recordSpecSuffixMapping);
   const showToast = useUiStore((s) => s.showToast);
   const isCanvasDraggingElement = useUiStore((s) => s.isCanvasDraggingElement);
@@ -199,6 +194,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   });
   const [manualDrawerPos, setManualDrawerPos] = useState<Point | null>(null);
   const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
+  const [stampAttrTab, setStampAttrTab] = useState<'material' | 'object' | 'text'>('material');
   const [lineUnit, setLineUnit] = useState<'m' | 'cm' | 'mm'>(defaultDimUnit);
 
   useEffect(() => {
@@ -223,8 +219,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [dashLenDraft, setDashLenDraft] = useState('');
   const [dashGapDraft, setDashGapDraft] = useState('');
   const [customTextDraft, setCustomTextDraft] = useState('');
-  const [blockNameDraft, setBlockNameDraft] = useState('');
-  const [partCodePrefixDraft, setPartCodePrefixDraft] = useState('');
   const [partCodeSuffixDraft, setPartCodeSuffixDraft] = useState('');
   const [specDraft, setSpecDraft] = useState('');
 
@@ -244,6 +238,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const dodgeSideRef = useRef<FloatingBarSide | null>(null);
   const holdingDrawRef = useRef(false);
   const colorPickerPushedRef = useRef(false);
+  const labelColorPickerPushedRef = useRef(false);
   const isCommittingTransformRef = useRef(false);
   const lineLengthFocusedRef = useRef(false);
   const lineAngleFocusedRef = useRef(false);
@@ -264,8 +259,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const dashLenFocusedRef = useRef(false);
   const dashGapFocusedRef = useRef(false);
   const customTextFocusedRef = useRef(false);
-  const blockNameFocusedRef = useRef(false);
-  const partCodePrefixFocusedRef = useRef(false);
   const partCodeSuffixFocusedRef = useRef(false);
   const specFocusedRef = useRef(false);
   dodgeSideRef.current = dodgeSide;
@@ -291,8 +284,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     dashLenFocusedRef.current = false;
     dashGapFocusedRef.current = false;
     customTextFocusedRef.current = false;
-    blockNameFocusedRef.current = false;
-    partCodePrefixFocusedRef.current = false;
     partCodeSuffixFocusedRef.current = false;
     specFocusedRef.current = false;
     isCommittingTransformRef.current = false;
@@ -312,6 +303,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       setIsDraggingDrawer(false);
       drawerDragRef.current = null;
       drawerPreferredSideRef.current = null;
+      setStampAttrTab('material');
     }
   }, [floatDetailsOpen]);
 
@@ -519,17 +511,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     }
   }, [uniformStrokeWidth, selectedKey, workspaceMode]);
 
-  const categoryOptions = useMemo(() => {
-    const builtins = LIBRARY_CATEGORIES.filter(
-      (c) => c.id !== 'FAVORITES' && !deletedBuiltinCategoryIds.includes(c.id)
-    ).map((c) => ({ id: c.id as Exclude<LibraryCategoryId, 'FAVORITES'>, label: c.shortLabel }));
-    const customs = customCategories.map((c) => ({
-      id: c.id as Exclude<LibraryCategoryId, 'FAVORITES'>,
-      label: c.name,
-    }));
-    return [...builtins, ...customs];
-  }, [customCategories, deletedBuiltinCategoryIds]);
-
   const selectionColorSummary = useMemo(() => {
     const colors: string[] = [];
     let hasRestorableOverride = false;
@@ -722,7 +703,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     ro.observe(drawerEl);
     if (drawerContentRef.current) ro.observe(drawerContentRef.current);
     return () => ro.disconnect();
-  }, [floatDetailsOpen, selectedElements.length, selectedKey, workspaceMode, containerSize.width]);
+  }, [floatDetailsOpen, selectedElements.length, selectedKey, workspaceMode, containerSize.width, stampAttrTab]);
 
   // 屬性面板標題列拖移（相容滑鼠與 iPhone / Android 觸控）
   useEffect(() => {
@@ -993,77 +974,153 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     return extractPipeLengthTokenFromLabel(leadEl.customText) || '';
   };
 
-  const handleStage1PrefixChange = (rawPrefix: string) => {
-    const cleanPrefix = normalizePartCodeSegment(rawPrefix);
-    updateSelectedProps({
-      partCodePrefix: cleanPrefix,
-      partCodeSuffix: effectivePartCodeSuffix,
-      partCode: combinePartCode(cleanPrefix, effectivePartCodeSuffix),
-    });
+  const isMultiBatch = isMulti && !isSingleCustomBlockGroup;
+
+  // 多選時僅於所有已選圖塊具相同物料前3碼時，才開放批次調整後6碼（避免不同零件誤混料號）
+  const multiPrefixInfo = (() => {
+    if (!isMultiBatch) {
+      return {
+        canBatchEditSuffix: true,
+        sharedPrefix: effectivePartCodePrefix,
+      };
+    }
+    const prefixSet = new Set<string>();
+    for (const el of selectedElements) {
+      const def = getDefById(el.defId, customBlocks);
+      const st = resolveElementMaterialState(el, def, {
+        customBlocks,
+        blockMetadata,
+        blockGroups,
+        customCategories,
+      });
+      prefixSet.add(st.partCodePrefix);
+    }
+    if (prefixSet.size === 1) {
+      const only = Array.from(prefixSet)[0] || '';
+      return {
+        canBatchEditSuffix: only !== '',
+        sharedPrefix: only,
+      };
+    }
+    return {
+      canBatchEditSuffix: false,
+      sharedPrefix: '',
+    };
+  })();
+
+  const activePartCodePrefix = isMultiBatch
+    ? multiPrefixInfo.sharedPrefix
+    : effectivePartCodePrefix;
+  const canEditSuffixInPanel = multiPrefixInfo.canBatchEditSuffix;
+
+  const batchLabelSummary = (() => {
+    const allVisible =
+      selectedElements.length > 0 && selectedElements.every((el) => el.showLabel === true);
+    const allHorizontal =
+      selectedElements.length > 0 &&
+      selectedElements.every((el) => el.labelOrientation === 'horizontal');
+    const explicitColors = selectedElements
+      .map((el) => (el.labelColor || '').trim().toLowerCase())
+      .filter(Boolean);
+    const hasExplicitLabelColor = explicitColors.length > 0;
+    const allExplicitSame =
+      explicitColors.length === selectedElements.length && new Set(explicitColors).size === 1;
+    const uniformLabelColor = allExplicitSame ? explicitColors[0] : null;
+    const activeDisplayHex = uniformLabelColor || getElementLabelColor(leadEl).toLowerCase();
+    return {
+      allVisible,
+      allHorizontal,
+      hasExplicitLabelColor,
+      uniformLabelColor,
+      activeDisplayHex,
+    };
+  })();
+
+  const applyLabelColor = (hex: string | undefined, toast?: string) => {
+    if (allLocked) return;
+    updateSelectedProps({ labelColor: hex }, true);
+    if (toast) showToast(toast);
+  };
+
+  const handleToggleLabelOrientation = () => {
+    if (allLocked) return;
+    const nextOrientation: 'parallel' | 'horizontal' = batchLabelSummary.allHorizontal
+      ? 'parallel'
+      : 'horizontal';
+    updateSelectedProps({ labelOrientation: nextOrientation }, true);
+    showToast(nextOrientation === 'horizontal' ? '標註文字已切換為水平方向' : '標註文字已切換為沿線平行');
   };
 
   const handleStage2SpecChange = (nextRawSpec: string, fromQuickPick = false) => {
+    // 多選且圖塊前 3 碼不一致：僅批次套用「規格」，絕不混寫料號也不覆蓋各管段標示長度
+    if (isMultiBatch && !canEditSuffixInPanel) {
+      updateSelectedProps({ diameter: nextRawSpec }, fromQuickPick);
+      return;
+    }
+
+    const prefixForLookup = activePartCodePrefix;
     const matchedSuffix = lookupSuffixBySpec(
       specSuffixCatalog,
-      effectivePartCodePrefix,
+      prefixForLookup,
       nextRawSpec
     );
     const curSuffixMatchesCatalog =
       Boolean(effectivePartCodeSuffix) &&
-      lookupSpecBySuffix(specSuffixCatalog, effectivePartCodePrefix, effectivePartCodeSuffix) !==
+      lookupSpecBySuffix(specSuffixCatalog, prefixForLookup, effectivePartCodeSuffix) !==
         null;
     const shouldAutoFillSuffix =
       Boolean(matchedSuffix) &&
       (fromQuickPick || !effectivePartCodeSuffix || curSuffixMatchesCatalog);
     const nextSuffix = shouldAutoFillSuffix && matchedSuffix ? matchedSuffix : effectivePartCodeSuffix;
 
-    const curLenToken = isLeadPipeBlock ? getCurrentPipeLenToken() : '';
+    const curLenToken = !isMultiBatch && isLeadPipeBlock ? getCurrentPipeLenToken() : '';
     const recomposedLabel =
-      isLeadPipeBlock && curLenToken
+      !isMultiBatch && isLeadPipeBlock && curLenToken
         ? formatPipeLabelText(resolvedPipeMaterial, nextRawSpec, curLenToken)
         : undefined;
 
     updateSelectedProps(
       {
         diameter: nextRawSpec,
-        partCodePrefix: effectivePartCodePrefix,
+        partCodePrefix: prefixForLookup,
         partCodeSuffix: nextSuffix,
-        partCode: combinePartCode(effectivePartCodePrefix, nextSuffix),
+        partCode: combinePartCode(prefixForLookup, nextSuffix),
         ...(recomposedLabel !== undefined
           ? { customText: recomposedLabel, pipeLabelLength: curLenToken }
           : {}),
       },
       fromQuickPick
     );
-    if (fromQuickPick && effectivePartCodePrefix && nextRawSpec.trim() && nextSuffix) {
-      recordSpecSuffixMapping(effectivePartCodePrefix, nextRawSpec.trim(), nextSuffix);
+    if (fromQuickPick && prefixForLookup && nextRawSpec.trim() && nextSuffix) {
+      recordSpecSuffixMapping(prefixForLookup, nextRawSpec.trim(), nextSuffix);
     }
   };
 
   const handleStage2SuffixChange = (rawSuffix: string) => {
     const cleanSuffix = normalizePartCodeSegment(rawSuffix);
+    const prefixForLookup = activePartCodePrefix;
     const matchedSpec = lookupSpecBySuffix(
       specSuffixCatalog,
-      effectivePartCodePrefix,
+      prefixForLookup,
       cleanSuffix
     );
     const curSpecMatchesCatalog =
       Boolean(effectiveSpec) &&
-      lookupSuffixBySpec(specSuffixCatalog, effectivePartCodePrefix, effectiveSpec) !== null;
+      lookupSuffixBySpec(specSuffixCatalog, prefixForLookup, effectiveSpec) !== null;
     const shouldAutoFillSpec =
       Boolean(matchedSpec) && (!effectiveSpec || curSpecMatchesCatalog);
     const nextSpec = shouldAutoFillSpec && matchedSpec ? matchedSpec : effectiveSpec;
 
-    const curLenToken = isLeadPipeBlock ? getCurrentPipeLenToken() : '';
+    const curLenToken = !isMultiBatch && isLeadPipeBlock ? getCurrentPipeLenToken() : '';
     const recomposedLabel =
-      isLeadPipeBlock && nextSpec !== effectiveSpec && curLenToken
+      !isMultiBatch && isLeadPipeBlock && nextSpec !== effectiveSpec && curLenToken
         ? formatPipeLabelText(resolvedPipeMaterial, nextSpec, curLenToken)
         : undefined;
 
     updateSelectedProps({
-      partCodePrefix: effectivePartCodePrefix,
+      partCodePrefix: prefixForLookup,
       partCodeSuffix: cleanSuffix,
-      partCode: combinePartCode(effectivePartCodePrefix, cleanSuffix),
+      partCode: combinePartCode(prefixForLookup, cleanSuffix),
       ...(nextSpec !== effectiveSpec ? { diameter: nextSpec } : {}),
       ...(recomposedLabel !== undefined
         ? { customText: recomposedLabel, pipeLabelLength: curLenToken }
@@ -1072,9 +1129,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   };
 
   const commitSpecSuffixMemory = () => {
-    if (effectivePartCodePrefix && effectiveSpec.trim() && effectivePartCodeSuffix) {
+    if (activePartCodePrefix && effectiveSpec.trim() && effectivePartCodeSuffix) {
       recordSpecSuffixMapping(
-        effectivePartCodePrefix,
+        activePartCodePrefix,
         effectiveSpec.trim(),
         effectivePartCodeSuffix
       );
@@ -1527,26 +1584,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           </label>
         </div>
       </div>
-    );
-  };
-
-  const handleSaveToLibraryDefaults = () => {
-    if (!backingDefId) return;
-    const validCat =
-      effectiveCategory && effectiveCategory !== 'FAVORITES'
-        ? (effectiveCategory as Exclude<LibraryCategoryId, 'FAVORITES'>)
-        : '';
-    const shouldUpdateSidebarCat =
-      validCat !== '' && (!ownerLibraryGroup || validCat === ownerLibraryGroup.category);
-    updateBlockMetadata(backingDefId, {
-      name: effectiveBlockName.trim(),
-      partCodePrefix: normalizePartCodeSegment(effectivePartCodePrefix),
-      baseCategory: validCat,
-      ...(shouldUpdateSidebarCat && validCat ? { category: validCat } : {}),
-      measureMode: effectiveMeasureMode,
-    });
-    showToast(
-      `已將「${effectiveBlockName.trim() || backingDef?.name || '圖塊'}」基礎 4 項屬性存回右側圖塊庫預設`
     );
   };
 
@@ -4137,62 +4174,91 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               {renderTransformControls()}
             </div>
           ) : (
-            /* ==================== 貼圖區：進階屬性面板（集齊 6 項屬性＝新設零件，其餘視為既設） ==================== */
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-100">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="font-bold text-slate-800 text-[11px] shrink-0">
-                    {isMulti && !isSingleCustomBlockGroup
-                      ? `多選圖塊 (${selectedElements.length})`
-                      : '物料屬性'}
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold flex items-center gap-1 shrink-0 ${stampBomBadge.cls}`}
-                  >
-                    {materialState.countsInBom && (
-                      <CheckCircle2 className="w-3 h-3 shrink-0" />
-                    )}
-                    <span>{stampBomBadge.text}</span>
-                  </span>
-                </div>
-                {backingDefId && (
-                  <button
-                    type="button"
-                    onClick={handleSaveToLibraryDefaults}
-                    data-tooltip="將基礎 4 項屬性存回右側圖塊庫預設"
-                    data-tooltip-pos="top"
-                    className="px-1.5 py-0.5 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-semibold flex items-center gap-0.5 shrink-0 transition"
-                  >
-                    <Save className="w-3 h-3" />
-                    <span>存為預設</span>
-                  </button>
-                )}
+            /* ==================== 貼圖區：三分頁進階屬性面板（物料屬性 / 物件屬性 / 文字屬性） ==================== */
+            <div className="space-y-2.5">
+              {/* 三等分分頁標籤列 */}
+              <div
+                role="tablist"
+                aria-label="圖塊屬性分頁"
+                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/80"
+              >
+                {(
+                  [
+                    { id: 'material', label: '物料屬性' },
+                    { id: 'object', label: '物件屬性' },
+                    { id: 'text', label: '文字屬性' },
+                  ] as const
+                ).map((tab) => {
+                  const active = stampAttrTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setStampAttrTab(tab.id)}
+                      className={`py-1.5 px-1 rounded-lg text-[11px] transition text-center whitespace-nowrap ${
+                        active
+                          ? 'bg-white text-blue-700 font-bold shadow-2xs border border-slate-200/90'
+                          : 'text-slate-600 hover:text-slate-900 font-semibold border border-transparent'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
               </div>
 
-              <>
-                {/* 補齊「規格」與「物料編號-後6碼」（含規格↔後6碼雙向自動記憶） */}
-                <div
-                  className={`rounded-xl p-2.5 border space-y-2 transition ${
-                    materialState.isCompletePart
-                      ? 'border-emerald-200/90 bg-emerald-50/30'
-                      : 'border-slate-200/90 bg-slate-50/60'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
-                      <Sparkles className="w-3 h-3 text-blue-600" />
-                      <span>規格與後 6 碼</span>
-                    </span>
-                    {materialState.isCompletePart && effectiveFullPartCode ? (
-                      <span className="text-[10px] font-mono font-bold text-emerald-700 bg-white/90 px-1.5 py-0.5 rounded border border-emerald-200">
-                        {effectiveFullPartCode}
+              {/* 多選模式提示條（僅顯示可一起調整的屬性） */}
+              {isMultiBatch && (
+                <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50/75 border border-blue-200/70 text-[10.5px] text-blue-800">
+                  <span className="font-bold">已選取 {selectedElements.length} 個圖塊</span>
+                  <span className="text-blue-600/90">僅顯示可批次調整屬性</span>
+                </div>
+              )}
+
+              {/* ==================== 第一頁：物料屬性 ==================== */}
+              {stampAttrTab === 'material' && (
+                <div className="space-y-2">
+                  {!isMultiBatch && (
+                    <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-100">
+                      <span className="font-bold text-slate-800 text-[11px] shrink-0">
+                        物料屬性
                       </span>
-                    ) : (
-                      <span className="text-[10px] font-medium text-slate-500 truncate">
-                        補齊 {materialState.missingFields.join('、')} 即轉新設
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold flex items-center gap-1 shrink-0 ${stampBomBadge.cls}`}
+                      >
+                        {materialState.countsInBom && (
+                          <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>{stampBomBadge.text}</span>
                       </span>
-                    )}
-                  </div>
+                    </div>
+                  )}
+
+                  {/* 補齊「規格」與「物料編號-後6碼」（含規格↔後6碼雙向自動記憶） */}
+                  <div
+                    className={`rounded-xl p-2.5 border space-y-2 transition ${
+                      !isMultiBatch && materialState.isCompletePart
+                        ? 'border-emerald-200/90 bg-emerald-50/30'
+                        : 'border-slate-200/90 bg-slate-50/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
+                        <Sparkles className="w-3 h-3 text-blue-600" />
+                        <span>{canEditSuffixInPanel ? '規格與後 6 碼' : '規格（批次調整）'}</span>
+                      </span>
+                      {!isMultiBatch && materialState.isCompletePart && effectiveFullPartCode ? (
+                        <span className="text-[10px] font-mono font-bold text-emerald-700 bg-white/90 px-1.5 py-0.5 rounded border border-emerald-200">
+                          {effectiveFullPartCode}
+                        </span>
+                      ) : !isMultiBatch ? (
+                        <span className="text-[10px] font-medium text-slate-500 truncate">
+                          補齊 {materialState.missingFields.join('、')} 即轉新設
+                        </span>
+                      ) : null}
+                    </div>
 
                     {/* 5. 規格（快選 + 手動輸入） */}
                     <div className="space-y-1">
@@ -4283,58 +4349,41 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       </div>
                     </div>
 
-                    {/* 6. 物料編號-後6碼（與規格雙向聯動記憶） */}
-                    <div>
-                      <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
-                        物料編號-後6碼{' '}
-                        <span className="text-slate-400 font-normal">（僅限 6 碼數字，輸入可反查已記憶規格）</span>
-                      </label>
-                      <div className="flex items-center gap-1">
-                        <span
-                          className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-100 text-xs font-mono font-bold text-slate-600 shrink-0"
-                          title="物料編號-前3碼"
-                        >
-                          {effectivePartCodePrefix || '前3碼'}
-                        </span>
-                        <span className="text-slate-400 font-mono font-bold">-</span>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          disabled={allLocked}
-                          value={partCodeSuffixFocusedRef.current ? partCodeSuffixDraft : effectivePartCodeSuffix}
-                          placeholder="例：000025"
-                          onFocus={(e) => {
-                            partCodeSuffixFocusedRef.current = true;
-                            setPartCodeSuffixDraft(effectivePartCodeSuffix);
-                            e.currentTarget.select();
-                          }}
-                          onChange={(e) => setPartCodeSuffixDraft(sanitizePartCodeSuffixInput(e.target.value))}
-                          onBlur={() => {
-                            if (!partCodeSuffixFocusedRef.current) return;
-                            partCodeSuffixFocusedRef.current = false;
-                            const clean = sanitizePartCodeSuffixInput(partCodeSuffixDraft);
-                            if (clean && !isValidPartCodeSuffix(clean)) {
-                              showToast('格式錯誤：物料編號-後6碼須為 6 碼數字（例：000025）');
+                    {/* 6. 物料編號-後6碼（與規格雙向聯動記憶；多選僅於同前3碼時開放） */}
+                    {canEditSuffixInPanel ? (
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                          物料編號-後6碼{' '}
+                          <span className="text-slate-400 font-normal">（僅限 6 碼數字，輸入可反查已記憶規格）</span>
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <span
+                            className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-100 text-xs font-mono font-bold text-slate-600 shrink-0"
+                            title="物料編號-前3碼"
+                          >
+                            {activePartCodePrefix || '前3碼'}
+                          </span>
+                          <span className="text-slate-400 font-mono font-bold">-</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            disabled={allLocked}
+                            value={partCodeSuffixFocusedRef.current ? partCodeSuffixDraft : effectivePartCodeSuffix}
+                            placeholder="例：000025"
+                            onFocus={(e) => {
+                              partCodeSuffixFocusedRef.current = true;
                               setPartCodeSuffixDraft(effectivePartCodeSuffix);
-                              return;
-                            }
-                            if (clean !== effectivePartCodeSuffix) {
-                              pushHistory();
-                              handleStage2SuffixChange(clean);
-                            }
-                            commitSpecSuffixMemory();
-                          }}
-                          onKeyDown={(e) => {
-                            e.stopPropagation();
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
+                              e.currentTarget.select();
+                            }}
+                            onChange={(e) => setPartCodeSuffixDraft(sanitizePartCodeSuffixInput(e.target.value))}
+                            onBlur={() => {
+                              if (!partCodeSuffixFocusedRef.current) return;
                               partCodeSuffixFocusedRef.current = false;
                               const clean = sanitizePartCodeSuffixInput(partCodeSuffixDraft);
                               if (clean && !isValidPartCodeSuffix(clean)) {
                                 showToast('格式錯誤：物料編號-後6碼須為 6 碼數字（例：000025）');
                                 setPartCodeSuffixDraft(effectivePartCodeSuffix);
-                                e.currentTarget.blur();
                                 return;
                               }
                               if (clean !== effectivePartCodeSuffix) {
@@ -4342,616 +4391,643 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                                 handleStage2SuffixChange(clean);
                               }
                               commitSpecSuffixMemory();
-                              e.currentTarget.blur();
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault();
-                              partCodeSuffixFocusedRef.current = false;
-                              setPartCodeSuffixDraft(effectivePartCodeSuffix);
-                              e.currentTarget.blur();
-                            }
-                          }}
-                          className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/25 ${
-                            !effectivePartCodeSuffix ? 'border-amber-400' : 'border-slate-300'
-                          }`}
-                        />
+                            }}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                partCodeSuffixFocusedRef.current = false;
+                                const clean = sanitizePartCodeSuffixInput(partCodeSuffixDraft);
+                                if (clean && !isValidPartCodeSuffix(clean)) {
+                                  showToast('格式錯誤：物料編號-後6碼須為 6 碼數字（例：000025）');
+                                  setPartCodeSuffixDraft(effectivePartCodeSuffix);
+                                  e.currentTarget.blur();
+                                  return;
+                                }
+                                if (clean !== effectivePartCodeSuffix) {
+                                  pushHistory();
+                                  handleStage2SuffixChange(clean);
+                                }
+                                commitSpecSuffixMemory();
+                                e.currentTarget.blur();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                partCodeSuffixFocusedRef.current = false;
+                                setPartCodeSuffixDraft(effectivePartCodeSuffix);
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
+                          />
+                        </div>
                       </div>
-                    </div>
+                    ) : (
+                      <p className="text-[10px] text-slate-500 leading-relaxed pt-0.5">
+                        所選圖塊具不同物料前 3 碼，此處僅批次調整「規格」，避免誤混寫不同零件料號。
+                      </p>
+                    )}
                   </div>
 
-                  {/* 階段 1：繼承的 4 項基礎屬性（名稱 / 前3碼 / 分類 / 單位） */}
-                  <div className="rounded-xl bg-slate-50/85 border border-slate-200/80 p-2 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-semibold text-slate-500">
-                        基礎物料屬性（名稱 / 前3碼 / 分類 / 單位）
-                      </span>
-                      {ownerLibraryGroup && (
-                        <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 text-[9px] font-semibold border border-indigo-200">
-                          圖塊群繼承
+                  {/* 階段 1：基礎物料屬性（唯讀檢視；僅單選顯示，不可於貼圖區直接修改） */}
+                  {!isMultiBatch && (
+                    <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-bold text-slate-600">
+                          基礎物料屬性（唯讀）
                         </span>
-                      )}
-                    </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {ownerLibraryGroup && (
+                            <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 text-[9px] font-semibold border border-indigo-200">
+                              圖塊群
+                            </span>
+                          )}
+                          <span className="text-[9.5px] text-slate-400">於右側圖塊欄修改</span>
+                        </div>
+                      </div>
 
-                    <div className="grid grid-cols-5 gap-1.5">
-                      <div className="col-span-3">
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                          名稱
-                        </label>
-                        <input
-                          type="text"
-                          disabled={allLocked}
-                          value={blockNameFocusedRef.current ? blockNameDraft : effectiveBlockName}
-                          placeholder="例：PE管"
-                          onFocus={(e) => {
-                            blockNameFocusedRef.current = true;
-                            setBlockNameDraft(effectiveBlockName);
-                            e.currentTarget.select();
-                          }}
-                          onChange={(e) => setBlockNameDraft(e.target.value)}
-                          onBlur={() => {
-                            if (!blockNameFocusedRef.current) return;
-                            blockNameFocusedRef.current = false;
-                            if (blockNameDraft !== effectiveBlockName) {
-                              updateSelectedProps({ blockName: blockNameDraft }, true);
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            e.stopPropagation();
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              blockNameFocusedRef.current = false;
-                              if (blockNameDraft !== effectiveBlockName) {
-                                updateSelectedProps({ blockName: blockNameDraft }, true);
-                              }
-                              e.currentTarget.blur();
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault();
-                              blockNameFocusedRef.current = false;
-                              setBlockNameDraft(effectiveBlockName);
-                              e.currentTarget.blur();
-                            }
-                          }}
-                          className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs"
-                        />
+                      <div className="grid grid-cols-5 gap-1.5">
+                        <div className="col-span-3">
+                          <div className="text-[10px] font-semibold text-slate-400 mb-0.5">名稱</div>
+                          <div className="px-2 py-1 rounded-lg bg-slate-100/90 border border-slate-200/80 text-xs font-medium text-slate-700 truncate select-text">
+                            {effectiveBlockName ? (
+                              effectiveBlockName
+                            ) : (
+                              <span className="text-slate-400 italic font-normal">未設定</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="col-span-2">
+                          <div className="text-[10px] font-semibold text-slate-400 mb-0.5">
+                            物料編號-前3碼
+                          </div>
+                          <div className="px-2 py-1 rounded-lg bg-slate-100/90 border border-slate-200/80 text-xs font-mono font-semibold text-slate-700 truncate select-text">
+                            {effectivePartCodePrefix ? (
+                              effectivePartCodePrefix
+                            ) : (
+                              <span className="text-slate-400 italic font-sans font-normal">未設定</span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="col-span-2">
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                          物料編號-前3碼
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={3}
-                          disabled={allLocked}
-                          value={partCodePrefixFocusedRef.current ? partCodePrefixDraft : effectivePartCodePrefix}
-                          placeholder="例：A01"
-                          onFocus={(e) => {
-                            partCodePrefixFocusedRef.current = true;
-                            setPartCodePrefixDraft(effectivePartCodePrefix);
-                            e.currentTarget.select();
-                          }}
-                          onChange={(e) => setPartCodePrefixDraft(sanitizePartCodePrefixInput(e.target.value))}
-                          onBlur={() => {
-                            if (!partCodePrefixFocusedRef.current) return;
-                            partCodePrefixFocusedRef.current = false;
-                            const clean = sanitizePartCodePrefixInput(partCodePrefixDraft);
-                            if (clean && !isValidPartCodePrefix(clean)) {
-                              showToast('格式錯誤：請輸入 1 碼大寫英文 + 2 碼數字（例：A01）');
-                              setPartCodePrefixDraft(effectivePartCodePrefix);
-                              return;
-                            }
-                            if (clean !== effectivePartCodePrefix) {
-                              pushHistory();
-                              handleStage1PrefixChange(clean);
-                            }
-                            commitSpecSuffixMemory();
-                          }}
-                          onKeyDown={(e) => {
-                            e.stopPropagation();
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              partCodePrefixFocusedRef.current = false;
-                              const clean = sanitizePartCodePrefixInput(partCodePrefixDraft);
-                              if (clean && !isValidPartCodePrefix(clean)) {
-                                showToast('格式錯誤：請輸入 1 碼大寫英文 + 2 碼數字（例：A01）');
-                                setPartCodePrefixDraft(effectivePartCodePrefix);
-                                e.currentTarget.blur();
-                                return;
-                              }
-                              if (clean !== effectivePartCodePrefix) {
-                                pushHistory();
-                                handleStage1PrefixChange(clean);
-                              }
-                              commitSpecSuffixMemory();
-                              e.currentTarget.blur();
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault();
-                              partCodePrefixFocusedRef.current = false;
-                              setPartCodePrefixDraft(effectivePartCodePrefix);
-                              e.currentTarget.blur();
-                            }
-                          }}
-                          className={`w-full px-2 py-1 rounded-lg border bg-white text-xs font-mono uppercase ${
-                            !effectivePartCodePrefix ? 'border-amber-400' : 'border-slate-300'
-                          }`}
-                        />
-                      </div>
-                    </div>
 
-                    <div className="grid grid-cols-5 gap-1.5">
-                      <div className="col-span-3">
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                          分類
-                        </label>
-                        <select
-                          disabled={allLocked}
-                          value={effectiveCategory}
-                          onChange={(e) => {
-                            const nextCat = e.target.value;
-                            const curLenToken = isLeadPipeBlock ? getCurrentPipeLenToken() : '';
-                            if (isLeadPipeBlock && curLenToken) {
-                              const nextMat = resolvePipeMaterialCode(
-                                { ...leadEl, blockCategory: nextCat },
-                                backingDef,
-                                { blockMetadata, blockGroups }
-                              );
-                              const recomposed = formatPipeLabelText(
-                                nextMat,
-                                resolvedPipeSpec,
-                                curLenToken
-                              );
-                              updateSelectedProps(
-                                {
-                                  blockCategory: nextCat,
-                                  customText: recomposed,
-                                  pipeLabelLength: curLenToken,
-                                },
-                                true
-                              );
-                              return;
-                            }
-                            updateSelectedProps({ blockCategory: nextCat }, true);
-                          }}
-                          className="w-full px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs"
-                        >
-                          {categoryOptions.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label}
-                            </option>
-                          ))}
-                          <option value="">無</option>
-                        </select>
-                      </div>
-                      <div className="col-span-2">
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                          單位
-                        </label>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            disabled={allLocked}
-                            onClick={() => updateSelectedProps({ measureMode: 'UNIT' }, true)}
-                            className={`py-1 rounded-lg border text-[11px] font-bold transition disabled:opacity-40 ${
-                              effectiveMeasureMode === 'UNIT'
-                                ? 'border-blue-500 bg-blue-50 text-blue-700'
-                                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
-                            }`}
-                          >
-                            只
-                          </button>
-                          <button
-                            type="button"
-                            disabled={allLocked}
-                            onClick={() => updateSelectedProps({ measureMode: 'METER' }, true)}
-                            className={`py-1 rounded-lg border text-[11px] font-bold transition disabled:opacity-40 ${
-                              effectiveMeasureMode === 'METER'
-                                ? 'border-blue-500 bg-blue-50 text-blue-700'
-                                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
-                            }`}
-                          >
-                            M
-                          </button>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        <div className="col-span-3">
+                          <div className="text-[10px] font-semibold text-slate-400 mb-0.5">分類</div>
+                          <div className="px-2 py-1 rounded-lg bg-slate-100/90 border border-slate-200/80 text-xs font-medium text-slate-700 truncate select-text">
+                            {materialState.categoryLabel || effectiveCategory ? (
+                              materialState.categoryLabel || effectiveCategory
+                            ) : (
+                              <span className="text-slate-400 italic font-normal">未設定</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="col-span-2">
+                          <div className="text-[10px] font-semibold text-slate-400 mb-0.5">單位</div>
+                          <div className="px-2 py-1 rounded-lg bg-slate-100/90 border border-slate-200/80 text-xs font-semibold text-slate-700 truncate select-text">
+                            {effectiveMeasureMode === 'METER' ? 'M' : '只'}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                </>
+                  )}
+                </div>
+              )}
 
-              {/* 圖塊外觀：線粗（線寬）與文字大小（字級）調整，完整寫入圖塊資料結構隨專案存讀 */}
-              <div className="bg-slate-50/85 rounded-xl p-2 border border-slate-200/80 space-y-1.5">
-                <div className="text-[10px] font-semibold text-slate-500">線粗與文字大小</div>
-
-                {/* 線粗（線寬）快捷 + 自訂數值 */}
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-[10px] text-slate-500 shrink-0 w-7">線粗</span>
-                  {STROKE_WIDTH_OPTIONS.map((wOpt) => {
-                    const active =
-                      uniformStrokeWidth !== null && Math.abs(uniformStrokeWidth - wOpt) < 0.05;
-                    return (
-                      <button
-                        key={wOpt}
-                        type="button"
-                        disabled={allLocked}
-                        onClick={() => {
-                          customStrokeWidthFocusedRef.current = false;
-                          updateSelectedProps({ strokeWidth: wOpt }, true);
-                          setCustomStrokeWidthDraft(String(wOpt));
-                        }}
-                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition disabled:opacity-35 ${
-                          active
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {wOpt.toFixed(1)}
-                      </button>
-                    );
-                  })}
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step={0.1}
-                    min={0.1}
-                    disabled={allLocked}
-                    value={customStrokeWidthDraft}
-                    placeholder={uniformStrokeWidth === null && isMulti ? '混合' : '預設'}
-                    onFocus={(e) => {
-                      customStrokeWidthFocusedRef.current = true;
-                      e.currentTarget.select();
-                    }}
-                    onBlur={() => {
-                      if (!customStrokeWidthFocusedRef.current) return;
-                      customStrokeWidthFocusedRef.current = false;
-                      commitCustomStrokeWidthDraft();
-                    }}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        customStrokeWidthFocusedRef.current = false;
-                        commitCustomStrokeWidthDraft();
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        customStrokeWidthFocusedRef.current = false;
-                        setCustomStrokeWidthDraft(
-                          uniformStrokeWidth !== null ? String(uniformStrokeWidth) : ''
+              {/* ==================== 第二頁：物件屬性 ==================== */}
+              {stampAttrTab === 'object' && (
+                <div className="space-y-2">
+                  {/* 線粗（線寬）快捷 + 自訂數值 */}
+                  <div className="bg-slate-50/85 rounded-xl p-2.5 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] font-semibold text-slate-500">線粗</div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {STROKE_WIDTH_OPTIONS.map((wOpt) => {
+                        const active =
+                          uniformStrokeWidth !== null && Math.abs(uniformStrokeWidth - wOpt) < 0.05;
+                        return (
+                          <button
+                            key={wOpt}
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => {
+                              customStrokeWidthFocusedRef.current = false;
+                              updateSelectedProps({ strokeWidth: wOpt }, true);
+                              setCustomStrokeWidthDraft(String(wOpt));
+                            }}
+                            className={`px-2 py-1 rounded-md text-[10.5px] font-mono font-semibold border transition disabled:opacity-35 ${
+                              active
+                                ? 'bg-blue-600 text-white border-blue-600'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {wOpt.toFixed(1)}
+                          </button>
                         );
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    onChange={(e) => handleCustomStrokeWidthChange(e.target.value)}
-                    aria-label="圖塊線粗數值"
-                    className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
-                  />
-                  {hasExplicitStrokeWidth && (
-                    <button
-                      type="button"
-                      disabled={allLocked}
-                      onClick={() => {
-                        customStrokeWidthFocusedRef.current = false;
-                        updateSelectedProps({ strokeWidth: undefined }, true);
-                        setCustomStrokeWidthDraft('');
-                      }}
-                      title="還原圖塊原始線粗"
-                      className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-35"
-                    >
-                      還原
-                    </button>
+                      })}
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step={0.1}
+                        min={0.1}
+                        disabled={allLocked}
+                        value={customStrokeWidthDraft}
+                        placeholder={uniformStrokeWidth === null && isMulti ? '混合' : '預設'}
+                        onFocus={(e) => {
+                          customStrokeWidthFocusedRef.current = true;
+                          e.currentTarget.select();
+                        }}
+                        onBlur={() => {
+                          if (!customStrokeWidthFocusedRef.current) return;
+                          customStrokeWidthFocusedRef.current = false;
+                          commitCustomStrokeWidthDraft();
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            customStrokeWidthFocusedRef.current = false;
+                            commitCustomStrokeWidthDraft();
+                            e.currentTarget.blur();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            customStrokeWidthFocusedRef.current = false;
+                            setCustomStrokeWidthDraft(
+                              uniformStrokeWidth !== null ? String(uniformStrokeWidth) : ''
+                            );
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        onChange={(e) => handleCustomStrokeWidthChange(e.target.value)}
+                        aria-label="圖塊線粗數值"
+                        className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
+                      />
+                      {hasExplicitStrokeWidth && (
+                        <button
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => {
+                            customStrokeWidthFocusedRef.current = false;
+                            updateSelectedProps({ strokeWidth: undefined }, true);
+                            setCustomStrokeWidthDraft('');
+                          }}
+                          title="還原圖塊原始線粗"
+                          className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-35"
+                        >
+                          還原
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 線條顏色 */}
+                  {selectionColorSummary.canColor && (
+                    <div className="bg-slate-50/85 rounded-xl p-2.5 border border-slate-200/80">
+                      <div className="text-[10px] font-semibold text-slate-500 mb-1.5">線條顏色</div>
+                      {renderColorControls(true)}
+                    </div>
+                  )}
+
+                  {/* 管長(M)（僅單選可伸縮管段顯示，不含固定 A/B 與位移旋轉控制） */}
+                  {!isMultiBatch && singleResizablePipeInfo && (
+                    <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/85 px-2.5 py-2 rounded-xl border border-slate-200/80">
+                      <span className="text-[11px] font-semibold text-slate-600">管長(M)</span>
+                      <input
+                        type="number"
+                        step={0.05}
+                        min={0.05}
+                        max={500}
+                        disabled={allLocked}
+                        value={pipeLenDraft}
+                        onFocus={(e) => {
+                          pipeLenFocusedRef.current = true;
+                          e.currentTarget.select();
+                        }}
+                        onBlur={() => {
+                          if (!pipeLenFocusedRef.current) return;
+                          pipeLenFocusedRef.current = false;
+                          commitPipeLenDraft();
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            pipeLenFocusedRef.current = false;
+                            commitPipeLenDraft();
+                            e.currentTarget.blur();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            pipeLenFocusedRef.current = false;
+                            setPipeLenDraft(Number(singleResizablePipeInfo.el.lengthM || 1).toFixed(2));
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        onChange={(e) => handlePipeLenChange(e.target.value)}
+                        className="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center"
+                      />
+                      <span className="text-[10.5px] font-mono text-blue-700 font-semibold">
+                        {`${singleLenCm.toFixed(1)}cm`}
+                      </span>
+                    </div>
                   )}
                 </div>
+              )}
 
-                {/* 文字大小（字級）快捷 + 自訂數值 */}
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-[10px] text-slate-500 shrink-0 w-7">字級</span>
-                  {BLOCK_FONT_SIZE_OPTIONS.map((fsOpt) => {
-                    const active = Math.abs((leadEl.fontSize ?? 12.5) - fsOpt) < 0.05;
-                    return (
+              {/* ==================== 第三頁：文字屬性 ==================== */}
+              {stampAttrTab === 'text' && (
+                <div className="space-y-2">
+                  {/* 管線標示長度（BOM 計量依據，僅單選管線顯示） */}
+                  {!isMultiBatch && singleEl && isLeadPipeBlock && (
+                    <div className="rounded-xl bg-blue-50/60 border border-blue-200/80 p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[10px] font-bold text-blue-800">
+                          管線標示長度（BOM 計量依據）
+                        </span>
+                        {pipeLabelLenDraft.trim() ? (
+                          <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-mono font-bold text-blue-700 truncate max-w-[140px]">
+                            {formatPipeLabelText(
+                              resolvedPipeMaterial,
+                              resolvedPipeSpec,
+                              pipeLabelLenDraft.trim()
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-amber-700 font-semibold">未填（BOM 計 0M）</span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span
+                          className="px-2 py-1 rounded-lg border border-blue-200/90 bg-white text-xs font-mono font-bold text-slate-700 shrink-0"
+                          title="由圖塊既有屬性自動抓取之材質與尺寸前綴"
+                        >
+                          {pipeLabelPrefix ? `${pipeLabelPrefix}-` : 'Ø-'}
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          disabled={allLocked}
+                          value={pipeLabelLenDraft}
+                          placeholder="例：3.0"
+                          onFocus={(e) => {
+                            pipeLabelLenFocusedRef.current = true;
+                            e.currentTarget.select();
+                          }}
+                          onBlur={() => {
+                            if (!pipeLabelLenFocusedRef.current) return;
+                            pipeLabelLenFocusedRef.current = false;
+                            commitPipeLabelLenDraft();
+                          }}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              pipeLabelLenFocusedRef.current = false;
+                              commitPipeLabelLenDraft();
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              pipeLabelLenFocusedRef.current = false;
+                              setPipeLabelLenDraft(getCurrentPipeLenToken());
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          onChange={(e) => handlePipeLabelLenChange(e.target.value)}
+                          aria-label="管線標示長度數值"
+                          className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-blue-300 bg-white text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                        />
+                        <span className="text-[10px] font-mono font-bold text-blue-700 shrink-0">M</span>
+                      </div>
+                      {!resolvedPipeSpec.trim() && (
+                        <p className="text-[10px] text-amber-700">
+                          提示：尚未填入規格尺寸，請至「物料屬性」頁選取規格（如 Ø25）以自動組合完整標示。
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 文字內容（單選）＋ 顯示／隱藏 ＋ 平行／水平切換（單選與多選皆可用） */}
+                  <div className="bg-slate-50/85 rounded-xl p-2.5 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] font-semibold text-slate-500">
+                      {!isMultiBatch && singleEl ? '標註文字與方向' : '批次標註顯示與方向'}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {!isMultiBatch && singleEl && (
+                        <input
+                          type="text"
+                          value={customTextDraft}
+                          placeholder={isLeadPipeBlock ? '例：PE Ø25-3.0' : '自動 / 自訂'}
+                          onFocus={(e) => {
+                            customTextFocusedRef.current = true;
+                            e.currentTarget.select();
+                          }}
+                          onBlur={() => {
+                            if (!customTextFocusedRef.current) return;
+                            customTextFocusedRef.current = false;
+                            const prev = singleEl.customText || '';
+                            if (customTextDraft !== prev) {
+                              if (isLeadPipeBlock) {
+                                const extracted = extractPipeLengthTokenFromLabel(customTextDraft) || '';
+                                setPipeLabelLenDraft(extracted);
+                                updateSelectedProps(
+                                  {
+                                    customText: customTextDraft,
+                                    pipeLabelLength: extracted,
+                                    ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
+                                      ? { showLabel: true }
+                                      : {}),
+                                  },
+                                  true
+                                );
+                              } else {
+                                updateSelectedProps(
+                                  {
+                                    customText: customTextDraft,
+                                    ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
+                                      ? { showLabel: true }
+                                      : {}),
+                                  },
+                                  true
+                                );
+                              }
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              customTextFocusedRef.current = false;
+                              const prev = singleEl.customText || '';
+                              if (customTextDraft !== prev) {
+                                if (isLeadPipeBlock) {
+                                  const extracted = extractPipeLengthTokenFromLabel(customTextDraft) || '';
+                                  setPipeLabelLenDraft(extracted);
+                                  updateSelectedProps(
+                                    {
+                                      customText: customTextDraft,
+                                      pipeLabelLength: extracted,
+                                      ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
+                                        ? { showLabel: true }
+                                        : {}),
+                                    },
+                                    true
+                                  );
+                                } else {
+                                  updateSelectedProps(
+                                    {
+                                      customText: customTextDraft,
+                                      ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
+                                        ? { showLabel: true }
+                                        : {}),
+                                    },
+                                    true
+                                  );
+                                }
+                              }
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              customTextFocusedRef.current = false;
+                              setCustomTextDraft(singleEl.customText || '');
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          onChange={(e) => setCustomTextDraft(e.target.value)}
+                          className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-blue-500"
+                        />
+                      )}
+
                       <button
-                        key={fsOpt}
                         type="button"
                         disabled={allLocked}
                         onClick={() => {
-                          blockFontSizeFocusedRef.current = false;
-                          updateSelectedProps({ fontSize: fsOpt }, true);
-                          setBlockFontSizeDraft(String(fsOpt));
+                          if (!isMultiBatch && singleEl) {
+                            toggleSelectedLabelVisibility();
+                          } else {
+                            updateSelectedProps({ showLabel: !batchLabelSummary.allVisible }, true);
+                          }
                         }}
-                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition disabled:opacity-35 ${
-                          active
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border flex items-center justify-center gap-1 shrink-0 transition disabled:opacity-35 ${
+                          isMultiBatch ? 'flex-1' : ''
+                        } ${
+                          batchLabelSummary.allVisible
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70'
+                            : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
                         }`}
                       >
-                        {fsOpt}
-                      </button>
-                    );
-                  })}
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step={0.5}
-                    min={1}
-                    disabled={allLocked}
-                    value={blockFontSizeDraft}
-                    placeholder="12.5"
-                    onFocus={(e) => {
-                      blockFontSizeFocusedRef.current = true;
-                      e.currentTarget.select();
-                    }}
-                    onBlur={() => {
-                      if (!blockFontSizeFocusedRef.current) return;
-                      blockFontSizeFocusedRef.current = false;
-                      commitBlockFontSizeDraft();
-                    }}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        blockFontSizeFocusedRef.current = false;
-                        commitBlockFontSizeDraft();
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        blockFontSizeFocusedRef.current = false;
-                        setBlockFontSizeDraft(String(leadEl.fontSize ?? 12.5));
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    onChange={(e) => handleBlockFontSizeChange(e.target.value)}
-                    aria-label="圖塊文字大小"
-                    className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
-                  />
-                  <span className="text-[10px] text-slate-400 font-mono">px</span>
-                  {leadEl.fontSize !== undefined && (
-                    <button
-                      type="button"
-                      disabled={allLocked}
-                      onClick={() => {
-                        blockFontSizeFocusedRef.current = false;
-                        updateSelectedProps({ fontSize: undefined }, true);
-                        setBlockFontSizeDraft('12.5');
-                      }}
-                      title="還原預設字級 (12.5px)"
-                      className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-35"
-                    >
-                      還原
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* 線型圖塊（管線）精確標示文字簡化輸入：僅需輸入長度數值，自動組合 `[材質] Ø[尺寸]-[長度]` 並作為 BOM 唯一計量依據 */}
-              {singleEl && isLeadPipeBlock && (
-                <div className="rounded-xl bg-blue-50/60 border border-blue-200/80 p-2 space-y-1.5">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-[10px] font-bold text-blue-800">
-                      管線標示長度（BOM 計量依據）
-                    </span>
-                    {pipeLabelLenDraft.trim() ? (
-                      <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-mono font-bold text-blue-700 truncate max-w-[140px]">
-                        {formatPipeLabelText(
-                          resolvedPipeMaterial,
-                          resolvedPipeSpec,
-                          pipeLabelLenDraft.trim()
+                        {batchLabelSummary.allVisible ? (
+                          <>
+                            <Eye className="w-3 h-3" /> 顯示
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="w-3 h-3" /> 隱藏
+                          </>
                         )}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-amber-700 font-semibold">未填（BOM 計 0M）</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <span
-                      className="px-2 py-1 rounded-lg border border-blue-200/90 bg-white text-xs font-mono font-bold text-slate-700 shrink-0"
-                      title="由圖塊既有屬性自動抓取之材質與尺寸前綴"
-                    >
-                      {pipeLabelPrefix ? `${pipeLabelPrefix}-` : 'Ø-'}
-                    </span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      disabled={allLocked}
-                      value={pipeLabelLenDraft}
-                      placeholder="例：3.0"
-                      onFocus={(e) => {
-                        pipeLabelLenFocusedRef.current = true;
-                        e.currentTarget.select();
-                      }}
-                      onBlur={() => {
-                        if (!pipeLabelLenFocusedRef.current) return;
-                        pipeLabelLenFocusedRef.current = false;
-                        commitPipeLabelLenDraft();
-                      }}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          pipeLabelLenFocusedRef.current = false;
-                          commitPipeLabelLenDraft();
-                          e.currentTarget.blur();
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault();
-                          pipeLabelLenFocusedRef.current = false;
-                          setPipeLabelLenDraft(getCurrentPipeLenToken());
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      onChange={(e) => handlePipeLabelLenChange(e.target.value)}
-                      aria-label="管線標示長度數值"
-                      className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-blue-300 bg-white text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-                    />
-                    <span className="text-[10px] font-mono font-bold text-blue-700 shrink-0">M</span>
-                  </div>
-                  {!resolvedPipeSpec.trim() && (
-                    <p className="text-[10px] text-amber-700">
-                      提示：尚未填入規格尺寸，請於上方選取規格（如 Ø25）以自動組合完整標示。
-                    </p>
-                  )}
-                </div>
-              )}
+                      </button>
 
-              {/* 管段圖塊變更長度（僅勾選 isResizablePipe 的管子顯示，連動推移下游管線） */}
-              {singleResizablePipeInfo && (
-                <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
-                  <span className="text-[11px] text-slate-500">管長(M)</span>
-                  <input
-                    type="number"
-                    step={0.05}
-                    min={0.05}
-                    max={500}
-                    disabled={allLocked}
-                    value={pipeLenDraft}
-                    onFocus={(e) => {
-                      pipeLenFocusedRef.current = true;
-                      e.currentTarget.select();
-                    }}
-                    onBlur={() => {
-                      if (!pipeLenFocusedRef.current) return;
-                      pipeLenFocusedRef.current = false;
-                      commitPipeLenDraft();
-                    }}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        pipeLenFocusedRef.current = false;
-                        commitPipeLenDraft();
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        pipeLenFocusedRef.current = false;
-                        setPipeLenDraft(Number(singleResizablePipeInfo.el.lengthM || 1).toFixed(2));
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    onChange={(e) => handlePipeLenChange(e.target.value)}
-                    className="w-16 px-1 py-0.5 rounded border border-slate-300 bg-white text-xs font-mono text-center"
-                  />
-                  <span className="text-[10px] font-mono text-blue-700 font-semibold">
-                    {`${singleLenCm.toFixed(1)}cm`}
-                  </span>
-                  {singleResizablePipeInfo.canToggleAnchor && (
-                    <button
-                      type="button"
-                      disabled={allLocked}
-                      onClick={() => togglePipeFixedEnd(singleResizablePipeInfo.el.id)}
-                      className="ml-auto px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[10px] font-mono text-slate-700 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-40"
-                    >
-                      固定 {singleResizablePipeInfo.fixedEndIndex === 0 ? 'A' : 'B'} ⇄
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* 標註文字（單選非圖框物件） */}
-              {singleEl && (
-                <div className="flex items-center gap-1 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
-                  <span className="text-[11px] text-slate-500 shrink-0">文字</span>
-                  <input
-                    type="text"
-                    value={customTextDraft}
-                    placeholder={isLeadPipeBlock ? '例：PE Ø25-3.0' : '自動 / 自訂'}
-                    onFocus={(e) => {
-                      customTextFocusedRef.current = true;
-                      e.currentTarget.select();
-                    }}
-                    onBlur={() => {
-                      if (!customTextFocusedRef.current) return;
-                      customTextFocusedRef.current = false;
-                      const prev = singleEl.customText || '';
-                      if (customTextDraft !== prev) {
-                        if (isLeadPipeBlock) {
-                          const extracted = extractPipeLengthTokenFromLabel(customTextDraft) || '';
-                          setPipeLabelLenDraft(extracted);
-                          updateSelectedProps(
-                            {
-                              customText: customTextDraft,
-                              pipeLabelLength: extracted,
-                              ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                                ? { showLabel: true }
-                                : {}),
-                            },
-                            true
-                          );
-                        } else {
-                          updateSelectedProps(
-                            {
-                              customText: customTextDraft,
-                              ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                                ? { showLabel: true }
-                                : {}),
-                            },
-                            true
-                          );
+                      <button
+                        type="button"
+                        disabled={allLocked}
+                        onClick={handleToggleLabelOrientation}
+                        data-tooltip={
+                          batchLabelSummary.allHorizontal
+                            ? '目前為水平文字（點擊切換回沿線平行）'
+                            : '目前為沿線平行（點擊切換為水平 0°）'
                         }
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        customTextFocusedRef.current = false;
-                        const prev = singleEl.customText || '';
-                        if (customTextDraft !== prev) {
-                          if (isLeadPipeBlock) {
-                            const extracted = extractPipeLengthTokenFromLabel(customTextDraft) || '';
-                            setPipeLabelLenDraft(extracted);
-                            updateSelectedProps(
-                              {
-                                customText: customTextDraft,
-                                pipeLabelLength: extracted,
-                                ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                                  ? { showLabel: true }
-                                  : {}),
-                              },
-                              true
-                            );
-                          } else {
-                            updateSelectedProps(
-                              {
-                                customText: customTextDraft,
-                                ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                                  ? { showLabel: true }
-                                  : {}),
-                              },
-                              true
-                            );
+                        data-tooltip-pos="top"
+                        className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border shrink-0 transition disabled:opacity-35 ${
+                          isMultiBatch ? 'flex-1' : ''
+                        } ${
+                          batchLabelSummary.allHorizontal
+                            ? 'bg-indigo-50 text-indigo-700 border-indigo-300 hover:bg-indigo-100/80'
+                            : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100/80'
+                        }`}
+                      >
+                        {batchLabelSummary.allHorizontal ? '水平' : '平行'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 文字大小（字級）快捷 + 自訂數值 */}
+                  <div className="bg-slate-50/85 rounded-xl p-2.5 border border-slate-200/80 space-y-1.5">
+                    <div className="text-[10px] font-semibold text-slate-500">字級</div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {BLOCK_FONT_SIZE_OPTIONS.map((fsOpt) => {
+                        const active = Math.abs((leadEl.fontSize ?? 12.5) - fsOpt) < 0.05;
+                        return (
+                          <button
+                            key={fsOpt}
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => {
+                              blockFontSizeFocusedRef.current = false;
+                              updateSelectedProps({ fontSize: fsOpt }, true);
+                              setBlockFontSizeDraft(String(fsOpt));
+                            }}
+                            className={`px-2 py-1 rounded-md text-[10.5px] font-mono font-semibold border transition disabled:opacity-35 ${
+                              active
+                                ? 'bg-blue-600 text-white border-blue-600'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {fsOpt}
+                          </button>
+                        );
+                      })}
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step={0.5}
+                        min={1}
+                        disabled={allLocked}
+                        value={blockFontSizeDraft}
+                        placeholder="12.5"
+                        onFocus={(e) => {
+                          blockFontSizeFocusedRef.current = true;
+                          e.currentTarget.select();
+                        }}
+                        onBlur={() => {
+                          if (!blockFontSizeFocusedRef.current) return;
+                          blockFontSizeFocusedRef.current = false;
+                          commitBlockFontSizeDraft();
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            blockFontSizeFocusedRef.current = false;
+                            commitBlockFontSizeDraft();
+                            e.currentTarget.blur();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            blockFontSizeFocusedRef.current = false;
+                            setBlockFontSizeDraft(String(leadEl.fontSize ?? 12.5));
+                            e.currentTarget.blur();
                           }
-                        }
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        customTextFocusedRef.current = false;
-                        setCustomTextDraft(singleEl.customText || '');
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    onChange={(e) => setCustomTextDraft(e.target.value)}
-                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={toggleSelectedLabelVisibility}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border flex items-center gap-0.5 shrink-0 ${
-                      singleEl.showLabel === true
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                        : 'border-slate-300 bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    {singleEl.showLabel === true ? (
-                      <>
-                        <Eye className="w-3 h-3" /> 顯示
-                      </>
-                    ) : (
-                      <>
-                        <EyeOff className="w-3 h-3" /> 隱藏
-                      </>
-                    )}
-                  </button>
-                  <span className="px-1.5 py-0.5 text-[10px] rounded bg-blue-50 text-blue-700 font-semibold border border-blue-100 shrink-0">
-                    平行
-                  </span>
+                        }}
+                        onChange={(e) => handleBlockFontSizeChange(e.target.value)}
+                        aria-label="圖塊文字大小"
+                        className="w-12 px-1 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
+                      />
+                      <span className="text-[10px] text-slate-400 font-mono">px</span>
+                      {selectedElements.some((el) => el.fontSize !== undefined) && (
+                        <button
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => {
+                            blockFontSizeFocusedRef.current = false;
+                            updateSelectedProps({ fontSize: undefined }, true);
+                            setBlockFontSizeDraft('12.5');
+                          }}
+                          title="還原預設字級 (12.5px)"
+                          className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-35"
+                        >
+                          還原
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 文字顏色（獨立於線條顏色，未指定時自動跟隨線色） */}
+                  <div className="bg-slate-50/85 rounded-xl p-2.5 border border-slate-200/80 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-semibold text-slate-500">文字顏色</span>
+                      <span className="text-[9.5px] text-slate-400">
+                        {batchLabelSummary.hasExplicitLabelColor ? '已獨立上色' : '目前跟隨線色'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={allLocked}
+                        onClick={() => applyLabelColor(ELEMENT_COLOR_NEW)}
+                        className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition disabled:opacity-35 ${
+                          batchLabelSummary.uniformLabelColor === ELEMENT_COLOR_NEW
+                            ? 'border-red-500 bg-red-50 text-red-700 ring-1 ring-red-400'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#dc2626] shrink-0" />
+                        <span>紅</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={allLocked}
+                        onClick={() => applyLabelColor(ELEMENT_COLOR_EXISTING)}
+                        className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition disabled:opacity-35 ${
+                          batchLabelSummary.uniformLabelColor === ELEMENT_COLOR_EXISTING
+                            ? 'border-blue-500 bg-blue-50 text-blue-700 ring-1 ring-blue-400'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#1d4ed8] shrink-0" />
+                        <span>藍</span>
+                      </button>
+
+                      {OTHER_COLOR_SWATCHES.map((sw) => (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => applyLabelColor(sw.hex)}
+                          data-tooltip={sw.title}
+                          data-tooltip-pos="top"
+                          aria-label={`文字顏色：${sw.title}`}
+                          style={{ backgroundColor: sw.hex }}
+                          className={`w-5 h-5 rounded-full transition disabled:opacity-35 ${
+                            batchLabelSummary.uniformLabelColor === sw.hex
+                              ? 'ring-2 ring-offset-1 ring-slate-800 scale-110'
+                              : 'border border-black/15 opacity-90 hover:opacity-100 hover:scale-105'
+                          }`}
+                        />
+                      ))}
+
+                      <label
+                        data-tooltip="自訂文字顏色"
+                        data-tooltip-pos="top"
+                        className="relative w-5 h-5 rounded-full border border-slate-300 cursor-pointer overflow-hidden flex items-center justify-center shrink-0"
+                        style={{
+                          background:
+                            'conic-gradient(#dc2626, #d97706, #16a34a, #0ea5e9, #1d4ed8, #7c3aed, #dc2626)',
+                        }}
+                      >
+                        <input
+                          type="color"
+                          disabled={allLocked}
+                          value={batchLabelSummary.activeDisplayHex || ELEMENT_COLOR_NEW}
+                          onPointerDown={() => {
+                            labelColorPickerPushedRef.current = false;
+                          }}
+                          onFocus={() => {
+                            labelColorPickerPushedRef.current = false;
+                          }}
+                          onBlur={() => {
+                            labelColorPickerPushedRef.current = false;
+                          }}
+                          onChange={(e) => {
+                            const record = !labelColorPickerPushedRef.current;
+                            labelColorPickerPushedRef.current = true;
+                            updateSelectedProps({ labelColor: e.target.value }, record);
+                          }}
+                          aria-label="自訂文字顏色"
+                          className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                        />
+                      </label>
+
+                      {batchLabelSummary.hasExplicitLabelColor && (
+                        <button
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => applyLabelColor(undefined, '文字顏色已改回跟隨線條顏色')}
+                          className="px-1.5 py-1 rounded-lg border border-slate-200 bg-white text-[10px] text-slate-600 hover:bg-slate-100 disabled:opacity-35 flex items-center gap-0.5"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>同線色</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
-
-              {renderTransformControls()}
             </div>
           )}
             </div>

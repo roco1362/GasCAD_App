@@ -52,6 +52,10 @@ export interface CanvasElement {
   labelLeaderElbow?: Point;
   /** 非線性圖塊兩段式折線引線「末端文字控制點」相對圖塊中心 (el.x, el.y) 的世界偏移量 */
   labelLeaderText?: Point;
+  /** 獨立標註文字顏色（未設定時預設跟隨線條顏色 strokeColor） */
+  labelColor?: string;
+  /** 線型圖塊標註文字方向：parallel（沿線平行，預設）或 horizontal（強制水平 0°） */
+  labelOrientation?: 'parallel' | 'horizontal';
 
   // 基礎繪圖幾何與外觀欄位（strokeWidth / fontSize 亦供貼圖區圖塊覆寫線粗與標示字級並隨專案保存）
   x1?: number;

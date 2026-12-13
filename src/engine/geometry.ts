@@ -578,6 +578,7 @@ export function getElementLabelText(
 }
 
 export function getElementLabelColor(el: CanvasElement): string {
+  if (el.labelColor && el.labelColor.trim()) return el.labelColor.trim();
   if (el.strokeColor && el.strokeColor.trim()) return el.strokeColor.trim();
   if (el.defId === 'draw_line' || el.defId === 'draw_curve') return '#dc2626';
   if (el.defId === 'building_line') return '#64748b';
