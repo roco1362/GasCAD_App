@@ -72,10 +72,10 @@ export interface WorkspaceModeMeta {
 }
 
 export const WORKSPACE_MODES: WorkspaceModeMeta[] = [
-  { id: 'DRAW', label: '繪圖區', desc: '純白畫布，繪製自訂圖塊及表格專用' },
-  { id: 'STAMP', label: '貼圖區', desc: '淺灰畫布，僅開放圖塊貼上成圖用' },
-  { id: 'OUTPUT', label: '出圖區', desc: '表格功能區，套用不同表格遮罩貼圖區作品並出圖' },
-  { id: 'PHOTOS', label: '相片存留區', desc: '現場施工相片匯入、壓縮留存、備註與單張匯出' },
+  { id: 'DRAW', label: '繪圖區', desc: '純幾何製圖與實尺寸繪製' },
+  { id: 'STAMP', label: '貼圖區', desc: '圖塊編號接續與補齊後 2 屬性' },
+  { id: 'OUTPUT', label: '出圖區', desc: 'A4直式／A3橫式圖框、略圖遮罩與標題欄' },
+  { id: 'PHOTOS', label: '相片存留區', desc: '縮圖捏放縮放與右下角橫式加字拍照' },
 ];
 
 export const WORKSPACE_MODE_MAP: Record<WorkspaceMode, WorkspaceModeMeta> = {
