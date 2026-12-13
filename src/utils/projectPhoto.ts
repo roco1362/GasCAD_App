@@ -450,6 +450,49 @@ export function composePhotoLocationText(address?: string, geoCoord?: string | n
   return cleanAddr || cleanCoord;
 }
 
+/** 依拍攝時間由新到舊排序（最新拍攝置頂，相同拍攝時間則以匯入時間新到舊排列） */
+export function sortPhotosNewestFirst(photos: ProjectPhotoItem[]): ProjectPhotoItem[] {
+  return [...photos].sort((a, b) => {
+    const ta = Date.parse(a.takenAt) || 0;
+    const tb = Date.parse(b.takenAt) || 0;
+    if (tb !== ta) return tb - ta;
+    const aa = Date.parse(a.addedAt) || 0;
+    const ab = Date.parse(b.addedAt) || 0;
+    return ab - aa;
+  });
+}
+
+export type GalleryColumns = 1 | 2 | 3 | 4;
+
+/** 將網格欄數限制於 1～4 欄 */
+export function clampGalleryColumns(cols: number): GalleryColumns {
+  if (!Number.isFinite(cols)) return 3;
+  const rounded = Math.round(cols);
+  if (rounded <= 1) return 1;
+  if (rounded === 2) return 2;
+  if (rounded === 3) return 3;
+  return 4;
+}
+
+/**
+ * 依據雙指捏放比例計算下一個網格欄數：
+ * - 手指張開 (scaleRatio >= 1.2) -> 減少欄數（放大縮圖：4→3→2→1）
+ * - 手指捏合 (scaleRatio <= 0.82) -> 增加欄數（縮小縮圖：1→2→3→4）
+ */
+export function computeNextPinchColumns(
+  current: GalleryColumns,
+  scaleRatio: number
+): GalleryColumns {
+  if (!Number.isFinite(scaleRatio) || scaleRatio <= 0) return current;
+  if (scaleRatio >= 1.2) {
+    return clampGalleryColumns(current - 1);
+  }
+  if (scaleRatio <= 0.82) {
+    return clampGalleryColumns(current + 1);
+  }
+  return current;
+}
+
 function dataUrlToBlob(dataUrl: string): Blob {
   const commaIdx = dataUrl.indexOf(',');
   const header = commaIdx >= 0 ? dataUrl.slice(0, commaIdx) : '';

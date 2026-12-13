@@ -1,4 +1,5 @@
 import {
+  ArrowDownWideNarrow,
   ArrowLeft,
   ArrowRight,
   Calendar,
@@ -40,24 +41,41 @@ import {
   composePhotoLocationText,
   compressPhotoFile,
   computeA4PhotoGridLayout,
+  computeNextPinchColumns,
   downloadSingleProjectPhoto,
   formatCaseLabel,
   formatPhotoBytes,
   formatPhotoDateTime,
-  fromDatetimeLocalValue,
+  type GalleryColumns,
   isSupportedPhotoFile,
   printA4PhotoReportPdf,
-  toDatetimeLocalValue,
 } from '../../utils/projectPhoto';
 
 export interface PhotoArchiveWorkspaceHandle {
   openPhotoPicker: () => void;
 }
 
+const GRID_COL_CLASS_MAP: Record<GalleryColumns, string> = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-2',
+  3: 'grid-cols-3',
+  4: 'grid-cols-4',
+};
+
 export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
   function PhotoArchiveWorkspace(_props, ref) {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const cameraInputRef = useRef<HTMLInputElement>(null);
+
+    // 單點氣泡 vs 雙擊開大圖手勢區分計時器
+    const singleTapTimerRef = useRef<number | null>(null);
+    const lastTapRef = useRef<{ id: string; time: number } | null>(null);
+
+    // 雙指捏放（Pinch-to-Zoom）控制網格欄數
+    const pinchStartDistRef = useRef<number | null>(null);
+
+    // Detail Modal 手機左右滑動手勢
+    const modalSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
     const projectName = useEditorStore((s) => s.projectName);
     const jobNo = useEditorStore((s) => s.outputConfig.frameData.jobNo);
@@ -66,11 +84,17 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
     const addPhotos = useEditorStore((s) => s.addPhotos);
     const deletePhoto = useEditorStore((s) => s.deletePhoto);
     const reorderPhotos = useEditorStore((s) => s.reorderPhotos);
+    const sortPhotosNewestFirst = useEditorStore((s) => s.sortPhotosNewestFirst);
     const updatePhotoNote = useEditorStore((s) => s.updatePhotoNote);
-    const updatePhotoLocation = useEditorStore((s) => s.updatePhotoLocation);
-    const updatePhotoTakenAt = useEditorStore((s) => s.updatePhotoTakenAt);
 
     const showToast = useUiStore((s) => s.showToast);
+
+    // 網格欄位數（1～4 欄，預設 3 欄）
+    const [columns, setColumns] = useState<GalleryColumns>(3);
+    // 單點顯示的浮動說明氣泡對象 ID
+    const [popoverPhotoId, setPopoverPhotoId] = useState<string | null>(null);
+    // 詳細檢視與編輯彈窗對象 ID
+    const [detailPhotoId, setDetailPhotoId] = useState<string | null>(null);
 
     const [importingProgress, setImportingProgress] = useState<{
       done: number;
@@ -79,7 +103,6 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
     const [isFileDragOver, setIsFileDragOver] = useState(false);
     const [dragPhotoIndex, setDragPhotoIndex] = useState<number | null>(null);
     const [dropPhotoIndex, setDropPhotoIndex] = useState<number | null>(null);
-    const [lightboxPhotoId, setLightboxPhotoId] = useState<string | null>(null);
     const [pendingDeletePhoto, setPendingDeletePhoto] = useState<ProjectPhotoItem | null>(null);
 
     // A4 施工相片紀錄表 PDF 設定面板（每頁 1～16 張可調）
@@ -92,6 +115,12 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
       [jobNo, projectName]
     );
     const effectiveAddress = useMemo(() => (address || '').trim(), [address]);
+    const modalHeaderTitle = useMemo(() => {
+      if (effectiveAddress && !effectiveJobNo.includes(effectiveAddress)) {
+        return `${effectiveJobNo} ${effectiveAddress}`;
+      }
+      return effectiveJobNo;
+    }, [effectiveAddress, effectiveJobNo]);
 
     const totalSizeBytes = useMemo(
       () => photos.reduce((sum, p) => sum + (p.sizeBytes || 0), 0),
@@ -104,11 +133,11 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
       [photos.length, a4Layout.perPage]
     );
 
-    const lightboxIndex = useMemo(
-      () => (lightboxPhotoId ? photos.findIndex((p) => p.id === lightboxPhotoId) : -1),
-      [lightboxPhotoId, photos]
+    const detailIndex = useMemo(
+      () => (detailPhotoId ? photos.findIndex((p) => p.id === detailPhotoId) : -1),
+      [detailPhotoId, photos]
     );
-    const lightboxPhoto = lightboxIndex >= 0 ? photos[lightboxIndex] : null;
+    const detailPhoto = detailIndex >= 0 ? photos[detailIndex] : null;
 
     useImperativeHandle(ref, () => ({
       openPhotoPicker: () => {
@@ -117,13 +146,28 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
     }));
 
     useEffect(() => {
-      if (lightboxPhotoId && lightboxIndex < 0) {
-        setLightboxPhotoId(null);
-      }
-    }, [lightboxPhotoId, lightboxIndex]);
+      return () => {
+        if (singleTapTimerRef.current !== null) {
+          window.clearTimeout(singleTapTimerRef.current);
+        }
+      };
+    }, []);
 
     useEffect(() => {
-      if (!lightboxPhoto) return;
+      if (detailPhotoId && detailIndex < 0) {
+        setDetailPhotoId(null);
+      }
+    }, [detailPhotoId, detailIndex]);
+
+    useEffect(() => {
+      if (popoverPhotoId && !photos.some((p) => p.id === popoverPhotoId)) {
+        setPopoverPhotoId(null);
+      }
+    }, [popoverPhotoId, photos]);
+
+    // 詳細檢視彈窗快捷鍵：Esc 關閉、左右鍵切換相片
+    useEffect(() => {
+      if (!detailPhoto) return;
       const onKeyDown = (e: KeyboardEvent) => {
         const target = e.target as HTMLElement | null;
         const tag = target?.tagName;
@@ -135,18 +179,51 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
         }
         if (e.key === 'Escape') {
           e.preventDefault();
-          setLightboxPhotoId(null);
-        } else if (e.key === 'ArrowLeft' && lightboxIndex > 0) {
+          setDetailPhotoId(null);
+        } else if (e.key === 'ArrowLeft' && detailIndex > 0) {
           e.preventDefault();
-          setLightboxPhotoId(photos[lightboxIndex - 1].id);
-        } else if (e.key === 'ArrowRight' && lightboxIndex < photos.length - 1) {
+          setDetailPhotoId(photos[detailIndex - 1].id);
+        } else if (e.key === 'ArrowRight' && detailIndex < photos.length - 1) {
           e.preventDefault();
-          setLightboxPhotoId(photos[lightboxIndex + 1].id);
+          setDetailPhotoId(photos[detailIndex + 1].id);
         }
       };
       window.addEventListener('keydown', onKeyDown);
       return () => window.removeEventListener('keydown', onKeyDown);
-    }, [lightboxPhoto, lightboxIndex, photos]);
+    }, [detailPhoto, detailIndex, photos]);
+
+    const openDetailModal = useCallback((photoId: string) => {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      setPopoverPhotoId(null);
+      setDetailPhotoId(photoId);
+    }, []);
+
+    const handleCardClick = useCallback(
+      (photoId: string) => {
+        const now = Date.now();
+        const prevTap = lastTapRef.current;
+
+        // 雙擊／快速雙點（260ms 內）直接開啟詳細檢視彈窗
+        if (prevTap && prevTap.id === photoId && now - prevTap.time < 260) {
+          lastTapRef.current = null;
+          openDetailModal(photoId);
+          return;
+        }
+
+        lastTapRef.current = { id: photoId, time: now };
+        if (singleTapTimerRef.current !== null) {
+          window.clearTimeout(singleTapTimerRef.current);
+        }
+        singleTapTimerRef.current = window.setTimeout(() => {
+          singleTapTimerRef.current = null;
+          setPopoverPhotoId((cur) => (cur === photoId ? null : photoId));
+        }, 230);
+      },
+      [openDetailModal]
+    );
 
     const handleImportFiles = useCallback(
       async (fileList: FileList | File[] | null, opts?: { fromCamera?: boolean }) => {
@@ -159,7 +236,6 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
 
         setImportingProgress({ done: 0, total: files.length });
 
-        // 手機拍照時快速嘗試附加現場 GPS 座標（逾時或未授權不阻斷匯入）
         const geoCoord = opts?.fromCamera ? await captureQuickGeoCoordText(2000) : null;
         const boundLocation = composePhotoLocationText(effectiveAddress, geoCoord);
 
@@ -183,13 +259,14 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
 
         if (compressed.length > 0) {
           addPhotos(compressed);
+          setPopoverPhotoId(null);
           const avgKb = Math.round(
             compressed.reduce((s, p) => s + p.sizeBytes, 0) / compressed.length / 1024
           );
           showToast(
             failedCount > 0
               ? `已歸檔 ${compressed.length} 張相片（平均 ${avgKb} KB），${failedCount} 張失敗`
-              : `已歸檔 ${compressed.length} 張現場相片（平均約 ${avgKb} KB）`
+              : `已歸檔 ${compressed.length} 張現場相片（最新已置頂，平均約 ${avgKb} KB）`
           );
         } else {
           showToast('相片匯入失敗，請確認檔案格式是否正常');
@@ -202,9 +279,9 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
       (photo: ProjectPhotoItem) => {
         try {
           downloadSingleProjectPhoto(photo, { projectName });
-          showToast('已下載原貌相片 (.jpg)');
+          showToast('已匯出原貌相片 (.jpg)');
         } catch {
-          showToast('單張相片下載失敗');
+          showToast('單張相片匯出失敗');
         }
       },
       [projectName, showToast]
@@ -227,13 +304,46 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
     const handleConfirmDelete = () => {
       if (!pendingDeletePhoto) return;
       const targetId = pendingDeletePhoto.id;
-      if (lightboxPhotoId === targetId) {
-        const nextPhoto = photos[lightboxIndex + 1] ?? photos[lightboxIndex - 1] ?? null;
-        setLightboxPhotoId(nextPhoto ? nextPhoto.id : null);
+      if (detailPhotoId === targetId) {
+        const nextPhoto = photos[detailIndex + 1] ?? photos[detailIndex - 1] ?? null;
+        setDetailPhotoId(nextPhoto ? nextPhoto.id : null);
+      }
+      if (popoverPhotoId === targetId) {
+        setPopoverPhotoId(null);
       }
       deletePhoto(targetId);
       setPendingDeletePhoto(null);
       showToast('已刪除相片');
+    };
+
+    // 雙指捏放（Pinch-to-Zoom）事件
+    const handleGridTouchStart = (e: React.TouchEvent) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDistRef.current = Math.hypot(dx, dy);
+        setPopoverPhotoId(null);
+      }
+    };
+
+    const handleGridTouchMove = (e: React.TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDistRef.current) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        const ratio = dist / Math.max(10, pinchStartDistRef.current);
+        const nextCols = computeNextPinchColumns(columns, ratio);
+        if (nextCols !== columns) {
+          setColumns(nextCols);
+          pinchStartDistRef.current = dist;
+        }
+      }
+    };
+
+    const handleGridTouchEnd = (e: React.TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDistRef.current = null;
+      }
     };
 
     return (
@@ -266,12 +376,12 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
             <ImagePlus className="w-10 h-10" />
             <p className="text-sm font-bold">放開滑鼠即可批次歸檔現場相片</p>
             <p className="text-xs text-amber-700/85">
-              自動綁定案號「{effectiveJobNo}」與拍攝時間，維持影像原貌（無浮水印）
+              自動綁定案號「{effectiveJobNo}」與拍攝時間，最新拍攝自動置頂
             </p>
           </div>
         )}
 
-        {/* 相片區次功能列 */}
+        {/* 主工具列 */}
         <div className="shrink-0 bg-white/95 border-b border-slate-200/90 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
@@ -343,8 +453,66 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
           </div>
         </div>
 
-        {/* 響應式相片網格區（無階段分類、無浮水印） */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5">
+        {/* 工具列下方狀態提示與欄數／排序控制列 */}
+        <div className="shrink-0 bg-slate-50/95 border-b border-slate-200/80 px-3 sm:px-5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                sortPhotosNewestFirst();
+                setPopoverPhotoId(null);
+                showToast('已依最新拍攝時間由新到舊排列');
+              }}
+              data-tooltip="點擊重新依最新拍攝時間置頂排序"
+              data-tooltip-pos="bottom"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-200/90 hover:border-amber-300 hover:text-amber-700 text-slate-600 font-semibold transition shrink-0"
+            >
+              <ArrowDownWideNarrow className="w-3 h-3 text-amber-600" />
+              <span>最新拍攝優先 ↓</span>
+            </button>
+            <span className="hidden md:inline text-slate-400 truncate">
+              單點顯示說明 · 雙擊開啟大圖／編輯 · 手機支援雙指捏放縮放欄數
+            </span>
+          </div>
+
+          {/* 1～4 欄切換（雙指捏放亦會即時連動此狀態） */}
+          <div
+            className="flex items-center gap-1 shrink-0"
+            aria-label="相片網格顯示欄數"
+          >
+            <span className="text-[10.5px] text-slate-400 hidden sm:inline mr-0.5">欄數</span>
+            {([1, 2, 3, 4] as const).map((col) => (
+              <button
+                key={col}
+                type="button"
+                onClick={() => {
+                  setColumns(col);
+                  setPopoverPhotoId(null);
+                }}
+                aria-pressed={columns === col}
+                className={`w-6 h-6 rounded-lg text-[11px] font-mono font-semibold border transition ${
+                  columns === col
+                    ? 'border-amber-500 bg-amber-500 text-white shadow-2xs'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {col}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 簡潔響應式網格區（支援雙指捏放 1～4 欄、單點浮動氣泡、雙擊大圖） */}
+        <div
+          onClick={() => setPopoverPhotoId(null)}
+          onScroll={() => {
+            if (popoverPhotoId) setPopoverPhotoId(null);
+          }}
+          onTouchStart={handleGridTouchStart}
+          onTouchMove={handleGridTouchMove}
+          onTouchEnd={handleGridTouchEnd}
+          className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 touch-pan-y"
+        >
           {photos.length === 0 ? (
             <div className="h-full min-h-[320px] flex items-center justify-center">
               <div className="w-full max-w-md rounded-2xl border-2 border-dashed border-slate-300 bg-white/90 p-7 text-center shadow-xs">
@@ -355,7 +523,7 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
                 <p className="text-xs text-slate-500 leading-relaxed mt-1.5">
                   手機端可點「<strong className="text-slate-700">拍照</strong>
                   」即時拍攝；電腦端可點「<strong className="text-slate-700">批次匯入</strong>
-                  」或直接將多張照片拖曳至此處。系統將自動綁定案號、地點與拍攝時間，維持影像原貌。
+                  」或直接將多張照片拖曳至此處。最新拍攝的照片將自動置頂排列。
                 </p>
                 <div className="mt-4 flex items-center justify-center gap-2 flex-wrap">
                   <button
@@ -380,11 +548,15 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 max-w-7xl mx-auto">
+            <div
+              className={`grid ${GRID_COL_CLASS_MAP[columns]} gap-2 sm:gap-3.5 max-w-7xl mx-auto transition-all duration-200 ease-out`}
+            >
               {photos.map((photo, index) => {
                 const isDragging = dragPhotoIndex === index;
                 const isDropTarget =
                   dropPhotoIndex === index && dragPhotoIndex !== null && dragPhotoIndex !== index;
+                const isPopoverOpen = popoverPhotoId === photo.id;
+                const noteText = (photo.note || '').trim();
                 const displayLocation = (photo.location || effectiveAddress || '').trim();
 
                 return (
@@ -392,6 +564,7 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
                     key={photo.id}
                     draggable
                     onDragStart={(e) => {
+                      setPopoverPhotoId(null);
                       setDragPhotoIndex(index);
                       setDropPhotoIndex(index);
                       e.dataTransfer.effectAllowed = 'move';
@@ -419,140 +592,127 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
                       setDragPhotoIndex(null);
                       setDropPhotoIndex(null);
                     }}
-                    className={`group bg-white rounded-2xl border shadow-2xs transition overflow-hidden flex flex-col ${
-                      isDragging
-                        ? 'opacity-45 border-amber-400 scale-[0.98]'
-                        : isDropTarget
-                          ? 'border-amber-500 ring-2 ring-amber-300'
-                          : 'border-slate-200/90 hover:shadow-md'
+                    className={`relative group rounded-xl sm:rounded-2xl transition-all duration-200 ${
+                      isPopoverOpen ? 'z-20' : 'z-0'
                     }`}
                   >
-                    {/* 純淨相片縮圖（無浮水印遮擋；支援拖曳排序與點擊大圖預覽） */}
+                    {/* 簡潔縮圖本體（預設隱藏文字說明） */}
                     <div
                       role="button"
                       tabIndex={0}
-                      onClick={() => setLightboxPhotoId(photo.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCardClick(photo.id);
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        openDetailModal(photo.id);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setLightboxPhotoId(photo.id);
+                          openDetailModal(photo.id);
                         }
                       }}
-                      className="relative aspect-[4/3] bg-slate-900 overflow-hidden cursor-pointer select-none"
+                      className={`relative aspect-[4/3] bg-slate-900 rounded-xl sm:rounded-2xl overflow-hidden cursor-pointer select-none border transition-all duration-200 ${
+                        isDragging
+                          ? 'opacity-45 border-amber-400 scale-[0.97]'
+                          : isDropTarget
+                            ? 'border-amber-500 ring-2 ring-amber-300'
+                            : isPopoverOpen
+                              ? 'border-amber-500 ring-2 ring-amber-400/70 shadow-lg'
+                              : 'border-slate-200/90 shadow-2xs hover:shadow-md'
+                      }`}
                     >
                       <img
                         src={photo.dataUrl}
-                        alt={photo.note?.trim() || photo.fileName}
+                        alt={noteText || photo.fileName}
                         loading="lazy"
                         draggable={false}
                         className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
                       />
-                      <span
-                        title="可拖曳卡片調整排列順序"
-                        className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-slate-900/75 text-white text-[10px] font-mono font-semibold backdrop-blur-xs inline-flex items-center gap-1 cursor-grab active:cursor-grabbing"
-                      >
-                        <GripVertical className="w-2.5 h-2.5 opacity-80" />#{index + 1}
-                      </span>
-                      <span className="absolute top-2 right-2 w-7 h-7 rounded-full bg-slate-900/65 text-white opacity-0 group-hover:opacity-100 transition flex items-center justify-center backdrop-blur-xs">
-                        <ZoomIn className="w-3.5 h-3.5" />
-                      </span>
-                    </div>
 
-                    {/* 綁定資訊：拍攝時間、工程地點／案號、文字說明（備註）與單張操作 */}
-                    <div className="p-2.5 flex-1 flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-1.5 text-[11px] font-mono text-amber-700">
-                        <span className="inline-flex items-center gap-1 truncate">
-                          <Calendar className="w-3 h-3 shrink-0" />
-                          <span>{formatPhotoDateTime(photo.takenAt)}</span>
+                      {/* 左上角：第一張顯示「最新（剛拍）」，其餘顯示精簡序號 */}
+                      {index === 0 ? (
+                        <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-amber-500/95 text-white text-[10px] font-bold shadow-xs backdrop-blur-xs inline-flex items-center gap-0.5">
+                          <span>最新</span>
+                          {columns <= 2 && <span className="opacity-90">(剛拍)</span>}
                         </span>
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          {formatPhotoBytes(photo.sizeBytes)}
+                      ) : (
+                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-slate-900/65 text-white text-[10px] font-mono font-semibold backdrop-blur-xs inline-flex items-center gap-0.5">
+                          <GripVertical className="w-2.5 h-2.5 opacity-75 hidden sm:inline" />
+                          #{index + 1}
                         </span>
-                      </div>
-
-                      {displayLocation && (
-                        <p
-                          className="text-[11px] text-slate-600 flex items-center gap-1 truncate"
-                          title={displayLocation}
-                        >
-                          <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span className="truncate">{displayLocation}</span>
-                        </p>
                       )}
 
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <MessageSquare className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <input
-                          type="text"
-                          value={photo.note || ''}
-                          onChange={(e) => updatePhotoNote(photo.id, e.target.value)}
-                          placeholder="新增說明備註（將帶入 A4 紀錄表）"
-                          aria-label={`第 ${index + 1} 張相片備註`}
-                          className="w-full text-xs text-slate-700 placeholder:text-slate-400 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200/80 focus:border-amber-400 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-amber-100 transition"
-                        />
-                      </div>
-
-                      <div className="flex items-center justify-between gap-1 pt-1.5 mt-auto border-t border-slate-100">
-                        {/* 觸控與鍵盤友好的排序微調鈕 */}
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            disabled={index === 0}
-                            onClick={() => reorderPhotos(index, index - 1)}
-                            data-tooltip="往前移動"
-                            data-tooltip-pos="top"
-                            aria-label="往前移動"
-                            className="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-500 disabled:opacity-25 flex items-center justify-center transition"
-                          >
-                            <ArrowLeft className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={index === photos.length - 1}
-                            onClick={() => reorderPhotos(index, index + 1)}
-                            data-tooltip="往後移動"
-                            data-tooltip-pos="top"
-                            aria-label="往後移動"
-                            className="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-500 disabled:opacity-25 flex items-center justify-center transition"
-                          >
-                            <ArrowRight className="w-3 h-3" />
-                          </button>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setLightboxPhotoId(photo.id)}
-                            data-tooltip="全螢幕大圖檢視"
-                            data-tooltip-pos="top"
-                            aria-label="大圖檢視"
-                            className="w-7 h-7 rounded-lg hover:bg-slate-100 text-slate-600 flex items-center justify-center transition"
-                          >
-                            <ZoomIn className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleExportSingle(photo)}
-                            data-tooltip="下載無浮水印原貌相片"
-                            data-tooltip-pos="top"
-                            aria-label="下載單張相片"
-                            className="w-7 h-7 rounded-lg hover:bg-amber-50 text-amber-700 flex items-center justify-center transition"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPendingDeletePhoto(photo)}
-                            data-tooltip="刪除相片"
-                            data-tooltip-pos="top"
-                            aria-label="刪除相片"
-                            className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
+                      {/* 有備註時於右上角顯示微小圖示提示，不遮擋畫面 */}
+                      {noteText && (
+                        <span
+                          title="已填寫施工備註（單點檢視）"
+                          className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-slate-900/65 text-amber-300 flex items-center justify-center backdrop-blur-xs"
+                        >
+                          <MessageSquare className="w-2.5 h-2.5" />
+                        </span>
+                      )}
                     </div>
+
+                    {/* 單點時顯示之浮動說明氣泡（Popover） */}
+                    {isPopoverOpen && (
+                      <div
+                        role="dialog"
+                        aria-label="相片簡要說明"
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-60 max-w-[85vw] rounded-2xl bg-slate-900/95 text-white p-3 shadow-2xl border border-white/15 backdrop-blur-md z-30 animate-in fade-in zoom-in-95 duration-150"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-[11px] font-mono text-amber-300 flex items-center gap-1">
+                            <Calendar className="w-3 h-3 shrink-0" />
+                            {formatPhotoDateTime(photo.takenAt)}
+                          </span>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={index === 0}
+                              onClick={() => reorderPhotos(index, index - 1)}
+                              aria-label="往前移一張"
+                              className="w-5 h-5 rounded hover:bg-white/15 disabled:opacity-30 flex items-center justify-center"
+                            >
+                              <ArrowLeft className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={index === photos.length - 1}
+                              onClick={() => reorderPhotos(index, index + 1)}
+                              aria-label="往後移一張"
+                              className="w-5 h-5 rounded hover:bg-white/15 disabled:opacity-30 flex items-center justify-center"
+                            >
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {displayLocation && (
+                          <p className="text-[11px] text-slate-300 flex items-center gap-1 mt-1 truncate">
+                            <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
+                            <span className="truncate">{displayLocation}</span>
+                          </p>
+                        )}
+
+                        <p className="text-xs text-white/95 mt-1.5 leading-snug break-words">
+                          <span className="text-slate-400">備註：</span>
+                          {noteText || <span className="text-slate-400 italic">尚未填寫施工備註</span>}
+                        </p>
+
+                        <button
+                          type="button"
+                          onClick={() => openDetailModal(photo.id)}
+                          className="mt-2.5 w-full h-8 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                          <span>檢視大圖／編輯</span>
+                        </button>
+                      </div>
+                    )}
                   </article>
                 );
               })}
@@ -618,7 +778,6 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
                 </button>
               </div>
 
-              {/* 案件連動資訊摘要 */}
               <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 text-xs space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500">專案案號：</span>
@@ -638,7 +797,6 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
                 </div>
               </div>
 
-              {/* 每頁張數自由調整（1～16 張） */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-700">每頁顯示張數（1～16 張）</span>
@@ -680,7 +838,6 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
                   </span>
                 </div>
 
-                {/* 常用張數快速切換鈕 */}
                 <div className="grid grid-cols-4 gap-1.5">
                   {A4_PHOTO_PER_PAGE_PRESETS.map((preset) => (
                     <button
@@ -720,48 +877,92 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
           </div>
         )}
 
-        {/* 全螢幕 Lightbox 原圖檢視 */}
-        {lightboxPhoto && (
+        {/* 相片詳細檢視與編輯彈窗（Photo Detail Modal） */}
+        {detailPhoto && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="相片大圖檢視"
+            aria-label="相片詳細檢視與編輯"
             onClick={(e) => {
-              if (e.target === e.currentTarget) setLightboxPhotoId(null);
+              if (e.target === e.currentTarget) setDetailPhotoId(null);
             }}
-            className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex flex-col p-3 sm:p-5 no-print"
+            className="fixed inset-0 z-50 bg-slate-950/92 backdrop-blur-sm flex flex-col p-3 sm:p-5 no-print"
           >
+            {/* 頂部工具列：左側案件標題，右側「匯出 JPG」「刪除」「關閉（✕）」 */}
             <div className="shrink-0 flex items-center justify-between gap-2 text-white mb-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="px-2 py-0.5 rounded-full bg-white/15 text-xs font-mono font-semibold shrink-0">
-                  {lightboxIndex + 1} / {photos.length}
+                  {detailIndex + 1} / {photos.length}
                 </span>
-                <span className="text-xs sm:text-sm font-semibold truncate">
-                  {lightboxPhoto.fileName}
-                </span>
-                <span className="hidden sm:inline text-[11px] font-mono text-slate-300 shrink-0">
-                  {lightboxPhoto.width > 0 && lightboxPhoto.height > 0
-                    ? `${lightboxPhoto.width}×${lightboxPhoto.height}px · `
-                    : ''}
-                  {formatPhotoBytes(lightboxPhoto.sizeBytes)}
+                <span
+                  className="text-xs sm:text-sm font-bold truncate"
+                  title={modalHeaderTitle}
+                >
+                  {modalHeaderTitle}
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setLightboxPhotoId(null)}
-                aria-label="關閉大圖檢視"
-                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 min-h-0 relative flex items-center justify-center overflow-hidden">
-              {lightboxIndex > 0 && (
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setLightboxPhotoId(photos[lightboxIndex - 1].id)}
+                  onClick={() => handleExportSingle(detailPhoto)}
+                  className="h-8 px-2.5 sm:px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>匯出 JPG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingDeletePhoto(detailPhoto)}
+                  className="h-8 px-2.5 sm:px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>刪除</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailPhotoId(null)}
+                  aria-label="關閉"
+                  className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* 中央大圖檢視（無浮水印原貌，支援 < > 箭頭與手機左右滑動切換） */}
+            <div
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setDetailPhotoId(null);
+              }}
+              onTouchStart={(e) => {
+                if (e.touches.length === 1) {
+                  modalSwipeStartRef.current = {
+                    x: e.touches[0].clientX,
+                    y: e.touches[0].clientY,
+                  };
+                }
+              }}
+              onTouchEnd={(e) => {
+                const start = modalSwipeStartRef.current;
+                modalSwipeStartRef.current = null;
+                if (!start || e.changedTouches.length !== 1) return;
+                const dx = e.changedTouches[0].clientX - start.x;
+                const dy = e.changedTouches[0].clientY - start.y;
+                if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                  if (dx < 0 && detailIndex < photos.length - 1) {
+                    setDetailPhotoId(photos[detailIndex + 1].id);
+                  } else if (dx > 0 && detailIndex > 0) {
+                    setDetailPhotoId(photos[detailIndex - 1].id);
+                  }
+                }
+              }}
+              className="flex-1 min-h-0 relative flex items-center justify-center overflow-hidden touch-pan-y"
+            >
+              {detailIndex > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDetailPhotoId(photos[detailIndex - 1].id)}
                   aria-label="上一張相片"
                   className="absolute left-1 sm:left-2 z-10 w-10 h-10 rounded-full bg-slate-900/70 hover:bg-slate-900 text-white border border-white/15 flex items-center justify-center transition"
                 >
@@ -770,15 +971,15 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
               )}
 
               <img
-                src={lightboxPhoto.dataUrl}
-                alt={lightboxPhoto.note?.trim() || lightboxPhoto.fileName}
-                className="max-w-full max-h-[60vh] sm:max-h-[65vh] object-contain rounded-xl shadow-2xl"
+                src={detailPhoto.dataUrl}
+                alt={detailPhoto.note?.trim() || detailPhoto.fileName}
+                className="max-w-full max-h-[60vh] sm:max-h-[66vh] object-contain rounded-xl shadow-2xl select-none"
               />
 
-              {lightboxIndex < photos.length - 1 && (
+              {detailIndex < photos.length - 1 && (
                 <button
                   type="button"
-                  onClick={() => setLightboxPhotoId(photos[lightboxIndex + 1].id)}
+                  onClick={() => setDetailPhotoId(photos[detailIndex + 1].id)}
                   aria-label="下一張相片"
                   className="absolute right-1 sm:right-2 z-10 w-10 h-10 rounded-full bg-slate-900/70 hover:bg-slate-900 text-white border border-white/15 flex items-center justify-center transition"
                 >
@@ -787,82 +988,36 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
               )}
             </div>
 
-            {/* 底部綁定資訊、編輯欄與下載／刪除列 */}
-            <div className="shrink-0 mt-3 w-full max-w-4xl mx-auto bg-white/95 rounded-2xl p-3 sm:p-3.5 shadow-xl border border-slate-200/80 flex flex-col gap-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-slate-800 truncate">
-                  案號：{lightboxPhoto.jobNo || effectiveJobNo}
+            {/* 底部資訊與施工備註即時編輯區 */}
+            <div className="shrink-0 mt-3 w-full max-w-4xl mx-auto bg-white/95 rounded-2xl p-3.5 sm:p-4 shadow-xl border border-slate-200/80 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-slate-500 font-semibold shrink-0">案件名稱：</span>
+                  <span className="font-bold text-slate-800 truncate" title={caseLabel}>
+                    {caseLabel}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 sm:justify-end">
+                  <span className="text-slate-500 font-semibold shrink-0">拍攝時間：</span>
+                  <span className="font-mono font-semibold text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md">
+                    {formatPhotoDateTime(detailPhoto.takenAt)}
+                  </span>
+                </div>
+              </div>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
+                  <MessageSquare className="w-3 h-3 text-amber-600" />
+                  施工備註
                 </span>
-                <span className="font-mono text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md inline-flex items-center gap-1 shrink-0">
-                  <Calendar className="w-3 h-3" />
-                  {formatPhotoDateTime(lightboxPhoto.takenAt)}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
-                    <Calendar className="w-3 h-3 text-amber-600" />
-                    拍攝時間戳記
-                  </span>
-                  <input
-                    type="datetime-local"
-                    value={toDatetimeLocalValue(lightboxPhoto.takenAt)}
-                    onChange={(e) => {
-                      const nextIso = fromDatetimeLocalValue(e.target.value);
-                      if (nextIso) updatePhotoTakenAt(lightboxPhoto.id, nextIso);
-                    }}
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-amber-500 text-xs font-mono text-slate-800 focus:outline-none"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-amber-600" />
-                    工程地點 / 定位
-                  </span>
-                  <input
-                    type="text"
-                    value={lightboxPhoto.location ?? effectiveAddress}
-                    onChange={(e) => updatePhotoLocation(lightboxPhoto.id, e.target.value)}
-                    placeholder="工程地點..."
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-amber-500 text-xs text-slate-800 focus:outline-none"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
-                    <MessageSquare className="w-3 h-3 text-amber-600" />
-                    文字說明（備註）
-                  </span>
-                  <input
-                    type="text"
-                    value={lightboxPhoto.note || ''}
-                    onChange={(e) => updatePhotoNote(lightboxPhoto.id, e.target.value)}
-                    placeholder="輸入說明..."
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-amber-500 text-xs text-slate-800 focus:outline-none"
-                  />
-                </label>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setPendingDeletePhoto(lightboxPhoto)}
-                  className="h-8 px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 transition"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>刪除相片</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExportSingle(lightboxPhoto)}
-                  className="h-8 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>下載原貌相片</span>
-                </button>
-              </div>
+                <input
+                  type="text"
+                  value={detailPhoto.note || ''}
+                  onChange={(e) => updatePhotoNote(detailPhoto.id, e.target.value)}
+                  placeholder="輸入現場備註..."
+                  className="h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-amber-500 text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-100 transition"
+                />
+              </label>
             </div>
           </div>
         )}
