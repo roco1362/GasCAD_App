@@ -129,11 +129,11 @@ export function GridPopoverMenu() {
           data-tooltip-pos="bottom"
           aria-label="切換輔助格線"
           aria-pressed={showGrid}
-          className={`w-7 h-7 flex items-center justify-center transition ${
+          className={`w-8 h-9 md:w-11 md:h-12 flex items-center justify-center transition ${
             showGrid ? 'hover:bg-blue-100/80' : 'hover:bg-slate-50'
           }`}
         >
-          <Grid3X3 className="w-4 h-4" />
+          <Grid3X3 className="w-[18px] h-[18px] md:w-6 md:h-6" />
         </button>
         <button
           type="button"
@@ -145,13 +145,13 @@ export function GridPopoverMenu() {
           data-tooltip-pos="bottom"
           aria-expanded={open}
           aria-label="展開格線設定"
-          className={`w-5 h-7 border-l flex items-center justify-center transition ${
+          className={`w-5 h-9 md:w-7 md:h-12 border-l flex items-center justify-center transition ${
             showGrid
               ? 'border-blue-200 hover:bg-blue-100/80'
               : 'border-slate-200 hover:bg-slate-100'
           } ${open ? (showGrid ? 'bg-blue-100' : 'bg-slate-100 text-slate-700') : ''}`}
         >
-          <ChevronDown className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+          <ChevronDown className={`w-3.5 h-3.5 md:w-4 md:h-4 transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>
       </div>
 

@@ -1,6 +1,6 @@
 interface BrandLogoProps {
-  /** 圓形徽章直徑（px，預設 32） */
-  size?: number;
+  /** 圓形徽章直徑（px，預設 32；傳 null 時交由 className 控制響應式尺寸） */
+  size?: number | null;
   className?: string;
   alt?: string;
 }
@@ -18,10 +18,10 @@ export function BrandLogo({
     <img
       src="./logo.png"
       alt={alt}
-      width={size}
-      height={size}
+      width={size ?? undefined}
+      height={size ?? undefined}
       draggable={false}
-      style={{ width: size, height: size }}
+      style={size !== null ? { width: size, height: size } : undefined}
       className={`rounded-full bg-white object-cover ring-1 ring-slate-300/95 shadow-sm shrink-0 select-none ${className}`}
     />
   );

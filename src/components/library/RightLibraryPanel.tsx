@@ -1284,9 +1284,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   : 'border-slate-200'
               }`}
             >
-              {/* 頂部精簡標題、收合鈕與下拉分類（固定於清單上方不隨捲動消失） */}
+              {/* 頂部精簡標題、收合鈕與下拉分類（寬度維持不變、高度加大 1/2，固定於清單上方不隨捲動消失） */}
               <div className="relative z-30 p-1 border-b border-slate-200 bg-slate-50/90 flex flex-col gap-1 shrink-0">
-                <div className="flex items-center justify-between px-0.5 gap-0.5">
+                <div className="flex items-center justify-between gap-0.5">
                   <button
                     type="button"
                     onClick={toggleLibraryPanel}
@@ -1294,12 +1294,12 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     data-tooltip-pos="left"
                     aria-label="隱藏圖塊區"
                     aria-expanded={libraryPanelOpen}
-                    className="h-5 px-1 rounded bg-slate-200/80 hover:bg-blue-100 text-slate-600 hover:text-blue-700 flex items-center gap-0.5 transition shrink-0"
+                    className="h-[30px] px-1 rounded-md bg-slate-200/80 hover:bg-blue-100 text-slate-600 hover:text-blue-700 flex items-center gap-0.5 transition shrink-0"
                   >
-                    <span className="text-[10px] font-bold">圖塊</span>
+                    <span className="text-[11px] font-bold">圖塊</span>
                     <ChevronRight className="w-3 h-3" />
                   </button>
-                  <div className="flex items-center gap-0.5 shrink-0">
+                  <div className="flex items-center shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -1309,14 +1309,14 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                       data-tooltip={`新增或管理類別（目前 ${totalBlockCount} 個圖塊）`}
                       data-tooltip-pos="left"
                       aria-label="新增或管理類別"
-                      className="w-5 h-5 rounded flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-100/80 transition"
+                      className="w-5 h-[30px] rounded-md flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-100/80 transition"
                     >
-                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                      <Plus className="w-4 h-4 stroke-[2.5]" />
                     </button>
                   </div>
                 </div>
 
-                {/* 第二排：圖塊分類選擇器（向下彈出選單） */}
+                {/* 第二排：圖塊分類選擇器（寬度維持不變、高度加大 1/2，向下彈出選單） */}
                 <div ref={categoryMenuContainerRef} className="relative">
                   <button
                     type="button"
@@ -1328,18 +1328,18 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     data-tooltip-pos="left"
                     aria-label="切換圖塊分類"
                     aria-expanded={categoryMenuOpen}
-                    className="w-full px-1.5 py-1 text-[10px] font-semibold border border-slate-300 rounded-md bg-white hover:bg-slate-50 focus:outline-none focus:border-blue-400 flex items-center justify-between gap-0.5 text-slate-700"
+                    className="w-full h-9 px-1.5 text-[12px] font-semibold border border-slate-300 rounded-md bg-white hover:bg-slate-50 focus:outline-none focus:border-blue-400 flex items-center justify-between gap-0.5 text-slate-700"
                   >
                     <span className="truncate">{activeCategoryLabel || '☆常用'}</span>
                     <ChevronDown
-                      className={`w-3 h-3 text-slate-400 shrink-0 transition-transform duration-150 ${
+                      className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${
                         categoryMenuOpen ? 'rotate-180' : ''
                       }`}
                     />
                   </button>
 
                   {categoryMenuOpen && (
-                    <div className="absolute right-0 top-full mt-1 w-[144px] rounded-xl bg-white border border-slate-200 shadow-xl z-50 py-1 text-[11px] select-none">
+                    <div className="absolute right-0 top-full mt-1 w-[156px] rounded-xl bg-white border border-slate-200 shadow-xl z-50 py-1 text-[13px] select-none">
                       {/* 置頂固定：☆常用 */}
                       <button
                         type="button"
@@ -1348,7 +1348,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                           setActiveCategory('FAVORITES');
                           setCategoryMenuOpen(false);
                         }}
-                        className={`w-full px-2.5 py-1.5 text-left font-semibold flex items-center justify-between transition ${
+                        className={`w-full px-3 py-2.5 text-left font-semibold flex items-center justify-between transition ${
                           activeCategory === 'FAVORITES'
                             ? 'bg-blue-50 text-blue-700'
                             : 'text-slate-700 hover:bg-slate-50'
@@ -1360,7 +1360,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                       <div className="my-1 border-t border-slate-100" />
 
                       {/* 中間可拖曳排序類別清單 */}
-                      <div className="max-h-[min(15rem,calc(100vh-12rem))] overflow-y-auto flex flex-col">
+                      <div className="max-h-[min(18rem,calc(100vh-14rem))] overflow-y-auto flex flex-col">
                         {orderedCategories.map((cat, idx) => {
                           const isActive = activeCategory === cat.id;
                           const isDragged = catMenuDragState?.draggedId === cat.id;
@@ -1382,7 +1382,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                                   handleCategoryMenuItemPointerDown(e, cat.id, idx)
                                 }
                                 title="點擊切換類別；按住左鍵上下拖曳可調整順序"
-                                className={`w-full px-2 py-1.5 text-left font-semibold flex items-center gap-1.5 transition touch-none ${
+                                className={`w-full px-2.5 py-2.5 text-left font-semibold flex items-center gap-1.5 transition touch-none ${
                                   isDragged
                                     ? 'opacity-45 bg-blue-50 text-blue-700'
                                     : isActive
@@ -1390,7 +1390,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                                       : 'text-slate-700 hover:bg-slate-50'
                                 }`}
                               >
-                                <GripVertical className="w-3 h-3 text-slate-400 shrink-0 cursor-grab" />
+                                <GripVertical className="w-3.5 h-3.5 text-slate-400 shrink-0 cursor-grab" />
                                 <span className="truncate">{cat.label}</span>
                               </button>
                               {catMenuDragState !== null &&
@@ -1414,7 +1414,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                           setCategoryMenuOpen(false);
                           setCategoryModalOpen(true);
                         }}
-                        className="w-full px-2.5 py-1.5 text-left font-semibold text-blue-600 hover:bg-blue-50 flex items-center gap-1 transition"
+                        className="w-full px-3 py-2.5 text-left font-semibold text-blue-600 hover:bg-blue-50 flex items-center gap-1 transition"
                       >
                         <span>＋ 新增類別...</span>
                       </button>
