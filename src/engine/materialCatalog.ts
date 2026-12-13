@@ -17,20 +17,32 @@ import {
   type ElementColorRole,
 } from './elementColor';
 
-/** 常見管徑規格快選清單（可快速點選亦可手動輸入任意規格） */
+/** 規格接龍快選按鍵清單（18 顆，依序排列；點擊時接續附加於規格框後方） */
 export const COMMON_SPEC_PRESETS = [
-  'Ø20',
-  'Ø25',
-  'Ø32',
-  'Ø40',
-  'Ø50',
-  'Ø65',
-  'Ø80',
-  'Ø100',
-  'Ø125',
-  'Ø150',
-  'Ø200',
+  'Ø',
+  'x',
+  '20',
+  '25',
+  '32',
+  '40',
+  '50',
+  '65',
+  '75',
+  '80',
+  '90',
+  '100',
+  '110',
+  '150',
+  '160',
+  '200',
+  '225',
+  '250',
 ] as const;
+
+/** 以接龍方式將規格快選按鍵文字接續附加於現有規格字串後方 */
+export function appendSpecToken(currentSpec: string | undefined | null, token: string): string {
+  return `${currentSpec || ''}${token}`;
+}
 
 /** 非零件類純註記圖塊（預設歸為無屬性圖塊） */
 export const NON_MATERIAL_ANNOTATION_IDS = new Set([

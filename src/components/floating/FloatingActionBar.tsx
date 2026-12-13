@@ -78,6 +78,7 @@ import {
   type LineResizeAnchor,
 } from '../../engine/geometry';
 import {
+  appendSpecToken,
   combinePartCode,
   COMMON_SPEC_PRESETS,
   getCatalogEntriesForPrefix,
@@ -271,6 +272,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const suffixPart2Ref = useRef<HTMLInputElement | null>(null);
   const skipSuffixSelectOnFocusRef = useRef(false);
   const specFocusedRef = useRef(false);
+  const specHistoryPushedOnFocusRef = useRef(false);
+  const specInitialValueRef = useRef('');
   dodgeSideRef.current = dodgeSide;
 
   const selectedKey = selectedIds.join(',');
@@ -297,6 +300,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     partCodeSuffixFocusedRef.current = false;
     skipSuffixSelectOnFocusRef.current = false;
     specFocusedRef.current = false;
+    specHistoryPushedOnFocusRef.current = false;
+    specInitialValueRef.current = '';
     isCommittingTransformRef.current = false;
     setScalePercentDraft('100');
     setDxCmDraft('0');
@@ -943,20 +948,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     specSuffixCatalog,
     effectivePartCodePrefix
   );
-  const specQuickPicks = (() => {
+  const rememberedSpecQuickPicks = (() => {
     const seen = new Set<string>();
-    const list: Array<{ spec: string; suffix?: string; remembered: boolean }> = [];
+    const list: Array<{ spec: string; suffix: string }> = [];
     for (const entry of rememberedSpecEntries) {
       const k = normalizeSpecKey(entry.spec);
       if (!k || seen.has(k)) continue;
       seen.add(k);
-      list.push({ spec: entry.spec, suffix: entry.suffix, remembered: true });
-    }
-    for (const preset of COMMON_SPEC_PRESETS) {
-      const k = normalizeSpecKey(preset);
-      if (seen.has(k)) continue;
-      seen.add(k);
-      list.push({ spec: preset, remembered: false });
+      list.push({ spec: entry.spec, suffix: entry.suffix });
     }
     return list;
   })();
@@ -1062,10 +1061,25 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     showToast(nextOrientation === 'horizontal' ? '標註文字已切換為水平方向' : '標註文字已切換為沿線平行');
   };
 
-  const handleStage2SpecChange = (nextRawSpec: string, fromQuickPick = false) => {
+  const displayedSpec = specFocusedRef.current ? specDraft : effectiveSpec;
+
+  const handleStage2SpecChange = (
+    nextRawSpec: string,
+    options: {
+      pushToHistory?: boolean;
+      forceAutoFillSuffix?: boolean;
+      recordMemory?: boolean;
+    } = {}
+  ) => {
+    const {
+      pushToHistory = false,
+      forceAutoFillSuffix = false,
+      recordMemory = false,
+    } = options;
+
     // 多選且圖塊前 3 碼不一致：僅批次套用「規格」，絕不混寫料號也不覆蓋各管段標示長度
     if (isMultiBatch && !canEditSuffixInPanel) {
-      updateSelectedProps({ diameter: nextRawSpec }, fromQuickPick);
+      updateSelectedProps({ diameter: nextRawSpec }, pushToHistory);
       return;
     }
 
@@ -1081,8 +1095,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         null;
     const shouldAutoFillSuffix =
       Boolean(matchedSuffix) &&
-      (fromQuickPick || !effectivePartCodeSuffix || curSuffixMatchesCatalog);
-    const nextSuffix = shouldAutoFillSuffix && matchedSuffix ? matchedSuffix : effectivePartCodeSuffix;
+      (forceAutoFillSuffix || !effectivePartCodeSuffix || curSuffixMatchesCatalog);
+    const nextSuffix =
+      shouldAutoFillSuffix && matchedSuffix ? matchedSuffix : effectivePartCodeSuffix;
 
     const curLenToken = !isMultiBatch && isLeadPipeBlock ? getCurrentPipeLenToken() : '';
     const recomposedLabel =
@@ -1100,15 +1115,70 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           ? { customText: recomposedLabel, pipeLabelLength: curLenToken }
           : {}),
       },
-      fromQuickPick
+      pushToHistory
     );
-    const [nextPart1, nextPart2] = splitPartCodeSuffixParts(nextSuffix);
-    partCodeSuffixFocusedRef.current = false;
-    setPartCodeSuffixPart1Draft(nextPart1);
-    setPartCodeSuffixPart2Draft(nextPart2);
-    if (fromQuickPick && prefixForLookup && nextRawSpec.trim() && nextSuffix) {
+    if (shouldAutoFillSuffix || !partCodeSuffixFocusedRef.current) {
+      const [nextPart1, nextPart2] = splitPartCodeSuffixParts(nextSuffix);
+      partCodeSuffixFocusedRef.current = false;
+      setPartCodeSuffixPart1Draft(nextPart1);
+      setPartCodeSuffixPart2Draft(nextPart2);
+    }
+    if (
+      recordMemory &&
+      prefixForLookup &&
+      nextRawSpec.trim() &&
+      isValidPartCodeSuffix(nextSuffix)
+    ) {
       recordSpecSuffixMapping(prefixForLookup, nextRawSpec.trim(), nextSuffix);
     }
+  };
+
+  const handleAppendSpecToken = (token: string) => {
+    if (allLocked) return;
+    const nextSpec = appendSpecToken(displayedSpec, token);
+    setSpecDraft(nextSpec);
+    handleStage2SpecChange(nextSpec, {
+      pushToHistory: true,
+      forceAutoFillSuffix: true,
+      recordMemory: false,
+    });
+  };
+
+  const handleClearSpec = () => {
+    if (allLocked) return;
+    specFocusedRef.current = false;
+    specHistoryPushedOnFocusRef.current = false;
+    setSpecDraft('');
+    handleStage2SpecChange('', {
+      pushToHistory: true,
+      forceAutoFillSuffix: false,
+      recordMemory: false,
+    });
+  };
+
+  const handleSpecInputChange = (nextVal: string) => {
+    setSpecDraft(nextVal);
+    const shouldPush = !specHistoryPushedOnFocusRef.current;
+    if (shouldPush) {
+      specHistoryPushedOnFocusRef.current = true;
+    }
+    handleStage2SpecChange(nextVal, {
+      pushToHistory: shouldPush,
+      forceAutoFillSuffix: true,
+      recordMemory: false,
+    });
+  };
+
+  const handleApplyRememberedSpec = (spec: string) => {
+    if (allLocked) return;
+    specFocusedRef.current = false;
+    specHistoryPushedOnFocusRef.current = false;
+    setSpecDraft(spec);
+    handleStage2SpecChange(spec, {
+      pushToHistory: true,
+      forceAutoFillSuffix: true,
+      recordMemory: true,
+    });
   };
 
   const handleStage2SuffixChange = (rawSuffix: string) => {
@@ -4444,93 +4514,147 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       ) : null}
                     </div>
 
-                    {/* 5. 規格（快選 + 手動輸入） */}
+                    {/* 5. 規格（18 顆接龍快選 + 手動輸入 + 清除按鈕） */}
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
                         <label className="text-[10px] font-semibold text-slate-600">
-                          規格 <span className="text-slate-400 font-normal">（選取或輸入自動帶出後6碼）</span>
+                          規格 <span className="text-slate-400 font-normal">（點擊按鍵接龍或輸入，自動帶出後6碼）</span>
                         </label>
                       </div>
-                      <input
-                        type="text"
-                        disabled={allLocked}
-                        value={specFocusedRef.current ? specDraft : effectiveSpec}
-                        placeholder="例：Ø25（可手動輸入或點下方快選）"
-                        onFocus={(e) => {
-                          specFocusedRef.current = true;
-                          setSpecDraft(effectiveSpec);
-                          e.currentTarget.select();
-                        }}
-                        onChange={(e) => setSpecDraft(e.target.value)}
-                        onBlur={() => {
-                          if (!specFocusedRef.current) return;
-                          specFocusedRef.current = false;
-                          if (specDraft !== effectiveSpec) {
-                            handleStage2SpecChange(specDraft, true);
-                          } else {
-                            commitSpecSuffixMemory();
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          e.stopPropagation();
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            specFocusedRef.current = false;
-                            if (specDraft !== effectiveSpec) {
-                              handleStage2SpecChange(specDraft, true);
-                            } else {
-                              commitSpecSuffixMemory();
-                            }
-                            e.currentTarget.blur();
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault();
-                            specFocusedRef.current = false;
+                      <div className="relative">
+                        <input
+                          type="text"
+                          disabled={allLocked}
+                          value={displayedSpec}
+                          placeholder="例：Ø50x32（點下方按鍵接龍或手動輸入）"
+                          onFocus={(e) => {
+                            specFocusedRef.current = true;
+                            specHistoryPushedOnFocusRef.current = false;
+                            specInitialValueRef.current = effectiveSpec;
                             setSpecDraft(effectiveSpec);
-                            e.currentTarget.blur();
-                          }
-                        }}
-                        className={`w-full px-2 py-1 rounded-lg border bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/25 ${
-                          !effectiveSpec.trim() ? 'border-amber-400' : 'border-slate-300'
-                        }`}
-                      />
-                      <div className="flex flex-wrap gap-1 pt-0.5 max-h-16 overflow-y-auto no-scrollbar">
-                        {specQuickPicks.map((item) => {
-                          const isActive =
-                            normalizeSpecKey(effectiveSpec) === normalizeSpecKey(item.spec);
-                          return (
-                            <button
-                              key={`${item.remembered ? 'mem' : 'pre'}-${item.spec}`}
-                              type="button"
-                              disabled={allLocked}
-                              onClick={() => handleStage2SpecChange(item.spec, true)}
-                              data-tooltip={
-                                item.remembered && item.suffix
-                                  ? `已記憶：${item.spec} ↔ ${item.suffix}`
-                                  : `快選規格 ${item.spec}`
+                            e.currentTarget.select();
+                          }}
+                          onChange={(e) => handleSpecInputChange(e.target.value)}
+                          onBlur={() => {
+                            if (!specFocusedRef.current) return;
+                            specFocusedRef.current = false;
+                            specHistoryPushedOnFocusRef.current = false;
+                            if (specDraft !== effectiveSpec) {
+                              handleStage2SpecChange(specDraft, {
+                                pushToHistory: false,
+                                forceAutoFillSuffix: true,
+                                recordMemory: true,
+                              });
+                            } else {
+                              commitSpecSuffixMemory(specDraft, effectivePartCodeSuffix);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              specFocusedRef.current = false;
+                              specHistoryPushedOnFocusRef.current = false;
+                              if (specDraft !== effectiveSpec) {
+                                handleStage2SpecChange(specDraft, {
+                                  pushToHistory: false,
+                                  forceAutoFillSuffix: true,
+                                  recordMemory: true,
+                                });
+                              } else {
+                                commitSpecSuffixMemory(specDraft, effectivePartCodeSuffix);
                               }
-                              data-tooltip-pos="top"
-                              className={`px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-semibold transition disabled:opacity-40 ${
-                                isActive
-                                  ? 'border-blue-600 bg-blue-600 text-white'
-                                  : item.remembered
-                                    ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
-                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-                              }`}
-                            >
-                              <span>{item.spec}</span>
-                              {item.remembered && item.suffix && (
-                                <span
-                                  className={`ml-1 text-[9px] ${
-                                    isActive ? 'text-blue-100' : 'text-indigo-500'
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              const initialVal = specInitialValueRef.current;
+                              specFocusedRef.current = false;
+                              specHistoryPushedOnFocusRef.current = false;
+                              setSpecDraft(initialVal);
+                              if (initialVal !== effectiveSpec) {
+                                handleStage2SpecChange(initialVal, {
+                                  pushToHistory: false,
+                                  forceAutoFillSuffix: false,
+                                  recordMemory: false,
+                                });
+                              }
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className={`w-full pl-2 ${
+                            displayedSpec && !allLocked ? 'pr-7' : 'pr-2'
+                          } py-1 rounded-lg border bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/25 ${
+                            !effectiveSpec.trim() ? 'border-amber-400' : 'border-slate-300'
+                          }`}
+                        />
+                        {displayedSpec && !allLocked && (
+                          <button
+                            type="button"
+                            aria-label="清除規格"
+                            title="清除規格"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={handleClearSpec}
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-200/80 active:scale-90 transition"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {COMMON_SPEC_PRESETS.map((token) => (
+                          <button
+                            key={`chain-${token}`}
+                            type="button"
+                            disabled={allLocked}
+                            onMouseDown={(e) => {
+                              if (specFocusedRef.current) e.preventDefault();
+                            }}
+                            onClick={() => handleAppendSpecToken(token)}
+                            data-tooltip={`接龍加入「${token}」`}
+                            data-tooltip-pos="top"
+                            className="px-2 py-0.5 rounded-full border border-slate-200 bg-white text-[10px] font-mono font-semibold text-slate-700 hover:bg-slate-100 hover:border-slate-300 active:scale-95 active:bg-blue-50 active:border-blue-400 active:text-blue-700 transition disabled:opacity-40"
+                          >
+                            {token}
+                          </button>
+                        ))}
+                      </div>
+                      {rememberedSpecQuickPicks.length > 0 && (
+                        <div className="pt-1 border-t border-slate-200/70 space-y-1">
+                          <div className="text-[9px] font-medium text-indigo-500">
+                            已記憶快選（點擊整組帶入規格與後 6 碼）
+                          </div>
+                          <div className="flex flex-wrap gap-1 max-h-14 overflow-y-auto no-scrollbar">
+                            {rememberedSpecQuickPicks.map((item) => {
+                              const isActive =
+                                normalizeSpecKey(effectiveSpec) === normalizeSpecKey(item.spec);
+                              return (
+                                <button
+                                  key={`mem-${item.spec}`}
+                                  type="button"
+                                  disabled={allLocked}
+                                  onClick={() => handleApplyRememberedSpec(item.spec)}
+                                  data-tooltip={`已記憶：${item.spec} ↔ ${item.suffix}`}
+                                  data-tooltip-pos="top"
+                                  className={`px-1.5 py-0.5 rounded-full border text-[10px] font-mono font-semibold transition active:scale-95 disabled:opacity-40 ${
+                                    isActive
+                                      ? 'border-indigo-500 bg-indigo-600 text-white'
+                                      : 'border-indigo-200 bg-indigo-50/90 text-indigo-800 hover:bg-indigo-100'
                                   }`}
                                 >
-                                  ·{item.suffix}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
+                                  <span>{item.spec}</span>
+                                  <span
+                                    className={`ml-1 text-[9px] ${
+                                      isActive ? 'text-indigo-100' : 'text-indigo-500'
+                                    }`}
+                                  >
+                                    ·{item.suffix}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {/* 6. 物料編號-後6碼（拆分為兩組 3 碼輸入框，與規格雙向聯動記憶；多選僅於同前3碼時開放） */}
