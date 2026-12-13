@@ -12,7 +12,6 @@ import type {
 } from '../types/block';
 import type { CanvasElement } from '../types/element';
 import {
-  classifyHexColor,
   extractVisibleSvgColors,
   getColorRoleFromColors,
   type ElementColorRole,
@@ -139,45 +138,22 @@ export function normalizeSpecKey(raw: string | undefined | null): string {
     .toUpperCase();
 }
 
-/** 依圖塊定義、覆寫設定與圖塊群，判定該圖塊於圖塊庫中是否為「有屬性圖塊（紅／藍）」 */
+/** 判定該圖塊定義是否可參與 6 項物料屬性編輯（排除圖框與繪圖區基礎圖元；不再區分有／無屬性圖塊） */
 export function resolveBlockHasMaterialAttrs(
   def: BlockDef | undefined,
-  blockMetadata: Record<string, BlockAttributesConfig> = {},
-  blockGroups: LibraryBlockGroup[] = []
+  _blockMetadata: Record<string, BlockAttributesConfig> = {},
+  _blockGroups: LibraryBlockGroup[] = []
 ): boolean {
   if (!def || def.isDrawShape || def.isFrame) return false;
-  if (NON_MATERIAL_ANNOTATION_IDS.has(def.id)) {
-    const meta = blockMetadata[def.id];
-    if (meta?.hasMaterialAttrs !== undefined) return Boolean(meta.hasMaterialAttrs);
-    return false;
-  }
-
-  const meta = blockMetadata[def.id];
-  if (meta?.hasMaterialAttrs !== undefined) return Boolean(meta.hasMaterialAttrs);
-
-  const ownerGroup = blockGroups.find((g) => g.memberIds.includes(def.id));
-  if (ownerGroup?.hasMaterialAttrs !== undefined) return Boolean(ownerGroup.hasMaterialAttrs);
-
-  if (def.hasMaterialAttrs !== undefined) return Boolean(def.hasMaterialAttrs);
-
-  // 未明確設定開關時，依預設顏色或原始 SVG 顏色語意自動判定（全紅／全藍 = 有屬性；其他顏色 = 無屬性）
-  const colorOverride = meta?.defaultColor || ownerGroup?.defaultColor || def.defaultColor;
-  if (colorOverride) {
-    const role = classifyHexColor(colorOverride);
-    return role === 'NEW' || role === 'EXISTING';
-  }
-
-  const svg = getBlockSvgContent(def, null, false);
-  const role = getColorRoleFromColors(extractVisibleSvgColors(svg));
-  return role === 'NEW' || role === 'EXISTING';
+  return true;
 }
 
 export interface ElementMaterialState {
-  /** 是否為有屬性圖塊（無屬性圖塊不顯示進階物料欄位、不提示未完成、不統計） */
+  /** 是否可編輯 6 項物料屬性（非圖框且非純手繪基礎圖元皆為 true） */
   hasMaterialAttrs: boolean;
-  /** 畫布實際顏色語意角色（NEW=紅、EXISTING=藍、OTHER=其他） */
+  /** 畫布實際顏色語意角色（僅供視覺參考，不再影響 BOM 判定） */
   colorRole: ElementColorRole;
-  /** 施工狀態：僅有屬性圖塊為 NEW（新設・紅）或 EXISTING（既設・藍） */
+  /** 施工狀態：集齊全部 6 項屬性為 NEW（新設零件・計入 BOM）；其餘未集齊一律為 EXISTING（既設・不計 BOM） */
   installStatus: 'NEW' | 'EXISTING' | 'NONE';
   /** 6 項屬性（階段 1 繼承 4 項 + 階段 2 補齊 2 項） */
   name: string;
@@ -188,13 +164,13 @@ export interface ElementMaterialState {
   categoryLabel: string;
   measureMode: BlockMeasureMode;
   spec: string;
-  /** 缺少的屬性欄位名稱清單（供未完成提示使用） */
+  /** 缺少的屬性欄位名稱清單（供貼圖區提示還差哪幾項即可轉為新設零件） */
   missingFields: string[];
-  /** 是否湊齊全部 6 項屬性（有效零件判定） */
+  /** 是否湊齊全部 6 項有效屬性（新設零件判定） */
   isCompletePart: boolean;
-  /** 是否應列入新設材料領料統計清單（有屬性 + 紅色新設 + 6項完整） */
+  /** 是否應列入新設材料領料統計清單（唯一依據：完整集齊全部 6 項屬性） */
   countsInBom: boolean;
-  /** 是否應顯示低調「屬性未完成」提示（有屬性但尚未填完 6 項，尤指規格／後5碼） */
+  /** 未集齊 6 屬性者一律視為正常「既設」，不顯示異常未完成警告 */
   showIncompleteHint: boolean;
 }
 
@@ -212,9 +188,10 @@ export function resolveCategoryDisplayLabel(
 }
 
 /**
- * 統一解析畫布上單一圖塊的 6 項物料屬性、新設/既設狀態與「有效零件」判定結果：
- * 供 CanvasViewport（未完成提示）、FloatingActionBar（進階屬性面板）與 bom.ts（新設領料統計）共用，
- * 確保所有介面與統計表 100% 一致。
+ * 統一解析畫布上單一圖塊的 6 項物料屬性與「新設零件 / 既設」判定結果：
+ * - 唯一判定標準：基礎 4 項（名稱、物料編號-前3碼、分類、單位）＋ 畫布後 2 項（規格、物料編號-後6碼）
+ *   完整集齊全部 6 項非空白有效值時，自動判定為「新設零件」並納入材料表（BOM）統計計數；
+ * - 凡未集齊 6 項屬性者，其餘一律視為「既設」（不計入材料表統計），不再依顏色或舊有屬性種類開關判定。
  */
 export function resolveElementMaterialState(
   el: CanvasElement,
@@ -259,53 +236,27 @@ export function resolveElementMaterialState(
   const meta = blockMetadata[def.id];
   const ownerGroup = blockGroups.find((g) => g.memberIds.includes(def.id));
 
-  // 判定是否為「有屬性圖塊」：
-  // 1. 若畫布實例已明確標記 hasMaterialAttrs，以實例為準（但若顏色已改為非紅/藍其他色則視為無屬性）
-  // 2. 否則以圖塊定義與顏色語意（紅/藍 = 有屬性，其他顏色 = 無屬性）判定
-  let hasMaterialAttrs = false;
-  if (NON_MATERIAL_ANNOTATION_IDS.has(def.id)) {
-    hasMaterialAttrs =
-      el.hasMaterialAttrs === true && (colorRole === 'NEW' || colorRole === 'EXISTING');
-  } else if (colorRole === 'OTHER') {
-    hasMaterialAttrs = false;
-  } else if (el.hasMaterialAttrs !== undefined) {
-    hasMaterialAttrs = Boolean(el.hasMaterialAttrs);
+  // 1. 名稱（階段 1 繼承：元素覆寫 > 個別圖塊覆寫 > 群組名稱 > 群組封面 > 圖塊定義；支援明確留白 ""）
+  let name = '';
+  if (el.blockName !== undefined) {
+    name = el.blockName.trim();
+  } else if (meta?.name !== undefined) {
+    name = meta.name.trim();
+  } else if (ownerGroup?.name !== undefined) {
+    name = ownerGroup.name.trim();
   } else {
-    hasMaterialAttrs =
-      resolveBlockHasMaterialAttrs(def, blockMetadata, blockGroups) ||
-      colorRole === 'NEW' ||
-      colorRole === 'EXISTING';
-  }
-
-  if (!hasMaterialAttrs) {
-    return {
-      ...emptyState,
-      colorRole,
-    };
-  }
-
-  const installStatus: 'NEW' | 'EXISTING' =
-    colorRole === 'EXISTING' ? 'EXISTING' : 'NEW';
-
-  // 1. 名稱（階段 1 繼承：元素覆寫 > 群組名稱 > 圖塊設定 > 圖塊定義）
-  let groupCoverName = '';
-  if (ownerGroup) {
-    if (ownerGroup.name?.trim()) {
-      groupCoverName = ownerGroup.name.trim();
-    } else if (ownerGroup.memberIds[0]) {
+    let groupCoverName = '';
+    if (ownerGroup?.memberIds[0]) {
       const coverId = ownerGroup.memberIds[0];
-      groupCoverName =
-        blockMetadata[coverId]?.name?.trim() ||
-        getDefById(coverId, customBlocks)?.name ||
-        '';
+      const coverMeta = blockMetadata[coverId];
+      if (coverMeta?.name !== undefined) {
+        groupCoverName = coverMeta.name.trim();
+      } else {
+        groupCoverName = getDefById(coverId, customBlocks)?.name || '';
+      }
     }
+    name = (groupCoverName || def.name || '').trim();
   }
-  const name =
-    (el.blockName || '').trim() ||
-    groupCoverName ||
-    (meta?.name || '').trim() ||
-    def.name ||
-    '';
 
   // 2 & 3. 物料編號-前3碼 & 物料編號-後6碼（完整相容新欄位與舊版單欄 partCode）
   const legacyFromEl = splitLegacyPartCode(el.partCode);
@@ -316,12 +267,18 @@ export function resolveElementMaterialState(
   let partCodePrefix = '';
   let partCodeSuffix = '';
   if (isTwoStageElement) {
+    const resolvedMetaPrefix =
+      meta?.partCodePrefix !== undefined
+        ? meta.partCodePrefix
+        : ownerGroup?.partCodePrefix !== undefined
+          ? ownerGroup.partCodePrefix
+          : def.partCodePrefix || legacyFromMeta.prefix;
     partCodePrefix = normalizePartCodeSegment(
-      el.partCodePrefix ||
-        meta?.partCodePrefix ||
-        ownerGroup?.partCodePrefix ||
-        def.partCodePrefix ||
-        legacyFromMeta.prefix
+      el.partCodePrefix !== undefined && el.partCodePrefix !== ''
+        ? el.partCodePrefix
+        : el.partCodePrefix === ''
+          ? ''
+          : resolvedMetaPrefix
     );
     partCodeSuffix = normalizePartCodeSegment(el.partCodeSuffix || '');
   } else if (el.partCode !== undefined) {
@@ -329,10 +286,11 @@ export function resolveElementMaterialState(
     partCodeSuffix = legacyFromEl.suffix;
   } else {
     partCodePrefix = normalizePartCodeSegment(
-      meta?.partCodePrefix ||
-        ownerGroup?.partCodePrefix ||
-        def.partCodePrefix ||
-        legacyFromMeta.prefix
+      meta?.partCodePrefix !== undefined
+        ? meta.partCodePrefix
+        : ownerGroup?.partCodePrefix !== undefined
+          ? ownerGroup.partCodePrefix
+          : def.partCodePrefix || legacyFromMeta.prefix
     );
     partCodeSuffix = legacyFromMeta.suffix;
   }
@@ -340,14 +298,19 @@ export function resolveElementMaterialState(
   const fullPartCode =
     partCodePrefix && partCodeSuffix ? `${partCodePrefix}-${partCodeSuffix}` : '';
 
-  // 4. 分類
-  const category = (
-    el.blockCategory ||
-    meta?.category ||
-    ownerGroup?.baseCategory ||
-    (def.category !== '_DRAW_' ? def.category : '') ||
-    ''
-  ).trim();
+  // 4. 分類（支援明確留白 ""，不影響右側圖塊庫所在頁籤）
+  let category = '';
+  if (el.blockCategory !== undefined) {
+    category = el.blockCategory.trim();
+  } else if (meta?.baseCategory !== undefined) {
+    category = meta.baseCategory.trim();
+  } else if (meta?.category !== undefined) {
+    category = meta.category.trim();
+  } else if (ownerGroup?.baseCategory !== undefined) {
+    category = ownerGroup.baseCategory.trim();
+  } else if (def.category && def.category !== '_DRAW_') {
+    category = def.category.trim();
+  }
   const categoryLabel = resolveCategoryDisplayLabel(category, customCategories);
 
   // 5. 單位（M / 只）
@@ -361,7 +324,7 @@ export function resolveElementMaterialState(
   // 6. 規格（貼圖區畫布進階屬性補齊）
   const spec = (el.diameter ?? '').trim();
 
-  // 完整零件判定：全部 6 項必須齊全
+  // 新設零件判定：全部 6 項必須為有效非空白值
   const missingFields: string[] = [];
   if (!name) missingFields.push('名稱');
   if (!partCodePrefix) missingFields.push('物料編號-前3碼');
@@ -371,8 +334,9 @@ export function resolveElementMaterialState(
   if (!partCodeSuffix) missingFields.push('物料編號-後6碼');
 
   const isCompletePart = missingFields.length === 0;
-  const countsInBom = isCompletePart && installStatus === 'NEW';
-  const showIncompleteHint = !isCompletePart;
+  const installStatus: 'NEW' | 'EXISTING' = isCompletePart ? 'NEW' : 'EXISTING';
+  const countsInBom = isCompletePart;
+  const showIncompleteHint = false;
 
   return {
     hasMaterialAttrs: true,

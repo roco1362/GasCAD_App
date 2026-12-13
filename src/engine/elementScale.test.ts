@@ -134,26 +134,37 @@ describe('非「紅・新設」物件等比例放大縮小', () => {
     expect(minClamp.leadScalePercent).toBe(10);
   });
 
-  it('藍（既設）與其他顏色物件縮放後仍不計入新設 BOM 統計', () => {
-    const scaledBlue = makeEl('pe_ball_valve', {
+  it('未集齊 6 屬性（既設）物件縮放後不計入 BOM；集齊 6 屬性新設零件不論顏色仍正常計入', () => {
+    const scaledIncompleteBlue = makeEl('pe_ball_valve', {
       id: 'bv1',
       strokeColor: '#1d4ed8',
-      installStatus: 'EXISTING',
-      partCodePrefix: 'B020',
-      partCodeSuffix: '00050',
-      partCode: 'B020-00050',
+      partCodePrefix: 'B02',
+      partCodeSuffix: '',
       diameter: 'Ø50',
-      hasMaterialAttrs: true,
       scale: 2.0,
     });
-    const scaledOther = makeEl('pe_ball_valve', {
+    const scaledIncompleteOther = makeEl('pe_ball_valve', {
       id: 'ov1',
       strokeColor: '#16a34a',
       scale: 0.5,
     });
+    const scaledCompleteBlue = makeEl('pe_ball_valve', {
+      id: 'bv2',
+      strokeColor: '#1d4ed8',
+      partCodePrefix: 'B02',
+      partCodeSuffix: '000050',
+      partCode: 'B02-000050',
+      diameter: 'Ø50',
+      scale: 1.5,
+    });
 
-    const bom = generateBomSummary([scaledBlue, scaledOther]);
-    expect(bom.totalFittingCount).toBe(0);
+    const bom = generateBomSummary([
+      scaledIncompleteBlue,
+      scaledIncompleteOther,
+      scaledCompleteBlue,
+    ]);
+    expect(bom.totalFittingCount).toBe(1);
+    expect(bom.fittings[0]?.partCode).toBe('B02-000050');
     expect(bom.unnumberedRedCount).toBe(0);
     expect(bom.pipes.length).toBe(0);
   });

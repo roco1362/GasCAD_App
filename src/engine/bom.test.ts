@@ -37,9 +37,9 @@ function makeEl(defId: string, patch: Partial<CanvasElement> = {}): CanvasElemen
 }
 
 describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
-  it('BOM 只計算全紅且已填寫編號的圖塊；管線強制以標示文字長度計量（排除畫布繪製長度）', () => {
+  it('BOM 唯一依據為「集齊全部 6 項屬性」（不限顏色），未集齊者視為既設不計入；管線強制以標示文字長度計量', () => {
     const els: CanvasElement[] = [
-      // 全紅且有編號的管線（畫布長 9.5M，但標示文字為 PE Ø25-3.5 -> 強制計入 3.5M）
+      // 集齊 6 項屬性的管線（畫布長 9.5M，但標示文字為 PE Ø25-3.5 -> 強制計入 3.5M）
       makeEl('pe_pipe_iso', {
         id: 'p1',
         partCode: 'P-PE25',
@@ -47,14 +47,15 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
         customText: 'PE Ø25-3.5',
         pipeLabelLength: '3.5',
       }),
-      // 藍色既設管線即使有編號與標示文字也不計入 BOM
+      // 缺少後 6 碼（未集齊 6 屬性）-> 視為既設，不計入 BOM
       makeEl('pe_existing_pipe', {
         id: 'p2',
-        partCode: 'P-EX100',
+        partCodePrefix: 'G01',
+        partCodeSuffix: '',
         lengthM: 5.0,
         customText: 'PE Ø100-5.0',
       }),
-      // 改成綠色的管線即使有編號與標示文字也不計入 BOM
+      // 綠色但完整集齊 6 項屬性的管線 -> 依純 6 屬性規則計入 2.0M
       makeEl('pe_pipe_iso', {
         id: 'p3',
         partCode: 'P-PE25',
@@ -62,37 +63,37 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
         customText: 'PE Ø25-2.0',
         strokeColor: '#16a34a',
       }),
-      // 全紅但沒有編號的管線 -> 不記錄 BOM（僅計入 unnumberedRedCount）
+      // 未填物料編號的管線 -> 視為既設，不計入 BOM
       makeEl('pe_pipe_iso', { id: 'p4', partCode: '', lengthM: 4.0, customText: 'PE Ø25-4.0' }),
 
-      // 全紅且有編號的零件（個體）-> 計入 1 只
+      // 集齊 6 項屬性的零件（個體）-> 計入 1 只
       makeEl('pe_ball_valve', { id: 'f1', partCode: 'F-BV25' }),
-      // 全紅球塞閥改為藍色（既設）-> 不計入 BOM
+      // 藍色但同樣集齊 6 項屬性 -> 依純 6 屬性規則計入 1 只
       makeEl('pe_ball_valve', { id: 'f2', partCode: 'F-BV25', strokeColor: '#1d4ed8' }),
-      // 多色圖塊（小閥箱原色含灰）即使有編號也非全紅 -> 不計入 BOM
+      // 多色圖塊（小閥箱原色含灰）集齊 6 項屬性 -> 計入 1 只
       makeEl('valve_box_small', { id: 'f3', partCode: 'F-VB01' }),
-      // 多色圖塊改成全紅且有編號 -> 計入 1 只
-      makeEl('valve_box_small', { id: 'f4', partCode: 'F-VB01', strokeColor: '#dc2626' }),
-      // 全紅但沒有編號的零件 -> 不記錄 BOM（計入 unnumberedRedCount）
+      // 缺少規格（diameter=''）-> 視為既設，不計入 BOM
+      makeEl('valve_box_small', { id: 'f4', partCode: 'F-VB01', diameter: '' }),
+      // 未填物料編號的零件 -> 視為既設，不計入 BOM
       makeEl('pe_elbow_90', { id: 'f5', partCode: '' }),
     ];
 
     const summary = generateBomSummary(els);
 
-    expect(summary.totalNewPipeM).toBeCloseTo(3.5, 2);
+    expect(summary.totalNewPipeM).toBeCloseTo(5.5, 2); // 3.5 + 2.0
     expect(summary.totalExistingPipeM).toBe(0);
-    expect(summary.totalFittingCount).toBe(2); // F-BV25 (1) + F-VB01 (1)
-    expect(summary.unnumberedRedCount).toBe(2); // p4 + f5
+    expect(summary.totalFittingCount).toBe(3); // F-BV25 (2) + F-VB01 (1)
+    expect(summary.unnumberedRedCount).toBe(0);
     expect(summary.unlabeledPipeCount).toBe(0);
     expect(summary.fittings.map((f) => `${f.partCode}:${f.count}`)).toEqual([
-      'F-BV25:1',
+      'F-BV25:2',
       'F-VB01:1',
     ]);
 
     const txt = formatBomAsText('測試案件', summary);
     expect(txt).toContain('P-PE25');
     expect(txt).toContain('F-BV25');
-    expect(txt).not.toContain('P-EX100');
+    expect(txt).not.toContain('G01');
 
     const csv = formatBomAsCsv(summary);
     expect(csv.startsWith('\uFEFF')).toBe(true);
@@ -130,7 +131,7 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
     expect(row50?.count).toBe(1);
   });
 
-  it('自訂圖塊展開後的群組：僅當圖塊內所有線段皆為全紅且填寫編號才計入 BOM', () => {
+  it('自訂圖塊展開後的群組：唯一依據為是否集齊 6 項屬性（不限顏色），未集齊視為既設不計入 BOM', () => {
     const scaleCtx = { scaleCm: 1, scaleM: 1 };
     const redLine1 = makeEl('draw_line', {
       id: 'dl1',
@@ -151,7 +152,7 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
     const customRec = buildCustomBlockFromElements([redLine1, redLine2], 'PE', scaleCtx, [])!;
     customRec.name = '自訂十字接頭';
 
-    // 實例 1：全紅 + 有編號 -> 計入 1 只
+    // 實例 1：集齊全部 6 項屬性（含藍色線段也不影響）-> 計入 1 只
     const inst1A = makeEl('draw_line', {
       id: 'c1a',
       groupId: 'grp_1',
@@ -166,16 +167,17 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
       sourceBlockId: customRec.id,
       sourceBlockName: customRec.name,
       partCode: 'CUST-01',
-      strokeColor: '#dc2626',
+      strokeColor: '#1d4ed8',
     });
 
-    // 實例 2：其中一條線為藍色（非全紅）-> 不計入
+    // 實例 2：未填完整物料編號（缺後6碼）-> 視為既設，不計入
     const inst2A = makeEl('draw_line', {
       id: 'c2a',
       groupId: 'grp_2',
       sourceBlockId: customRec.id,
       sourceBlockName: customRec.name,
-      partCode: 'CUST-01',
+      partCodePrefix: 'A01',
+      partCodeSuffix: '',
       strokeColor: '#dc2626',
     });
     const inst2B = makeEl('draw_line', {
@@ -183,8 +185,9 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
       groupId: 'grp_2',
       sourceBlockId: customRec.id,
       sourceBlockName: customRec.name,
-      partCode: 'CUST-01',
-      strokeColor: '#1d4ed8',
+      partCodePrefix: 'A01',
+      partCodeSuffix: '',
+      strokeColor: '#dc2626',
     });
 
     const summary = generateBomSummary([inst1A, inst1B, inst2A, inst2B], [customRec]);

@@ -1,4 +1,4 @@
-import { getBlockSvgContent, getDefById } from '../data/blocks';
+import { getDefById } from '../data/blocks';
 import type {
   BlockAttributesConfig,
   CustomBlockRecord,
@@ -6,7 +6,6 @@ import type {
   LibraryBlockGroup,
 } from '../types/block';
 import type { CanvasElement } from '../types/element';
-import { extractVisibleSvgColors, getColorRoleFromColors } from './elementColor';
 import { parsePipeLengthFromLabel } from './geometry';
 import {
   combinePartCode,
@@ -169,10 +168,10 @@ function addFittingCount(
 
 /**
  * 計算材料統計表 (BOM)：
- * 1. 只計算「有屬性圖塊」且狀態為「新設（全紅）」之圖塊；既設（藍）與無屬性／其他顏色圖塊不計入領料統計
- * 2. 需湊齊全部 6 項物料屬性（名稱、前4碼、後5碼、分類、單位、規格）才算 1 個有效零件
- * 3. 以完整物料編號（前4碼-後5碼）作為唯一累計鍵
- * 4. 圖塊群的階段 1 基礎 4 項屬性自動繼承至群內成員
+ * 1. 唯一計數依據：基礎 4 項（名稱、前3碼、分類、單位）＋ 畫布後 2 項（規格、後6碼）完整集齊全部 6 項非空白有效值時，
+ *    自動判定為「新設零件」並納入材料表統計；凡未集齊 6 項屬性者，其餘一律視為「既設」（不計入材料表）
+ * 2. 以完整物料編號（前3碼-後6碼）作為唯一累計鍵
+ * 3. 圖塊群的基礎 4 項屬性自動繼承至群內成員
  * （呼叫端應傳入「出圖區遮罩範圍內」的圖塊集合）
  */
 export function generateBomSummary(
@@ -190,14 +189,14 @@ export function generateBomSummary(
     string,
     { blockId: string; fallbackName: string; members: CanvasElement[] }
   >();
-  let unnumberedRedCount = 0;
+  const unnumberedRedCount = 0;
   let unlabeledPipeCount = 0;
 
   for (const el of elements) {
     const def = getDefById(el.defId, customBlocks);
     if (!def || def.isFrame || el.defId === 'draw_fill_region') continue;
 
-    // 收集由自訂圖塊展開置入的畫布群組／單件實例，於下方統一檢驗該圖塊內所有物件是否「全紅」
+    // 收集由自訂圖塊展開置入的畫布群組／單件實例（向下相容舊資料）
     if (el.sourceBlockId) {
       const instanceKey = el.groupId
         ? `grp:${el.groupId}|blk:${el.sourceBlockId}`
@@ -222,14 +221,8 @@ export function generateBomSummary(
       blockGroups,
       customCategories,
     });
-    // 無屬性圖塊（其他顏色）或既設（藍）不列入新設領料統計
-    if (!matState.hasMaterialAttrs || matState.installStatus !== 'NEW') continue;
-
-    // 6 項物料屬性尚未填完的新設圖塊不計入 BOM（累計提示數）
-    if (!matState.countsInBom) {
-      unnumberedRedCount += 1;
-      continue;
-    }
+    // 僅集齊全部 6 項有效屬性者判定為「新設零件」並計入 BOM；其餘未集齊者一律視為「既設」不計入
+    if (!matState.countsInBom) continue;
 
     const meta = blockMetadata[def.id];
     const material = (el.material || meta?.material || def.material || '').trim();
@@ -259,7 +252,7 @@ export function generateBomSummary(
   }
 
   // 統計由手繪／基礎圖形組成的自訂圖塊展開實例（向下相容舊資料）：
-  // 僅當圖塊內所有物件皆為全紅且具備完整 6 項屬性時才計入 BOM
+  // 唯一依據：集齊全部 6 項有效屬性即判定為新設零件並計入 BOM，其餘視為既設不計入
   for (const instance of customBlockInstances.values()) {
     const allDrawShapes = instance.members.every((m) => {
       const mDef = getDefById(m.defId, customBlocks);
@@ -267,19 +260,7 @@ export function generateBomSummary(
     });
     if (!allDrawShapes) continue;
 
-    const allColors: string[] = [];
-    for (const member of instance.members) {
-      const mDef = getDefById(member.defId, customBlocks);
-      if (!mDef) continue;
-      const svg = getBlockSvgContent(mDef, member, false);
-      allColors.push(...extractVisibleSvgColors(svg));
-    }
-
-    if (getColorRoleFromColors(allColors) !== 'NEW') continue;
-
     const lead = instance.members[0];
-    if (lead.hasMaterialAttrs === false) continue;
-
     const latestDef = getDefById(instance.blockId, customBlocks);
     const meta = blockMetadata[instance.blockId];
     const ownerGroup = blockGroups.find((g) => g.memberIds.includes(instance.blockId));
@@ -290,17 +271,22 @@ export function generateBomSummary(
       lead.partCodePrefix !== undefined || lead.partCodeSuffix !== undefined;
     const prefix = normalizePartCodeSegment(
       isTwoStage
-        ? lead.partCodePrefix ||
-            meta?.partCodePrefix ||
-            ownerGroup?.partCodePrefix ||
-            latestDef?.partCodePrefix ||
-            legacyDef.prefix
+        ? lead.partCodePrefix !== undefined && lead.partCodePrefix !== ''
+          ? lead.partCodePrefix
+          : lead.partCodePrefix === ''
+            ? ''
+            : meta?.partCodePrefix !== undefined
+              ? meta.partCodePrefix
+              : ownerGroup?.partCodePrefix !== undefined
+                ? ownerGroup.partCodePrefix
+                : latestDef?.partCodePrefix || legacyDef.prefix
         : lead.partCode !== undefined
           ? legacyLead.prefix
-          : meta?.partCodePrefix ||
-            ownerGroup?.partCodePrefix ||
-            latestDef?.partCodePrefix ||
-            legacyDef.prefix
+          : meta?.partCodePrefix !== undefined
+            ? meta.partCodePrefix
+            : ownerGroup?.partCodePrefix !== undefined
+              ? ownerGroup.partCodePrefix
+              : latestDef?.partCodePrefix || legacyDef.prefix
     );
     const suffix = normalizePartCodeSegment(
       isTwoStage
@@ -318,16 +304,25 @@ export function generateBomSummary(
       blockMetadata
     );
     const blockName =
-      (lead.blockName || '').trim() ||
-      groupSharedName ||
-      (meta?.name || '').trim() ||
-      latestDef?.name ||
-      instance.fallbackName;
+      lead.blockName !== undefined
+        ? lead.blockName.trim()
+        : meta?.name !== undefined
+          ? meta.name.trim()
+          : ownerGroup?.name !== undefined
+            ? ownerGroup.name.trim()
+            : (groupSharedName || latestDef?.name || instance.fallbackName || '').trim();
     const rawCat =
-      lead.blockCategory ||
-      meta?.category ||
-      ownerGroup?.baseCategory ||
-      (latestDef?.category && latestDef.category !== '_DRAW_' ? latestDef.category : '');
+      lead.blockCategory !== undefined
+        ? lead.blockCategory.trim()
+        : meta?.baseCategory !== undefined
+          ? meta.baseCategory.trim()
+          : meta?.category !== undefined
+            ? meta.category.trim()
+            : ownerGroup?.baseCategory !== undefined
+              ? ownerGroup.baseCategory.trim()
+              : latestDef?.category && latestDef.category !== '_DRAW_'
+                ? latestDef.category.trim()
+                : '';
     const category = resolveCategoryDisplayName(rawCat, customCategories);
     const material = (lead.material || meta?.material || latestDef?.material || '').trim();
     const diameter = (lead.diameter || meta?.spec || latestDef?.diameter || '').trim();
@@ -338,8 +333,8 @@ export function generateBomSummary(
       latestDef?.measureMode ||
       'UNIT';
 
-    if (!fullPartCode || !blockName || !rawCat || !diameter) {
-      unnumberedRedCount += 1;
+    // 未集齊全部 6 項屬性 -> 視為既設，不計入 BOM
+    if (!fullPartCode || !blockName || !rawCat || !diameter || !measureMode) {
       continue;
     }
 
@@ -405,7 +400,7 @@ export function formatBomAsText(projectName: string, summary: BomSummary): strin
     `【瓦斯竣工圖材料統計表 (BOM)】`,
     `案件名稱：${projectName}`,
     `產生時間：${new Date().toLocaleString('zh-TW')}`,
-    `統計範圍：僅計出圖區遮罩內之新設（紅）且 6 項物料屬性完整圖塊（管線長度依標示文字「-」後方數值計量，排除畫布繪製線長）`,
+    `統計範圍：僅計出圖區遮罩內集齊全部 6 項物料屬性之新設零件（未集齊者視為既設不計入；管線長度依標示文字「-」後方數值計量，排除畫布繪製線長）`,
     ``,
     `一、管線長度彙總（M）`,
   ];

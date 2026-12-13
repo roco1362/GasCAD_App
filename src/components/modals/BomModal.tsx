@@ -82,7 +82,7 @@ export function BomModal() {
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-800">出圖區材料統計表 (BOM)</h3>
               <p className="text-[11px] text-slate-500 truncate max-w-md">
-                {projectName} · 僅統計遮罩內「新設（紅）且 6 項屬性完整」有效零件；管線強制依標示文字長度計量
+                {projectName} · 僅統計遮罩內「集齊全部 6 項屬性」之新設零件（未集齊者視為既設不計入）；管線依標示文字長度計量
               </p>
             </div>
           </div>
@@ -92,7 +92,7 @@ export function BomModal() {
         </div>
 
         <div className="p-4 overflow-y-auto text-xs space-y-4">
-          {/* 摘要數字卡（BOM 僅計算新設・紅且 6 項屬性齊全之有效零件） */}
+          {/* 摘要數字卡（BOM 唯一依據：遮罩內集齊全部 6 項屬性之新設零件） */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-xl bg-red-50 border border-red-100 p-2.5">
               <div className="text-[10px] text-red-700 font-semibold">新設管長合計 (M數・依標示文字)</div>
@@ -108,20 +108,11 @@ export function BomModal() {
             </div>
           </div>
 
-          {summary.unnumberedRedCount > 0 && (
-            <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200/80 px-3 py-2 text-[11px] text-amber-800">
-              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
-              <span>
-                遮罩區內另有 <strong className="font-mono">{summary.unnumberedRedCount}</strong> 個新設（紅）有屬性圖塊<strong>屬性未完成</strong>（尚缺規格或物料編號後 6 碼等 6 項欄位），依規則暫不計入領料統計；請於貼圖區點選圖塊補齊後自動統計。
-              </span>
-            </div>
-          )}
-
           {summary.unlabeledPipeCount > 0 && (
             <div className="flex items-start gap-2 rounded-xl bg-sky-50 border border-sky-200/80 px-3 py-2 text-[11px] text-sky-900">
               <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-sky-600" />
               <span>
-                另有 <strong className="font-mono">{summary.unlabeledPipeCount}</strong> 段新設（紅）管線<strong>尚未填入標示長度</strong>（已強制排除畫布繪製線長並計為 <span className="font-mono font-semibold">0.00 M</span>）；請於貼圖區圖塊屬性面板輸入標示長度數值（例：<span className="font-mono">3.0</span>）。
+                另有 <strong className="font-mono">{summary.unlabeledPipeCount}</strong> 段新設管線<strong>尚未填入標示長度</strong>（已強制排除畫布繪製線長並計為 <span className="font-mono font-semibold">0.00 M</span>）；請於貼圖區圖塊屬性面板輸入標示長度數值（例：<span className="font-mono">3.0</span>）。
               </span>
             </div>
           )}
@@ -132,7 +123,7 @@ export function BomModal() {
               一、管線長度明細（M · 同物料編號累計 · 僅計標示文字 <span className="font-mono">-</span> 後方長度）
             </h4>
             {summary.pipes.length === 0 ? (
-              <p className="text-slate-400 py-2">遮罩區內尚無 6 項屬性齊全之新設（紅）管線圖塊。</p>
+              <p className="text-slate-400 py-2">遮罩區內尚無集齊全部 6 項屬性之新設管線圖塊。</p>
             ) : (
               <table className="w-full border-collapse border border-slate-200 text-[11px]">
                 <thead>
@@ -178,7 +169,7 @@ export function BomModal() {
           <div>
             <h4 className="font-bold text-slate-700 mb-1.5">二、零件數量統計（只 · 同物料編號累計）</h4>
             {summary.fittings.length === 0 ? (
-              <p className="text-slate-400 py-2">遮罩區內尚無 6 項屬性齊全之新設（紅）零件圖塊。</p>
+              <p className="text-slate-400 py-2">遮罩區內尚無集齊全部 6 項屬性之新設零件圖塊。</p>
             ) : (
               <table className="w-full border-collapse border border-slate-200 text-[11px]">
                 <thead>

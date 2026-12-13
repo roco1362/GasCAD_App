@@ -1,11 +1,9 @@
-import { Layers, RotateCcw, SlidersHorizontal, Tag, X } from 'lucide-react';
+import { Layers, SlidersHorizontal, Tag, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ELEMENT_COLOR_PRESETS } from '../../constants/canvas';
 import { getDefById } from '../../data/blocks';
 import {
   isValidPartCodePrefix,
   normalizePartCodeSegment,
-  resolveBlockHasMaterialAttrs,
   sanitizePartCodePrefixInput,
   splitLegacyPartCode,
 } from '../../engine/materialCatalog';
@@ -25,8 +23,6 @@ interface BlockAttributesModalProps {
   onClose: () => void;
   onSaved?: (message: string) => void;
 }
-
-const OTHER_SWATCHES = ELEMENT_COLOR_PRESETS.filter((p) => p.role === 'OTHER');
 
 export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttributesModalProps) {
   const customBlocks = useLibraryStore((s) => s.customBlocks);
@@ -70,12 +66,10 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
     return resolveEffectiveBlockDef(base, blockMetadata, blockGroups);
   }, [target, ownerGroup, customBlocks, blockMetadata, blockGroups]);
 
-  const [hasMaterialAttrs, setHasMaterialAttrs] = useState(true);
   const [name, setName] = useState('');
   const [partCodePrefix, setPartCodePrefix] = useState('');
   const [prefixError, setPrefixError] = useState<string | null>(null);
-  const [defaultColor, setDefaultColor] = useState<string>('');
-  const [category, setCategory] = useState<Exclude<LibraryCategoryId, 'FAVORITES'>>('PE');
+  const [category, setCategory] = useState<Exclude<LibraryCategoryId, 'FAVORITES'> | ''>('');
   const [measureMode, setMeasureMode] = useState<BlockMeasureMode>('UNIT');
 
   const storedNameRef = useRef('');
@@ -83,55 +77,44 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
 
   useEffect(() => {
     if (!target) return;
-    const fallbackCat = categoryOptions[0]?.id || 'PE';
 
     if (target.kind === 'group') {
       if (!ownerGroup) return;
-      const inferredHasAttrs =
-        ownerGroup.hasMaterialAttrs !== undefined
-          ? Boolean(ownerGroup.hasMaterialAttrs)
-          : resolvedBlock
-            ? resolveBlockHasMaterialAttrs(resolvedBlock, blockMetadata, blockGroups)
-            : true;
-      setHasMaterialAttrs(inferredHasAttrs);
 
-      const nextName = ownerGroup.name?.trim() || resolvedBlock?.name || '';
+      const nextName =
+        ownerGroup.name !== undefined ? ownerGroup.name.trim() : resolvedBlock?.name || '';
       setName(nextName);
       storedNameRef.current = nextName;
 
       const legacy = splitLegacyPartCode(resolvedBlock?.partCode);
       const nextPrefix = sanitizePartCodePrefixInput(
         normalizePartCodeSegment(
-          ownerGroup.partCodePrefix || resolvedBlock?.partCodePrefix || legacy.prefix
+          ownerGroup.partCodePrefix !== undefined
+            ? ownerGroup.partCodePrefix
+            : resolvedBlock?.partCodePrefix || legacy.prefix
         )
       );
       setPartCodePrefix(nextPrefix);
       storedPrefixRef.current = nextPrefix;
       setPrefixError(null);
 
-      const validCat =
-        ownerGroup.baseCategory ||
-        (ownerGroup.category && ownerGroup.category !== 'FAVORITES'
-          ? (ownerGroup.category as Exclude<LibraryCategoryId, 'FAVORITES'>)
-          : fallbackCat);
+      const validCat: Exclude<LibraryCategoryId, 'FAVORITES'> | '' =
+        ownerGroup.baseCategory !== undefined
+          ? ownerGroup.baseCategory
+          : ownerGroup.category && ownerGroup.category !== 'FAVORITES'
+            ? (ownerGroup.category as Exclude<LibraryCategoryId, 'FAVORITES'>)
+            : '';
       setCategory(validCat);
       setMeasureMode(
         ownerGroup.measureMode ||
           resolvedBlock?.measureMode ||
           (resolvedBlock?.isResizablePipe || resolvedBlock?.isScalablePipe ? 'METER' : 'UNIT')
       );
-      setDefaultColor(ownerGroup.defaultColor || resolvedBlock?.defaultColor || '');
       return;
     }
 
     if (resolvedBlock) {
       const meta = blockMetadata[resolvedBlock.id];
-      const inferredHasAttrs = resolveBlockHasMaterialAttrs(
-        resolvedBlock,
-        blockMetadata,
-        blockGroups
-      );
-      setHasMaterialAttrs(inferredHasAttrs);
 
       const nextName = resolvedBlock.name || '';
       setName(nextName);
@@ -145,17 +128,25 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
       storedPrefixRef.current = nextPrefix;
       setPrefixError(null);
 
-      const rawCat = meta?.category || ownerGroup?.baseCategory || resolvedBlock.category;
-      const validCat =
-        rawCat && rawCat !== '_DRAW_' && rawCat !== 'FAVORITES'
-          ? (rawCat as Exclude<LibraryCategoryId, 'FAVORITES'>)
-          : fallbackCat;
+      let validCat: Exclude<LibraryCategoryId, 'FAVORITES'> | '' = '';
+      if (meta?.baseCategory !== undefined) {
+        validCat = meta.baseCategory;
+      } else if (meta?.category !== undefined) {
+        validCat = meta.category;
+      } else if (ownerGroup?.baseCategory !== undefined) {
+        validCat = ownerGroup.baseCategory;
+      } else if (
+        resolvedBlock.category &&
+        resolvedBlock.category !== '_DRAW_' &&
+        resolvedBlock.category !== 'FAVORITES'
+      ) {
+        validCat = resolvedBlock.category as Exclude<LibraryCategoryId, 'FAVORITES'>;
+      }
       setCategory(validCat);
       setMeasureMode(
         resolvedBlock.measureMode ||
           (resolvedBlock.isResizablePipe || resolvedBlock.isScalablePipe ? 'METER' : 'UNIT')
       );
-      setDefaultColor(resolvedBlock.defaultColor || '');
     }
   }, [target, ownerGroup, resolvedBlock, blockGroups, blockMetadata, categoryOptions]);
 
@@ -169,22 +160,22 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
     patch: {
       name?: string;
       partCodePrefix?: string;
-      category?: Exclude<LibraryCategoryId, 'FAVORITES'>;
+      baseCategory?: Exclude<LibraryCategoryId, 'FAVORITES'> | '';
       measureMode?: BlockMeasureMode;
-      hasMaterialAttrs?: boolean;
-      defaultColor?: string;
     },
     toastMessage?: string
   ) => {
     if (isGroupTarget && ownerGroup) {
       updateBlockGroupBaseAttributes(ownerGroup.id, patch);
     } else if (resolvedBlock) {
+      const nextBaseCat = patch.baseCategory;
       const shouldUpdateSidebarCategory =
-        patch.category !== undefined && (!ownerGroup || patch.category === ownerGroup.category);
-      const { category: nextCat, ...restPatch } = patch;
+        nextBaseCat !== undefined &&
+        nextBaseCat !== '' &&
+        (!ownerGroup || nextBaseCat === ownerGroup.category);
       updateBlockMetadata(resolvedBlock.id, {
-        ...restPatch,
-        ...(shouldUpdateSidebarCategory && nextCat ? { category: nextCat } : {}),
+        ...patch,
+        ...(shouldUpdateSidebarCategory && nextBaseCat ? { category: nextBaseCat } : {}),
       });
     }
 
@@ -193,32 +184,15 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
     }
   };
 
-  const handleToggleHasAttrs = (nextVal: boolean) => {
-    setHasMaterialAttrs(nextVal);
-    if (!nextVal) {
-      setPrefixError(null);
-    }
-    const nextColor = nextVal ? '' : defaultColor || '#334155';
-    setDefaultColor(nextColor);
-    persistPatch(
-      {
-        hasMaterialAttrs: nextVal,
-        defaultColor: nextColor,
-      },
-      nextVal ? '已切換為「有屬性圖塊（計入 BOM）」' : '已切換為「無屬性圖塊（不計 BOM）」'
-    );
-  };
-
   const commitName = () => {
     const trimmed = name.trim();
     if (trimmed === storedNameRef.current) return;
-    if (!trimmed) {
-      setName(storedNameRef.current);
-      return;
-    }
     storedNameRef.current = trimmed;
     setName(trimmed);
-    persistPatch({ name: trimmed }, `已儲存名稱「${trimmed}」`);
+    persistPatch(
+      { name: trimmed },
+      trimmed ? `已儲存名稱「${trimmed}」` : '已清除名稱（未集齊 6 屬性將視為既設）'
+    );
   };
 
   const commitPrefix = () => {
@@ -231,7 +205,10 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
     setPrefixError(null);
     if (clean === storedPrefixRef.current) return;
     storedPrefixRef.current = clean;
-    persistPatch({ partCodePrefix: clean }, clean ? `已儲存物料編號-前3碼「${clean}」` : undefined);
+    persistPatch(
+      { partCodePrefix: clean },
+      clean ? `已儲存物料編號-前3碼「${clean}」` : '已清除物料編號-前3碼'
+    );
   };
 
   return (
@@ -279,188 +256,21 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
             </div>
           )}
 
-          {/* 圖塊種類切換：有屬性圖塊（計入 BOM） vs 無屬性圖塊（不計 BOM） */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
-              圖塊種類
-            </label>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleToggleHasAttrs(true)}
-                className={`px-2.5 py-2 rounded-xl border text-left transition ${
-                  hasMaterialAttrs
-                    ? 'border-blue-500 bg-blue-50/80 text-blue-900 ring-1 ring-blue-400/70'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 font-bold text-[11px]">
-                  <span className="w-2.5 h-2.5 rounded-full bg-blue-600 shrink-0" />
-                  <span>有屬性圖塊</span>
-                </div>
-                <div className="text-[10px] opacity-80 mt-0.5">計入 BOM · 具基礎 4 項屬性</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggleHasAttrs(false)}
-                className={`px-2.5 py-2 rounded-xl border text-left transition ${
-                  !hasMaterialAttrs
-                    ? 'border-slate-700 bg-slate-100 text-slate-900 ring-1 ring-slate-400/70'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 font-bold text-[11px]">
-                  <span className="w-2.5 h-2.5 rounded-full bg-slate-500 shrink-0" />
-                  <span>無屬性圖塊</span>
-                </div>
-                <div className="text-[10px] opacity-80 mt-0.5">不計 BOM · 無物料屬性</div>
-              </button>
+          {/* 基礎物料屬性（4 項・即時自動回存，皆可自由填寫或留白） */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                <Tag className="w-3.5 h-3.5 text-blue-600" />
+                <span>基礎物料屬性（4 項・即時自動回存）</span>
+              </span>
+              <span className="text-[10px] text-slate-400">例：GIP管 / A01 / GIP / M</span>
             </div>
-          </div>
 
-          {hasMaterialAttrs ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                  <Tag className="w-3.5 h-3.5 text-blue-600" />
-                  <span>基礎物料屬性（4 項・即時自動回存）</span>
-                </span>
-                <span className="text-[10px] text-slate-400">例：GIP管 / A01 / GIP / M</span>
-              </div>
-
-              {/* 1. 名稱 + 2. 物料編號-前3碼 */}
-              <div className="grid grid-cols-5 gap-2">
-                <div className="col-span-3">
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    1. 名稱
-                  </label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    onBlur={commitName}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        commitName();
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        setName(storedNameRef.current);
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    placeholder="例：GIP管"
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    2. 物料編號-前3碼
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={3}
-                    value={partCodePrefix}
-                    onChange={(e) => {
-                      const next = sanitizePartCodePrefixInput(e.target.value);
-                      setPartCodePrefix(next);
-                      if (prefixError && (!next || isValidPartCodePrefix(next))) {
-                        setPrefixError(null);
-                      }
-                    }}
-                    onBlur={commitPrefix}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        commitPrefix();
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        setPartCodePrefix(storedPrefixRef.current);
-                        setPrefixError(null);
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    placeholder="例：A01"
-                    aria-invalid={Boolean(prefixError)}
-                    className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 ${
-                      prefixError
-                        ? 'border-rose-500 ring-2 ring-rose-500/20 focus:border-rose-500 focus:ring-rose-500/25'
-                        : 'border-slate-300 focus:ring-blue-500/25 focus:border-blue-500'
-                    }`}
-                  />
-                </div>
-              </div>
-              {prefixError && (
-                <p className="text-[11px] font-semibold text-rose-600 -mt-1">{prefixError}</p>
-              )}
-
-              {/* 3. 分類 + 4. 單位（只 / M） */}
-              <div className="grid grid-cols-5 gap-2">
-                <div className="col-span-3">
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    3. 分類
-                  </label>
-                  <select
-                    value={category}
-                    onChange={(e) => {
-                      const nextCat = e.target.value as Exclude<LibraryCategoryId, 'FAVORITES'>;
-                      setCategory(nextCat);
-                      persistPatch({ category: nextCat });
-                    }}
-                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
-                  >
-                    {categoryOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    4. 單位
-                  </label>
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMeasureMode('UNIT');
-                        persistPatch({ measureMode: 'UNIT' });
-                      }}
-                      className={`py-1.5 rounded-lg border text-xs font-bold transition ${
-                        measureMode === 'UNIT'
-                          ? 'border-blue-500 bg-blue-50 text-blue-700'
-                          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      只
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMeasureMode('METER');
-                        persistPatch({ measureMode: 'METER' });
-                      }}
-                      className={`py-1.5 rounded-lg border text-xs font-bold transition ${
-                        measureMode === 'METER'
-                          ? 'border-blue-500 bg-blue-50 text-blue-700'
-                          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      M
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <>
-              {/* 無屬性圖塊：僅顯示名稱與其他顏色設定 */}
-              <div>
+            {/* 1. 名稱 + 2. 物料編號-前3碼 */}
+            <div className="grid grid-cols-5 gap-2">
+              <div className="col-span-3">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  圖塊顯示名稱
+                  1. 名稱
                 </label>
                 <input
                   type="text"
@@ -478,73 +288,116 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
                       e.currentTarget.blur();
                     }
                   }}
-                  placeholder="輸入圖塊名稱"
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  placeholder="例：英制PE管（可留白）"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
                 />
               </div>
-
-              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600 leading-relaxed">
-                無屬性圖塊不具備物料屬性，不列入材料領料統計清單。
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
-                  預設顏色
+              <div className="col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  2. 物料編號-前3碼
                 </label>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {OTHER_SWATCHES.map((sw) => (
-                    <button
-                      key={sw.hex}
-                      type="button"
-                      onClick={() => {
-                        setDefaultColor(sw.hex);
-                        persistPatch({ defaultColor: sw.hex });
-                      }}
-                      aria-label={sw.title}
-                      style={{ backgroundColor: sw.hex }}
-                      className={`w-6 h-6 rounded-full transition ${
-                        defaultColor.toLowerCase() === sw.hex
-                          ? 'ring-2 ring-offset-1 ring-slate-800 scale-110'
-                          : 'border border-black/15 opacity-85 hover:opacity-100'
-                      }`}
-                    />
+                <input
+                  type="text"
+                  maxLength={3}
+                  value={partCodePrefix}
+                  onChange={(e) => {
+                    const next = sanitizePartCodePrefixInput(e.target.value);
+                    setPartCodePrefix(next);
+                    if (prefixError && (!next || isValidPartCodePrefix(next))) {
+                      setPrefixError(null);
+                    }
+                  }}
+                  onBlur={commitPrefix}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitPrefix();
+                      e.currentTarget.blur();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setPartCodePrefix(storedPrefixRef.current);
+                      setPrefixError(null);
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="例：G01"
+                  aria-invalid={Boolean(prefixError)}
+                  className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 ${
+                    prefixError
+                      ? 'border-rose-500 ring-2 ring-rose-500/20 focus:border-rose-500 focus:ring-rose-500/25'
+                      : 'border-slate-300 focus:ring-blue-500/25 focus:border-blue-500'
+                  }`}
+                />
+              </div>
+            </div>
+            {prefixError && (
+              <p className="text-[11px] font-semibold text-rose-600 -mt-1">{prefixError}</p>
+            )}
+
+            {/* 3. 分類 + 4. 單位（只 / M） */}
+            <div className="grid grid-cols-5 gap-2">
+              <div className="col-span-3">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  3. 分類
+                </label>
+                <select
+                  value={category}
+                  onChange={(e) => {
+                    const nextCat = e.target.value as Exclude<LibraryCategoryId, 'FAVORITES'> | '';
+                    setCategory(nextCat);
+                    persistPatch({ baseCategory: nextCat });
+                  }}
+                  className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
+                >
+                  <option value="">（未指定）</option>
+                  {categoryOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
                   ))}
-                  <label
-                    className="relative w-6 h-6 rounded-full border border-slate-300 cursor-pointer overflow-hidden flex items-center justify-center"
-                    style={{
-                      background:
-                        'conic-gradient(#0ea5e9, #16a34a, #d97706, #7c3aed, #334155, #0ea5e9)',
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  4. 單位
+                </label>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMeasureMode('UNIT');
+                      persistPatch({ measureMode: 'UNIT' });
                     }}
+                    className={`py-1.5 rounded-lg border text-xs font-bold transition ${
+                      measureMode === 'UNIT'
+                        ? 'border-blue-500 bg-blue-50 text-blue-700'
+                        : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
                   >
-                    <input
-                      type="color"
-                      value={defaultColor || '#334155'}
-                      onChange={(e) => {
-                        const nextColor = e.target.value;
-                        setDefaultColor(nextColor);
-                        persistPatch({ defaultColor: nextColor });
-                      }}
-                      aria-label="自訂顏色"
-                      className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
-                    />
-                  </label>
-                  {defaultColor && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDefaultColor('');
-                        persistPatch({ defaultColor: '' });
-                      }}
-                      className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[10px] text-slate-600 hover:bg-slate-100 flex items-center gap-0.5"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>還原原色</span>
-                    </button>
-                  )}
+                    只
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMeasureMode('METER');
+                      persistPatch({ measureMode: 'METER' });
+                    }}
+                    className={`py-1.5 rounded-lg border text-xs font-bold transition ${
+                      measureMode === 'METER'
+                        ? 'border-blue-500 bg-blue-50 text-blue-700'
+                        : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    M
+                  </button>
                 </div>
               </div>
-            </>
-          )}
+            </div>
+
+            <p className="text-[10.5px] text-slate-500 leading-relaxed pt-1 border-t border-slate-200/70">
+              4 項基礎屬性皆可自由填寫或留白；於貼圖區補齊規格與後 6 碼、完整集齊全部 6 項屬性時，系統自動判定為「<strong className="text-slate-700">新設零件</strong>」並計入材料表，其餘一律視為「<strong className="text-slate-700">既設</strong>」。
+            </p>
+          </div>
         </div>
       </div>
     </div>

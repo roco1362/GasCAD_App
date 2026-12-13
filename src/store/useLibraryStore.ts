@@ -1,15 +1,12 @@
 import { create } from 'zustand';
-import { ELEMENT_COLOR_EXISTING, ELEMENT_COLOR_NEW } from '../constants/canvas';
 import { DEFAULT_FAVORITE_BLOCK_IDS, LIBRARY_CATEGORIES } from '../constants/categories';
 import { BUILTIN_BLOCK_DEFS, customRecordToBlockDef } from '../data/blocks';
-import { classifyHexColor } from '../engine/elementColor';
 import {
   combinePartCode,
   mergeSpecSuffixCatalogs,
   migrateLibraryPartCodes,
   normalizePartCodeSegment,
   PART_CODE_MIGRATION_VERSION,
-  resolveBlockHasMaterialAttrs,
   splitLegacyPartCode,
   upsertSpecSuffixMemory,
 } from '../engine/materialCatalog';
@@ -101,15 +98,15 @@ export function resolveEffectiveBlockDef(
   const meta = blockMetadata[base.id];
   const ownerGroup = blockGroups.find((g) => g.memberIds.includes(base.id));
 
-  let resolvedName = meta?.name?.trim() || base.name;
-  if (ownerGroup && !meta?.name?.trim()) {
-    if (ownerGroup.name?.trim()) {
+  let resolvedName = meta?.name !== undefined ? meta.name.trim() : base.name;
+  if (ownerGroup && meta?.name === undefined) {
+    if (ownerGroup.name !== undefined) {
       resolvedName = ownerGroup.name.trim();
     } else if (ownerGroup.memberIds[0]) {
       const coverId = ownerGroup.memberIds[0];
-      const coverMetaName = blockMetadata[coverId]?.name?.trim();
-      if (coverMetaName) {
-        resolvedName = coverMetaName;
+      const coverMeta = blockMetadata[coverId];
+      if (coverMeta?.name !== undefined) {
+        resolvedName = coverMeta.name.trim();
       } else if (allBaseBlocks) {
         const coverBase = allBaseBlocks.find((b) => b.id === coverId);
         if (coverBase) resolvedName = coverBase.name;
@@ -1067,7 +1064,6 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const mergedMeta: BlockAttributesConfig = { ...prevMeta, ...patch };
     if (mergedMeta.name !== undefined) {
       mergedMeta.name = mergedMeta.name.trim();
-      if (!mergedMeta.name) delete mergedMeta.name;
     }
     if (mergedMeta.partCodePrefix !== undefined) {
       mergedMeta.partCodePrefix = normalizePartCodeSegment(mergedMeta.partCodePrefix);
@@ -1090,7 +1086,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       [defId]: mergedMeta,
     };
 
-    const renamedTo = patch.name?.trim();
+    const hasNamePatch = patch.name !== undefined;
+    const renamedTo = hasNamePatch ? patch.name!.trim() : undefined;
     const normalizedPrefix =
       patch.partCodePrefix !== undefined
         ? normalizePartCodeSegment(patch.partCodePrefix)
@@ -1109,7 +1106,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         normalizedSuffix !== undefined ? normalizedSuffix || undefined : cb.partCodeSuffix;
       return {
         ...cb,
-        name: renamedTo || cb.name,
+        name: hasNamePatch ? renamedTo ?? '' : cb.name,
         category: patch.category || cb.category,
         partCode:
           patch.partCode !== undefined
@@ -1164,7 +1161,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const target = state.blockGroups.find((g) => g.id === groupId);
     if (!target) return false;
 
-    const nextName = attrs.name !== undefined ? attrs.name.trim() : target.name;
+    const hasNamePatch = attrs.name !== undefined;
+    const nextName = hasNamePatch ? attrs.name!.trim() : target.name;
     const nextPrefix =
       attrs.partCodePrefix !== undefined
         ? normalizePartCodeSegment(attrs.partCodePrefix)
@@ -1175,7 +1173,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         : target.partCodeSuffix;
     const nextSpec = attrs.spec !== undefined ? attrs.spec.trim() : target.spec;
     const nextBaseCategory =
-      attrs.category !== undefined ? attrs.category : target.baseCategory;
+      attrs.baseCategory !== undefined
+        ? attrs.baseCategory
+        : attrs.category !== undefined
+          ? attrs.category
+          : target.baseCategory;
     const nextMeasureMode =
       attrs.measureMode !== undefined ? attrs.measureMode : target.measureMode;
     const nextHasMaterialAttrs =
@@ -1183,20 +1185,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         ? Boolean(attrs.hasMaterialAttrs)
         : target.hasMaterialAttrs;
 
-    let nextDefaultColor =
+    const nextDefaultColor =
       attrs.defaultColor !== undefined
         ? attrs.defaultColor.trim() || undefined
         : target.defaultColor;
-    if (
-      nextHasMaterialAttrs === true &&
-      (!nextDefaultColor || classifyHexColor(nextDefaultColor) === 'OTHER')
-    ) {
-      nextDefaultColor = ELEMENT_COLOR_NEW;
-    }
 
     const updatedGroup: LibraryBlockGroup = {
       ...target,
-      name: nextName || target.name,
+      name: nextName,
       partCodePrefix: nextPrefix || undefined,
       partCodeSuffix: nextSuffix || undefined,
       spec: nextSpec !== undefined ? nextSpec : target.spec,
@@ -1208,7 +1204,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     const nextGroups = state.blockGroups.map((g) => (g.id === groupId ? updatedGroup : g));
 
-    // 圖塊群層級設定的 6 項物料屬性自動套用至群內全體成員（清除舊的成員層級覆寫，保留個別接續點與管段設定）
+    // 圖塊群層級設定的基礎物料屬性自動套用至群內全體成員（清除舊的成員層級覆寫，保留個別接續點與管段設定）
     const nextMetadata: Record<string, BlockAttributesConfig> = { ...state.blockMetadata };
     for (const memberId of target.memberIds) {
       const prev = nextMetadata[memberId];
@@ -1221,10 +1217,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       if (attrs.partCodePrefix !== undefined || attrs.partCodeSuffix !== undefined) {
         delete cleanedMeta.partCode;
       }
-      if (attrs.category !== undefined) delete cleanedMeta.category;
+      if (attrs.category !== undefined || attrs.baseCategory !== undefined) {
+        delete cleanedMeta.category;
+        delete cleanedMeta.baseCategory;
+      }
       if (attrs.measureMode !== undefined) delete cleanedMeta.measureMode;
       if (attrs.hasMaterialAttrs !== undefined) delete cleanedMeta.hasMaterialAttrs;
-      if (attrs.defaultColor !== undefined || nextHasMaterialAttrs === true) {
+      if (attrs.defaultColor !== undefined) {
         delete cleanedMeta.defaultColor;
       }
       nextMetadata[memberId] = cleanedMeta;
@@ -1239,7 +1238,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         attrs.partCodeSuffix !== undefined ? nextSuffix || undefined : cb.partCodeSuffix;
       return {
         ...cb,
-        name: nextName || cb.name,
+        name: hasNamePatch ? nextName ?? '' : cb.name,
         partCodePrefix: memberP,
         partCodeSuffix: memberS,
         partCode:
@@ -1250,10 +1249,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         measureMode: nextMeasureMode || cb.measureMode,
         hasMaterialAttrs:
           nextHasMaterialAttrs !== undefined ? nextHasMaterialAttrs : cb.hasMaterialAttrs,
-        defaultColor:
-          attrs.defaultColor !== undefined || nextHasMaterialAttrs === true
-            ? nextDefaultColor
-            : cb.defaultColor,
+        defaultColor: attrs.defaultColor !== undefined ? nextDefaultColor : cb.defaultColor,
       };
     });
 
@@ -1300,59 +1296,38 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const resolved = resolveEffectiveBlockDef(base, state.blockMetadata, state.blockGroups, raw);
     const meta = state.blockMetadata[defId];
     const ownerGroup = state.blockGroups.find((g) => g.memberIds.includes(defId));
-    const isAttributed = resolveBlockHasMaterialAttrs(
-      resolved,
-      state.blockMetadata,
-      state.blockGroups
-    );
+
     const resolvedCategory =
-      meta?.category ||
-      ownerGroup?.baseCategory ||
-      (resolved.category !== '_DRAW_' ? resolved.category : '');
+      meta?.baseCategory !== undefined
+        ? meta.baseCategory
+        : meta?.category !== undefined
+          ? meta.category
+          : ownerGroup?.baseCategory !== undefined
+            ? ownerGroup.baseCategory
+            : resolved.category !== '_DRAW_'
+              ? resolved.category
+              : '';
     const resolvedMeasureMode =
       resolved.measureMode ||
       (resolved.isResizablePipe || resolved.isScalablePipe ? 'METER' : 'UNIT');
 
-    if (!isAttributed) {
-      return {
-        blockName: resolved.name,
-        partCode: '',
-        partCodePrefix: '',
-        partCodeSuffix: '',
-        diameter: '',
-        material: resolved.material ?? '',
-        strokeColor: resolved.defaultColor || undefined,
-        blockCategory: resolvedCategory,
-        measureMode: resolvedMeasureMode,
-        hasMaterialAttrs: false,
-        installStatus: undefined,
-      };
-    }
-
     const legacy = splitLegacyPartCode(resolved.partCode);
     const prefix = normalizePartCodeSegment(resolved.partCodePrefix || legacy.prefix);
-    const colorRole = resolved.defaultColor ? classifyHexColor(resolved.defaultColor) : 'NEW';
-    const installStatus: 'NEW' | 'EXISTING' = colorRole === 'EXISTING' ? 'EXISTING' : 'NEW';
-    const strokeColor =
-      resolved.defaultColor && (colorRole === 'NEW' || colorRole === 'EXISTING')
-        ? resolved.defaultColor
-        : installStatus === 'EXISTING'
-          ? ELEMENT_COLOR_EXISTING
-          : ELEMENT_COLOR_NEW;
 
     return {
       blockName: resolved.name,
-      // 圖塊區僅繼承 4 項基礎屬性（名稱 / 前3碼 / 分類 / 單位）；規格與後6碼留待貼圖區畫布進階屬性補齊
+      // 圖塊庫繼承 4 項基礎屬性（名稱 / 前3碼 / 分類 / 單位）；規格與後6碼留待貼圖區畫布補齊
+      // 未集齊全部 6 項屬性前一律視為「既設」（不計 BOM），並保留圖塊原有顏色不做強制覆寫
       partCode: '',
       partCodePrefix: prefix,
       partCodeSuffix: '',
       diameter: '',
       material: resolved.material ?? '',
-      strokeColor,
+      strokeColor: resolved.defaultColor || undefined,
       blockCategory: resolvedCategory,
       measureMode: resolvedMeasureMode,
       hasMaterialAttrs: true,
-      installStatus,
+      installStatus: 'EXISTING',
     };
   },
 

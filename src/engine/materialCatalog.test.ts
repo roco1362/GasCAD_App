@@ -42,139 +42,139 @@ function makeEl(defId: string, patch: Partial<CanvasElement> = {}): CanvasElemen
   };
 }
 
-describe('圖塊物料屬性與新設/既設狀態引擎 (materialCatalog)', () => {
-  it('兩階段 6 項屬性完整零件判定：缺規格或後 5 碼顯示未完成提示且不計 BOM，補齊後計入新設領料', () => {
+describe('圖塊物料屬性與「集齊 6 屬性＝新設零件」引擎 (materialCatalog)', () => {
+  it('兩階段 6 項屬性判定：未集齊視為既設且不計 BOM，完整集齊 6 項即自動判定為新設零件並計入 BOM', () => {
     const def = getDefById('pe_pipe_iso');
     const group: LibraryBlockGroup = {
       id: 'libgrp_pe_pipe',
       category: 'PE',
       name: 'PE管',
-      partCodePrefix: 'A010',
+      partCodePrefix: 'A01',
       baseCategory: 'PE',
       measureMode: 'METER',
-      hasMaterialAttrs: true,
-      defaultColor: '#dc2626',
       memberIds: ['pe_pipe_iso'],
       createdAt: '2026-12-01T00:00:00Z',
     };
 
-    // 階段 1 剛貼上畫布：僅有繼承 4 項，尚缺「規格」與「物料編號-後5碼」
+    // 階段 1 剛貼上畫布：僅有繼承 4 項，尚缺「規格」與「物料編號-後6碼」-> 視為既設（不計 BOM，不顯示異常警告）
     const incompleteEl = makeEl('pe_pipe_iso', {
       id: 'p_inc',
       blockName: 'PE管',
-      partCodePrefix: 'A010',
+      partCodePrefix: 'A01',
       partCodeSuffix: '',
       partCode: '',
       diameter: '',
       blockCategory: 'PE',
       measureMode: 'METER',
-      hasMaterialAttrs: true,
-      installStatus: 'NEW',
       strokeColor: '#dc2626',
       lengthM: 3.0,
     });
 
     const stateInc = resolveElementMaterialState(incompleteEl, def, { blockGroups: [group] });
     expect(stateInc.hasMaterialAttrs).toBe(true);
-    expect(stateInc.installStatus).toBe('NEW');
+    expect(stateInc.installStatus).toBe('EXISTING');
     expect(stateInc.isCompletePart).toBe(false);
-    expect(stateInc.showIncompleteHint).toBe(true);
+    expect(stateInc.showIncompleteHint).toBe(false);
     expect(stateInc.countsInBom).toBe(false);
     expect(stateInc.missingFields).toEqual(['規格', '物料編號-後6碼']);
 
-    // 僅填規格但缺後 6 碼 -> 仍未完成
+    // 僅填規格但缺後 6 碼 -> 仍視為既設
     const halfEl: CanvasElement = { ...incompleteEl, diameter: 'Ø25' };
     const stateHalf = resolveElementMaterialState(halfEl, def, { blockGroups: [group] });
+    expect(stateHalf.installStatus).toBe('EXISTING');
     expect(stateHalf.isCompletePart).toBe(false);
-    expect(stateHalf.showIncompleteHint).toBe(true);
+    expect(stateHalf.countsInBom).toBe(false);
     expect(stateHalf.missingFields).toEqual(['物料編號-後6碼']);
 
-    // 階段 2 補齊後 2 項（規格 Ø25 + 後5碼 00025）與管線標示長度 3.0 -> 6 項齊全，解除未完成提示並計入新設領料
+    // 階段 2 補齊後 2 項（規格 Ø25 + 後6碼 000025）與管線標示長度 3.0 -> 集齊全部 6 項，自動判定為新設零件並計入 BOM
     const completeEl: CanvasElement = {
       ...halfEl,
-      partCodeSuffix: '00025',
-      partCode: combinePartCode('A010', '00025'),
+      partCodeSuffix: '000025',
+      partCode: combinePartCode('A01', '000025'),
       customText: 'PE Ø25-3.0',
       pipeLabelLength: '3.0',
     };
     const stateDone = resolveElementMaterialState(completeEl, def, { blockGroups: [group] });
+    expect(stateDone.installStatus).toBe('NEW');
     expect(stateDone.isCompletePart).toBe(true);
     expect(stateDone.showIncompleteHint).toBe(false);
     expect(stateDone.countsInBom).toBe(true);
-    expect(stateDone.fullPartCode).toBe('A010-00025');
+    expect(stateDone.fullPartCode).toBe('A01-000025');
 
     const bom = generateBomSummary([incompleteEl, completeEl], [], { blockGroups: [group] });
-    expect(bom.unnumberedRedCount).toBe(1);
+    expect(bom.unnumberedRedCount).toBe(0);
     expect(bom.unlabeledPipeCount).toBe(0);
     expect(bom.totalNewPipeM).toBeCloseTo(3.0, 2);
-    expect(bom.pipes[0]?.partCode).toBe('A010-00025');
+    expect(bom.pipes[0]?.partCode).toBe('A01-000025');
     expect(bom.pipes[0]?.diameter).toBe('Ø25');
   });
 
-  it('紅（新設）↔ 藍（既設）切換完整保留 6 項物料屬性，且藍（既設）不計入新設領料統計', () => {
+  it('顏色與舊有屬性旗標完全脫鉤 BOM：集齊 6 屬性即為新設零件（不限顏色），缺任一項即為既設', () => {
     const def = getDefById('pe_ball_valve');
-    const newEl = makeEl('pe_ball_valve', {
-      id: 'v1',
+    const blueCompleteEl = makeEl('pe_ball_valve', {
+      id: 'v_blue',
       blockName: 'PE球閥',
-      partCodePrefix: 'B020',
-      partCodeSuffix: '00050',
-      partCode: 'B020-00050',
+      partCodePrefix: 'B02',
+      partCodeSuffix: '000050',
+      partCode: 'B02-000050',
       diameter: 'Ø50',
       blockCategory: 'PE',
       measureMode: 'UNIT',
-      hasMaterialAttrs: true,
-      installStatus: 'NEW',
-      strokeColor: '#dc2626',
+      strokeColor: '#1d4ed8',
+    });
+    const greenCompleteEl = makeEl('pe_ball_valve', {
+      id: 'v_green',
+      blockName: 'PE球閥',
+      partCodePrefix: 'B02',
+      partCodeSuffix: '000050',
+      partCode: 'B02-000050',
+      diameter: 'Ø50',
+      blockCategory: 'PE',
+      measureMode: 'UNIT',
+      hasMaterialAttrs: false, // 舊資料旗標不再阻擋 6 屬性計數
+      strokeColor: '#16a34a',
     });
 
-    // 切換為既設（藍）
-    const existingEl: CanvasElement = {
-      ...newEl,
-      strokeColor: '#1d4ed8',
-      installStatus: 'EXISTING',
-    };
+    const blueState = resolveElementMaterialState(blueCompleteEl, def);
+    expect(blueState.installStatus).toBe('NEW');
+    expect(blueState.isCompletePart).toBe(true);
+    expect(blueState.countsInBom).toBe(true);
 
-    const existingState = resolveElementMaterialState(existingEl, def);
-    expect(existingState.hasMaterialAttrs).toBe(true);
-    expect(existingState.installStatus).toBe('EXISTING');
-    expect(existingState.isCompletePart).toBe(true);
-    expect(existingState.fullPartCode).toBe('B020-00050');
-    expect(existingState.spec).toBe('Ø50');
-    expect(existingState.name).toBe('PE球閥');
-    expect(existingState.countsInBom).toBe(false);
+    const greenState = resolveElementMaterialState(greenCompleteEl, def);
+    expect(greenState.installStatus).toBe('NEW');
+    expect(greenState.isCompletePart).toBe(true);
+    expect(greenState.countsInBom).toBe(true);
 
-    const bomExisting = generateBomSummary([existingEl]);
-    expect(bomExisting.totalFittingCount).toBe(0);
-    expect(bomExisting.unnumberedRedCount).toBe(0);
+    const bomBoth = generateBomSummary([blueCompleteEl, greenCompleteEl]);
+    expect(bomBoth.totalFittingCount).toBe(2);
+    expect(bomBoth.fittings[0]?.partCode).toBe('B02-000050');
 
-    // 切回新設（紅）後 6 項屬性完整保留並立即恢復計入 BOM
-    const backToNewEl: CanvasElement = {
-      ...existingEl,
-      strokeColor: '#dc2626',
-      installStatus: 'NEW',
-    };
-    const bomNew = generateBomSummary([backToNewEl]);
-    expect(bomNew.totalFittingCount).toBe(1);
-    expect(bomNew.fittings[0]?.partCode).toBe('B020-00050');
+    // 清空任一項基礎屬性（如清空名稱或分類）-> 立即降回既設且不計 BOM
+    const clearedNameEl: CanvasElement = { ...blueCompleteEl, blockName: '' };
+    const clearedCatEl: CanvasElement = { ...blueCompleteEl, blockCategory: '' };
+    expect(resolveElementMaterialState(clearedNameEl, def).countsInBom).toBe(false);
+    expect(resolveElementMaterialState(clearedNameEl, def).installStatus).toBe('EXISTING');
+    expect(resolveElementMaterialState(clearedCatEl, def).countsInBom).toBe(false);
+    expect(resolveElementMaterialState(clearedCatEl, def).installStatus).toBe('EXISTING');
   });
 
-  it('無屬性圖塊（其他顏色或 hasMaterialAttrs=false）不提示未完成且不計入零件統計', () => {
+  it('未填齊屬性的任意顏色圖塊一律視為既設，不提示未完成且不計入零件統計', () => {
     const def = getDefById('pe_ball_valve');
-    const otherColorEl = makeEl('pe_ball_valve', {
-      id: 'unattr_1',
+    const existingEl = makeEl('pe_ball_valve', {
+      id: 'existing_1',
       strokeColor: '#16a34a',
-      hasMaterialAttrs: false,
       diameter: '',
       partCodePrefix: '',
       partCodeSuffix: '',
     });
 
-    const state = resolveElementMaterialState(otherColorEl, def);
-    expect(state.hasMaterialAttrs).toBe(false);
+    const state = resolveElementMaterialState(existingEl, def);
+    expect(state.hasMaterialAttrs).toBe(true);
+    expect(state.installStatus).toBe('EXISTING');
     expect(state.showIncompleteHint).toBe(false);
     expect(state.countsInBom).toBe(false);
 
-    const bom = generateBomSummary([otherColorEl]);
+    const bom = generateBomSummary([existingEl]);
     expect(bom.totalFittingCount).toBe(0);
     expect(bom.unnumberedRedCount).toBe(0);
   });
