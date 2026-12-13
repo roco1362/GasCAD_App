@@ -17,10 +17,8 @@ import {
   type ElementColorRole,
 } from './elementColor';
 
-/** 規格接龍快選按鍵清單（18 顆，依序排列；點擊時接續附加於規格框後方） */
+/** 規格快選數字按鍵清單（16 顆，依序排列；移除 Ø 與 x，依序填入主口徑／支口徑） */
 export const COMMON_SPEC_PRESETS = [
-  'Ø',
-  'x',
   '20',
   '25',
   '32',
@@ -39,9 +37,138 @@ export const COMMON_SPEC_PRESETS = [
   '250',
 ] as const;
 
-/** 以接龍方式將規格快選按鍵文字接續附加於現有規格字串後方 */
-export function appendSpecToken(currentSpec: string | undefined | null, token: string): string {
-  return `${currentSpec || ''}${token}`;
+/**
+ * 即時過濾規格單一輸入框（主口徑／支口徑）：
+ * - 允許數字 0-9 與至多一個小數點（不可置於開頭），過濾其他非數字字元
+ */
+export function sanitizeSpecDiameterPartInput(raw: string | undefined | null): string {
+  const src = raw || '';
+  let out = '';
+  let hasDot = false;
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (ch >= '0' && ch <= '9') {
+      out += ch;
+    } else if (ch === '.' && !hasDot && out.length > 0) {
+      hasDot = true;
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/**
+ * 解析規格字串為 [主口徑, 支口徑] 雙框值：
+ * - 'Ø50x32' / 'Ø50×32' -> ['50', '32']
+ * - 'Ø32' / '32' -> ['32', '']
+ * - '' -> ['', '']
+ * - 舊圖塊非數字規格（如 'R1'）保留原字於第一框不遺失
+ */
+export function parseSpecDiameterParts(
+  spec: string | undefined | null
+): [string, string] {
+  const trimmed = (spec || '').trim();
+  if (!trimmed) return ['', ''];
+  const withoutPrefix = trimmed.replace(/^[ØøΦφ]+\s*/, '');
+  const match = withoutPrefix.match(/^([^xX×*]+?)(?:\s*[xX×*]\s*([^xX×*]+))?$/);
+  if (!match) return [withoutPrefix, ''];
+  const part1 = (match[1] || '').trim().replace(/^[ØøΦφ]+\s*/, '');
+  const part2 = (match[2] || '').trim().replace(/^[ØøΦφ]+\s*/, '');
+  return [part1, part2];
+}
+
+/**
+ * 將 [主口徑, 支口徑] 動態組合為標準規格字串：
+ * - 僅主口徑有值（例：'32'）-> 'Ø32'
+ * - 兩框皆有值（例：'50', '32'）-> 'Ø50x32'
+ * - 皆為空（或缺少主口徑）-> ''
+ */
+export function composeSpecFromDiameterParts(
+  part1: string | undefined | null,
+  part2: string | undefined | null
+): string {
+  const p1 = (part1 || '').trim().replace(/^[ØøΦφ]+\s*/, '');
+  const p2 = (part2 || '').trim().replace(/^[ØøΦφ]+\s*/, '');
+  if (!p1) return '';
+  return p2 ? `Ø${p1}x${p2}` : `Ø${p1}`;
+}
+
+/**
+ * 驗證規格雙框大小規則：
+ * - 皆為空：有效
+ * - 僅第一框有值：有效
+ * - 僅第二框有值（缺第一框）：無效
+ * - 兩框皆有值：第一框數值必須嚴格大於第二框數值（n1 > n2）
+ */
+export function isValidSpecDiameterOrder(
+  part1: string | undefined | null,
+  part2: string | undefined | null
+): boolean {
+  const p1 = (part1 || '').trim();
+  const p2 = (part2 || '').trim();
+  if (!p1 && !p2) return true;
+  if (!p1) return false;
+  if (!p2) return true;
+  const n1 = Number(p1);
+  const n2 = Number(p2);
+  return Number.isFinite(n1) && Number.isFinite(n2) && n1 > n2;
+}
+
+/** 判斷點擊規格快選數字按鍵時應填入第一框或第二框 */
+export function getSpecQuickPickTargetSegment(
+  currentParts: readonly [string, string],
+  activeSegment: 1 | 2 | null
+): 1 | 2 {
+  const hasPart1 = Boolean(currentParts[0].trim());
+  if (!hasPart1) return 1;
+  if (activeSegment === 1) return 1;
+  return 2;
+}
+
+/** 判斷特定快選數字按鍵是否因「第一框須大於第二框」規則而應停用 */
+export function isSpecQuickPickTokenDisabled(
+  token: string,
+  currentParts: readonly [string, string],
+  activeSegment: 1 | 2 | null
+): boolean {
+  const val = Number(token);
+  if (!Number.isFinite(val)) return false;
+  const target = getSpecQuickPickTargetSegment(currentParts, activeSegment);
+  if (target === 2) {
+    const n1 = Number(currentParts[0].trim());
+    return Number.isFinite(n1) && val >= n1;
+  }
+  const p2 = currentParts[1].trim();
+  if (!p2) return false;
+  const n2 = Number(p2);
+  return Number.isFinite(n2) && val <= n2;
+}
+
+/** 依目前焦點與數值規則計算點擊快選數字按鍵後的結果 */
+export function resolveSpecQuickPickApply(
+  token: string,
+  currentParts: readonly [string, string],
+  activeSegment: 1 | 2 | null
+): {
+  valid: boolean;
+  parts: [string, string];
+  composed: string;
+  targetSegment: 1 | 2;
+} {
+  const targetSegment = getSpecQuickPickTargetSegment(currentParts, activeSegment);
+  const nextParts: [string, string] =
+    targetSegment === 1
+      ? [token, currentParts[1].trim()]
+      : [currentParts[0].trim(), token];
+  const valid = isValidSpecDiameterOrder(nextParts[0], nextParts[1]);
+  return {
+    valid,
+    parts: valid ? nextParts : [currentParts[0].trim(), currentParts[1].trim()],
+    composed: valid
+      ? composeSpecFromDiameterParts(nextParts[0], nextParts[1])
+      : composeSpecFromDiameterParts(currentParts[0], currentParts[1]),
+    targetSegment,
+  };
 }
 
 /** 非零件類純註記圖塊（預設歸為無屬性圖塊） */
@@ -236,11 +363,12 @@ export function splitLegacyPartCode(rawPartCode: string | undefined | null): {
   return { prefix: cleaned, suffix: '' };
 }
 
-/** 正規化規格文字供比對使用（忽略大小寫與空白，且 Ø / ø / Φ / φ 統一為 Ø） */
+/** 正規化規格文字供比對使用（忽略大小寫與空白，且 Ø / ø / Φ / φ 統一為 Ø、× / * 統一為 X） */
 export function normalizeSpecKey(raw: string | undefined | null): string {
   return (raw || '')
     .trim()
     .replace(/[øΦφ]/g, 'Ø')
+    .replace(/[×*]/g, 'x')
     .replace(/\s+/g, '')
     .toUpperCase();
 }

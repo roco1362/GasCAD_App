@@ -78,18 +78,23 @@ import {
   type LineResizeAnchor,
 } from '../../engine/geometry';
 import {
-  appendSpecToken,
   combinePartCode,
   COMMON_SPEC_PRESETS,
+  composeSpecFromDiameterParts,
   getCatalogEntriesForPrefix,
+  isSpecQuickPickTokenDisabled,
   isValidPartCodeSuffix,
+  isValidSpecDiameterOrder,
   lookupSpecBySuffix,
   lookupSuffixBySpec,
   mergePartCodeSuffixParts,
   normalizePartCodeSegment,
   normalizeSpecKey,
+  parseSpecDiameterParts,
   resolveElementMaterialState,
   resolvePartCodeSuffixSegmentInput,
+  resolveSpecQuickPickApply,
+  sanitizeSpecDiameterPartInput,
   splitPartCodeSuffixParts,
 } from '../../engine/materialCatalog';
 import {
@@ -227,7 +232,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [customTextDraft, setCustomTextDraft] = useState('');
   const [partCodeSuffixPart1Draft, setPartCodeSuffixPart1Draft] = useState('');
   const [partCodeSuffixPart2Draft, setPartCodeSuffixPart2Draft] = useState('');
-  const [specDraft, setSpecDraft] = useState('');
+  const [specPart1Draft, setSpecPart1Draft] = useState('');
+  const [specPart2Draft, setSpecPart2Draft] = useState('');
+  const [specActiveSegment, setSpecActiveSegment] = useState<1 | 2 | null>(null);
 
   const barRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
@@ -272,6 +279,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const suffixPart2Ref = useRef<HTMLInputElement | null>(null);
   const skipSuffixSelectOnFocusRef = useRef(false);
   const specFocusedRef = useRef(false);
+  const specGroupRef = useRef<HTMLDivElement | null>(null);
+  const specPart1Ref = useRef<HTMLInputElement | null>(null);
+  const specPart2Ref = useRef<HTMLInputElement | null>(null);
+  const skipSpecSelectOnFocusRef = useRef(false);
   const specHistoryPushedOnFocusRef = useRef(false);
   const specInitialValueRef = useRef('');
   dodgeSideRef.current = dodgeSide;
@@ -300,8 +311,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     partCodeSuffixFocusedRef.current = false;
     skipSuffixSelectOnFocusRef.current = false;
     specFocusedRef.current = false;
+    skipSpecSelectOnFocusRef.current = false;
     specHistoryPushedOnFocusRef.current = false;
     specInitialValueRef.current = '';
+    setSpecActiveSegment(null);
     isCommittingTransformRef.current = false;
     setScalePercentDraft('100');
     setDxCmDraft('0');
@@ -1061,7 +1074,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     showToast(nextOrientation === 'horizontal' ? '標註文字已切換為水平方向' : '標註文字已切換為沿線平行');
   };
 
-  const displayedSpec = specFocusedRef.current ? specDraft : effectiveSpec;
+  const [effectiveSpecPart1, effectiveSpecPart2] = parseSpecDiameterParts(effectiveSpec);
+  const displayedSpecPart1 = specFocusedRef.current ? specPart1Draft : effectiveSpecPart1;
+  const displayedSpecPart2 = specFocusedRef.current ? specPart2Draft : effectiveSpecPart2;
+  const hasSpecValue = Boolean(displayedSpecPart1.trim() || displayedSpecPart2.trim());
+  const isDisplayedSpecOrderValid = isValidSpecDiameterOrder(
+    displayedSpecPart1,
+    displayedSpecPart2
+  );
 
   const handleStage2SpecChange = (
     nextRawSpec: string,
@@ -1133,11 +1153,28 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     }
   };
 
-  const handleAppendSpecToken = (token: string) => {
+  const handleQuickPickSpecNumber = (token: string) => {
     if (allLocked) return;
-    const nextSpec = appendSpecToken(displayedSpec, token);
-    setSpecDraft(nextSpec);
-    handleStage2SpecChange(nextSpec, {
+    const resolved = resolveSpecQuickPickApply(
+      token,
+      [displayedSpecPart1, displayedSpecPart2],
+      specActiveSegment
+    );
+    if (!resolved.valid) {
+      showToast('規格第一框（主口徑）數值須大於第二框（支口徑）');
+      return;
+    }
+    setSpecPart1Draft(resolved.parts[0]);
+    setSpecPart2Draft(resolved.parts[1]);
+    if (resolved.targetSegment === 1 && !resolved.parts[1]) {
+      specFocusedRef.current = false;
+      specHistoryPushedOnFocusRef.current = false;
+      setSpecActiveSegment(null);
+      if (document.activeElement === specPart1Ref.current) {
+        specPart1Ref.current?.blur();
+      }
+    }
+    handleStage2SpecChange(resolved.composed, {
       pushToHistory: true,
       forceAutoFillSuffix: true,
       recordMemory: false,
@@ -1148,7 +1185,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     if (allLocked) return;
     specFocusedRef.current = false;
     specHistoryPushedOnFocusRef.current = false;
-    setSpecDraft('');
+    setSpecActiveSegment(null);
+    setSpecPart1Draft('');
+    setSpecPart2Draft('');
     handleStage2SpecChange('', {
       pushToHistory: true,
       forceAutoFillSuffix: false,
@@ -1156,24 +1195,169 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     });
   };
 
-  const handleSpecInputChange = (nextVal: string) => {
-    setSpecDraft(nextVal);
-    const shouldPush = !specHistoryPushedOnFocusRef.current;
-    if (shouldPush) {
-      specHistoryPushedOnFocusRef.current = true;
+  const handleSpecInputFocus = (
+    segment: 1 | 2,
+    e: ReactFocusEvent<HTMLInputElement>
+  ) => {
+    if (!specFocusedRef.current) {
+      specFocusedRef.current = true;
+      specHistoryPushedOnFocusRef.current = false;
+      specInitialValueRef.current = effectiveSpec;
+      setSpecPart1Draft(effectiveSpecPart1);
+      setSpecPart2Draft(effectiveSpecPart2);
     }
-    handleStage2SpecChange(nextVal, {
-      pushToHistory: shouldPush,
-      forceAutoFillSuffix: true,
-      recordMemory: false,
-    });
+    setSpecActiveSegment(segment);
+    if (skipSpecSelectOnFocusRef.current) {
+      skipSpecSelectOnFocusRef.current = false;
+    } else {
+      e.currentTarget.select();
+    }
+  };
+
+  const handleSpecSegmentChange = (segment: 1 | 2, rawValue: string) => {
+    const clean = sanitizeSpecDiameterPartInput(rawValue);
+    const curP1 = specFocusedRef.current ? specPart1Draft : effectiveSpecPart1;
+    const curP2 = specFocusedRef.current ? specPart2Draft : effectiveSpecPart2;
+    const nextP1 = segment === 1 ? clean : curP1;
+    const nextP2 = segment === 2 ? clean : curP2;
+    specFocusedRef.current = true;
+    setSpecPart1Draft(nextP1);
+    setSpecPart2Draft(nextP2);
+
+    if (isValidSpecDiameterOrder(nextP1, nextP2)) {
+      const composed = composeSpecFromDiameterParts(nextP1, nextP2);
+      const shouldPush = !specHistoryPushedOnFocusRef.current;
+      if (shouldPush) {
+        specHistoryPushedOnFocusRef.current = true;
+      }
+      handleStage2SpecChange(composed, {
+        pushToHistory: shouldPush,
+        forceAutoFillSuffix: true,
+        recordMemory: false,
+      });
+    }
+  };
+
+  const commitSpecDraft = (part1: string, part2: string) => {
+    specFocusedRef.current = false;
+    specHistoryPushedOnFocusRef.current = false;
+    setSpecActiveSegment(null);
+    if (!isValidSpecDiameterOrder(part1, part2)) {
+      showToast('規格第一框（主口徑）數值須大於第二框（支口徑）');
+      setSpecPart1Draft(effectiveSpecPart1);
+      setSpecPart2Draft(effectiveSpecPart2);
+      return false;
+    }
+    const composed = composeSpecFromDiameterParts(part1, part2);
+    if (composed !== effectiveSpec) {
+      handleStage2SpecChange(composed, {
+        pushToHistory: false,
+        forceAutoFillSuffix: true,
+        recordMemory: true,
+      });
+    } else {
+      commitSpecSuffixMemory(composed, effectivePartCodeSuffix);
+    }
+    return true;
+  };
+
+  const handleSpecGroupBlur = (e: ReactFocusEvent<HTMLDivElement>) => {
+    if (!specFocusedRef.current) return;
+    const nextTarget = e.relatedTarget as Node | null;
+    if (nextTarget && specGroupRef.current?.contains(nextTarget)) return;
+    commitSpecDraft(specPart1Draft, specPart2Draft);
+  };
+
+  const handleSpecSegmentKeyDown = (
+    segment: 1 | 2,
+    e: ReactKeyboardEvent<HTMLInputElement>
+  ) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitSpecDraft(displayedSpecPart1, displayedSpecPart2);
+      e.currentTarget.blur();
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      const initialVal = specInitialValueRef.current;
+      const [initP1, initP2] = parseSpecDiameterParts(initialVal);
+      specFocusedRef.current = false;
+      specHistoryPushedOnFocusRef.current = false;
+      setSpecActiveSegment(null);
+      setSpecPart1Draft(initP1);
+      setSpecPart2Draft(initP2);
+      if (initialVal !== effectiveSpec) {
+        handleStage2SpecChange(initialVal, {
+          pushToHistory: false,
+          forceAutoFillSuffix: false,
+          recordMemory: false,
+        });
+      }
+      e.currentTarget.blur();
+      return;
+    }
+    if (
+      segment === 1 &&
+      (e.key === 'x' || e.key === 'X' || e.key === '*') &&
+      displayedSpecPart1.trim().length > 0
+    ) {
+      e.preventDefault();
+      specPart2Ref.current?.focus();
+      return;
+    }
+    if (segment === 2 && e.key === 'Backspace' && displayedSpecPart2.length === 0) {
+      e.preventDefault();
+      const prevInput = specPart1Ref.current;
+      if (prevInput) {
+        skipSpecSelectOnFocusRef.current = true;
+        prevInput.focus();
+        const endPos = displayedSpecPart1.length;
+        prevInput.setSelectionRange(endPos, endPos);
+      }
+      return;
+    }
+    if (
+      segment === 2 &&
+      e.key === 'ArrowLeft' &&
+      e.currentTarget.selectionStart === 0 &&
+      e.currentTarget.selectionEnd === 0
+    ) {
+      e.preventDefault();
+      const prevInput = specPart1Ref.current;
+      if (prevInput) {
+        skipSpecSelectOnFocusRef.current = true;
+        prevInput.focus();
+        const endPos = displayedSpecPart1.length;
+        prevInput.setSelectionRange(endPos, endPos);
+      }
+      return;
+    }
+    if (
+      segment === 1 &&
+      e.key === 'ArrowRight' &&
+      e.currentTarget.selectionStart === displayedSpecPart1.length &&
+      e.currentTarget.selectionEnd === displayedSpecPart1.length
+    ) {
+      e.preventDefault();
+      const nextInput = specPart2Ref.current;
+      if (nextInput) {
+        skipSpecSelectOnFocusRef.current = true;
+        nextInput.focus();
+        nextInput.setSelectionRange(0, 0);
+      }
+    }
   };
 
   const handleApplyRememberedSpec = (spec: string) => {
     if (allLocked) return;
+    const [p1, p2] = parseSpecDiameterParts(spec);
     specFocusedRef.current = false;
     specHistoryPushedOnFocusRef.current = false;
-    setSpecDraft(spec);
+    setSpecActiveSegment(null);
+    setSpecPart1Draft(p1);
+    setSpecPart2Draft(p2);
     handleStage2SpecChange(spec, {
       pushToHistory: true,
       forceAutoFillSuffix: true,
@@ -1211,6 +1395,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         ? { customText: recomposedLabel, pipeLabelLength: curLenToken }
         : {}),
     });
+
+    if (nextSpec !== effectiveSpec) {
+      const [nextP1, nextP2] = parseSpecDiameterParts(nextSpec);
+      specFocusedRef.current = false;
+      specHistoryPushedOnFocusRef.current = false;
+      setSpecActiveSegment(null);
+      setSpecPart1Draft(nextP1);
+      setSpecPart2Draft(nextP2);
+    }
 
     return { nextSpec, cleanSuffix };
   };
@@ -4514,109 +4707,112 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       ) : null}
                     </div>
 
-                    {/* 5. 規格（18 顆接龍快選 + 手動輸入 + 清除按鈕） */}
+                    {/* 5. 規格（Ø [主口徑] x [支口徑] 雙框 + 16 顆數字快選 + 清除按鈕） */}
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
                         <label className="text-[10px] font-semibold text-slate-600">
-                          規格 <span className="text-slate-400 font-normal">（點擊按鍵接龍或輸入，自動帶出後6碼）</span>
+                          規格 <span className="text-slate-400 font-normal">（主口徑須大於支口徑，自動帶出後6碼）</span>
                         </label>
                       </div>
-                      <div className="relative">
+                      <div
+                        ref={specGroupRef}
+                        onBlur={handleSpecGroupBlur}
+                        className="flex items-center gap-1"
+                      >
+                        <span
+                          className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-100 text-xs font-mono font-bold text-slate-600 shrink-0"
+                          title="管徑符號 Ø"
+                        >
+                          Ø
+                        </span>
                         <input
+                          ref={specPart1Ref}
                           type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
                           disabled={allLocked}
-                          value={displayedSpec}
-                          placeholder="例：Ø50x32（點下方按鍵接龍或手動輸入）"
-                          onFocus={(e) => {
-                            specFocusedRef.current = true;
-                            specHistoryPushedOnFocusRef.current = false;
-                            specInitialValueRef.current = effectiveSpec;
-                            setSpecDraft(effectiveSpec);
-                            e.currentTarget.select();
-                          }}
-                          onChange={(e) => handleSpecInputChange(e.target.value)}
-                          onBlur={() => {
-                            if (!specFocusedRef.current) return;
-                            specFocusedRef.current = false;
-                            specHistoryPushedOnFocusRef.current = false;
-                            if (specDraft !== effectiveSpec) {
-                              handleStage2SpecChange(specDraft, {
-                                pushToHistory: false,
-                                forceAutoFillSuffix: true,
-                                recordMemory: true,
-                              });
-                            } else {
-                              commitSpecSuffixMemory(specDraft, effectivePartCodeSuffix);
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            e.stopPropagation();
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              specFocusedRef.current = false;
-                              specHistoryPushedOnFocusRef.current = false;
-                              if (specDraft !== effectiveSpec) {
-                                handleStage2SpecChange(specDraft, {
-                                  pushToHistory: false,
-                                  forceAutoFillSuffix: true,
-                                  recordMemory: true,
-                                });
-                              } else {
-                                commitSpecSuffixMemory(specDraft, effectivePartCodeSuffix);
-                              }
-                              e.currentTarget.blur();
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault();
-                              const initialVal = specInitialValueRef.current;
-                              specFocusedRef.current = false;
-                              specHistoryPushedOnFocusRef.current = false;
-                              setSpecDraft(initialVal);
-                              if (initialVal !== effectiveSpec) {
-                                handleStage2SpecChange(initialVal, {
-                                  pushToHistory: false,
-                                  forceAutoFillSuffix: false,
-                                  recordMemory: false,
-                                });
-                              }
-                              e.currentTarget.blur();
-                            }
-                          }}
-                          className={`w-full pl-2 ${
-                            displayedSpec && !allLocked ? 'pr-7' : 'pr-2'
-                          } py-1 rounded-lg border bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/25 ${
-                            !effectiveSpec.trim() ? 'border-amber-400' : 'border-slate-300'
+                          aria-label="規格-主口徑"
+                          value={displayedSpecPart1}
+                          placeholder="主口徑"
+                          onFocus={(e) => handleSpecInputFocus(1, e)}
+                          onChange={(e) => handleSpecSegmentChange(1, e.target.value)}
+                          onKeyDown={(e) => handleSpecSegmentKeyDown(1, e)}
+                          className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                            !isDisplayedSpecOrderValid
+                              ? 'border-red-400'
+                              : !displayedSpecPart1.trim()
+                                ? 'border-amber-400'
+                                : 'border-slate-300'
                           }`}
                         />
-                        {displayedSpec && !allLocked && (
+                        <span className="text-slate-400 font-mono font-bold shrink-0">x</span>
+                        <input
+                          ref={specPart2Ref}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          disabled={allLocked}
+                          aria-label="規格-支口徑（選填）"
+                          value={displayedSpecPart2}
+                          placeholder="選填"
+                          onFocus={(e) => handleSpecInputFocus(2, e)}
+                          onChange={(e) => handleSpecSegmentChange(2, e.target.value)}
+                          onKeyDown={(e) => handleSpecSegmentKeyDown(2, e)}
+                          className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                            !isDisplayedSpecOrderValid ? 'border-red-400' : 'border-slate-300'
+                          }`}
+                        />
+                        {hasSpecValue && !allLocked && (
                           <button
                             type="button"
                             aria-label="清除規格"
-                            title="清除規格"
+                            title="清除兩個規格框"
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={handleClearSpec}
-                            className="absolute right-1.5 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-200/80 active:scale-90 transition"
+                            className="w-6 h-6 rounded-lg border border-slate-200 bg-white flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 active:scale-90 transition shrink-0"
                           >
-                            <X className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
+                      {!isDisplayedSpecOrderValid && (
+                        <p className="text-[10px] text-red-600 font-medium">
+                          第一框（主口徑）數值須大於第二框（支口徑）
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-1 pt-0.5">
-                        {COMMON_SPEC_PRESETS.map((token) => (
-                          <button
-                            key={`chain-${token}`}
-                            type="button"
-                            disabled={allLocked}
-                            onMouseDown={(e) => {
-                              if (specFocusedRef.current) e.preventDefault();
-                            }}
-                            onClick={() => handleAppendSpecToken(token)}
-                            data-tooltip={`接龍加入「${token}」`}
-                            data-tooltip-pos="top"
-                            className="px-2 py-0.5 rounded-full border border-slate-200 bg-white text-[10px] font-mono font-semibold text-slate-700 hover:bg-slate-100 hover:border-slate-300 active:scale-95 active:bg-blue-50 active:border-blue-400 active:text-blue-700 transition disabled:opacity-40"
-                          >
-                            {token}
-                          </button>
-                        ))}
+                        {COMMON_SPEC_PRESETS.map((token) => {
+                          const isBlockedByOrder = isSpecQuickPickTokenDisabled(
+                            token,
+                            [displayedSpecPart1, displayedSpecPart2],
+                            specActiveSegment
+                          );
+                          const isBtnDisabled = allLocked || isBlockedByOrder;
+                          return (
+                            <button
+                              key={`spec-num-${token}`}
+                              type="button"
+                              disabled={isBtnDisabled}
+                              onMouseDown={(e) => {
+                                if (specFocusedRef.current) e.preventDefault();
+                              }}
+                              onClick={() => handleQuickPickSpecNumber(token)}
+                              data-tooltip={
+                                isBlockedByOrder
+                                  ? '須符合「第一框數值大於第二框」'
+                                  : `填入規格數值 ${token}`
+                              }
+                              data-tooltip-pos="top"
+                              className={`px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold transition ${
+                                isBtnDisabled
+                                  ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:border-slate-300 active:scale-95 active:bg-blue-50 active:border-blue-400 active:text-blue-700'
+                              }`}
+                            >
+                              {token}
+                            </button>
+                          );
+                        })}
                       </div>
                       {rememberedSpecQuickPicks.length > 0 && (
                         <div className="pt-1 border-t border-slate-200/70 space-y-1">
