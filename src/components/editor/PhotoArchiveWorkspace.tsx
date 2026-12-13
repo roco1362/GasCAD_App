@@ -78,8 +78,11 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
     const modalSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
     const projectName = useEditorStore((s) => s.projectName);
-    const jobNo = useEditorStore((s) => s.outputConfig.frameData.jobNo);
-    const address = useEditorStore((s) => s.outputConfig.frameData.address);
+    const caseInfo = useEditorStore((s) => s.caseInfo);
+    const frameJobNo = useEditorStore((s) => s.outputConfig.frameData.jobNo);
+    const frameAddress = useEditorStore((s) => s.outputConfig.frameData.address);
+    const jobNo = caseInfo.projectCode || frameJobNo;
+    const address = caseInfo.projectLocation || frameAddress;
     const photos = useEditorStore((s) => s.photos);
     const addPhotos = useEditorStore((s) => s.addPhotos);
     const deletePhoto = useEditorStore((s) => s.deletePhoto);

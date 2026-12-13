@@ -26,6 +26,14 @@ import { useLibraryStore } from '../../store/useLibraryStore';
 import { sortFolders, sortProjects, useProjectStore } from '../../store/useProjectStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
+import {
+  countFrameManualOverrides,
+  createBlankCaseInfo,
+  deriveCaseInfoFromLegacy,
+  normalizeCaseBasicInfo,
+  type CaseBasicInfo,
+} from '../../types/caseInfo';
+import { CaseBasicInfoModal } from '../modals/CaseBasicInfoModal';
 import { FullBackupModal } from '../modals/FullBackupModal';
 import { FolderCard } from './FolderCard';
 import {
@@ -61,7 +69,10 @@ function saveViewMode(mode: GalleryViewMode) {
 
 interface HomeGalleryViewProps {
   onOpenProject: (project: SavedProject) => void;
-  onCreateBlankProject: (targetFolderId?: string | null) => void;
+  onCreateBlankProject: (
+    targetFolderId?: string | null,
+    initialCaseInfo?: Partial<CaseBasicInfo>
+  ) => void;
 }
 
 interface MoveMenuState {
@@ -121,6 +132,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const reorderOrMoveFolder = useProjectStore((s) => s.reorderOrMoveFolder);
   const deleteFolder = useProjectStore((s) => s.deleteFolder);
   const renameProject = useProjectStore((s) => s.renameProject);
+  const updateProjectCaseInfo = useProjectStore((s) => s.updateProjectCaseInfo);
   const moveProjectToFolder = useProjectStore((s) => s.moveProjectToFolder);
   const reorderOrMoveProject = useProjectStore((s) => s.reorderOrMoveProject);
   const duplicateProject = useProjectStore((s) => s.duplicateProject);
@@ -144,6 +156,31 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
   const [fabOpen, setFabOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [editingCaseProjectId, setEditingCaseProjectId] = useState<string | null>(null);
+  const [createCaseModal, setCreateCaseModal] = useState<{
+    targetFolderId: string | null;
+    initialInfo: CaseBasicInfo;
+  } | null>(null);
+  const openCreateCaseModal = useCallback((targetFolderId: string | null) => {
+    setCreateCaseModal({
+      targetFolderId,
+      initialInfo: createBlankCaseInfo(),
+    });
+  }, []);
+  const editingCaseProject = useMemo(
+    () => (editingCaseProjectId ? projects.find((p) => p.id === editingCaseProjectId) ?? null : null),
+    [editingCaseProjectId, projects]
+  );
+  const editingCaseInitialValue = useMemo(() => {
+    if (!editingCaseProject) return createBlankCaseInfo(undefined, { useRememberedContractor: false });
+    if (editingCaseProject.payload.caseInfo) {
+      return normalizeCaseBasicInfo(editingCaseProject.payload.caseInfo, editingCaseProject.name);
+    }
+    return deriveCaseInfoFromLegacy(
+      editingCaseProject.name,
+      editingCaseProject.payload.outputConfig?.frameData
+    );
+  }, [editingCaseProject]);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(null);
   const [activeAction, setActiveAction] = useState<{
@@ -838,6 +875,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           onOpenActions={(pid, anchor) => openAction(`project:${pid}`, anchor)}
                           onCloseActions={closeAction}
                           onOpen={onOpenProject}
+                          onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
                           onRename={(id, name) => {
                             renameProject(id, name);
                             showToast(`已更名為「${name}」`);
@@ -995,8 +1033,8 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                   type="button"
                                   onClick={() => {
                                     closeAction();
-                                    onCreateBlankProject(section.id);
                                     ensureSectionExpanded(section.id);
+                                    openCreateCaseModal(section.id);
                                   }}
                                   title={`在「${section.name}」下新增空白檔案`}
                                   className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition"
@@ -1123,6 +1161,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                   }
                                   onCloseActions={closeAction}
                                   onOpen={onOpenProject}
+                                  onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
                                   onRename={(id, name) => {
                                     renameProject(id, name);
                                     showToast(`已更名為「${name}」`);
@@ -1236,6 +1275,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                           onOpenActions={(pid, anchor) => openAction(`project:${pid}`, anchor)}
                           onCloseActions={closeAction}
                           onOpen={onOpenProject}
+                          onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
                           onRename={(id, name) => {
                             renameProject(id, name);
                             showToast(`已更名為「${name}」`);
@@ -1549,7 +1589,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
               type="button"
               onClick={() => {
                 setFabOpen(false);
-                onCreateBlankProject(currentFolderId);
+                openCreateCaseModal(currentFolderId);
               }}
               className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2 rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-black/8 text-zinc-800 text-xs font-semibold shadow-lg transition"
             >
@@ -1599,6 +1639,43 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         open={backupModalOpen}
         onClose={() => setBackupModalOpen(false)}
         onRestored={() => setViewModeState(loadViewMode())}
+      />
+
+      {/* 首頁「新增檔案」輕量案件基本資料表單（可填完直接開檔或略過先畫圖） */}
+      <CaseBasicInfoModal
+        open={Boolean(createCaseModal)}
+        mode="create"
+        initialValue={createCaseModal?.initialInfo ?? editingCaseInitialValue}
+        onClose={() => setCreateCaseModal(null)}
+        onSkipCreate={() => {
+          const folderId = createCaseModal?.targetFolderId ?? currentFolderId;
+          setCreateCaseModal(null);
+          onCreateBlankProject(folderId);
+        }}
+        onSubmit={(nextInfo) => {
+          const folderId = createCaseModal?.targetFolderId ?? currentFolderId;
+          setCreateCaseModal(null);
+          onCreateBlankProject(folderId, nextInfo);
+        }}
+      />
+
+      {/* 首頁圖檔卡片長按／右鍵「案件基本資料」直接編輯 */}
+      <CaseBasicInfoModal
+        open={Boolean(editingCaseProject)}
+        mode="edit"
+        initialValue={editingCaseInitialValue}
+        manualOverrideCount={countFrameManualOverrides(
+          editingCaseProject?.payload.outputConfig?.frameManualOverrides
+        )}
+        onClose={() => setEditingCaseProjectId(null)}
+        onSubmit={(nextInfo) => {
+          if (!editingCaseProject) return;
+          const updated = updateProjectCaseInfo(editingCaseProject.id, nextInfo);
+          setEditingCaseProjectId(null);
+          if (updated) {
+            showToast(`已更新案件基本資料：${updated.name}`);
+          }
+        }}
       />
     </div>
   );

@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   Check,
+  ClipboardList,
   Compass,
   Download,
   Eye,
@@ -59,6 +60,7 @@ import { getScaleCompactLabel } from '../../engine/scale';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
+import { countFrameManualOverrides, DEFAULT_PROJECT_CATEGORIES } from '../../types/caseInfo';
 import type { FrameData } from '../../types/element';
 import type {
   OutputMapAnnotationPin,
@@ -102,6 +104,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   const updateOutputConfig = useEditorStore((s) => s.updateOutputConfig);
   const selectOutputTemplate = useEditorStore((s) => s.selectOutputTemplate);
   const updateOutputFrameField = useEditorStore((s) => s.updateOutputFrameField);
+  const syncOutputFrameFromCaseInfo = useEditorStore((s) => s.syncOutputFrameFromCaseInfo);
   const resetOutputArtworkTransform = useEditorStore((s) => s.resetOutputArtworkTransform);
   const autoFitOutputArtwork = useEditorStore((s) => s.autoFitOutputArtwork);
 
@@ -112,6 +115,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   const setActiveCategory = useLibraryStore((s) => s.setActiveCategory);
   const openBomModal = useUiStore((s) => s.openBomModal);
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
+  const openCaseInfoModal = useUiStore((s) => s.openCaseInfoModal);
   const showToast = useUiStore((s) => s.showToast);
 
   // 表格功能區與檢視控制改由頂部單一功能列統一操作
@@ -1840,118 +1844,192 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      工程類別標題
-                    </label>
-                    <input
-                      type="text"
-                      value={frameData.projectTitle ?? '欣中天然氣公司管線竣工圖'}
-                      onChange={(e) => handleFieldChange('projectTitle', e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
-                    />
-                  </div>
+                  {/* 案件基本資料連動提示與一鍵還原列 */}
+                  {(() => {
+                    const overrides = outputConfig.frameManualOverrides || {};
+                    const overrideCount = countFrameManualOverrides(overrides);
+                    const renderOverrideBadge = (field: keyof FrameData) =>
+                      overrides[field] ? (
+                        <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold">
+                          手動
+                        </span>
+                      ) : null;
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        區域
-                      </label>
-                      <input
-                        type="text"
-                        value={frameData.zone}
-                        onChange={(e) => handleFieldChange('zone', e.target.value)}
-                        placeholder="例：711區"
-                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        施工／竣工日期
-                      </label>
-                      <input
-                        type="text"
-                        value={frameData.date}
-                        onChange={(e) => handleFieldChange('date', e.target.value)}
-                        placeholder="例：115.11.29"
-                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                  </div>
+                    return (
+                      <>
+                        <div className="rounded-xl bg-blue-50/70 border border-blue-200/80 p-2.5 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-[10.5px] text-blue-900 leading-relaxed">
+                              出圖表手動改字僅套用於本次出圖，<strong>不會回寫案件基本資料</strong>。
+                            </p>
+                            {overrideCount > 0 && (
+                              <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                已改 {overrideCount} 欄
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={openCaseInfoModal}
+                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-white border border-blue-200 hover:bg-blue-100/70 text-[11px] font-semibold text-blue-700 transition"
+                            >
+                              <ClipboardList className="w-3.5 h-3.5" />
+                              <span>編輯案件資料</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                syncOutputFrameFromCaseInfo();
+                                showToast('已將出圖表欄位帶回案件基本資料');
+                              }}
+                              className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
+                                overrideCount > 0
+                                  ? 'bg-amber-500 border-amber-500 text-white hover:bg-amber-600 shadow-2xs'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>帶回案件資料</span>
+                            </button>
+                          </div>
+                        </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        挖路許可證號
-                      </label>
-                      <input
-                        type="text"
-                        value={frameData.permitNo}
-                        onChange={(e) => handleFieldChange('permitNo', e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        派工編號
-                      </label>
-                      <input
-                        type="text"
-                        value={frameData.dispatchNo}
-                        onChange={(e) => handleFieldChange('dispatchNo', e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                  </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                            工程類別標題{renderOverrideBadge('projectTitle')}
+                          </label>
+                          <input
+                            type="text"
+                            value={frameData.projectTitle ?? DEFAULT_PROJECT_CATEGORIES[0]}
+                            onChange={(e) => handleFieldChange('projectTitle', e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                          />
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            {DEFAULT_PROJECT_CATEGORIES.map((category) => {
+                              const active = (frameData.projectTitle || '').trim() === category;
+                              return (
+                                <button
+                                  key={category}
+                                  type="button"
+                                  onClick={() => handleFieldChange('projectTitle', category)}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition ${
+                                    active
+                                      ? 'bg-blue-600 border-blue-600 text-white'
+                                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-blue-50 hover:text-blue-700'
+                                  }`}
+                                >
+                                  {category}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        工程編號
-                      </label>
-                      <input
-                        type="text"
-                        value={frameData.jobNo}
-                        onChange={(e) => handleFieldChange('jobNo', e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        承裝商
-                      </label>
-                      <input
-                        type="text"
-                        value={frameData.contractor}
-                        onChange={(e) => handleFieldChange('contractor', e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                  </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                              圖區{renderOverrideBadge('zone')}
+                            </label>
+                            <input
+                              type="text"
+                              value={frameData.zone}
+                              onChange={(e) => handleFieldChange('zone', e.target.value)}
+                              placeholder="例：A3-01、711區"
+                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                              施工／竣工日期{renderOverrideBadge('date')}
+                            </label>
+                            <input
+                              type="text"
+                              value={frameData.date}
+                              onChange={(e) => handleFieldChange('date', e.target.value)}
+                              placeholder="例：115.02.08~115.02.10"
+                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                        </div>
 
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      工程位置
-                    </label>
-                    <input
-                      type="text"
-                      value={frameData.address}
-                      onChange={(e) => handleFieldChange('address', e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
-                    />
-                  </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                              挖路許可證號{renderOverrideBadge('permitNo')}
+                            </label>
+                            <input
+                              type="text"
+                              value={frameData.permitNo}
+                              onChange={(e) => handleFieldChange('permitNo', e.target.value)}
+                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                              派工編號{renderOverrideBadge('dispatchNo')}
+                            </label>
+                            <input
+                              type="text"
+                              value={frameData.dispatchNo}
+                              onChange={(e) => handleFieldChange('dispatchNo', e.target.value)}
+                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                        </div>
 
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      備註{activeTemplate.hasNoteField ? '' : '（切換延伸表／A3 表時顯示）'}
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={frameData.note || ''}
-                      onChange={(e) => handleFieldChange('note', e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 resize-none"
-                    />
-                  </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                              工程編號{renderOverrideBadge('jobNo')}
+                            </label>
+                            <input
+                              type="text"
+                              value={frameData.jobNo}
+                              onChange={(e) => handleFieldChange('jobNo', e.target.value)}
+                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                              承裝商{renderOverrideBadge('contractor')}
+                            </label>
+                            <input
+                              type="text"
+                              value={frameData.contractor}
+                              onChange={(e) => handleFieldChange('contractor', e.target.value)}
+                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                            工程位置{renderOverrideBadge('address')}
+                          </label>
+                          <input
+                            type="text"
+                            value={frameData.address}
+                            onChange={(e) => handleFieldChange('address', e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                            備註{activeTemplate.hasNoteField ? '' : '（切換延伸表／A3 表時顯示）'}
+                            {renderOverrideBadge('note')}
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={frameData.note || ''}
+                            onChange={(e) => handleFieldChange('note', e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500 resize-none"
+                          />
+                        </div>
+                      </>
+                    );
+                  })()}
 
                   <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between">
                     <div>

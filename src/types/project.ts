@@ -1,4 +1,5 @@
 import type { LibraryCategoryId } from './block';
+import type { CaseBasicInfo, FrameManualOverrides } from './caseInfo';
 import type { CanvasElement, FrameData } from './element';
 
 export type CanvasSizeKey = 'A4' | 'A3' | 'INFINITE';
@@ -88,6 +89,8 @@ export interface OutputTableConfig {
   artworkAngle: number;
   /** 表格表頭／工程資訊欄位 */
   frameData: FrameData;
+  /** 出圖表各欄位是否曾手動覆寫（true 時修改案件基本資料將保留此欄手動字樣） */
+  frameManualOverrides?: FrameManualOverrides;
   /** 自訂表格遮罩內縮邊距 (px)，用於裁切遮罩貼圖區作品避免壓到標題欄 */
   maskInsetTop?: number;
   maskInsetRight?: number;
@@ -156,6 +159,8 @@ export interface ProjectPayload {
   stampConnections?: BlockConnectionEdge[];
   /** v6：相片存留區現場相片（舊 .giso 檔無此欄位時預設為空陣列） */
   photos?: ProjectPhotoItem[];
+  /** v7：案件基本資料屬性（單一資料源 Single Source of Truth） */
+  caseInfo?: CaseBasicInfo;
 }
 
 export interface SavedProject {

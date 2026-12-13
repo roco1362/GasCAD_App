@@ -67,6 +67,16 @@ import type {
   LibraryCategoryId,
   ScaleContext,
 } from '../types/block';
+import {
+  applyCaseInfoToFrameData,
+  caseInfoToFrameData,
+  createBlankCaseInfo,
+  deriveCaseInfoFromLegacy,
+  normalizeCaseBasicInfo,
+  resolveCaseFileName,
+  saveLastContractor,
+  type CaseBasicInfo,
+} from '../types/caseInfo';
 import type { CanvasElement, FillPatternType, FrameData, Point } from '../types/element';
 import type { DrawTool, GridStyle } from '../types/interaction';
 import type {
@@ -258,6 +268,8 @@ export interface EditorState {
   drawConnections: BlockConnectionEdge[];
   stampConnections: BlockConnectionEdge[];
   outputConfig: OutputTableConfig;
+  /** 案件基本資料（單一資料源 Single Source of Truth） */
+  caseInfo: CaseBasicInfo;
   /** 相片存留區現場相片清單 */
   photos: ProjectPhotoItem[];
   selectedIds: string[];
@@ -281,6 +293,8 @@ export interface EditorState {
   loadProject: (project: SavedProject, customBlocks?: CustomBlockRecord[]) => void;
   buildPayload: (lastLibraryCategory?: LibraryCategoryId) => ProjectPayload;
   setProjectMeta: (name: string, status: ProjectStatus) => void;
+  /** 更新案件基本資料主資料，同步檔名並單向更新未手動覆寫的出圖表欄位 */
+  updateCaseInfo: (nextInfo: CaseBasicInfo) => void;
   getStampElements: () => CanvasElement[];
 
   // 工作區與出圖區控制
@@ -288,6 +302,8 @@ export interface EditorState {
   updateOutputConfig: (patch: Partial<OutputTableConfig>) => void;
   selectOutputTemplate: (templateId: string, customBlocks?: CustomBlockRecord[]) => void;
   updateOutputFrameField: (field: keyof FrameData, value: string) => void;
+  /** 將出圖表欄位全部還原同步為目前案件基本資料，並清除手動覆寫標記 */
+  syncOutputFrameFromCaseInfo: () => void;
   resetOutputArtworkTransform: () => void;
   autoFitOutputArtwork: (customBlocks?: CustomBlockRecord[]) => void;
 
@@ -583,6 +599,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   drawConnections: [],
   stampConnections: [],
   outputConfig: createDefaultOutputConfig(),
+  caseInfo: createBlankCaseInfo(undefined, { useRememberedContractor: false }),
   photos: [],
   selectedIds: [],
   nextId: 1,
@@ -609,6 +626,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const clonedDrawConns = cloneConnections(p.drawConnections);
     const clonedStampConns = cloneConnections(p.stampConnections ?? p.connections);
     const normalizedPhotos = normalizeProjectPhotos(p.photos);
+    const resolvedCaseInfo = p.caseInfo
+      ? normalizeCaseBasicInfo(p.caseInfo, project.name)
+      : deriveCaseInfoFromLegacy(project.name, outputConfig.frameData);
 
     const savedMode = p.workspaceMode;
     const initialMode: WorkspaceMode =
@@ -641,6 +661,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       drawConnections: clonedDrawConns,
       stampConnections: clonedStampConns,
       outputConfig,
+      caseInfo: resolvedCaseInfo,
       photos: normalizedPhotos,
       activeTool: 'SELECT',
       nextId: Math.max(p.nextId || 1, maxCount + 1),
@@ -685,11 +706,46 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       drawConnections: finalDrawConns,
       stampConnections: finalStampConns,
       outputConfig: JSON.parse(JSON.stringify(s.outputConfig)) as OutputTableConfig,
+      caseInfo: { ...s.caseInfo, fileName: s.caseInfo.fileName || s.projectName },
       photos: s.photos.map((photo) => ({ ...photo })),
     };
   },
 
-  setProjectMeta: (name, status) => set({ projectName: name, projectStatus: status }),
+  setProjectMeta: (name, status) =>
+    set((s) => ({
+      projectName: name,
+      projectStatus: status,
+      caseInfo: {
+        ...s.caseInfo,
+        fileName: name,
+      },
+    })),
+
+  updateCaseInfo: (nextInfo) =>
+    set((s) => {
+      const normalized = normalizeCaseBasicInfo(nextInfo, s.projectName);
+      const finalFileName = resolveCaseFileName(normalized, s.projectName || '未命名竣工圖');
+      const finalCaseInfo: CaseBasicInfo = {
+        ...normalized,
+        fileName: finalFileName,
+      };
+      if (finalCaseInfo.contractor.trim()) {
+        saveLastContractor(finalCaseInfo.contractor);
+      }
+      const nextFrameData = applyCaseInfoToFrameData(
+        s.outputConfig.frameData,
+        finalCaseInfo,
+        s.outputConfig.frameManualOverrides
+      );
+      return {
+        caseInfo: finalCaseInfo,
+        projectName: finalFileName,
+        outputConfig: {
+          ...s.outputConfig,
+          frameData: nextFrameData,
+        },
+      };
+    }),
 
   getStampElements: () => {
     const s = get();
@@ -892,6 +948,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ...s.outputConfig.frameData,
           [field]: value,
         },
+        frameManualOverrides: {
+          ...(s.outputConfig.frameManualOverrides || {}),
+          [field]: true,
+        },
+      },
+    })),
+
+  syncOutputFrameFromCaseInfo: () =>
+    set((s) => ({
+      outputConfig: {
+        ...s.outputConfig,
+        frameData: caseInfoToFrameData(s.caseInfo),
+        frameManualOverrides: {},
       },
     })),
 

@@ -1,6 +1,13 @@
 import { getDefById } from './blocks';
 import { isLineLikeElement } from '../engine/geometry';
 import { createDefaultOutputConfig } from '../engine/outputComposer';
+import {
+  buildDefaultFileName,
+  caseInfoToFrameData,
+  createBlankCaseInfo,
+  DEFAULT_PROJECT_CATEGORIES,
+  type CaseBasicInfo,
+} from '../types/caseInfo';
 import type { CanvasElement } from '../types/element';
 import type { ProjectPayload, SavedProject } from '../types/project';
 
@@ -69,6 +76,19 @@ export function createDemoProjectPayload(cfg: DemoConfig): ProjectPayload {
     els.push(mk('gps_of_dp', 175, 95, { customText: cfg.ofdp || 'OF:3.1 / DP:1.55' }));
   }
 
+  const demoCaseInfo: CaseBasicInfo = {
+    fileName: buildDefaultFileName(cfg.jobNo, cfg.address),
+    projectCode: cfg.jobNo,
+    drawingZone: cfg.zone,
+    projectLocation: cfg.address,
+    contractor: '相互關懷',
+    excavationPermitNo: cfg.permitNo,
+    dispatchNo: cfg.dispatchNo,
+    constructionDate: cfg.date,
+    projectCategory: DEFAULT_PROJECT_CATEGORIES[0],
+    notes: '',
+  };
+
   return {
     format: 'GISO_PROJECT',
     version: '4.0',
@@ -81,24 +101,17 @@ export function createDemoProjectPayload(cfg: DemoConfig): ProjectPayload {
     workspaceMode: 'STAMP',
     drawElements: [],
     stampElements: els,
+    caseInfo: demoCaseInfo,
     outputConfig: createDefaultOutputConfig({
       templateId: 'frame_sinchung_std',
       paperSize: 'A4',
-      frameData: {
-        projectTitle: '欣中天然氣公司管線竣工圖',
-        zone: cfg.zone,
-        date: cfg.date,
-        permitNo: cfg.permitNo,
-        dispatchNo: cfg.dispatchNo,
-        jobNo: cfg.jobNo,
-        address: cfg.address,
-        contractor: '相互關懷',
-      },
+      frameData: caseInfoToFrameData(demoCaseInfo),
     }),
   };
 }
 
-export function createBlankProjectPayload(): ProjectPayload {
+export function createBlankProjectPayload(initialCaseInfo?: Partial<CaseBasicInfo>): ProjectPayload {
+  const caseInfo = createBlankCaseInfo(initialCaseInfo);
   return {
     format: 'GISO_PROJECT',
     version: '4.0',
@@ -111,7 +124,11 @@ export function createBlankProjectPayload(): ProjectPayload {
     workspaceMode: 'STAMP',
     drawElements: [],
     stampElements: [],
-    outputConfig: createDefaultOutputConfig(),
+    caseInfo,
+    outputConfig: createDefaultOutputConfig({
+      frameData: caseInfoToFrameData(caseInfo),
+      frameManualOverrides: {},
+    }),
   };
 }
 
