@@ -1,13 +1,18 @@
-import { ClipboardList, Copy, FileText, FolderInput, Pencil, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { MoreHorizontal, Navigation } from 'lucide-react';
+import { useMemo } from 'react';
 import { buildProjectThumbnailSvg } from '../../engine/thumbnail';
 import type { CustomBlockRecord } from '../../types/block';
 import type { SavedProject } from '../../types/project';
 import {
-  computeCursorDodgePillStyle,
+  buildGoogleMapsNavUrl,
+  formatProjectListSummary,
+  getProjectLocation,
+} from '../../utils/projectCardHelpers';
+import {
   type FloatingAnchorPoint,
   type GalleryDragPayload,
 } from './galleryDragTypes';
+import { ProjectActionMenu } from './ProjectActionMenu';
 
 interface ProjectCardProps {
   project: SavedProject;
@@ -26,17 +31,17 @@ interface ProjectCardProps {
   onCloseActions: () => void;
   onOpen: (project: SavedProject) => void;
   onEditCaseInfo: (project: SavedProject) => void;
-  onRename: (id: string, newName: string) => void;
+  onMissingLocationNavigate: (project: SavedProject) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
   onOpenMoveMenu: (projectId: string, anchorRect: DOMRect) => void;
 }
 
 /**
- * Concepts App 風格圖檔項目：
- * - 預覽模式：純淨白底圓角縮圖 + 檔名
- * - 詳細資料模式：精簡單列，只顯示檔名
- * - 長按浮動出現案件資料／改名／移動／複製／刪除膠囊；長按不放直接拖曳可自由移動至任意位置或資料夾
+ * 專案圖檔卡片（支援網格檢視與列表檢視）：
+ * - 網格檢視：縮圖右下角「...」更多操作按鈕；下方檔名單行截斷＋正右側 Google 地圖導航圖示
+ * - 列表檢視：左側小縮圖、中間兩行（檔名＋導航圖示／工程編號與更新時間摘要）、最右側「...」按鈕
+ * - 支援點擊「...」、右鍵或長按開啟統一動作選單，並保留長按不放直接拖曳排序／移入資料夾
  */
 export function ProjectCard({
   project,
@@ -55,32 +60,39 @@ export function ProjectCard({
   onCloseActions,
   onOpen,
   onEditCaseInfo,
-  onRename,
+  onMissingLocationNavigate,
   onDuplicate,
   onDelete,
   onOpenMoveMenu,
 }: ProjectCardProps) {
-  const [editing, setEditing] = useState(false);
-  const [draftName, setDraftName] = useState(project.name);
-
   const thumbSvg = useMemo(
-    () => (viewMode === 'preview' ? buildProjectThumbnailSvg(project.payload, customBlocks) : ''),
-    [viewMode, project.payload, customBlocks]
+    () => buildProjectThumbnailSvg(project.payload, customBlocks),
+    [project.payload, customBlocks]
   );
 
-  const commitRename = () => {
-    const trimmed = draftName.trim();
-    if (trimmed && trimmed !== project.name) {
-      onRename(project.id, trimmed);
-    } else {
-      setDraftName(project.name);
+  const projectLocation = useMemo(() => getProjectLocation(project), [project]);
+  const googleMapsUrl = useMemo(() => buildGoogleMapsNavUrl(projectLocation), [projectLocation]);
+  const listSummary = useMemo(
+    () => (viewMode === 'list' ? formatProjectListSummary(project) : ''),
+    [viewMode, project]
+  );
+
+  const stopInteractivePointer = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  };
+
+  const handleMoreButtonClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (actionsOpen) {
+      onCloseActions();
+      return;
     }
-    setEditing(false);
+    const rect = e.currentTarget.getBoundingClientRect();
+    onOpenActions(project.id, { x: rect.right, y: rect.bottom });
   };
 
   const commonPointerHandlers = {
     onPointerDown: (e: React.PointerEvent) => {
-      if (editing) return;
       onBeginPointerPress(e, {
         kind: 'project',
         id: project.id,
@@ -98,7 +110,7 @@ export function ProjectCard({
         onCloseActions();
         return;
       }
-      if (!editing) onOpen(project);
+      onOpen(project);
     },
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault();
@@ -107,91 +119,53 @@ export function ProjectCard({
     },
   };
 
-  const pillPos =
-    actionsOpen && actionAnchor ? computeCursorDodgePillStyle(actionAnchor, 192, 42) : null;
-
-  const actionPill = actionsOpen ? (
-    <div
-      style={pillPos ? { left: pillPos.left, top: pillPos.top } : undefined}
-      onPointerDown={(e) => e.stopPropagation()}
+  const navButton = googleMapsUrl ? (
+    <a
+      href={googleMapsUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      onPointerDown={stopInteractivePointer}
+      onMouseDown={stopInteractivePointer}
       onClick={(e) => e.stopPropagation()}
-      className={
-        pillPos
-          ? 'fixed z-50 flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl'
-          : 'absolute -top-3 right-1.5 z-30 flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl'
-      }
+      data-tooltip={`Google 地圖導航：${projectLocation}`}
+      data-tooltip-pos="top"
+      aria-label={`開啟 Google 地圖導航至 ${projectLocation}`}
+      className="w-6 h-6 sm:w-7 sm:h-7 rounded-full shrink-0 bg-blue-50/95 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200/80 flex items-center justify-center transition shadow-2xs"
     >
-      <button
-        type="button"
-        onClick={() => {
-          onCloseActions();
-          onEditCaseInfo(project);
-        }}
-        data-tooltip="案件基本資料"
-        data-tooltip-pos="top"
-        aria-label="案件基本資料"
-        className="w-8 h-8 rounded-full bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 flex items-center justify-center transition"
-      >
-        <ClipboardList className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          onCloseActions();
-          setDraftName(project.name);
-          setEditing(true);
-        }}
-        data-tooltip="重新命名檔案"
-        data-tooltip-pos="top"
-        aria-label="重新命名檔案"
-        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
-      >
-        <Pencil className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          onCloseActions();
-          onOpenMoveMenu(project.id, rect);
-        }}
-        data-tooltip="移動至資料夾"
-        data-tooltip-pos="top"
-        aria-label="移動至資料夾"
-        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
-      >
-        <FolderInput className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          onCloseActions();
-          onDuplicate(project.id);
-        }}
-        data-tooltip="複製檔案"
-        data-tooltip-pos="top"
-        aria-label="複製檔案"
-        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition"
-      >
-        <Copy className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          onCloseActions();
-          onDelete(project.id);
-        }}
-        data-tooltip="刪除檔案"
-        data-tooltip-pos="top"
-        aria-label="刪除檔案"
-        className="w-8 h-8 rounded-full bg-zinc-50 hover:bg-rose-500 hover:text-white text-zinc-700 flex items-center justify-center transition"
-      >
-        <Trash2 className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  ) : null;
+      <Navigation className="w-3.5 h-3.5" />
+    </a>
+  ) : (
+    <button
+      type="button"
+      onPointerDown={stopInteractivePointer}
+      onMouseDown={stopInteractivePointer}
+      onClick={(e) => {
+        e.stopPropagation();
+        onMissingLocationNavigate(project);
+      }}
+      data-tooltip="尚未填寫工程位置（點擊補填）"
+      data-tooltip-pos="top"
+      aria-label="尚未填寫工程位置，點擊補填"
+      className="w-6 h-6 sm:w-7 sm:h-7 rounded-full shrink-0 bg-zinc-200/70 hover:bg-zinc-300/85 text-zinc-500 opacity-50 hover:opacity-90 flex items-center justify-center transition"
+    >
+      <Navigation className="w-3.5 h-3.5" />
+    </button>
+  );
 
-  // ============ 詳細資料模式（一列一列只列出檔名） ============
+  const actionMenu = (
+    <ProjectActionMenu
+      open={actionsOpen}
+      project={project}
+      anchor={actionAnchor}
+      onClose={onCloseActions}
+      onEditCaseInfo={onEditCaseInfo}
+      onDuplicate={onDuplicate}
+      onMove={onOpenMoveMenu}
+      onDelete={onDelete}
+    />
+  );
+
+  // ============ 列表檢視（左側小縮圖 + 中間兩行資訊與導航 + 最右側「...」） ============
   if (viewMode === 'list') {
     return (
       <article
@@ -200,7 +174,7 @@ export function ProjectCard({
         data-item-index={orderIndex}
         data-layout="list"
         {...commonPointerHandlers}
-        className={`group relative cursor-pointer flex items-center gap-2.5 px-3.5 py-2.5 select-none transition-colors ${
+        className={`group relative cursor-pointer flex items-center gap-3 px-3 py-2.5 select-none transition-colors ${
           isDragging
             ? 'opacity-35 bg-zinc-100'
             : actionsOpen
@@ -220,52 +194,61 @@ export function ProjectCard({
           </div>
         )}
 
-        <FileText className="w-4 h-4 text-zinc-500 shrink-0 stroke-[1.7]" />
+        {/* 左側小型專案預覽縮圖 */}
+        <div className="w-14 h-[42px] sm:w-16 sm:h-12 rounded-md bg-white border border-black/10 overflow-hidden shrink-0 shadow-2xs pointer-events-none">
+          <div className="w-full h-full" dangerouslySetInnerHTML={{ __html: thumbSvg }} />
+        </div>
 
-        <div className="flex-1 min-w-0 flex items-center gap-2">
-          {editing ? (
-            <input
-              autoFocus
-              type="text"
-              value={draftName}
-              onPointerDown={(e) => e.stopPropagation()}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => setDraftName(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  commitRename();
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setDraftName(project.name);
-                  setEditing(false);
-                }
-              }}
-              className="w-full max-w-xs px-2 py-0.5 text-[13px] font-medium rounded-md bg-white border border-blue-500 text-zinc-900 focus:outline-none shadow-xs"
-            />
-          ) : (
+        {/* 中間兩行資訊區 */}
+        <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+          {/* 第一行：案件檔名 ＋ 正右側緊接導航圖示 */}
+          <div className="flex items-center gap-1.5 min-w-0">
             <span
-              title={`${project.name}（長按顯示操作選單或拖曳移動）`}
-              className="text-[13.5px] font-medium text-zinc-900 truncate"
+              title={project.name}
+              className="text-[13.5px] font-semibold text-zinc-900 truncate"
             >
               {project.name}
             </span>
-          )}
-          {pathHint && !editing && (
-            <span className="text-[11px] text-zinc-500 truncate shrink-0 max-w-[35%]">
-              {pathHint}
-            </span>
-          )}
+            {navButton}
+          </div>
+
+          {/* 第二行：工程編號／圖區摘要與更新時間 */}
+          <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-zinc-500">
+            {listSummary && <span className="truncate">{listSummary}</span>}
+            {pathHint && (
+              <span className="px-1.5 py-0.5 rounded-full bg-zinc-100 text-zinc-600 text-[10px] font-medium truncate shrink-0 max-w-[40%]">
+                {pathHint}
+              </span>
+            )}
+          </div>
         </div>
 
-        {actionPill}
+        {/* 最右側「...」更多操作按鈕 */}
+        <button
+          type="button"
+          onPointerDown={stopInteractivePointer}
+          onMouseDown={stopInteractivePointer}
+          onClick={handleMoreButtonClick}
+          data-tooltip="更多操作"
+          data-tooltip-pos="top"
+          aria-label={`${project.name} 更多操作`}
+          aria-expanded={actionsOpen}
+          aria-haspopup="menu"
+          className={`w-8 h-8 rounded-full shrink-0 flex items-center justify-center transition ${
+            actionsOpen
+              ? 'bg-zinc-900 text-white shadow-xs'
+              : 'bg-zinc-100/80 hover:bg-zinc-200/90 text-zinc-600 hover:text-zinc-900'
+          }`}
+        >
+          <MoreHorizontal className="w-4 h-4" />
+        </button>
+
+        {actionMenu}
       </article>
     );
   }
 
-  // ============ 預覽模式（縮圖卡片） ============
+  // ============ 網格檢視（縮圖卡片：右下角「...」+ 下方檔名右側導航） ============
   return (
     <article
       data-project-card={project.id}
@@ -289,7 +272,7 @@ export function ProjectCard({
         </div>
       )}
 
-      {/* 純淨白底圓角縮圖（平時完全無按鈕遮擋） */}
+      {/* 白底圓角縮圖框 + 右下角「...」更多操作按鈕 */}
       <div
         className={`relative aspect-[4/3] w-full rounded-lg bg-white overflow-hidden transition-all duration-150 ${
           actionsOpen
@@ -308,43 +291,39 @@ export function ProjectCard({
             {pathHint}
           </div>
         )}
+
+        {/* 縮圖內部右下角「...」更多操作按鈕 */}
+        <button
+          type="button"
+          onPointerDown={stopInteractivePointer}
+          onMouseDown={stopInteractivePointer}
+          onClick={handleMoreButtonClick}
+          data-tooltip="更多操作"
+          data-tooltip-pos="top"
+          aria-label={`${project.name} 更多操作`}
+          aria-expanded={actionsOpen}
+          aria-haspopup="menu"
+          className={`absolute bottom-1.5 right-1.5 z-20 w-7 h-7 rounded-full backdrop-blur-sm border flex items-center justify-center shadow-sm transition ${
+            actionsOpen
+              ? 'bg-zinc-900/90 border-zinc-900 text-white'
+              : 'bg-white/88 hover:bg-white border-black/12 text-zinc-700 hover:text-zinc-950'
+          }`}
+        >
+          <MoreHorizontal className="w-4 h-4" />
+        </button>
       </div>
 
-      {/* 長按（或右鍵）時才浮動出現的操作小圖示列 */}
-      {actionPill}
+      {actionMenu}
 
-      {/* 下方極簡僅顯示檔名（改名統一由長按浮動列執行） */}
-      <div className="pt-2 px-0.5">
-        {editing ? (
-          <input
-            autoFocus
-            type="text"
-            value={draftName}
-            onPointerDown={(e) => e.stopPropagation()}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => setDraftName(e.target.value)}
-            onBlur={commitRename}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                commitRename();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                setDraftName(project.name);
-                setEditing(false);
-              }
-            }}
-            className="w-full px-1.5 py-0.5 text-[13px] font-semibold rounded-md bg-white border border-blue-500 text-zinc-900 focus:outline-none shadow-xs"
-          />
-        ) : (
-          <h3
-            title={`${project.name}（長按顯示操作選單或拖曳移動）`}
-            className="text-[13px] sm:text-sm font-semibold text-zinc-900 truncate"
-          >
-            {project.name}
-          </h3>
-        )}
+      {/* 下方檔名（單行省略）＋ 正右側 Google 地圖導航圖示 */}
+      <div className="pt-2 px-0.5 flex items-center gap-1.5 min-w-0">
+        <h3
+          title={project.name}
+          className="flex-1 min-w-0 text-[13px] sm:text-sm font-semibold text-zinc-900 truncate"
+        >
+          {project.name}
+        </h3>
+        {navButton}
       </div>
     </article>
   );
