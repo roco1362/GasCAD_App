@@ -1284,8 +1284,8 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   : 'border-slate-200'
               }`}
             >
-              {/* 頂部精簡標題、收合鈕與下拉分類 */}
-              <div className="p-1 border-b border-slate-200 bg-slate-50/90 flex flex-col gap-1 shrink-0">
+              {/* 頂部精簡標題、收合鈕與下拉分類（固定於清單上方不隨捲動消失） */}
+              <div className="relative z-30 p-1 border-b border-slate-200 bg-slate-50/90 flex flex-col gap-1 shrink-0">
                 <div className="flex items-center justify-between px-0.5 gap-0.5">
                   <button
                     type="button"
@@ -1314,6 +1314,112 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                       <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                     </button>
                   </div>
+                </div>
+
+                {/* 第二排：圖塊分類選擇器（向下彈出選單） */}
+                <div ref={categoryMenuContainerRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandedGroup(null);
+                      setCategoryMenuOpen((v) => !v);
+                    }}
+                    data-tooltip="切換或拖曳排序圖塊分類"
+                    data-tooltip-pos="left"
+                    aria-label="切換圖塊分類"
+                    aria-expanded={categoryMenuOpen}
+                    className="w-full px-1.5 py-1 text-[10px] font-semibold border border-slate-300 rounded-md bg-white hover:bg-slate-50 focus:outline-none focus:border-blue-400 flex items-center justify-between gap-0.5 text-slate-700"
+                  >
+                    <span className="truncate">{activeCategoryLabel || '☆常用'}</span>
+                    <ChevronDown
+                      className={`w-3 h-3 text-slate-400 shrink-0 transition-transform duration-150 ${
+                        categoryMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {categoryMenuOpen && (
+                    <div className="absolute right-0 top-full mt-1 w-[144px] rounded-xl bg-white border border-slate-200 shadow-xl z-50 py-1 text-[11px] select-none">
+                      {/* 置頂固定：☆常用 */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedGroup(null);
+                          setActiveCategory('FAVORITES');
+                          setCategoryMenuOpen(false);
+                        }}
+                        className={`w-full px-2.5 py-1.5 text-left font-semibold flex items-center justify-between transition ${
+                          activeCategory === 'FAVORITES'
+                            ? 'bg-blue-50 text-blue-700'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>☆常用</span>
+                      </button>
+
+                      <div className="my-1 border-t border-slate-100" />
+
+                      {/* 中間可拖曳排序類別清單 */}
+                      <div className="max-h-[min(15rem,calc(100vh-12rem))] overflow-y-auto flex flex-col">
+                        {orderedCategories.map((cat, idx) => {
+                          const isActive = activeCategory === cat.id;
+                          const isDragged = catMenuDragState?.draggedId === cat.id;
+                          const showInsertBefore =
+                            catMenuDragState !== null &&
+                            catMenuDragState.insertIndex === idx &&
+                            catMenuDragState.draggedId !== cat.id;
+                          return (
+                            <Fragment key={cat.id}>
+                              {showInsertBefore && (
+                                <div className="h-0.5 bg-blue-500 mx-2 rounded-full my-0.5" />
+                              )}
+                              <button
+                                ref={(el) => {
+                                  categoryMenuRowRefs.current[cat.id] = el;
+                                }}
+                                type="button"
+                                onPointerDown={(e) =>
+                                  handleCategoryMenuItemPointerDown(e, cat.id, idx)
+                                }
+                                title="點擊切換類別；按住左鍵上下拖曳可調整順序"
+                                className={`w-full px-2 py-1.5 text-left font-semibold flex items-center gap-1.5 transition touch-none ${
+                                  isDragged
+                                    ? 'opacity-45 bg-blue-50 text-blue-700'
+                                    : isActive
+                                      ? 'bg-blue-50 text-blue-700'
+                                      : 'text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <GripVertical className="w-3 h-3 text-slate-400 shrink-0 cursor-grab" />
+                                <span className="truncate">{cat.label}</span>
+                              </button>
+                              {catMenuDragState !== null &&
+                                idx === orderedCategories.length - 1 &&
+                                catMenuDragState.insertIndex === orderedCategories.length &&
+                                catMenuDragState.draggedId !== cat.id && (
+                                  <div className="h-0.5 bg-blue-500 mx-2 rounded-full my-0.5" />
+                                )}
+                            </Fragment>
+                          );
+                        })}
+                      </div>
+
+                      <div className="my-1 border-t border-slate-100" />
+
+                      {/* 置底固定：+ 新增類別... */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedGroup(null);
+                          setCategoryMenuOpen(false);
+                          setCategoryModalOpen(true);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-left font-semibold text-blue-600 hover:bg-blue-50 flex items-center gap-1 transition"
+                      >
+                        <span>＋ 新增類別...</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1445,107 +1551,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     {!isReordering && '＋'}
                   </div>
                 )}
-              </div>
-
-              {/* 下方類別選擇列（向上彈出選單） */}
-              <div className="p-1 border-t border-slate-200 bg-slate-50/90 shrink-0">
-                <div ref={categoryMenuContainerRef} className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setCategoryMenuOpen((v) => !v)}
-                    data-tooltip="切換或拖曳排序圖塊分類"
-                    data-tooltip-pos="left"
-                    aria-label="切換圖塊分類"
-                    aria-expanded={categoryMenuOpen}
-                    className="w-full px-1.5 py-1 text-[10px] font-semibold border border-slate-300 rounded-md bg-white hover:bg-slate-50 focus:outline-none focus:border-blue-400 flex items-center justify-between gap-0.5 text-slate-700"
-                  >
-                    <span className="truncate">{activeCategoryLabel || '☆常用'}</span>
-                    <ChevronUp className="w-3 h-3 text-slate-400 shrink-0" />
-                  </button>
-
-                  {categoryMenuOpen && (
-                    <div className="absolute right-0 bottom-full mb-1 w-[144px] rounded-xl bg-white border border-slate-200 shadow-xl z-50 py-1 text-[11px] select-none">
-                      {/* 置頂固定：☆常用 */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setExpandedGroup(null);
-                          setActiveCategory('FAVORITES');
-                          setCategoryMenuOpen(false);
-                        }}
-                        className={`w-full px-2.5 py-1.5 text-left font-semibold flex items-center justify-between transition ${
-                          activeCategory === 'FAVORITES'
-                            ? 'bg-blue-50 text-blue-700'
-                            : 'text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span>☆常用</span>
-                      </button>
-
-                      <div className="my-1 border-t border-slate-100" />
-
-                      {/* 中間可拖曳排序類別清單 */}
-                      <div className="max-h-60 overflow-y-auto flex flex-col">
-                        {orderedCategories.map((cat, idx) => {
-                          const isActive = activeCategory === cat.id;
-                          const isDragged = catMenuDragState?.draggedId === cat.id;
-                          const showInsertBefore =
-                            catMenuDragState !== null &&
-                            catMenuDragState.insertIndex === idx &&
-                            catMenuDragState.draggedId !== cat.id;
-                          return (
-                            <Fragment key={cat.id}>
-                              {showInsertBefore && (
-                                <div className="h-0.5 bg-blue-500 mx-2 rounded-full my-0.5" />
-                              )}
-                              <button
-                                ref={(el) => {
-                                  categoryMenuRowRefs.current[cat.id] = el;
-                                }}
-                                type="button"
-                                onPointerDown={(e) =>
-                                  handleCategoryMenuItemPointerDown(e, cat.id, idx)
-                                }
-                                title="點擊切換類別；按住左鍵上下拖曳可調整順序"
-                                className={`w-full px-2 py-1.5 text-left font-semibold flex items-center gap-1.5 transition touch-none ${
-                                  isDragged
-                                    ? 'opacity-45 bg-blue-50 text-blue-700'
-                                    : isActive
-                                      ? 'bg-blue-50 text-blue-700'
-                                      : 'text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                <GripVertical className="w-3 h-3 text-slate-400 shrink-0 cursor-grab" />
-                                <span className="truncate">{cat.label}</span>
-                              </button>
-                              {catMenuDragState !== null &&
-                                idx === orderedCategories.length - 1 &&
-                                catMenuDragState.insertIndex === orderedCategories.length &&
-                                catMenuDragState.draggedId !== cat.id && (
-                                  <div className="h-0.5 bg-blue-500 mx-2 rounded-full my-0.5" />
-                                )}
-                            </Fragment>
-                          );
-                        })}
-                      </div>
-
-                      <div className="my-1 border-t border-slate-100" />
-
-                      {/* 置底固定：+ 新增類別... */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setExpandedGroup(null);
-                          setCategoryMenuOpen(false);
-                          setCategoryModalOpen(true);
-                        }}
-                        className="w-full px-2.5 py-1.5 text-left font-semibold text-blue-600 hover:bg-blue-50 flex items-center gap-1 transition"
-                      >
-                        <span>＋ 新增類別...</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
               </div>
 
               {/* 底部 .gisolib 匯出 / 匯入 / 雲端同步按鈕 */}
