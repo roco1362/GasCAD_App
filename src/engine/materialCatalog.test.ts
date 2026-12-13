@@ -10,13 +10,17 @@ import {
   isValidPartCodeSuffix,
   lookupSpecBySuffix,
   lookupSuffixBySpec,
+  mergePartCodeSuffixParts,
   mergeSpecSuffixCatalogs,
   migrateLibraryPartCodes,
   PART_CODE_MIGRATION_VERSION,
   resolveElementMaterialState,
+  resolvePartCodeSuffixSegmentInput,
   sanitizePartCodePrefixInput,
   sanitizePartCodeSuffixInput,
+  sanitizePartCodeSuffixPartInput,
   splitLegacyPartCode,
+  splitPartCodeSuffixParts,
   upsertSpecSuffixMemory,
 } from './materialCatalog';
 
@@ -302,5 +306,86 @@ describe('圖塊物料屬性與「集齊 6 屬性＝新設零件」引擎 (mater
     const afterReload = migrateLibraryPartCodes(withNewCodes);
     expect(afterReload.customBlocks?.[0]?.partCodePrefix).toBe('A01');
     expect(afterReload.customBlocks?.[0]?.partCode).toBe('A01-000025');
+  });
+
+  it('後 6 碼雙 3 碼拆分、合併、純數字過濾、自動跳格與貼上拆分', () => {
+    expect(sanitizePartCodeSuffixPartInput('a0-1b23')).toBe('012');
+    expect(splitPartCodeSuffixParts('000025')).toEqual(['000', '025']);
+    expect(splitPartCodeSuffixParts('000-025')).toEqual(['000', '025']);
+    expect(splitPartCodeSuffixParts('01')).toEqual(['01', '']);
+    expect(splitPartCodeSuffixParts('')).toEqual(['', '']);
+    expect(mergePartCodeSuffixParts('000', '025')).toBe('000025');
+    expect(mergePartCodeSuffixParts('0a0', '2-5')).toBe('0025');
+
+    // 第一組輸入未滿 3 碼不跳格
+    const typing2 = resolvePartCodeSuffixSegmentInput(1, '00', ['', '']);
+    expect(typing2).toEqual({
+      parts: ['00', ''],
+      shouldFocusSecond: false,
+      combined: '00',
+    });
+
+    // 第一組輸入滿 3 碼自動跳至第二組
+    const typing3 = resolvePartCodeSuffixSegmentInput(1, '000', ['00', '']);
+    expect(typing3).toEqual({
+      parts: ['000', ''],
+      shouldFocusSecond: true,
+      combined: '000',
+    });
+
+    // 第一組已滿 3 碼但誤按非數字字元，值未改變不應誤觸跳格
+    const invalidChar = resolvePartCodeSuffixSegmentInput(1, '000a', ['000', '']);
+    expect(invalidChar).toEqual({
+      parts: ['000', ''],
+      shouldFocusSecond: false,
+      combined: '000',
+    });
+
+    // 第一組貼上 6 碼數字（或含連字號）：自動拆為前 3 碼與後 3 碼，並跳至第二組
+    const pasted6 = resolvePartCodeSuffixSegmentInput(1, '000025', ['', '']);
+    expect(pasted6).toEqual({
+      parts: ['000', '025'],
+      shouldFocusSecond: true,
+      combined: '000025',
+    });
+
+    const pastedWithDash = resolvePartCodeSuffixSegmentInput(1, '123-45678', ['', '']);
+    expect(pastedWithDash).toEqual({
+      parts: ['123', '456'],
+      shouldFocusSecond: true,
+      combined: '123456',
+    });
+
+    // 第二組正常輸入並與第一組合併為 6 碼
+    const part2Typed = resolvePartCodeSuffixSegmentInput(2, '025', ['000', '02']);
+    expect(part2Typed).toEqual({
+      parts: ['000', '025'],
+      shouldFocusSecond: false,
+      combined: '000025',
+    });
+
+    // 第一組為空時於第二組貼上 6 碼亦自動拆分
+    const pastedOnSecondWhenFirstEmpty = resolvePartCodeSuffixSegmentInput(2, '000025', ['', '']);
+    expect(pastedOnSecondWhenFirstEmpty).toEqual({
+      parts: ['000', '025'],
+      shouldFocusSecond: false,
+      combined: '000025',
+    });
+
+    // 第二組已有值時，在第一組多打第 4 碼不應覆蓋原有第二組
+    const extraDigitOnPart1 = resolvePartCodeSuffixSegmentInput(1, '0009', ['000', '025'], false);
+    expect(extraDigitOnPart1).toEqual({
+      parts: ['000', '025'],
+      shouldFocusSecond: false,
+      combined: '000025',
+    });
+
+    // 顯式貼上超過 3 碼時則依 3+3 拆分覆寫
+    const explicitPasteOverwrite = resolvePartCodeSuffixSegmentInput(1, '1234', ['000', '025'], true);
+    expect(explicitPasteOverwrite).toEqual({
+      parts: ['123', '4'],
+      shouldFocusSecond: true,
+      combined: '1234',
+    });
   });
 });

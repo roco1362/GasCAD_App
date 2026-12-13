@@ -16,6 +16,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
@@ -81,10 +84,12 @@ import {
   isValidPartCodeSuffix,
   lookupSpecBySuffix,
   lookupSuffixBySpec,
+  mergePartCodeSuffixParts,
   normalizePartCodeSegment,
   normalizeSpecKey,
   resolveElementMaterialState,
-  sanitizePartCodeSuffixInput,
+  resolvePartCodeSuffixSegmentInput,
+  splitPartCodeSuffixParts,
 } from '../../engine/materialCatalog';
 import {
   computePolygonSideLengthPatch,
@@ -219,7 +224,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [dashLenDraft, setDashLenDraft] = useState('');
   const [dashGapDraft, setDashGapDraft] = useState('');
   const [customTextDraft, setCustomTextDraft] = useState('');
-  const [partCodeSuffixDraft, setPartCodeSuffixDraft] = useState('');
+  const [partCodeSuffixPart1Draft, setPartCodeSuffixPart1Draft] = useState('');
+  const [partCodeSuffixPart2Draft, setPartCodeSuffixPart2Draft] = useState('');
   const [specDraft, setSpecDraft] = useState('');
 
   const barRef = useRef<HTMLDivElement | null>(null);
@@ -260,6 +266,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const dashGapFocusedRef = useRef(false);
   const customTextFocusedRef = useRef(false);
   const partCodeSuffixFocusedRef = useRef(false);
+  const suffixGroupRef = useRef<HTMLDivElement | null>(null);
+  const suffixPart1Ref = useRef<HTMLInputElement | null>(null);
+  const suffixPart2Ref = useRef<HTMLInputElement | null>(null);
+  const skipSuffixSelectOnFocusRef = useRef(false);
   const specFocusedRef = useRef(false);
   dodgeSideRef.current = dodgeSide;
 
@@ -285,6 +295,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     dashGapFocusedRef.current = false;
     customTextFocusedRef.current = false;
     partCodeSuffixFocusedRef.current = false;
+    skipSuffixSelectOnFocusRef.current = false;
     specFocusedRef.current = false;
     isCommittingTransformRef.current = false;
     setScalePercentDraft('100');
@@ -1091,6 +1102,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       },
       fromQuickPick
     );
+    const [nextPart1, nextPart2] = splitPartCodeSuffixParts(nextSuffix);
+    partCodeSuffixFocusedRef.current = false;
+    setPartCodeSuffixPart1Draft(nextPart1);
+    setPartCodeSuffixPart2Draft(nextPart2);
     if (fromQuickPick && prefixForLookup && nextRawSpec.trim() && nextSuffix) {
       recordSpecSuffixMapping(prefixForLookup, nextRawSpec.trim(), nextSuffix);
     }
@@ -1126,15 +1141,184 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         ? { customText: recomposedLabel, pipeLabelLength: curLenToken }
         : {}),
     });
+
+    return { nextSpec, cleanSuffix };
   };
 
-  const commitSpecSuffixMemory = () => {
-    if (activePartCodePrefix && effectiveSpec.trim() && effectivePartCodeSuffix) {
-      recordSpecSuffixMapping(
-        activePartCodePrefix,
-        effectiveSpec.trim(),
-        effectivePartCodeSuffix
-      );
+  const commitSpecSuffixMemory = (specOverride?: string, suffixOverride?: string) => {
+    const specToSave = (specOverride ?? effectiveSpec).trim();
+    const suffixToSave = suffixOverride ?? effectivePartCodeSuffix;
+    if (activePartCodePrefix && specToSave && isValidPartCodeSuffix(suffixToSave)) {
+      recordSpecSuffixMapping(activePartCodePrefix, specToSave, suffixToSave);
+    }
+  };
+
+  const [effectiveSuffixPart1, effectiveSuffixPart2] = splitPartCodeSuffixParts(
+    effectivePartCodeSuffix
+  );
+  const displayedSuffixPart1 = partCodeSuffixFocusedRef.current
+    ? partCodeSuffixPart1Draft
+    : effectiveSuffixPart1;
+  const displayedSuffixPart2 = partCodeSuffixFocusedRef.current
+    ? partCodeSuffixPart2Draft
+    : effectiveSuffixPart2;
+
+  const commitSuffixDraft = (
+    part1: string,
+    part2: string,
+    options?: { allowPartialSilence?: boolean; releaseFocus?: boolean }
+  ) => {
+    const clean = mergePartCodeSuffixParts(part1, part2);
+    if (options?.releaseFocus) {
+      partCodeSuffixFocusedRef.current = false;
+    }
+    if (clean && !isValidPartCodeSuffix(clean)) {
+      if (!options?.allowPartialSilence) {
+        showToast('格式錯誤：物料編號-後6碼須為各 3 碼共 6 碼數字（例：000-025）');
+        setPartCodeSuffixPart1Draft(effectiveSuffixPart1);
+        setPartCodeSuffixPart2Draft(effectiveSuffixPart2);
+      }
+      return false;
+    }
+    if (clean !== effectivePartCodeSuffix) {
+      pushHistory();
+      const { nextSpec, cleanSuffix } = handleStage2SuffixChange(clean);
+      commitSpecSuffixMemory(nextSpec, cleanSuffix);
+    } else {
+      commitSpecSuffixMemory(effectiveSpec, clean);
+    }
+    return true;
+  };
+
+  const applySuffixSegmentRaw = (segment: 1 | 2, rawValue: string, isPaste = false) => {
+    const curParts: [string, string] = partCodeSuffixFocusedRef.current
+      ? [partCodeSuffixPart1Draft, partCodeSuffixPart2Draft]
+      : [effectiveSuffixPart1, effectiveSuffixPart2];
+    partCodeSuffixFocusedRef.current = true;
+    const resolved = resolvePartCodeSuffixSegmentInput(segment, rawValue, curParts, isPaste);
+    setPartCodeSuffixPart1Draft(resolved.parts[0]);
+    setPartCodeSuffixPart2Draft(resolved.parts[1]);
+
+    if (resolved.shouldFocusSecond) {
+      const target = suffixPart2Ref.current;
+      if (target) {
+        const pastedIntoSecond = resolved.parts[1] !== curParts[1];
+        if (pastedIntoSecond) {
+          skipSuffixSelectOnFocusRef.current = true;
+        }
+        target.focus();
+        if (pastedIntoSecond) {
+          const endPos = resolved.parts[1].length;
+          requestAnimationFrame(() => {
+            suffixPart2Ref.current?.setSelectionRange(endPos, endPos);
+          });
+        }
+      }
+    }
+
+    if (isValidPartCodeSuffix(resolved.combined)) {
+      commitSuffixDraft(resolved.parts[0], resolved.parts[1], {
+        allowPartialSilence: true,
+        releaseFocus: false,
+      });
+    }
+  };
+
+  const handleSuffixInputFocus = (e: ReactFocusEvent<HTMLInputElement>) => {
+    if (!partCodeSuffixFocusedRef.current) {
+      partCodeSuffixFocusedRef.current = true;
+      setPartCodeSuffixPart1Draft(effectiveSuffixPart1);
+      setPartCodeSuffixPart2Draft(effectiveSuffixPart2);
+    }
+    if (skipSuffixSelectOnFocusRef.current) {
+      skipSuffixSelectOnFocusRef.current = false;
+    } else {
+      e.currentTarget.select();
+    }
+  };
+
+  const handleSuffixGroupBlur = (e: ReactFocusEvent<HTMLDivElement>) => {
+    if (!partCodeSuffixFocusedRef.current) return;
+    const nextTarget = e.relatedTarget as Node | null;
+    if (nextTarget && suffixGroupRef.current?.contains(nextTarget)) return;
+    commitSuffixDraft(partCodeSuffixPart1Draft, partCodeSuffixPart2Draft, {
+      releaseFocus: true,
+    });
+  };
+
+  const handleSuffixSegmentPaste = (
+    segment: 1 | 2,
+    e: ReactClipboardEvent<HTMLInputElement>
+  ) => {
+    const pastedText = e.clipboardData.getData('text');
+    const pastedDigits = pastedText.replace(/\D/g, '');
+    if (pastedDigits.length > 3 && (segment === 1 || !displayedSuffixPart1)) {
+      e.preventDefault();
+      applySuffixSegmentRaw(segment, pastedDigits, true);
+    }
+  };
+
+  const handleSuffixSegmentKeyDown = (
+    segment: 1 | 2,
+    e: ReactKeyboardEvent<HTMLInputElement>
+  ) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitSuffixDraft(displayedSuffixPart1, displayedSuffixPart2, {
+        releaseFocus: true,
+      });
+      e.currentTarget.blur();
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      partCodeSuffixFocusedRef.current = false;
+      setPartCodeSuffixPart1Draft(effectiveSuffixPart1);
+      setPartCodeSuffixPart2Draft(effectiveSuffixPart2);
+      e.currentTarget.blur();
+      return;
+    }
+    if (segment === 2 && e.key === 'Backspace' && displayedSuffixPart2.length === 0) {
+      e.preventDefault();
+      const prevInput = suffixPart1Ref.current;
+      if (prevInput) {
+        skipSuffixSelectOnFocusRef.current = true;
+        prevInput.focus();
+        const endPos = displayedSuffixPart1.length;
+        prevInput.setSelectionRange(endPos, endPos);
+      }
+      return;
+    }
+    if (
+      segment === 2 &&
+      e.key === 'ArrowLeft' &&
+      e.currentTarget.selectionStart === 0 &&
+      e.currentTarget.selectionEnd === 0
+    ) {
+      e.preventDefault();
+      const prevInput = suffixPart1Ref.current;
+      if (prevInput) {
+        skipSuffixSelectOnFocusRef.current = true;
+        prevInput.focus();
+        const endPos = displayedSuffixPart1.length;
+        prevInput.setSelectionRange(endPos, endPos);
+      }
+      return;
+    }
+    if (
+      segment === 1 &&
+      e.key === 'ArrowRight' &&
+      e.currentTarget.selectionStart === displayedSuffixPart1.length &&
+      e.currentTarget.selectionEnd === displayedSuffixPart1.length
+    ) {
+      e.preventDefault();
+      const nextInput = suffixPart2Ref.current;
+      if (nextInput) {
+        skipSuffixSelectOnFocusRef.current = true;
+        nextInput.focus();
+        nextInput.setSelectionRange(0, 0);
+      }
     }
   };
 
@@ -4349,75 +4533,55 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       </div>
                     </div>
 
-                    {/* 6. 物料編號-後6碼（與規格雙向聯動記憶；多選僅於同前3碼時開放） */}
+                    {/* 6. 物料編號-後6碼（拆分為兩組 3 碼輸入框，與規格雙向聯動記憶；多選僅於同前3碼時開放） */}
                     {canEditSuffixInPanel ? (
                       <div>
                         <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
                           物料編號-後6碼{' '}
-                          <span className="text-slate-400 font-normal">（僅限 6 碼數字，輸入可反查已記憶規格）</span>
+                          <span className="text-slate-400 font-normal">（各 3 碼數字，輸入可反查已記憶規格）</span>
                         </label>
-                        <div className="flex items-center gap-1">
+                        <div
+                          ref={suffixGroupRef}
+                          onBlur={handleSuffixGroupBlur}
+                          className="flex items-center gap-1"
+                        >
                           <span
                             className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-100 text-xs font-mono font-bold text-slate-600 shrink-0"
                             title="物料編號-前3碼"
                           >
                             {activePartCodePrefix || '前3碼'}
                           </span>
-                          <span className="text-slate-400 font-mono font-bold">-</span>
+                          <span className="text-slate-400 font-mono font-bold shrink-0">-</span>
                           <input
+                            ref={suffixPart1Ref}
                             type="text"
                             inputMode="numeric"
-                            maxLength={6}
+                            autoComplete="off"
                             disabled={allLocked}
-                            value={partCodeSuffixFocusedRef.current ? partCodeSuffixDraft : effectivePartCodeSuffix}
-                            placeholder="例：000025"
-                            onFocus={(e) => {
-                              partCodeSuffixFocusedRef.current = true;
-                              setPartCodeSuffixDraft(effectivePartCodeSuffix);
-                              e.currentTarget.select();
-                            }}
-                            onChange={(e) => setPartCodeSuffixDraft(sanitizePartCodeSuffixInput(e.target.value))}
-                            onBlur={() => {
-                              if (!partCodeSuffixFocusedRef.current) return;
-                              partCodeSuffixFocusedRef.current = false;
-                              const clean = sanitizePartCodeSuffixInput(partCodeSuffixDraft);
-                              if (clean && !isValidPartCodeSuffix(clean)) {
-                                showToast('格式錯誤：物料編號-後6碼須為 6 碼數字（例：000025）');
-                                setPartCodeSuffixDraft(effectivePartCodeSuffix);
-                                return;
-                              }
-                              if (clean !== effectivePartCodeSuffix) {
-                                pushHistory();
-                                handleStage2SuffixChange(clean);
-                              }
-                              commitSpecSuffixMemory();
-                            }}
-                            onKeyDown={(e) => {
-                              e.stopPropagation();
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                partCodeSuffixFocusedRef.current = false;
-                                const clean = sanitizePartCodeSuffixInput(partCodeSuffixDraft);
-                                if (clean && !isValidPartCodeSuffix(clean)) {
-                                  showToast('格式錯誤：物料編號-後6碼須為 6 碼數字（例：000025）');
-                                  setPartCodeSuffixDraft(effectivePartCodeSuffix);
-                                  e.currentTarget.blur();
-                                  return;
-                                }
-                                if (clean !== effectivePartCodeSuffix) {
-                                  pushHistory();
-                                  handleStage2SuffixChange(clean);
-                                }
-                                commitSpecSuffixMemory();
-                                e.currentTarget.blur();
-                              } else if (e.key === 'Escape') {
-                                e.preventDefault();
-                                partCodeSuffixFocusedRef.current = false;
-                                setPartCodeSuffixDraft(effectivePartCodeSuffix);
-                                e.currentTarget.blur();
-                              }
-                            }}
-                            className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
+                            aria-label="物料編號-中3碼"
+                            value={displayedSuffixPart1}
+                            placeholder="000"
+                            onFocus={handleSuffixInputFocus}
+                            onChange={(e) => applySuffixSegmentRaw(1, e.target.value)}
+                            onPaste={(e) => handleSuffixSegmentPaste(1, e)}
+                            onKeyDown={(e) => handleSuffixSegmentKeyDown(1, e)}
+                            className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono text-center tracking-wider focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
+                          />
+                          <span className="text-slate-400 font-mono font-bold shrink-0">-</span>
+                          <input
+                            ref={suffixPart2Ref}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            disabled={allLocked}
+                            aria-label="物料編號-末3碼"
+                            value={displayedSuffixPart2}
+                            placeholder="025"
+                            onFocus={handleSuffixInputFocus}
+                            onChange={(e) => applySuffixSegmentRaw(2, e.target.value)}
+                            onPaste={(e) => handleSuffixSegmentPaste(2, e)}
+                            onKeyDown={(e) => handleSuffixSegmentKeyDown(2, e)}
+                            className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono text-center tracking-wider focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
                           />
                         </div>
                       </div>

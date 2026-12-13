@@ -90,6 +90,101 @@ export function isValidPartCodeSuffix(raw: string | undefined | null): boolean {
   return PART_CODE_SUFFIX_REGEX.test((raw || '').trim());
 }
 
+/**
+ * 即時過濾「物料編號-後6碼」單一 3 碼區段（中 3 碼或末 3 碼）：
+ * - 僅允許數字 0-9，最多保留 3 碼
+ */
+export function sanitizePartCodeSuffixPartInput(raw: string | undefined | null): string {
+  return (raw || '').replace(/\D/g, '').slice(0, 3);
+}
+
+/**
+ * 將「物料編號-後6碼」字串拆分為 [中3碼, 末3碼] 兩段純數字字串
+ * 例：'000025' -> ['000', '025']；'000' -> ['000', '']；'' -> ['', '']
+ */
+export function splitPartCodeSuffixParts(
+  suffix: string | undefined | null
+): [string, string] {
+  const clean = sanitizePartCodeSuffixInput(suffix);
+  return [clean.slice(0, 3), clean.slice(3, 6)];
+}
+
+/**
+ * 將 [中3碼, 末3碼] 合併為完整「物料編號-後6碼」純數字字串（例：'000' + '025' -> '000025'）
+ */
+export function mergePartCodeSuffixParts(
+  part1: string | undefined | null,
+  part2: string | undefined | null
+): string {
+  return `${sanitizePartCodeSuffixPartInput(part1)}${sanitizePartCodeSuffixPartInput(part2)}`;
+}
+
+/**
+ * 處理「後6碼」拆分為兩組 3 碼輸入框時的鍵入與貼上拆分邏輯：
+ * - 第一組（segment = 1）：
+ *   - 過濾非數字；若貼上超過 3 碼數字（例：'000025' 或 '000-025'），自動拆為前 3 碼與後 3 碼並要求跳至第二組
+ *   - 若未超過 3 碼，寫入第一組並保留原有第二組；當第一組由不足 3 碼填滿至 3 碼時要求自動跳格至第二組
+ * - 第二組（segment = 2）：
+ *   - 過濾非數字；若第一組為空且貼上超過 3 碼數字，一併自動拆為前 3 碼＋後 3 碼；否則截斷至 3 碼寫入第二組
+ */
+export function resolvePartCodeSuffixSegmentInput(
+  segment: 1 | 2,
+  rawInput: string | undefined | null,
+  currentParts: readonly [string, string],
+  isPaste = false
+): {
+  parts: [string, string];
+  shouldFocusSecond: boolean;
+  combined: string;
+} {
+  const digits = (rawInput || '').replace(/\D/g, '');
+  const prevPart1 = sanitizePartCodeSuffixPartInput(currentParts[0]);
+  const prevPart2 = sanitizePartCodeSuffixPartInput(currentParts[1]);
+
+  if (segment === 1) {
+    if (digits.length > 3) {
+      const nextPart1 = digits.slice(0, 3);
+      if (isPaste || !prevPart2 || digits.length >= 6) {
+        const nextPart2 = digits.slice(3, 6);
+        return {
+          parts: [nextPart1, nextPart2],
+          shouldFocusSecond: true,
+          combined: `${nextPart1}${nextPart2}`,
+        };
+      }
+      return {
+        parts: [nextPart1, prevPart2],
+        shouldFocusSecond: false,
+        combined: `${nextPart1}${prevPart2}`,
+      };
+    }
+    const nextPart1 = digits;
+    const shouldFocusSecond = nextPart1.length === 3 && nextPart1 !== prevPart1;
+    return {
+      parts: [nextPart1, prevPart2],
+      shouldFocusSecond,
+      combined: `${nextPart1}${prevPart2}`,
+    };
+  }
+
+  if (digits.length > 3 && !prevPart1) {
+    const nextPart1 = digits.slice(0, 3);
+    const nextPart2 = digits.slice(3, 6);
+    return {
+      parts: [nextPart1, nextPart2],
+      shouldFocusSecond: false,
+      combined: `${nextPart1}${nextPart2}`,
+    };
+  }
+
+  const nextPart2 = digits.slice(0, 3);
+  return {
+    parts: [prevPart1, nextPart2],
+    shouldFocusSecond: false,
+    combined: `${prevPart1}${nextPart2}`,
+  };
+}
+
 /** 組合前3碼與後6碼為完整物料編號（例：A01 + 000025 → A01-000025） */
 export function combinePartCode(prefix: string | undefined, suffix: string | undefined): string {
   const p = normalizePartCodeSegment(prefix);
