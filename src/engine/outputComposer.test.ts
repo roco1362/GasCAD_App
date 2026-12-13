@@ -227,6 +227,42 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(savedPayload.outputConfig?.frameData.address).toBe('西屯區新案場');
   });
 
+  it('從專案總覽開啟既有案件時可強制預設進入出圖區（OUTPUT），且不遺失繪圖／貼圖資料並可正常切換工作區', () => {
+    const proj: SavedProject = {
+      id: 'proj_open_default_output',
+      name: '預設進出圖區測試案',
+      status: 'DONE',
+      updatedAt: '2026-12-13T00:00:00Z',
+      payload: {
+        format: 'GISO_PROJECT',
+        version: '4.0',
+        canvasSize: 'INFINITE',
+        scaleCm: 1,
+        scaleM: 1,
+        nextId: 3,
+        nextGroupId: 1,
+        elements: [makeEl('el_stamp', 'pe_ball_valve', 40, 40)],
+        workspaceMode: 'DRAW',
+        drawElements: [makeEl('el_draw', 'draw_rect', 0, 0, { w: 120, h: 80 })],
+        stampElements: [makeEl('el_stamp', 'pe_ball_valve', 40, 40)],
+        outputConfig: createDefaultOutputConfig(),
+      },
+    };
+
+    useEditorStore.getState().loadProject(proj, [], 'OUTPUT');
+    expect(useEditorStore.getState().workspaceMode).toBe('OUTPUT');
+    expect(useEditorStore.getState().drawElements).toHaveLength(1);
+    expect(useEditorStore.getState().stampElements).toHaveLength(1);
+
+    // 手動切換至繪圖區與相片存留區皆應正常維持操作
+    useEditorStore.getState().setWorkspaceMode('DRAW');
+    expect(useEditorStore.getState().workspaceMode).toBe('DRAW');
+    expect(useEditorStore.getState().elements[0]?.id).toBe('el_draw');
+
+    useEditorStore.getState().setWorkspaceMode('PHOTOS');
+    expect(useEditorStore.getState().workspaceMode).toBe('PHOTOS');
+  });
+
   it('出圖區遮罩內雙指手勢：2 指外撥放大畫布、2 指往內縮小畫布，且焦點精準鎖定並正確判定遮罩邊界', () => {
     const clip = { x: -450, y: -620, width: 900, height: 960 };
     expect(isPointInClipRect({ x: 0, y: -100 }, clip)).toBe(true);
