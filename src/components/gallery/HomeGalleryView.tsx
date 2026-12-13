@@ -33,6 +33,7 @@ import {
   normalizeCaseBasicInfo,
   type CaseBasicInfo,
 } from '../../types/caseInfo';
+import { BrandLogo } from '../common/BrandLogo';
 import { CaseBasicInfoModal } from '../modals/CaseBasicInfoModal';
 import { FullBackupModal } from '../modals/FullBackupModal';
 import { FolderCard } from './FolderCard';
@@ -467,7 +468,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 <button
                   type="button"
                   data-drop-crumb={parentFolderId ?? '__ROOT__'}
-                  data-drop-label={parentFolderId ? getFolderPathText(parentFolderId) : '所有圖庫'}
+                  data-drop-label={parentFolderId ? getFolderPathText(parentFolderId) : '專案總覽'}
                   onClick={() => setCurrentFolderId(parentFolderId)}
                   title="返回上一層（拖曳至此可移回上層）"
                   aria-label="返回上一層"
@@ -483,7 +484,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 <button
                   type="button"
                   data-drop-crumb="__ROOT__"
-                  data-drop-label="所有圖庫"
+                  data-drop-label="專案總覽"
                   onClick={() => setCurrentFolderId(null)}
                   className={`px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1 shrink-0 transition ${
                     isCrumbHighlighted(null)
@@ -491,8 +492,8 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                       : 'text-zinc-700 hover:bg-white/75'
                   }`}
                 >
-                  <Home className="w-3.5 h-3.5" />
-                  <span>所有圖庫</span>
+                  <BrandLogo size={18} alt="專案總覽" />
+                  <span>專案總覽</span>
                 </button>
 
                 {breadcrumb.slice(0, -1).map((f) => (
@@ -613,14 +614,10 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                 )}
               </nav>
             ) : (
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-full bg-white/85 backdrop-blur-md border border-black/5 shadow-xs flex items-center justify-center">
-                  <span className="w-5 h-5 rounded-md bg-red-600 text-white text-[11px] font-bold flex items-center justify-center">
-                    瓦
-                  </span>
-                </div>
-                <span className="text-[15px] font-bold tracking-tight text-zinc-900">
-                  欣中瓦斯圖庫
+              <div className="flex items-center gap-2.5">
+                <BrandLogo size={36} alt="專案總覽" />
+                <span className="text-[15.5px] font-bold tracking-tight text-slate-900">
+                  專案總覽
                 </span>
               </div>
             )}
@@ -1369,7 +1366,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
             className="w-full text-left px-3 py-1.5 hover:bg-zinc-100 flex items-center gap-1.5 text-zinc-700 font-medium"
           >
             <Home className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-            <span>所有圖庫（最外層）</span>
+            <span>專案總覽（最外層）</span>
           </button>
 
           {folderTree.map((item) => {

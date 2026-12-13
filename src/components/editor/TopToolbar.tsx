@@ -8,7 +8,6 @@ import {
   EyeOff,
   FileText,
   Hand,
-  Home,
   ImagePlus,
   Layers,
   Lock,
@@ -41,6 +40,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { WorkspaceMode } from '../../types/project';
+import { BrandLogo } from '../common/BrandLogo';
 import { GridPopoverMenu } from './GridPopoverMenu';
 
 interface TopToolbarProps {
@@ -250,17 +250,17 @@ export function TopToolbar({
 
   return (
     <header className="shrink-0 h-11 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-2 flex items-center gap-1.5 z-30 no-print">
-      {/* 左側固定區：返回檔案總覽 + 檔名 + 單一圖區下拉切換（固定於檔名右側，永不捲走） */}
+      {/* 左側固定區：返回專案總覽 LOGO + 檔名 + 單一圖區下拉切換（固定於檔名右側，永不捲走） */}
       <div className="shrink-0 flex items-center gap-1.5 min-w-0">
         <button
           type="button"
           onClick={onReturnToGallery}
-          data-tooltip="檔案總覽"
+          data-tooltip="返回專案總覽"
           data-tooltip-pos="bottom"
-          aria-label="檔案總覽"
-          className="w-8 h-8 shrink-0 rounded-xl bg-slate-900 text-white hover:bg-slate-700 flex items-center justify-center transition"
+          aria-label="返回專案總覽"
+          className="w-8 h-8 shrink-0 rounded-full hover:scale-105 active:scale-95 flex items-center justify-center transition"
         >
-          <Home className="w-4 h-4" />
+          <BrandLogo size={32} alt="專案總覽" />
         </button>
 
         <div className="min-w-0 max-w-[116px] sm:max-w-[210px]">

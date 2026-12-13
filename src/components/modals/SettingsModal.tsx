@@ -7,6 +7,7 @@ import { useCloudSyncStore } from '../../store/useCloudSyncStore';
 import { useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
+import { BrandLogo } from '../common/BrandLogo';
 import { FullBackupModal } from './FullBackupModal';
 
 interface SettingsModalProps {
@@ -81,7 +82,10 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
     >
       <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md max-h-[90dvh] overflow-y-auto p-5">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-slate-800">⚙️ 畫布與實際比例設定</h3>
+          <div className="flex items-center gap-2">
+            <BrandLogo size={26} />
+            <h3 className="text-sm font-bold text-slate-800">畫布與實際比例設定</h3>
+          </div>
           <button type="button" onClick={close} className="text-slate-400 hover:text-slate-700">
             <X className="w-4 h-4" />
           </button>

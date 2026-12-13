@@ -6,6 +6,7 @@ import { filterElementsInOutputMask } from '../../engine/outputComposer';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
+import { BrandLogo } from '../common/BrandLogo';
 
 export function BomModal() {
   const open = useUiStore((s) => s.bomModalOpen);
@@ -75,14 +76,17 @@ export function BomModal() {
       }}
     >
       <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[82vh] flex flex-col overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-          <div>
-            <h3 className="text-sm font-bold text-slate-800">出圖區材料統計表 (BOM)</h3>
-            <p className="text-[11px] text-slate-500 truncate max-w-md">
-              {projectName} · 僅統計遮罩內「新設（紅）且 6 項屬性完整」有效零件；管線強制依標示文字長度計量
-            </p>
+        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50 gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandLogo size={28} />
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-800">出圖區材料統計表 (BOM)</h3>
+              <p className="text-[11px] text-slate-500 truncate max-w-md">
+                {projectName} · 僅統計遮罩內「新設（紅）且 6 項屬性完整」有效零件；管線強制依標示文字長度計量
+              </p>
+            </div>
           </div>
-          <button type="button" onClick={close} className="text-slate-400 hover:text-slate-700">
+          <button type="button" onClick={close} className="text-slate-400 hover:text-slate-700 shrink-0">
             <X className="w-4 h-4" />
           </button>
         </div>
