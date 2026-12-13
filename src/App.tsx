@@ -11,6 +11,7 @@ import { useEditorStore } from './store/useEditorStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { useProjectStore } from './store/useProjectStore';
 import { useUiStore } from './store/useUiStore';
+import type { CaseBasicInfo } from './types/caseInfo';
 import type { SavedProject } from './types/project';
 
 export default function App() {
@@ -98,9 +99,16 @@ export default function App() {
     showToast(`已開啟：${proj.name}`);
   };
 
-  const handleCreateBlank = (targetFolderId?: string | null) => {
-    const proj = createBlankProject(targetFolderId);
-    showToast(`已新增空白檔案：${proj.name}`);
+  const handleCreateBlank = (
+    targetFolderId?: string | null,
+    initialCaseInfo?: Partial<CaseBasicInfo>
+  ) => {
+    const proj = createBlankProject(targetFolderId, initialCaseInfo);
+    setCurrentProjectId(proj.id);
+    loadProjectIntoEditor(proj, useLibraryStore.getState().customBlocks);
+    useLibraryStore.getState().restoreCategoryForProject(proj.payload.lastLibraryCategory);
+    setActiveView('editor');
+    showToast(`已建立並開啟：${proj.name}`);
   };
 
   return (

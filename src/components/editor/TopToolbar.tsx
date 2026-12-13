@@ -2,6 +2,7 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ClipboardList,
   Download,
   Eye,
   EyeOff,
@@ -20,7 +21,6 @@ import {
   PanelRightClose,
   PanelRightOpen,
   PenTool,
-  Pencil,
   Redo2,
   RotateCcw,
   RotateCw,
@@ -106,7 +106,6 @@ export function TopToolbar({
 }: TopToolbarProps) {
   const {
     projectName,
-    projectStatus,
     workspaceMode,
     outputConfig,
     zoom,
@@ -115,7 +114,6 @@ export function TopToolbar({
     snapEnabled,
     past,
     future,
-    setProjectMeta,
     setWorkspaceMode,
     setCanvasAngle,
     adjustCanvasAngle,
@@ -131,6 +129,7 @@ export function TopToolbar({
 
   const {
     openSettingsModal,
+    openCaseInfoModal,
     openBomModal,
     openClearModal,
     showToast,
@@ -165,22 +164,6 @@ export function TopToolbar({
     setCanScrollRight(maxScroll - el.scrollLeft > 2);
   }, []);
 
-  // 原地改檔名狀態
-  const [editingName, setEditingName] = useState(false);
-  const [draftName, setDraftName] = useState(projectName);
-  const nameInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    setDraftName(projectName);
-  }, [projectName]);
-
-  useEffect(() => {
-    if (editingName) {
-      nameInputRef.current?.focus();
-      nameInputRef.current?.select();
-    }
-  }, [editingName]);
-
   useEffect(() => {
     updateScrollHints();
     const timer = setTimeout(updateScrollHints, 60);
@@ -189,18 +172,7 @@ export function TopToolbar({
       clearTimeout(timer);
       window.removeEventListener('resize', updateScrollHints);
     };
-  }, [workspaceMode, outputConfig.mapPhoto, editingName, updateScrollHints]);
-
-  const commitRename = () => {
-    const trimmed = draftName.trim();
-    if (trimmed && trimmed !== projectName) {
-      setProjectMeta(trimmed, projectStatus);
-      showToast(`已更名為：${trimmed}`);
-    } else {
-      setDraftName(projectName);
-    }
-    setEditingName(false);
-  };
+  }, [workspaceMode, outputConfig.mapPhoto, projectName, updateScrollHints]);
 
   const syncExportPosition = () => {
     const rect = exportBtnRef.current?.getBoundingClientRect();
@@ -291,44 +263,20 @@ export function TopToolbar({
           <Home className="w-4 h-4" />
         </button>
 
-        <div className="min-w-0 max-w-[106px] sm:max-w-[196px]">
-          {editingName ? (
-            <input
-              ref={nameInputRef}
-              type="text"
-              value={draftName}
-              onChange={(e) => setDraftName(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  commitRename();
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setDraftName(projectName);
-                  setEditingName(false);
-                }
-              }}
-              aria-label="修改檔名"
-              className="w-28 sm:w-48 px-2 py-1 text-xs font-semibold text-slate-900 bg-white border border-blue-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setDraftName(projectName);
-                setEditingName(true);
-              }}
-              data-tooltip="點擊修改檔名"
-              data-tooltip-pos="bottom"
-              className="group flex items-center gap-1 w-full px-1.5 py-1 rounded-lg hover:bg-slate-100 text-left transition"
-            >
-              <span className="text-xs font-semibold text-slate-800 group-hover:text-blue-700 truncate">
-                {projectName}
-              </span>
-              <Pencil className="w-3 h-3 shrink-0 text-slate-400 opacity-0 group-hover:opacity-100 transition" />
-            </button>
-          )}
+        <div className="min-w-0 max-w-[116px] sm:max-w-[210px]">
+          <button
+            type="button"
+            onClick={openCaseInfoModal}
+            data-tooltip="點擊編輯案件基本資料與檔名"
+            data-tooltip-pos="bottom"
+            aria-label={`案件基本資料：${projectName}`}
+            className="group flex items-center gap-1.5 w-full px-2 py-1 rounded-lg hover:bg-blue-50/80 border border-transparent hover:border-blue-200 text-left transition"
+          >
+            <ClipboardList className="w-3.5 h-3.5 shrink-0 text-blue-600/80 group-hover:text-blue-700 transition" />
+            <span className="text-xs font-semibold text-slate-800 group-hover:text-blue-700 truncate">
+              {projectName}
+            </span>
+          </button>
         </div>
 
         {/* 四大工作區下拉式切換：僅顯示目前一區圖標，固定於檔名右側 */}

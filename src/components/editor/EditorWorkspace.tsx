@@ -17,12 +17,14 @@ import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { LibraryStoragePayload } from '../../types/block';
+import { countFrameManualOverrides } from '../../types/caseInfo';
 import type { Point } from '../../types/element';
 import type { ProjectStatus, SavedProject } from '../../types/project';
 import { createUniqueId } from '../../utils/id';
 import { FloatingActionBar } from '../floating/FloatingActionBar';
 import { RightLibraryPanel, type RightLibraryPanelHandle } from '../library/RightLibraryPanel';
 import { BomModal } from '../modals/BomModal';
+import { CaseBasicInfoModal } from '../modals/CaseBasicInfoModal';
 import { ClearCanvasModal } from '../modals/ClearCanvasModal';
 import { SaveProjectModal } from '../modals/SaveProjectModal';
 import { SettingsModal } from '../modals/SettingsModal';
@@ -53,6 +55,8 @@ export function EditorWorkspace() {
   const drawElements = useEditorStore((s) => s.drawElements);
   const stampElements = useEditorStore((s) => s.stampElements);
   const outputConfig = useEditorStore((s) => s.outputConfig);
+  const caseInfo = useEditorStore((s) => s.caseInfo);
+  const updateCaseInfo = useEditorStore((s) => s.updateCaseInfo);
   const photos = useEditorStore((s) => s.photos);
   const canvasSize = useEditorStore((s) => s.canvasSize);
   const scaleCm = useEditorStore((s) => s.scaleCm);
@@ -72,6 +76,8 @@ export function EditorWorkspace() {
   const isFullscreen = useUiStore((s) => s.isFullscreen);
   const setFullscreen = useUiStore((s) => s.setFullscreen);
   const libraryPanelOpen = useUiStore((s) => s.libraryPanelOpen);
+  const caseInfoModalOpen = useUiStore((s) => s.caseInfoModalOpen);
+  const closeCaseInfoModal = useUiStore((s) => s.closeCaseInfoModal);
 
   const initializedViewModesRef = useRef<Set<string>>(new Set());
   const nativeFsEnteredRef = useRef(false);
@@ -228,6 +234,7 @@ export function EditorWorkspace() {
     drawElements,
     stampElements,
     outputConfig,
+    caseInfo,
     photos,
     canvasSize,
     scaleCm,
@@ -767,6 +774,18 @@ export function EditorWorkspace() {
       <SettingsModal
         onExportLibrary={handleExportLibrary}
         onImportLibrary={() => libFileInputRef.current?.click()}
+      />
+      <CaseBasicInfoModal
+        open={caseInfoModalOpen}
+        mode="edit"
+        initialValue={caseInfo}
+        manualOverrideCount={countFrameManualOverrides(outputConfig.frameManualOverrides)}
+        onClose={closeCaseInfoModal}
+        onSubmit={(nextInfo) => {
+          updateCaseInfo(nextInfo);
+          closeCaseInfoModal();
+          showToast(`已更新案件基本資料：${useEditorStore.getState().projectName}`);
+        }}
       />
       <SaveProjectModal onConfirmSave={handleConfirmSaveModal} />
       <BomModal />

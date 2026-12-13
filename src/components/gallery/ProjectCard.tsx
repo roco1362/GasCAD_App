@@ -1,4 +1,4 @@
-import { Copy, FileText, FolderInput, Pencil, Trash2 } from 'lucide-react';
+import { ClipboardList, Copy, FileText, FolderInput, Pencil, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { buildProjectThumbnailSvg } from '../../engine/thumbnail';
 import type { CustomBlockRecord } from '../../types/block';
@@ -25,6 +25,7 @@ interface ProjectCardProps {
   onOpenActions: (projectId: string, anchor: FloatingAnchorPoint) => void;
   onCloseActions: () => void;
   onOpen: (project: SavedProject) => void;
+  onEditCaseInfo: (project: SavedProject) => void;
   onRename: (id: string, newName: string) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
@@ -35,7 +36,7 @@ interface ProjectCardProps {
  * Concepts App 風格圖檔項目：
  * - 預覽模式：純淨白底圓角縮圖 + 檔名
  * - 詳細資料模式：精簡單列，只顯示檔名
- * - 長按浮動出現改名／移動／複製／刪除膠囊；長按不放直接拖曳可自由移動至任意位置或資料夾
+ * - 長按浮動出現案件資料／改名／移動／複製／刪除膠囊；長按不放直接拖曳可自由移動至任意位置或資料夾
  */
 export function ProjectCard({
   project,
@@ -53,6 +54,7 @@ export function ProjectCard({
   onOpenActions,
   onCloseActions,
   onOpen,
+  onEditCaseInfo,
   onRename,
   onDuplicate,
   onDelete,
@@ -106,7 +108,7 @@ export function ProjectCard({
   };
 
   const pillPos =
-    actionsOpen && actionAnchor ? computeCursorDodgePillStyle(actionAnchor, 152, 42) : null;
+    actionsOpen && actionAnchor ? computeCursorDodgePillStyle(actionAnchor, 192, 42) : null;
 
   const actionPill = actionsOpen ? (
     <div
@@ -119,6 +121,19 @@ export function ProjectCard({
           : 'absolute -top-3 right-1.5 z-30 flex items-center gap-1 p-1 rounded-full bg-white/96 backdrop-blur-md border border-black/10 shadow-xl'
       }
     >
+      <button
+        type="button"
+        onClick={() => {
+          onCloseActions();
+          onEditCaseInfo(project);
+        }}
+        data-tooltip="案件基本資料"
+        data-tooltip-pos="top"
+        aria-label="案件基本資料"
+        className="w-8 h-8 rounded-full bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 flex items-center justify-center transition"
+      >
+        <ClipboardList className="w-3.5 h-3.5" />
+      </button>
       <button
         type="button"
         onClick={() => {

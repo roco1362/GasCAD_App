@@ -165,6 +165,9 @@ export function createDefaultOutputConfig(
       ...DEFAULT_FRAME_DATA,
       ...(override?.frameData || {}),
     },
+    ...(override?.frameManualOverrides
+      ? { frameManualOverrides: { ...override.frameManualOverrides } }
+      : {}),
     maskInsetTop: override?.maskInsetTop ?? 24,
     maskInsetRight: override?.maskInsetRight ?? 24,
     maskInsetBottom: override?.maskInsetBottom ?? 24,

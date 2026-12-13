@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { createBlankProjectPayload } from '../data/demoProjects';
+import { createDefaultOutputConfig } from '../engine/outputComposer';
 import {
   hasFoldersAutoMigrated,
   loadDeletedTombstonesFromStorage,
@@ -16,6 +17,15 @@ import {
   saveProjectsToStorage,
 } from '../services/storage/persistence';
 import type { CloudProjectsPayload } from '../services/storage/cloudSync';
+import {
+  applyCaseInfoToFrameData,
+  caseInfoMatchesQuery,
+  createBlankCaseInfo,
+  normalizeCaseBasicInfo,
+  resolveCaseFileName,
+  saveLastContractor,
+  type CaseBasicInfo,
+} from '../types/caseInfo';
 import type {
   GallerySort,
   ProjectFolder,
@@ -65,9 +75,13 @@ interface ProjectState {
   deleteFolder: (folderId: string, deleteContents?: boolean) => void;
 
   // 專案檔案操作
-  createBlankProject: (folderId?: string | null) => SavedProject;
+  createBlankProject: (
+    folderId?: string | null,
+    initialCaseInfo?: Partial<CaseBasicInfo>
+  ) => SavedProject;
   upsertProject: (project: SavedProject) => void;
   renameProject: (id: string, newName: string) => void;
+  updateProjectCaseInfo: (id: string, nextInfo: CaseBasicInfo) => SavedProject | null;
   moveProjectToFolder: (projectId: string, targetFolderId: string | null) => void;
   reorderOrMoveProject: (
     projectId: string,
@@ -481,7 +495,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     });
   },
 
-  createBlankProject: (folderId) => {
+  createBlankProject: (folderId, initialCaseInfo) => {
     const id = createUniqueId('proj');
     const now = new Date();
     const stamp = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -491,14 +505,26 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       .map((p) => p.sortOrder)
       .filter((v): v is number => typeof v === 'number');
     const sortOrder = existingOrders.length > 0 ? Math.min(...existingOrders) - 1 : 0;
+
+    const baseCaseInfo = createBlankCaseInfo(initialCaseInfo);
+    if (initialCaseInfo && baseCaseInfo.contractor.trim()) {
+      saveLastContractor(baseCaseInfo.contractor);
+    }
+    const fallbackName = `未命名竣工圖 ${stamp}`;
+    const finalName = resolveCaseFileName(baseCaseInfo, fallbackName);
+    const finalCaseInfo: CaseBasicInfo = {
+      ...baseCaseInfo,
+      fileName: finalName,
+    };
+
     const newProj: SavedProject = {
       id,
-      name: `未命名竣工圖 ${stamp}`,
+      name: finalName,
       status: 'PENDING',
       folderId: resolvedFolderId,
       sortOrder,
       updatedAt: now.toISOString(),
-      payload: createBlankProjectPayload(),
+      payload: createBlankProjectPayload(finalCaseInfo),
     };
     const nextProjects = [newProj, ...get().projects];
     set({ projects: nextProjects, currentProjectId: id });
@@ -536,11 +562,67 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   renameProject: (id, newName) => {
     const trimmed = newName.trim();
     if (!trimmed) return;
-    const nextProjects = get().projects.map((p) =>
-      p.id === id ? { ...p, name: trimmed, updatedAt: new Date().toISOString() } : p
-    );
+    const nextProjects = get().projects.map((p) => {
+      if (p.id !== id) return p;
+      return {
+        ...p,
+        name: trimmed,
+        updatedAt: new Date().toISOString(),
+        payload: p.payload.caseInfo
+          ? {
+              ...p.payload,
+              caseInfo: {
+                ...p.payload.caseInfo,
+                fileName: trimmed,
+              },
+            }
+          : p.payload,
+      };
+    });
     set({ projects: nextProjects });
     void saveProjectsToStorage(nextProjects);
+  },
+
+  updateProjectCaseInfo: (id, nextInfo) => {
+    const projects = get().projects;
+    const target = projects.find((p) => p.id === id);
+    if (!target) return null;
+
+    const normalized = normalizeCaseBasicInfo(nextInfo, target.name);
+    const finalName = resolveCaseFileName(normalized, target.name || '未命名竣工圖');
+    const finalCaseInfo: CaseBasicInfo = {
+      ...normalized,
+      fileName: finalName,
+    };
+    if (finalCaseInfo.contractor.trim()) {
+      saveLastContractor(finalCaseInfo.contractor);
+    }
+
+    const baseOutputConfig = createDefaultOutputConfig(target.payload.outputConfig);
+    const nextFrameData = applyCaseInfoToFrameData(
+      baseOutputConfig.frameData,
+      finalCaseInfo,
+      baseOutputConfig.frameManualOverrides
+    );
+
+    const updatedProject: SavedProject = {
+      ...target,
+      name: finalName,
+      updatedAt: new Date().toISOString(),
+      payload: {
+        ...target.payload,
+        caseInfo: finalCaseInfo,
+        outputConfig: {
+          ...baseOutputConfig,
+          frameData: nextFrameData,
+        },
+      },
+    };
+
+    const nextProjects = projects.map((p) => (p.id === id ? updatedProject : p));
+    set({ projects: nextProjects });
+    void saveProjectsToStorage(nextProjects);
+    return updatedProject;
   },
 
   moveProjectToFolder: (projectId, targetFolderId) => {
@@ -617,13 +699,21 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   duplicateProject: (id) => {
     const src = get().projects.find((p) => p.id === id);
     if (!src) return null;
+    const copyName = `${src.name} (副本)`;
+    const clonedPayload = JSON.parse(JSON.stringify(src.payload)) as ProjectPayload;
+    if (clonedPayload.caseInfo) {
+      clonedPayload.caseInfo = {
+        ...clonedPayload.caseInfo,
+        fileName: copyName,
+      };
+    }
     const copy: SavedProject = {
       id: createUniqueId('proj'),
-      name: `${src.name} (副本)`,
+      name: copyName,
       status: src.status,
       folderId: src.folderId ?? null,
       updatedAt: new Date().toISOString(),
-      payload: JSON.parse(JSON.stringify(src.payload)) as ProjectPayload,
+      payload: clonedPayload,
     };
     const nextProjects = [copy, ...get().projects];
     set({ projects: nextProjects });
@@ -783,13 +873,33 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
     let list: SavedProject[];
     if (q) {
-      // 有搜尋關鍵字時跨所有資料夾全域搜尋
+      // 有搜尋關鍵字時跨所有資料夾全域搜尋（涵蓋檔名、案件基本資料主檔、出圖表與舊版圖框）
       list = projects.filter((p) => {
         if (p.name.toLowerCase().includes(q)) return true;
+        if (caseInfoMatchesQuery(p.payload.caseInfo, q)) return true;
+        const outFd = p.payload.outputConfig?.frameData;
+        if (
+          outFd &&
+          [
+            outFd.zone,
+            outFd.jobNo,
+            outFd.address,
+            outFd.permitNo,
+            outFd.dispatchNo,
+            outFd.contractor,
+            outFd.date,
+            outFd.projectTitle,
+            outFd.note,
+          ]
+            .filter((v): v is string => typeof v === 'string' && v.length > 0)
+            .some((s) => s.toLowerCase().includes(q))
+        ) {
+          return true;
+        }
         return (p.payload.elements || []).some((el) => {
           const fd = el.frameData;
           if (!fd) return false;
-          return [fd.zone, fd.jobNo, fd.address, fd.permitNo, fd.dispatchNo]
+          return [fd.zone, fd.jobNo, fd.address, fd.permitNo, fd.dispatchNo, fd.contractor]
             .filter(Boolean)
             .some((s) => s.toLowerCase().includes(q));
         });

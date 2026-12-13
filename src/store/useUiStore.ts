@@ -114,6 +114,7 @@ interface UiState {
   bomModalOpen: boolean;
   clearModalOpen: boolean;
   cloudSyncModalOpen: boolean;
+  caseInfoModalOpen: boolean;
   storageStatus: StorageStatusInfo | null;
   outputPanelOpen: boolean;
   outputDragTarget: 'artwork' | 'view';
@@ -141,6 +142,8 @@ interface UiState {
   closeClearModal: () => void;
   openCloudSyncModal: () => void;
   closeCloudSyncModal: () => void;
+  openCaseInfoModal: () => void;
+  closeCaseInfoModal: () => void;
   setStorageStatus: (status: StorageStatusInfo) => void;
   setOutputPanelOpen: (open: boolean) => void;
   toggleOutputPanel: () => void;
@@ -169,6 +172,7 @@ export const useUiStore = create<UiState>((set) => ({
   bomModalOpen: false,
   clearModalOpen: false,
   cloudSyncModalOpen: false,
+  caseInfoModalOpen: false,
   storageStatus: null,
   outputPanelOpen: false,
   outputDragTarget: 'artwork',
@@ -200,6 +204,8 @@ export const useUiStore = create<UiState>((set) => ({
   closeClearModal: () => set({ clearModalOpen: false }),
   openCloudSyncModal: () => set({ cloudSyncModalOpen: true }),
   closeCloudSyncModal: () => set({ cloudSyncModalOpen: false }),
+  openCaseInfoModal: () => set({ caseInfoModalOpen: true }),
+  closeCaseInfoModal: () => set({ caseInfoModalOpen: false }),
   setStorageStatus: (status) => set({ storageStatus: status }),
   setOutputPanelOpen: (open) => set({ outputPanelOpen: open }),
   toggleOutputPanel: () => set((s) => ({ outputPanelOpen: !s.outputPanelOpen })),
