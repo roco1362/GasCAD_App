@@ -1,5 +1,4 @@
 import {
-  Camera,
   Check,
   ChevronDown,
   ClipboardList,
@@ -9,7 +8,6 @@ import {
   FileText,
   Hand,
   ImagePlus,
-  Layers,
   Lock,
   Magnet,
   Map as MapIcon,
@@ -19,20 +17,18 @@ import {
   Move,
   PanelRightClose,
   PanelRightOpen,
-  PenTool,
   Redo2,
   RotateCcw,
   RotateCw,
   Settings,
   Sparkles,
-  Table2,
   Trash2,
   Undo2,
   Unlock,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { createPortal } from 'react-dom';
 import { WORKSPACE_MODE_MAP } from '../../constants/canvas';
 import { getMapInsetMaskSizeCm } from '../../engine/outputComposer';
@@ -42,6 +38,13 @@ import { useUiStore } from '../../store/useUiStore';
 import type { WorkspaceMode } from '../../types/project';
 import { BrandLogo } from '../common/BrandLogo';
 import { GridPopoverMenu } from './GridPopoverMenu';
+import {
+  BomWorkspaceIcon,
+  DrawWorkspaceIcon,
+  OutputWorkspaceIcon,
+  PhotosWorkspaceIcon,
+  StampWorkspaceIcon,
+} from './WorkspaceModeIcons';
 
 interface TopToolbarProps {
   onReturnToGallery: () => void;
@@ -58,35 +61,45 @@ interface TopToolbarProps {
   onToggleFullscreen: () => void;
 }
 
-const MODE_BUTTONS: Array<{
-  id: WorkspaceMode;
-  icon: typeof PenTool;
-  triggerClass: string;
-  itemIconClass: string;
-}> = [
+type WorkspaceSwitcherId = WorkspaceMode | 'BOM';
+
+interface WorkspaceSwitcherItem {
+  id: WorkspaceSwitcherId;
+  label: string;
+  desc: string;
+  icon: ComponentType<{ className?: string; active?: boolean }>;
+}
+
+const WORKSPACE_SWITCHER_ITEMS: WorkspaceSwitcherItem[] = [
   {
     id: 'DRAW',
-    icon: PenTool,
-    triggerClass: 'border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100',
-    itemIconClass: 'bg-blue-50 text-blue-600',
+    label: WORKSPACE_MODE_MAP.DRAW.label,
+    desc: WORKSPACE_MODE_MAP.DRAW.desc,
+    icon: DrawWorkspaceIcon,
   },
   {
     id: 'STAMP',
-    icon: Layers,
-    triggerClass: 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200/80',
-    itemIconClass: 'bg-slate-100 text-slate-800',
+    label: WORKSPACE_MODE_MAP.STAMP.label,
+    desc: WORKSPACE_MODE_MAP.STAMP.desc,
+    icon: StampWorkspaceIcon,
   },
   {
     id: 'OUTPUT',
-    icon: Table2,
-    triggerClass: 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700',
-    itemIconClass: 'bg-emerald-50 text-emerald-700',
+    label: WORKSPACE_MODE_MAP.OUTPUT.label,
+    desc: WORKSPACE_MODE_MAP.OUTPUT.desc,
+    icon: OutputWorkspaceIcon,
+  },
+  {
+    id: 'BOM',
+    label: '材料表',
+    desc: '新設 6 屬性彙總與 Excel 匯出',
+    icon: BomWorkspaceIcon,
   },
   {
     id: 'PHOTOS',
-    icon: Camera,
-    triggerClass: 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600',
-    itemIconClass: 'bg-amber-50 text-amber-700',
+    label: WORKSPACE_MODE_MAP.PHOTOS.label,
+    desc: WORKSPACE_MODE_MAP.PHOTOS.desc,
+    icon: PhotosWorkspaceIcon,
   },
 ];
 
@@ -130,7 +143,9 @@ export function TopToolbar({
   const {
     openSettingsModal,
     openCaseInfoModal,
+    bomModalOpen,
     openBomModal,
+    closeBomModal,
     openClearModal,
     showToast,
     outputPanelOpen,
@@ -142,7 +157,11 @@ export function TopToolbar({
   } = useUiStore();
 
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
-  const [modeMenuPos, setModeMenuPos] = useState<{ left: number; top: number }>({ left: 8, top: 48 });
+  const [modeMenuPos, setModeMenuPos] = useState<{ left: number; top: number; width: number }>({
+    left: 12,
+    top: 52,
+    width: 304,
+  });
   const modeBtnRef = useRef<HTMLButtonElement>(null);
   const modeMenuRef = useRef<HTMLDivElement>(null);
 
@@ -207,15 +226,17 @@ export function TopToolbar({
   const syncModeMenuPosition = () => {
     const rect = modeBtnRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const menuWidth = 224;
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
-    setModeMenuPos({ left, top: rect.bottom + 6 });
+    const margin = 12;
+    const menuWidth = Math.min(312, window.innerWidth - margin * 2);
+    const centeredLeft = rect.left + rect.width / 2 - menuWidth / 2;
+    const left = Math.max(margin, Math.min(centeredLeft, window.innerWidth - menuWidth - margin));
+    setModeMenuPos({ left: Math.round(left), top: Math.round(rect.bottom + 8), width: menuWidth });
   };
 
   useEffect(() => {
     if (!modeMenuOpen) return;
     syncModeMenuPosition();
-    const onDocClick = (e: MouseEvent) => {
+    const onOutsidePointer = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
         modeBtnRef.current &&
@@ -229,11 +250,11 @@ export function TopToolbar({
       if (e.key === 'Escape') setModeMenuOpen(false);
     };
     const onResize = () => syncModeMenuPosition();
-    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('pointerdown', onOutsidePointer);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onResize);
     return () => {
-      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('pointerdown', onOutsidePointer);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
     };
@@ -244,14 +265,16 @@ export function TopToolbar({
   const showMapMask = outputConfig.showMapMask !== false;
   const mapPhoto = outputConfig.mapPhoto || null;
   const mapSizeCm = getMapInsetMaskSizeCm(outputConfig.paperSize);
-  const currentModeBtn = MODE_BUTTONS.find((b) => b.id === workspaceMode) || MODE_BUTTONS[0];
-  const CurrentModeIcon = currentModeBtn.icon;
-  const currentModeMeta = WORKSPACE_MODE_MAP[workspaceMode];
+  const activeSwitcherId: WorkspaceSwitcherId = bomModalOpen ? 'BOM' : workspaceMode;
+  const currentSwitcherItem =
+    WORKSPACE_SWITCHER_ITEMS.find((item) => item.id === activeSwitcherId) ||
+    WORKSPACE_SWITCHER_ITEMS[0];
+  const CurrentModeIcon = currentSwitcherItem.icon;
 
   return (
-    <header className="shrink-0 h-11 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-2 flex items-center gap-1.5 z-30 no-print">
-      {/* 左側固定區：返回專案總覽 LOGO + 檔名 + 單一圖區下拉切換（固定於檔名右側，永不捲走） */}
-      <div className="shrink-0 flex items-center gap-1.5 min-w-0">
+    <header className="shrink-0 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-2 sm:px-3 flex md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 sm:gap-2 z-30 no-print">
+      {/* 左側固定區：返回專案總覽 LOGO + 檔名 */}
+      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink md:shrink-0">
         <button
           type="button"
           onClick={onReturnToGallery}
@@ -263,23 +286,25 @@ export function TopToolbar({
           <BrandLogo size={32} alt="專案總覽" />
         </button>
 
-        <div className="min-w-0 max-w-[116px] sm:max-w-[210px]">
+        <div className="min-w-0 max-w-[78px] sm:max-w-[152px] md:max-w-[220px]">
           <button
             type="button"
             onClick={openCaseInfoModal}
             data-tooltip="點擊編輯案件基本資料與檔名"
             data-tooltip-pos="bottom"
             aria-label={`案件基本資料：${projectName}`}
-            className="group flex items-center gap-1.5 w-full px-2 py-1 rounded-lg hover:bg-blue-50/80 border border-transparent hover:border-blue-200 text-left transition"
+            className="group flex items-center gap-1 sm:gap-1.5 w-full px-1.5 sm:px-2 py-1 rounded-lg hover:bg-blue-50/80 border border-transparent hover:border-blue-200 text-left transition"
           >
-            <ClipboardList className="w-3.5 h-3.5 shrink-0 text-blue-600/80 group-hover:text-blue-700 transition" />
+            <ClipboardList className="w-3.5 h-3.5 shrink-0 text-blue-600/80 group-hover:text-blue-700 transition hidden sm:block" />
             <span className="text-xs font-semibold text-slate-800 group-hover:text-blue-700 truncate">
               {projectName}
             </span>
           </button>
         </div>
+      </div>
 
-        {/* 四大工作區下拉式切換：僅顯示目前一區圖標，固定於檔名右側 */}
+      {/* 中央固定區：置中工作區下拉切換膠囊按鈕 */}
+      <div className="shrink-0 flex items-center justify-center">
         <button
           ref={modeBtnRef}
           type="button"
@@ -287,24 +312,31 @@ export function TopToolbar({
             if (!modeMenuOpen) syncModeMenuPosition();
             setModeMenuOpen((o) => !o);
           }}
-          data-tooltip={`${currentModeMeta.label}（點擊切換工作區）`}
+          data-tooltip={`${currentSwitcherItem.label}（點擊切換工作區）`}
           data-tooltip-pos="bottom"
-          aria-label={`目前工作區：${currentModeMeta.label}，點擊切換`}
+          aria-label={`目前工作區：${currentSwitcherItem.label}，點擊切換`}
           aria-expanded={modeMenuOpen}
           aria-haspopup="menu"
-          className={`h-8 px-2 rounded-xl border flex items-center gap-1 shrink-0 transition shadow-2xs ${currentModeBtn.triggerClass}`}
+          className={`h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-xl bg-white border flex items-center gap-1.5 sm:gap-2 shrink-0 transition shadow-2xs ${
+            modeMenuOpen
+              ? 'border-[#15345a] ring-2 ring-[#15345a]/15 bg-sky-50/35'
+              : 'border-[#1d3b66]/80 hover:border-[#15345a] hover:bg-sky-50/30'
+          }`}
         >
-          <CurrentModeIcon className="w-4 h-4" />
+          <CurrentModeIcon className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" active />
+          <span className="text-xs sm:text-[13.5px] font-bold tracking-wide text-[#15345a] whitespace-nowrap">
+            {currentSwitcherItem.label}
+          </span>
           <ChevronDown
-            className={`w-3 h-3 opacity-80 transition-transform ${modeMenuOpen ? 'rotate-180' : ''}`}
+            className={`w-3.5 h-3.5 text-[#15345a]/80 shrink-0 transition-transform duration-150 ${
+              modeMenuOpen ? 'rotate-180' : ''
+            }`}
           />
         </button>
       </div>
 
-      <div className="h-5 w-px bg-slate-200/90 shrink-0" />
-
       {/* 右側單列功能軌道：寬螢幕靠右對齊，窄螢幕多餘功能隱藏並以手指橫向滑動展出 */}
-      <div className="flex-1 min-w-0 relative flex items-center">
+      <div className="flex-1 md:flex-none min-w-0 relative flex items-center justify-end">
         {canScrollLeft && (
           <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-5 bg-gradient-to-r from-white/95 to-transparent z-10" />
         )}
@@ -928,18 +960,21 @@ export function TopToolbar({
           document.body
         )}
 
-      {/* 四大工作區下拉切換選單（以 Portal 固定定位） */}
+      {/* 工作區與材料表下拉切換選單（以 Portal 固定定位並置中對齊，自動防溢出） */}
       {modeMenuOpen &&
         createPortal(
           <div
             ref={modeMenuRef}
             role="menu"
-            style={{ left: modeMenuPos.left, top: modeMenuPos.top }}
-            className="fixed w-56 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-1.5 z-50 space-y-0.5"
+            style={{
+              left: modeMenuPos.left,
+              top: modeMenuPos.top,
+              width: modeMenuPos.width,
+            }}
+            className="fixed bg-white/98 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-[0_14px_38px_-10px_rgba(15,23,42,0.22)] py-1.5 z-50 overflow-hidden no-print"
           >
-            {MODE_BUTTONS.map(({ id, icon: Icon, itemIconClass }) => {
-              const active = workspaceMode === id;
-              const meta = WORKSPACE_MODE_MAP[id];
+            {WORKSPACE_SWITCHER_ITEMS.map(({ id, label, desc, icon: Icon }) => {
+              const active = activeSwitcherId === id;
               return (
                 <button
                   key={id}
@@ -948,29 +983,38 @@ export function TopToolbar({
                   aria-checked={active}
                   onClick={() => {
                     setModeMenuOpen(false);
+                    if (id === 'BOM') {
+                      openBomModal();
+                      return;
+                    }
+                    if (bomModalOpen) closeBomModal();
                     if (workspaceMode !== id) {
                       setWorkspaceMode(id);
-                      showToast(`${meta.label} · ${meta.desc}`);
+                      showToast(`${label} · ${desc}`);
                     }
                   }}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition ${
-                    active ? 'bg-slate-100/90' : 'hover:bg-slate-50'
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition ${
+                    active ? 'bg-sky-50/90' : 'hover:bg-slate-50/90'
                   }`}
                 >
-                  <span
-                    className={`w-7 h-7 rounded-lg shrink-0 flex items-center justify-center ${itemIconClass}`}
-                  >
-                    <Icon className="w-4 h-4" />
+                  <span className="w-6 h-6 shrink-0 flex items-center justify-center">
+                    <Icon className="w-[22px] h-[22px]" active={active} />
                   </span>
                   <span className="flex-1 min-w-0">
-                    <span className="block text-xs font-bold text-slate-800 leading-tight">
-                      {meta.label}
+                    <span
+                      className={`block text-[14px] font-bold leading-snug ${
+                        active ? 'text-[#0f3460]' : 'text-slate-900'
+                      }`}
+                    >
+                      {label}
                     </span>
-                    <span className="block text-[10.5px] text-slate-500 truncate mt-0.5">
-                      {meta.desc}
+                    <span className="block text-[11.5px] text-slate-500 truncate mt-0.5 leading-tight">
+                      {desc}
                     </span>
                   </span>
-                  {active && <Check className="w-3.5 h-3.5 shrink-0 text-emerald-600" />}
+                  {active && (
+                    <Check className="w-4 h-4 shrink-0 text-[#15345a] stroke-[2.2]" />
+                  )}
                 </button>
               );
             })}
