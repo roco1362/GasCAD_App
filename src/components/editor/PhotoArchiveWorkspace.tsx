@@ -129,7 +129,7 @@ export const PhotoArchiveWorkspace = forwardRef<PhotoArchiveWorkspaceHandle>(
         const tag = target?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) {
           if (e.key === 'Escape') {
-            target.blur();
+            target?.blur();
           }
           return;
         }
