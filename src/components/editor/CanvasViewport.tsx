@@ -5887,6 +5887,7 @@ interface SingleOverlayProps {
   connections: BlockConnectionEdge[];
   endpointSizeScale?: number;
   zoom?: number;
+  workspaceMode?: string;
 }
 
 function getEndpointVisualMetrics(lineWidth: number, endpointScale = 1, zoom = 1) {
@@ -5919,6 +5920,7 @@ function SingleElementOverlay({
   connections,
   endpointSizeScale = 1.5,
   zoom = 1,
+  workspaceMode,
 }: SingleOverlayProps) {
   const def = getDefById(el.defId, customBlocks);
   if (!def) return null;
