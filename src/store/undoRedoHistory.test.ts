@@ -73,7 +73,7 @@ describe('Undo / Redo 無限歷史堆疊與選取狀態／接龍基準還原', (
     expect(useEditorStore.getState().elements.find((e) => e.id === el2.id)?.angle).toBe(30);
     expect(useEditorStore.getState().selectedIds).toEqual([el2.id]);
 
-    useEditorStore.getState().flipSelected('X', cBlocks);
+    useEditorStore.getState().mirrorSelected('X', cBlocks);
     expect(useEditorStore.getState().elements.find((e) => e.id === el2.id)?.flipX).toBe(true);
     expect(useEditorStore.getState().selectedIds).toEqual([el2.id]);
     expect(useEditorStore.getState().lastAnchoredBlockId).toBe(el2.id);
