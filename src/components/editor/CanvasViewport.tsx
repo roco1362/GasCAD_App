@@ -364,7 +364,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const [isShiftDown, setIsShiftDown] = useState(false);
   const isShiftDownRef = useRef(false);
   const [orthoDragGuide, setOrthoDragGuide] = useState<OrthoDragOverlayState | null>(null);
-  const [dragIntersections, setDragIntersections] = useState<DragIntersectionPoint[]>([]);
+  const [, setDragIntersections] = useState<DragIntersectionPoint[]>([]);
   const [polyDrawHud, setPolyDrawHud] = useState<{
     text: string;
     clientX: number;
