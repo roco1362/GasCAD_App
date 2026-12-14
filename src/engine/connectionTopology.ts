@@ -884,7 +884,7 @@ export function computePipeResizeWithTopology(
   newLengthM: number,
   options: { forcedFixedEnd?: 0 | 1; newAngleDeg?: number },
   elements: CanvasElement[],
-  connections: BlockConnectionEdge[],
+  _connections: BlockConnectionEdge[],
   customBlocks: CustomBlockRecord[],
   blockMetadata: Record<string, BlockAttributesConfig>,
   scaleCtx: ScaleContext
@@ -903,14 +903,13 @@ export function computePipeResizeWithTopology(
     return { ok: false, reason: 'NOT_RESIZABLE_PIPE', elements, connections, movedDownstreamIds: [] };
   }
 
-  // 雙重保險：合併既有持久化接續邊 + 即時世界座標重合（<= 1.5px）
-  const effectiveConnections = buildEffectiveConnectionsForTopology(
+  // 以即時世界座標重合（<= 2.5px）動態建構目前真實相連拓撲，確保門型管路上下游連動不遺漏、不誤判舊迴路
+  const effectiveConnections = buildLiveGeometricConnections(
     elements,
-    connections,
     customBlocks,
     blockMetadata,
     scaleCtx,
-    PIPE_COINCIDENCE_TOLERANCE_PX
+    2.5
   );
 
   const anchorInfo = resolvePipeFixedEndIndex(

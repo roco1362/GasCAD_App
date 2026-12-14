@@ -264,27 +264,6 @@ function NodeMarker({
   );
 }
 
-function IntersectionSnapMarker({
-  pt,
-  zoom,
-  sizeScale = 1,
-}: {
-  pt: Point;
-  zoom: number;
-  sizeScale?: number;
-}) {
-  const s = (1 / Math.sqrt(Math.max(0.25, zoom))) * sizeScale;
-  const arm = 5.2 * s;
-  const sw = 1.9 * s;
-  return (
-    <g className="pointer-events-none">
-      <circle cx={pt.x} cy={pt.y} r={7.5 * s} fill="#f97316" fillOpacity={0.18} />
-      <line x1={pt.x - arm} y1={pt.y - arm} x2={pt.x + arm} y2={pt.y + arm} stroke="#ea580c" strokeWidth={sw} strokeLinecap="round" />
-      <line x1={pt.x + arm} y1={pt.y - arm} x2={pt.x - arm} y2={pt.y + arm} stroke="#ea580c" strokeWidth={sw} strokeLinecap="round" />
-    </g>
-  );
-}
-
 function GridSnapMarker({
   pt,
   zoom,
@@ -3259,17 +3238,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const uy = (movingPtOld.y - fixedPt.y) / curLenPx;
 
       // 排除與活動端同步推移中的下游連通物件，避免拖曳把手時反覆回吸到正隨行移動的相連管件
-      const effectiveConns = buildEffectiveConnectionsForTopology(
+      const liveConns = buildLiveGeometricConnections(
         st.elements,
-        st.connections,
         cBlocks,
         bMeta,
-        sc
+        sc,
+        2.5
       );
       const { downstreamIds: movingDownstreamIds } = collectDownstreamElementsBFS(
         el.id,
         movingPtOld.id,
-        effectiveConns
+        liveConns
       );
       const excludeSnapIds = new Set<string>([el.id, ...movingDownstreamIds]);
 
@@ -3284,7 +3263,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         bMeta,
         nodeSnapOpts
       );
-      setNearbyNodes(snapRes.nearby);
+      setNearbyNodes([]);
       setActiveSnapNode(snapRes.snap);
 
       const targetPt = snapRes.snap ? { x: snapRes.snap.x, y: snapRes.snap.y } : worldPt;
@@ -5214,82 +5193,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 );
               })()}
 
-            {/* 拖曳物件與其他物件發生交會／接觸時的即時「交點提示標記」（橘紅白邊十字 ✕＋小光暈環） */}
-            {dragIntersections.map((pt, idx) => {
-              const inv = 1 / Math.max(0.15, zoom);
-              const arm = 4.6 * inv;
-              return (
-                <g
-                  key={`drag_ix_${idx}`}
-                  transform={`translate(${pt.x}, ${pt.y})`}
-                  className="no-print pointer-events-none"
-                  pointerEvents="none"
-                  style={{ pointerEvents: 'none' }}
-                  data-drag-intersection={pt.kind}
-                >
-                  <circle
-                    cx={0}
-                    cy={0}
-                    r={7.5 * inv}
-                    pointerEvents="none"
-                    fill="#f97316"
-                    fillOpacity={0.22}
-                    stroke="#ffffff"
-                    strokeWidth={1.5 * inv}
-                  />
-                  <circle
-                    cx={0}
-                    cy={0}
-                    r={6.2 * inv}
-                    pointerEvents="none"
-                    fill="none"
-                    stroke="#ea580c"
-                    strokeWidth={1.4 * inv}
-                  />
-                  <line
-                    x1={-arm}
-                    y1={-arm}
-                    x2={arm}
-                    y2={arm}
-                    pointerEvents="none"
-                    stroke="#ffffff"
-                    strokeWidth={3.2 * inv}
-                    strokeLinecap="round"
-                  />
-                  <line
-                    x1={arm}
-                    y1={-arm}
-                    x2={-arm}
-                    y2={arm}
-                    pointerEvents="none"
-                    stroke="#ffffff"
-                    strokeWidth={3.2 * inv}
-                    strokeLinecap="round"
-                  />
-                  <line
-                    x1={-arm}
-                    y1={-arm}
-                    x2={arm}
-                    y2={arm}
-                    pointerEvents="none"
-                    stroke="#ea580c"
-                    strokeWidth={1.8 * inv}
-                    strokeLinecap="round"
-                  />
-                  <line
-                    x1={arm}
-                    y1={-arm}
-                    x2={-arm}
-                    y2={arm}
-                    pointerEvents="none"
-                    stroke="#ea580c"
-                    strokeWidth={1.8 * inv}
-                    strokeLinecap="round"
-                  />
-                </g>
-              );
-            })}
-
             {/* 懸停最近節點提示（端點圓圈 / 中點三角） */}
             {hoverNode && <NodeMarker node={hoverNode} color="#10b981" sizeScale={endpointSizeScale} />}
 
@@ -5319,15 +5222,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 pt={gridSnapPoint}
                 zoom={zoom}
                 strong={gridSnapPoint.strong}
-                sizeScale={endpointSizeScale}
-              />
-            )}
-
-            {/* 兩物件線段交點吸附標記（優先級 2：亮橘叉號） */}
-            {activeIntersectionSnap && (
-              <IntersectionSnapMarker
-                pt={activeIntersectionSnap}
-                zoom={zoom}
                 sizeScale={endpointSizeScale}
               />
             )}
@@ -6317,9 +6211,8 @@ function SingleElementOverlay({
 
   // 一般幾何物件與置入圖塊之端點／未配對接續點顯示（已連接接續點一律隱藏，維持畫布純淨）
   const effectiveConns = allElements
-    ? buildEffectiveConnectionsForTopology(
+    ? buildLiveGeometricConnections(
         allElements,
-        connections,
         customBlocks,
         blockMetadata,
         scaleCtx
