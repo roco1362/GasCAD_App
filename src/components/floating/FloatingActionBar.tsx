@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   MoreHorizontal,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   SlidersHorizontal,
@@ -183,6 +184,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const transformPreview = useEditorStore((s) => s.transformPreview);
   const setTransformPreview = useEditorStore((s) => s.setTransformPreview);
   const clearTransformPreview = useEditorStore((s) => s.clearTransformPreview);
+  const lastSnapChainSession = useEditorStore((s) => s.lastSnapChainSession);
+  const cycleLastSnapChainCandidate = useEditorStore((s) => s.cycleLastSnapChainCandidate);
   const commitTransformPreview = useEditorStore((s) => s.commitTransformPreview);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
@@ -3187,6 +3190,36 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         </button>
       </div>
       )}
+
+      {/* 同組圖塊多出口循環切換按鈕（剛點擊自動吸附且存在 2 個以上合法出口時顯示） */}
+      {workspaceMode === 'STAMP' &&
+        lastSnapChainSession &&
+        selectedIds.length === 1 &&
+        lastSnapChainSession.placedElId === selectedIds[0] &&
+        lastSnapChainSession.candidates.length > 1 && (
+          <button
+            type="button"
+            onClick={() => {
+              const ok = cycleLastSnapChainCandidate(customBlocks, blockMetadata);
+              if (ok) {
+                const nextIdx =
+                  (lastSnapChainSession.activeIndex + 1) % lastSnapChainSession.candidates.length;
+                showToast(
+                  `已換接下一個點位 (${nextIdx + 1}/${lastSnapChainSession.candidates.length})`
+                );
+              }
+            }}
+            data-tooltip="切換吸附至另一個合法公母出口"
+            data-tooltip-pos="top"
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-600 text-white text-xs font-semibold shadow-md hover:bg-blue-700 active:scale-95 transition"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>
+              換接下一個點位 ({lastSnapChainSession.activeIndex + 1}/
+              {lastSnapChainSession.candidates.length})
+            </span>
+          </button>
+        )}
 
       {/* 第一層（主操作列）：僅保留 5 個核心按鈕（複製、水平翻轉、垂直翻轉、逆時針旋轉、順時針旋轉）+ 展開第二層切換鍵 */}
       <div className="flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-lg px-1.5 py-1 gap-1 max-w-[95vw] [&>*]:shrink-0">

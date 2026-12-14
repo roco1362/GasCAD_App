@@ -15,6 +15,7 @@ import { buildFillContoursPathD, getFillPatternLabel } from '../../engine/region
 import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
   buildEffectiveConnectionsForTopology,
+  buildLiveGeometricConnections,
   collectDownstreamElementsBFS,
   findTransformPivotForElement,
   getElementConnectionWorldPoints,
@@ -2740,11 +2741,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
       const movingIdSet = new Set(tentativeMoving.map((el) => el.id));
       const stationaryEls = st.elements.filter((el) => !movingIdSet.has(el.id));
-      const stationaryConns = buildEffectiveConnectionsForTopology(
+      const stationaryConns = buildLiveGeometricConnections(
         stationaryEls,
-        st.connections.filter(
-          (edge) => !movingIdSet.has(edge.fromElId) && !movingIdSet.has(edge.toElId)
-        ),
         cBlocks,
         bMeta,
         sc
