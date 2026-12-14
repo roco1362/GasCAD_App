@@ -242,8 +242,48 @@ export function BlockConnectionEditorModal({
     setSelectedCpId(cpId);
   }, []);
 
+  const focusPointInCanvas = useCallback(
+    (pt: Point, alwaysCenter = false) => {
+      const w = viewBoxParams.width;
+      const h = viewBoxParams.height;
+      // 預留上方標籤空間，略微將視角中心上移 6% 讓點位與上方膠囊同時置中
+      const targetCenterY = pt.y - h * 0.06;
+      if (alwaysCenter) {
+        setViewCenter({ x: pt.x, y: targetCenterY });
+        return;
+      }
+      const marginX = w * 0.2;
+      const marginTop = h * 0.28;
+      const marginBottom = h * 0.18;
+      setViewCenter((prev) => {
+        const minX = prev.x - w / 2 + marginX;
+        const maxX = prev.x + w / 2 - marginX;
+        const minY = prev.y - h / 2 + marginTop;
+        const maxY = prev.y + h / 2 - marginBottom;
+        let nextX = prev.x;
+        let nextY = prev.y;
+        if (pt.x < minX) nextX -= minX - pt.x;
+        else if (pt.x > maxX) nextX += pt.x - maxX;
+        if (pt.y < minY) nextY -= minY - pt.y;
+        else if (pt.y > maxY) nextY += pt.y - maxY;
+        if (nextX === prev.x && nextY === prev.y) return prev;
+        return { x: nextX, y: nextY };
+      });
+    },
+    [viewBoxParams.width, viewBoxParams.height]
+  );
+
+  const selectPointAndFocus = useCallback(
+    (cp: ConnectionPoint) => {
+      setSelectedCpId(cp.id);
+      focusPointInCanvas({ x: cp.x, y: cp.y }, true);
+    },
+    [focusPointInCanvas]
+  );
+
   const nudgeSelectedPoint = useCallback(
     (dx: number, dy: number) => {
+      let movedPt: Point | null = null;
       setPoints((prev) => {
         if (prev.length === 0) return prev;
         const targetId =
@@ -256,11 +296,15 @@ export function BlockConnectionEditorModal({
         return prev.map((cp) => {
           if (cp.id !== targetId) return cp;
           const moved = nudgePointAlongDelta(cp, dx, dy, 1);
+          movedPt = moved;
           return { ...cp, x: moved.x, y: moved.y };
         });
       });
+      if (movedPt) {
+        focusPointInCanvas(movedPt, false);
+      }
     },
-    [selectedCpId]
+    [selectedCpId, focusPointInCanvas]
   );
 
   const addConnectionPoint = useCallback(
@@ -1110,11 +1154,12 @@ export function BlockConnectionEditorModal({
           style={{ WebkitOverflowScrolling: 'touch' }}
           className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-y-auto sm:overflow-hidden overscroll-contain pb-4 sm:pb-0"
         >
-          {/* Interactive SVG Editor Canvas */}
-          <div
-            ref={canvasContainerRef}
-            className="relative h-[230px] sm:h-auto sm:flex-1 bg-slate-100/80 sm:min-h-[380px] shrink-0 sm:shrink select-none overflow-hidden"
-          >
+          {/* Left / Top Column: Interactive SVG Editor Canvas + 6-Way 1mm Nudge Bar */}
+          <div className="flex flex-col sm:flex-1 sm:min-w-0 shrink-0 sm:shrink">
+            <div
+              ref={canvasContainerRef}
+              className="relative h-[220px] sm:h-auto sm:flex-1 bg-slate-100/80 sm:min-h-[340px] shrink-0 sm:shrink select-none overflow-hidden"
+            >
             <svg
               ref={svgRef}
               viewBox={`${viewBoxParams.minX.toFixed(2)} ${viewBoxParams.minY.toFixed(2)} ${viewBoxParams.width.toFixed(2)} ${viewBoxParams.height.toFixed(2)}`}
@@ -1659,31 +1704,68 @@ export function BlockConnectionEditorModal({
                 );
               })()}
 
-            {/* 左下角即時操作提示 HUD */}
-            <div className="pointer-events-none absolute left-2.5 bottom-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="px-2 py-1 rounded-lg bg-slate-900/80 text-white font-medium shadow">
-                {hoveredCpId
-                  ? '點擊刪除此接續點'
-                  : toolMode === 'TRI_AXIS'
-                    ? triAxisRefPt
-                      ? '移動滑鼠吸附三向虛線並確認距離，點擊左鍵建立接續點'
-                      : '請先點擊藍點（端點）、橘菱（中點）或已設接續點作為參考點'
-                    : toolMode === 'MIDPOINT_2PT'
-                      ? midpointFirstPt
-                        ? '步驟 2/2：請鎖點管口另一側端點 P2，自動於正中央建立接續點'
-                        : '步驟 1/2：請鎖點管口第一側端點 P1'
-                      : snappedGeom
-                        ? `已鎖定${snappedGeom.kind === 'endpoint' ? '幾何端點' : '線段中點'} (${snappedGeom.x.toFixed(1)}, ${snappedGeom.y.toFixed(1)})`
-                        : toolMode === 'PAN'
-                          ? '拖曳平移視角'
-                          : '靠近藍點（端點）或橘菱（中點）自動鎖點，點擊建立接續點'}
-              </span>
-              {toolMode === 'TRI_AXIS' && triAxisRefPt && (
-                <span className="px-2 py-1 rounded-lg bg-emerald-900/80 text-emerald-100 font-medium shadow">
-                  可鍵入距離 mm 按 Enter・Esc 取消參考點
+            {/* 左下角精簡操作提示 HUD（僅於主動操作或特定步驟時顯示，避免遮擋管線端點） */}
+            {(hoveredCpId ||
+              toolMode === 'TRI_AXIS' ||
+              toolMode === 'MIDPOINT_2PT' ||
+              snappedGeom ||
+              toolMode === 'PAN') && (
+              <div className="pointer-events-none absolute left-2 bottom-1.5 flex flex-wrap items-center gap-1 text-[10px]">
+                <span className="px-2 py-0.5 rounded-md bg-slate-900/78 text-white font-medium shadow-xs">
+                  {hoveredCpId
+                    ? '放開／點擊刪除此接續點'
+                    : toolMode === 'TRI_AXIS'
+                      ? triAxisRefPt
+                        ? '滑動吸附三向虛線，放開建立'
+                        : '按住鎖定參考點'
+                      : toolMode === 'MIDPOINT_2PT'
+                        ? midpointFirstPt
+                          ? '步驟 2/2：鎖定另一側端點 P2'
+                          : '步驟 1/2：鎖定第一側端點 P1'
+                        : snappedGeom
+                          ? `已鎖定${snappedGeom.kind === 'endpoint' ? '端點' : '中點'} (${snappedGeom.x.toFixed(1)}, ${snappedGeom.y.toFixed(1)})`
+                          : '拖曳平移視角'}
                 </span>
-              )}
+              </div>
+            )}
             </div>
+
+            {/* 緊鄰預覽畫布正下方的 6 向 1mm 微調按鈕列（單屏即可一邊按、一邊看上方畫布位移） */}
+            {points.length > 0 && (() => {
+              const activeIdx = selectedCpId ? points.findIndex((p) => p.id === selectedCpId) : 0;
+              const resolvedIdx = activeIdx >= 0 ? activeIdx : 0;
+              const activeLabel = isResizablePipe
+                ? resolvedIdx === 0
+                  ? 'A'
+                  : resolvedIdx === 1
+                    ? 'B'
+                    : `#${resolvedIdx + 1}`
+                : `#${resolvedIdx + 1}`;
+              return (
+                <div className="px-3 py-2 border-t border-blue-100 bg-blue-50/85 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 shrink-0">
+                  <div className="flex items-center justify-between sm:justify-start gap-2 text-[11px] font-semibold text-blue-900">
+                    <span>1mm 微調（三向軸線）</span>
+                    <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white font-bold text-[10px]">
+                      目前：{activeLabel}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-6 gap-1.5 sm:w-64">
+                    {TRI_AXIS_NUDGE_DIRECTIONS.map((dir) => (
+                      <button
+                        key={dir.id}
+                        type="button"
+                        onClick={() => nudgeSelectedPoint(dir.dx, dir.dy)}
+                        title={`${dir.label} 微調 1mm`}
+                        aria-label={`${dir.label} 微調 1mm`}
+                        className="h-9 rounded-lg border border-blue-200 bg-white text-blue-700 hover:bg-blue-600 hover:text-white active:scale-95 font-bold text-sm flex items-center justify-center shadow-2xs transition"
+                      >
+                        {dir.symbol}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Right Settings Panel */}
@@ -1760,7 +1842,7 @@ export function BlockConnectionEditorModal({
                   return (
                     <div
                       key={cp.id}
-                      onClick={() => setSelectedCpId(cp.id)}
+                      onClick={() => selectPointAndFocus(cp)}
                       className={`flex items-center justify-between px-2 py-1.5 rounded-lg border text-xs cursor-pointer transition ${
                         isSelected
                           ? 'border-blue-500 bg-blue-50/85 ring-1 ring-blue-300'
@@ -1824,41 +1906,6 @@ export function BlockConnectionEditorModal({
                 })
               )}
             </div>
-            {points.length > 0 && (() => {
-              const activeIdx = selectedCpId ? points.findIndex((p) => p.id === selectedCpId) : 0;
-              const resolvedIdx = activeIdx >= 0 ? activeIdx : 0;
-              const activeLabel = isResizablePipe
-                ? resolvedIdx === 0
-                  ? 'A'
-                  : resolvedIdx === 1
-                    ? 'B'
-                    : `#${resolvedIdx + 1}`
-                : `#${resolvedIdx + 1}`;
-              return (
-                <div className="px-3 py-2 border-t border-blue-100 bg-blue-50/75 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] font-semibold text-blue-800">
-                    <span>1mm 微調（三向軸線）</span>
-                    <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white font-bold">
-                      目前：{activeLabel}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-6 gap-1">
-                    {TRI_AXIS_NUDGE_DIRECTIONS.map((dir) => (
-                      <button
-                        key={dir.id}
-                        type="button"
-                        onClick={() => nudgeSelectedPoint(dir.dx, dir.dy)}
-                        title={`${dir.label} 微調 1mm`}
-                        aria-label={`${dir.label} 微調 1mm`}
-                        className="h-9 rounded-lg border border-blue-200 bg-white text-blue-700 hover:bg-blue-600 hover:text-white active:scale-95 font-bold text-sm flex items-center justify-center shadow-2xs transition"
-                      >
-                        {dir.symbol}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
 
             {/* 圖例說明 */}
             <div className="px-3 py-2 border-t border-slate-100 bg-slate-50/70 text-[10px] text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
