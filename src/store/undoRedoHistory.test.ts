@@ -3,7 +3,17 @@ import { useEditorStore } from './useEditorStore';
 
 describe('Undo / Redo 無限歷史堆疊與選取狀態／接龍基準還原', () => {
   beforeEach(() => {
-    useEditorStore.getState().newBlankProject();
+    useEditorStore.setState({
+      elements: [],
+      connections: [],
+      selectedIds: [],
+      lastAnchoredBlockId: null,
+      lastSnapChainSession: null,
+      past: [],
+      future: [],
+      nextId: 1,
+      nextGroupId: 1,
+    });
   });
 
   it('支援超過 80 步的不限次數連續 Undo 與 Redo，不截斷歷史堆疊', () => {
