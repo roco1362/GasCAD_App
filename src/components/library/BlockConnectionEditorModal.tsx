@@ -34,8 +34,12 @@ import {
   classifyBlockConnectionGenders,
   ensureConnectionPointGenders,
 } from '../../engine/connectionPolarity';
-import { resolveEffectiveBlockDef, useLibraryStore } from '../../store/useLibraryStore';
-import type { ConnectionGender, ConnectionPoint } from '../../types/block';
+import {
+  getOrderedLibraryCategories,
+  resolveEffectiveBlockDef,
+  useLibraryStore,
+} from '../../store/useLibraryStore';
+import type { ConnectionGender, ConnectionPoint, LibraryCategoryId } from '../../types/block';
 import type { Point } from '../../types/element';
 
 type EditorToolMode = 'PICK' | 'MIDPOINT_2PT' | 'TRI_AXIS' | 'POLARITY' | 'PAN';
@@ -87,7 +91,21 @@ export function BlockConnectionEditorModal({
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockGroups = useLibraryStore((s) => s.blockGroups);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
+  const customCategories = useLibraryStore((s) => s.customCategories);
+  const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
+  const categoryListOrder = useLibraryStore((s) => s.categoryListOrder);
   const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
+  const deleteBlock = useLibraryStore((s) => s.deleteBlock);
+
+  const orderedCategories = useMemo(
+    () =>
+      getOrderedLibraryCategories(
+        customCategories,
+        deletedBuiltinCategoryIds,
+        categoryListOrder
+      ),
+    [customCategories, deletedBuiltinCategoryIds, categoryListOrder]
+  );
 
   const resolvedBlock = useMemo(() => {
     if (!defId) return null;
@@ -107,6 +125,8 @@ export function BlockConnectionEditorModal({
     return extractBlockEditorGeometryPoints(resolvedBlock, { scaleCm: 1, scaleM: 1 });
   }, [resolvedBlock]);
 
+  const [blockNameInput, setBlockNameInput] = useState('');
+  const [blockCategoryInput, setBlockCategoryInput] = useState<Exclude<LibraryCategoryId, 'FAVORITES'>>('PE');
   const [points, setPoints] = useState<ConnectionPoint[]>([]);
   const [isResizablePipe, setIsResizablePipe] = useState(false);
   const [toolMode, setToolMode] = useState<EditorToolMode>('PICK');
@@ -153,6 +173,10 @@ export function BlockConnectionEditorModal({
       category: resolvedBlock.category,
       isResizablePipe: Boolean(resolvedBlock.isResizablePipe),
     });
+    setBlockNameInput(resolvedBlock.name);
+    setBlockCategoryInput(
+      (resolvedBlock.category as Exclude<LibraryCategoryId, 'FAVORITES'>) || 'PE'
+    );
     setPoints(initialPoints);
     setIsResizablePipe(Boolean(resolvedBlock.isResizablePipe));
     setToolMode('PICK');
@@ -632,13 +656,16 @@ export function BlockConnectionEditorModal({
 
   const handleSave = () => {
     if (pipeRuleInvalid) return;
+    const trimmedName = blockNameInput.trim() || resolvedBlock.name;
     updateBlockMetadata(resolvedBlock.id, {
+      name: trimmedName,
+      category: blockCategoryInput,
       connectionPoints: points,
       isResizablePipe,
       ...(isResizablePipe ? { measureMode: 'METER' } : {}),
     });
     onSaved?.(
-      `已儲存「${resolvedBlock.name}」${points.length} 個接續點${isResizablePipe ? '（可伸縮管段）' : ''}`
+      `已儲存「${trimmedName}」${points.length} 個接續點${isResizablePipe ? '（可伸縮管段）' : ''}`
     );
     onClose();
   };
@@ -679,10 +706,10 @@ export function BlockConnectionEditorModal({
             <Crosshair className="w-4 h-4 text-emerald-600 shrink-0" />
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-800 truncate">
-                設定接續點 — {resolvedBlock.name}
+                圖塊編輯與接續點設定 — {resolvedBlock.name}
               </h3>
               <p className="text-[11px] text-slate-500">
-                滾輪放大縮小・中鍵／空白鍵拖曳平移・關閉後自動隱藏所有內部幾何點
+                可修改名稱／分類、設定接續點公母極性，或刪除此圖塊
               </p>
             </div>
           </div>
@@ -693,6 +720,36 @@ export function BlockConnectionEditorModal({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* 名稱與分類快速編輯列 */}
+        <div className="px-4 py-2 border-b border-slate-200 bg-slate-50/60 flex flex-wrap items-center gap-2 text-xs">
+          <label className="flex items-center gap-1.5 flex-1 min-w-[160px]">
+            <span className="text-[11px] font-semibold text-slate-600 shrink-0">名稱</span>
+            <input
+              type="text"
+              value={blockNameInput}
+              onChange={(e) => setBlockNameInput(e.target.value)}
+              placeholder="輸入圖塊名稱"
+              className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 shrink-0">
+            <span className="text-[11px] font-semibold text-slate-600 shrink-0">分類</span>
+            <select
+              value={blockCategoryInput}
+              onChange={(e) =>
+                setBlockCategoryInput(e.target.value as Exclude<LibraryCategoryId, 'FAVORITES'>)
+              }
+              className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400"
+            >
+              {orderedCategories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         {/* Toolbar */}
@@ -1454,13 +1511,28 @@ export function BlockConnectionEditorModal({
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-          <div className="text-[11px] text-slate-500">
-            {geomSnapPoints.length > 0
-              ? `已偵測 ${geomSnapPoints.length} 個臨時幾何鎖點（儲存後立即隱藏）`
-              : '此圖塊無可解析幾何線段，可直接於畫布點擊定位接續點'}
+        <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm(`確定要刪除圖塊「${resolvedBlock.name}」嗎？`)) return;
+                deleteBlock(resolvedBlock.id);
+                onSaved?.(`已刪除圖塊「${resolvedBlock.name}」`);
+                onClose();
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>刪除圖塊</span>
+            </button>
+            <span className="hidden sm:inline text-[11px] text-slate-500">
+              {geomSnapPoints.length > 0
+                ? `已偵測 ${geomSnapPoints.length} 個臨時幾何鎖點`
+                : '可直接點擊畫布定位接續點'}
+            </span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 ml-auto">
             <button
               type="button"
               onClick={onClose}

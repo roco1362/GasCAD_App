@@ -174,7 +174,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const mobileCatLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const mobileCatLongPressTriggeredRef = useRef(false);
 
-    const [mobileBlockDrag, setMobileBlockDrag] = useState<{
+    const [mobileBlockDrag] = useState<{
       entryId: string;
       defId: string;
       insertIndex: number;
@@ -431,154 +431,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
         window.addEventListener('touchend', onDragEnd, { passive: true });
         window.addEventListener('touchcancel', onDragEnd, { passive: true });
       }, 250);
-    };
-
-    // 手機版（iPhone Chrome / Safari）：圖塊縮圖長按 420ms（且位移 < 8px、未捲動）才啟動左右拖曳排序，
-    // 未達門檻前不註冊任何阻塞捲動的 touchmove，確保原生 GPU 橫向滑動與輕點立即放置零延遲
-    const handleMobileBlockTouchStart = (
-      entryId: string,
-      defId: string,
-      startIdx: number,
-      e: React.TouchEvent<HTMLDivElement>
-    ) => {
-      if (e.touches.length !== 1 || isListScrollingRef.current) return;
-      const t0 = e.touches[0];
-      const startX = t0.clientX;
-      const startY = t0.clientY;
-      const startScrollLeft = listRef.current?.scrollLeft ?? 0;
-
-      if (mobileBlockLongPressResetTimerRef.current) {
-        clearTimeout(mobileBlockLongPressResetTimerRef.current);
-        mobileBlockLongPressResetTimerRef.current = null;
-      }
-      mobileBlockLongPressTriggeredRef.current = false;
-      if (mobileBlockLongPressTimerRef.current) {
-        clearTimeout(mobileBlockLongPressTimerRef.current);
-      }
-
-      let latestInsertIdx = startIdx;
-      let latestMode: 'reorder' | 'canvas' = 'reorder';
-      let latestClientY = startY;
-
-      const computeHorizontalBlockIndex = (clientX: number) => {
-        const list = listRef.current;
-        if (!list) return startIdx;
-        const cards = Array.from(list.querySelectorAll<HTMLElement>('[data-mobile-block-id]'));
-        for (let i = 0; i < cards.length; i += 1) {
-          const rect = cards[i].getBoundingClientRect();
-          if (clientX < rect.left + rect.width / 2) {
-            return i;
-          }
-        }
-        return cards.length;
-      };
-
-      const onPreMove = (ev: TouchEvent) => {
-        const t = ev.touches[0];
-        if (!t) return;
-        const curScrollLeft = listRef.current?.scrollLeft ?? 0;
-        if (
-          Math.hypot(t.clientX - startX, t.clientY - startY) >= 8 ||
-          Math.abs(curScrollLeft - startScrollLeft) >= 4
-        ) {
-          cleanupPre();
-        }
-      };
-      const onPreEnd = () => cleanupPre();
-      const cleanupPre = () => {
-        if (mobileBlockLongPressTimerRef.current) {
-          clearTimeout(mobileBlockLongPressTimerRef.current);
-          mobileBlockLongPressTimerRef.current = null;
-        }
-        window.removeEventListener('touchmove', onPreMove);
-        window.removeEventListener('touchend', onPreEnd);
-        window.removeEventListener('touchcancel', onPreEnd);
-      };
-
-      window.addEventListener('touchmove', onPreMove, { passive: true });
-      window.addEventListener('touchend', onPreEnd, { passive: true });
-      window.addEventListener('touchcancel', onPreEnd, { passive: true });
-
-      mobileBlockLongPressTimerRef.current = setTimeout(() => {
-        cleanupPre();
-        const curScrollLeft = listRef.current?.scrollLeft ?? 0;
-        if (isListScrollingRef.current || Math.abs(curScrollLeft - startScrollLeft) >= 4) {
-          return;
-        }
-        mobileBlockLongPressTriggeredRef.current = true;
-        try {
-          navigator.vibrate?.(15);
-        } catch {
-          // ignore
-        }
-        setMobileBlockDrag({
-          entryId,
-          defId,
-          insertIndex: startIdx,
-          mode: 'reorder',
-          clientX: startX,
-          clientY: startY,
-        });
-
-        const onDragMove = (ev: TouchEvent) => {
-          if (ev.cancelable) ev.preventDefault();
-          const t = ev.touches[0];
-          if (!t) return;
-          latestClientY = t.clientY;
-          const listRect = listRef.current?.getBoundingClientRect();
-          if (listRect && t.clientY < listRect.top - 14) {
-            latestMode = 'canvas';
-            setMobileBlockDrag({
-              entryId,
-              defId,
-              insertIndex: latestInsertIdx,
-              mode: 'canvas',
-              clientX: t.clientX,
-              clientY: t.clientY,
-            });
-          } else {
-            latestMode = 'reorder';
-            latestInsertIdx = computeHorizontalBlockIndex(t.clientX);
-            setMobileBlockDrag({
-              entryId,
-              defId,
-              insertIndex: latestInsertIdx,
-              mode: 'reorder',
-              clientX: t.clientX,
-              clientY: t.clientY,
-            });
-          }
-        };
-
-        const onDragEnd = () => {
-          window.removeEventListener('touchmove', onDragMove);
-          window.removeEventListener('touchend', onDragEnd);
-          window.removeEventListener('touchcancel', onDragEnd);
-          setMobileBlockDrag(null);
-          mobileBlockLongPressResetTimerRef.current = setTimeout(() => {
-            mobileBlockLongPressTriggeredRef.current = false;
-            mobileBlockLongPressResetTimerRef.current = null;
-          }, 120);
-
-          if (latestMode === 'canvas') {
-            const dockTop = panelRef.current?.getBoundingClientRect().top ?? Infinity;
-            if (latestClientY < dockTop) {
-              setExpandedGroup(null);
-              onAddBlockToCenter(defId);
-            }
-            return;
-          }
-
-          if (latestInsertIdx !== startIdx && latestInsertIdx !== startIdx + 1) {
-            reorderBlock(entryId, activeCategory, latestInsertIdx);
-            showToast('✓ 已更新圖塊排序（永久保存）');
-          }
-        };
-
-        window.addEventListener('touchmove', onDragMove, { passive: false });
-        window.addEventListener('touchend', onDragEnd, { passive: true });
-        window.addEventListener('touchcancel', onDragEnd, { passive: true });
-      }, 420);
     };
 
     const existingGroupsInCategory = useMemo(
@@ -1015,9 +867,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                         )}
                         <div
                           data-mobile-block-id={entry.entryId}
-                          onTouchStart={(e) =>
-                            handleMobileBlockTouchStart(entry.entryId, coverDef.id, idx, e)
-                          }
                           className={`shrink-0 touch-lib-card transition-transform duration-100 ${
                             isDraggedBlock
                               ? mobileBlockDrag.mode === 'canvas'
@@ -1059,6 +908,18 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                                       mobileBlockLongPressTimerRef.current = null;
                                     }
                                     openExpandedRowForGroup(groupId, rect.top);
+                                  }
+                                : undefined
+                            }
+                            onLongPressSingle={
+                              !isGroup
+                                ? (_entryId, defId) => {
+                                    if (mobileBlockLongPressTimerRef.current) {
+                                      clearTimeout(mobileBlockLongPressTimerRef.current);
+                                      mobileBlockLongPressTimerRef.current = null;
+                                    }
+                                    setExpandedGroup(null);
+                                    setConnectionEditorDefId(defId);
                                   }
                                 : undefined
                             }
@@ -1672,6 +1533,11 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     setReorderDropIndex(null);
                     setMergeTargetEntryId(null);
                   }}
+                  onLongPressSingle={(_entryId, defId) => {
+                    setExpandedGroup(null);
+                    setRowDropIndex(null);
+                    setConnectionEditorDefId(defId);
+                  }}
                   onOpenContextMenu={(_entryId, defId, x, y) => {
                     setContextMenu({
                       kind: 'group-member',
@@ -1690,6 +1556,30 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
             {rowDropIndex !== null && rowDropIndex >= activeExpandedEntry.members.length && (
               <div className="w-1.5 h-12 rounded-full bg-indigo-500 shrink-0 shadow-xs" />
             )}
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect();
+                const coverDef = activeExpandedEntry.members[0];
+                setContextMenu({
+                  kind: 'group',
+                  groupId: activeExpandedEntry.group.id,
+                  coverDefId: coverDef.id,
+                  coverName: coverDef.name,
+                  count: activeExpandedEntry.members.length,
+                  cardTop: rect.top,
+                  x: Math.max(8, Math.min(rect.left - 80, window.innerWidth - 196)),
+                  y: Math.max(54, Math.min(rect.top - 180, window.innerHeight - 240)),
+                });
+              }}
+              className="h-14 px-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 shrink-0"
+              title="編輯或解散此圖塊群"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>管理</span>
+            </button>
           </div>
         )}
 
