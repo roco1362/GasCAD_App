@@ -30,11 +30,15 @@ import {
   formatTriAxisDistanceMm,
   projectPointToTriAxis,
 } from '../../engine/connectionPointTriAxis';
+import {
+  classifyBlockConnectionGenders,
+  ensureConnectionPointGenders,
+} from '../../engine/connectionPolarity';
 import { resolveEffectiveBlockDef, useLibraryStore } from '../../store/useLibraryStore';
-import type { ConnectionPoint } from '../../types/block';
+import type { ConnectionGender, ConnectionPoint } from '../../types/block';
 import type { Point } from '../../types/element';
 
-type EditorToolMode = 'PICK' | 'MIDPOINT_2PT' | 'TRI_AXIS' | 'PAN';
+type EditorToolMode = 'PICK' | 'MIDPOINT_2PT' | 'TRI_AXIS' | 'POLARITY' | 'PAN';
 
 function TriAxisIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   return (
@@ -137,12 +141,18 @@ export function BlockConnectionEditorModal({
     zoom: 3.2,
   });
 
-  // 每次切換編輯圖塊時載入既有的 connectionPoints 與 isResizablePipe
+  // 每次切換編輯圖塊時載入既有的 connectionPoints 與 isResizablePipe，並自動補齊缺漏的公／母極性
   useEffect(() => {
     if (!resolvedBlock) return;
-    const initialPoints = Array.isArray(resolvedBlock.connectionPoints)
+    const rawPoints = Array.isArray(resolvedBlock.connectionPoints)
       ? resolvedBlock.connectionPoints.map((p) => ({ ...p }))
       : [];
+    const { points: initialPoints } = ensureConnectionPointGenders(rawPoints, {
+      id: resolvedBlock.id,
+      name: resolvedBlock.name,
+      category: resolvedBlock.category,
+      isResizablePipe: Boolean(resolvedBlock.isResizablePipe),
+    });
     setPoints(initialPoints);
     setIsResizablePipe(Boolean(resolvedBlock.isResizablePipe));
     setToolMode('PICK');
@@ -193,6 +203,17 @@ export function BlockConnectionEditorModal({
     };
   }, [viewCenter, viewZoom]);
 
+  const togglePointGender = useCallback((cpId: string) => {
+    setPoints((prev) =>
+      prev.map((p) => {
+        if (p.id !== cpId) return p;
+        const nextGender: ConnectionGender = p.gender === 'male' ? 'female' : 'male';
+        return { ...p, gender: nextGender };
+      })
+    );
+    setSelectedCpId(cpId);
+  }, []);
+
   const addConnectionPoint = useCallback(
     (pt: Point) => {
       const rx = Number(pt.x.toFixed(2));
@@ -203,10 +224,20 @@ export function BlockConnectionEditorModal({
         return;
       }
       const newId = createCpId(points);
-      setPoints((prev) => [...prev, { id: newId, x: rx, y: ry }]);
+      const defaults = classifyBlockConnectionGenders(
+        {
+          id: resolvedBlock?.id,
+          name: resolvedBlock?.name,
+          category: resolvedBlock?.category,
+          isResizablePipe,
+        },
+        points.length + 1
+      );
+      const defaultGender: ConnectionGender = defaults[points.length] ?? 'female';
+      setPoints((prev) => [...prev, { id: newId, x: rx, y: ry, gender: defaultGender }]);
       setSelectedCpId(newId);
     },
-    [points]
+    [points, resolvedBlock, isResizablePipe]
   );
 
   const parsedTriAxisDistance = useMemo<number | null>(() => {
@@ -489,6 +520,13 @@ export function BlockConnectionEditorModal({
       return;
     }
 
+    if (toolMode === 'POLARITY') {
+      if (cpId) {
+        togglePointGender(cpId);
+      }
+      return;
+    }
+
     if (toolMode === 'MIDPOINT_2PT') {
       const picked = geom ? { x: geom.x, y: geom.y } : localPt;
       if (!midpointFirstPt) {
@@ -715,6 +753,26 @@ export function BlockConnectionEditorModal({
             >
               <TriAxisIcon className="w-3.5 h-3.5" />
               <span>三向選點</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setToolMode('POLARITY');
+                setMidpointFirstPt(null);
+                setTriAxisRefPt(null);
+                setTriAxisDistanceInput('');
+                setHoveredCpId(null);
+                setHoveredRefCpId(null);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 transition border ${
+                toolMode === 'POLARITY'
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+              title="點擊畫布上的接續點快速切換公／母"
+            >
+              <span className="text-[11px] font-bold">公/母</span>
+              <span>切換公／母</span>
             </button>
             <button
               type="button"
@@ -1086,11 +1144,28 @@ export function BlockConnectionEditorModal({
                 </g>
               )}
 
-              {/* 正式已建立的接續點（綠色高亮圓點＋序號；選中點加上藍色外圈高亮環） */}
+              {/* 正式已建立的接續點（公：藍實心／母：橘紅空心雙圈＋序號；選中點加上藍色外圈高亮環） */}
               <g className="pointer-events-none">
                 {points.map((cp, index) => {
                   const isHovered = hoveredCpId === cp.id;
                   const isSelected = selectedCpId === cp.id;
+                  const isMale = cp.gender === 'male';
+                  const genderLabel = isMale ? '公' : '母';
+                  const pointLabel = isResizablePipe
+                    ? index === 0
+                      ? 'A'
+                      : index === 1
+                        ? 'B'
+                        : String(index + 1)
+                    : String(index + 1);
+                  const baseColor = isMale ? '#2563eb' : '#ea580c';
+                  const textColor = isHovered
+                    ? '#dc2626'
+                    : isSelected
+                      ? '#1d4ed8'
+                      : isMale
+                        ? '#1d4ed8'
+                        : '#c2410c';
                   return (
                     <g key={cp.id}>
                       {isSelected && !isHovered && (
@@ -1098,9 +1173,9 @@ export function BlockConnectionEditorModal({
                           cx={cp.x}
                           cy={cp.y}
                           r={13.5 * invZoom}
-                          fill="#2563eb"
+                          fill={baseColor}
                           fillOpacity={0.14}
-                          stroke="#2563eb"
+                          stroke={baseColor}
                           strokeWidth={1.6 * invZoom}
                         />
                       )}
@@ -1108,26 +1183,36 @@ export function BlockConnectionEditorModal({
                         cx={cp.x}
                         cy={cp.y}
                         r={(isHovered ? 12 : isSelected ? 10.5 : 9.5) * invZoom}
-                        fill={isHovered ? '#ef4444' : '#10b981'}
-                        fillOpacity={isHovered ? 0.28 : isSelected ? 0.3 : 0.22}
+                        fill={isHovered ? '#ef4444' : baseColor}
+                        fillOpacity={isHovered ? 0.28 : isSelected ? 0.26 : 0.18}
                       />
+                      {!isMale && !isHovered && (
+                        <circle
+                          cx={cp.x}
+                          cy={cp.y}
+                          r={(cpDotR + 2.2 * invZoom)}
+                          fill="none"
+                          stroke="#ea580c"
+                          strokeWidth={1.4 * invZoom}
+                        />
+                      )}
                       <circle
                         cx={cp.x}
                         cy={cp.y}
                         r={cpDotR}
-                        fill={isHovered ? '#ef4444' : '#10b981'}
-                        stroke="#ffffff"
+                        fill={isHovered ? '#ef4444' : isMale ? '#2563eb' : '#fff7ed'}
+                        stroke={isHovered ? '#ffffff' : isMale ? '#ffffff' : '#ea580c'}
                         strokeWidth={1.6 * invZoom}
                       />
                       <text
                         x={cp.x}
-                        y={cp.y - (isSelected ? 13.5 : 9.5) * invZoom}
+                        y={cp.y - (isSelected ? 14 : 10.5) * invZoom}
                         textAnchor="middle"
-                        fontSize={10.5 * invZoom}
+                        fontSize={10 * invZoom}
                         fontWeight={700}
-                        fill={isHovered ? '#dc2626' : isSelected ? '#1d4ed8' : '#047857'}
+                        fill={textColor}
                       >
-                        {isResizablePipe ? (index === 0 ? 'A' : index === 1 ? 'B' : index + 1) : index + 1}
+                        {`${pointLabel}·${genderLabel}`}
                       </text>
                     </g>
                   );
@@ -1272,6 +1357,7 @@ export function BlockConnectionEditorModal({
               ) : (
                 points.map((cp, index) => {
                   const isSelected = selectedCpId === cp.id;
+                  const isMale = cp.gender === 'male';
                   return (
                     <div
                       key={cp.id}
@@ -1284,8 +1370,10 @@ export function BlockConnectionEditorModal({
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`w-5 h-5 rounded-full text-white text-[10px] font-bold flex items-center justify-center shrink-0 ${
-                            isSelected ? 'bg-blue-600' : 'bg-emerald-600'
+                          className={`w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                            isMale
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-orange-50 text-orange-700 border-2 border-orange-500'
                           }`}
                         >
                           {isResizablePipe ? (index === 0 ? 'A' : index === 1 ? 'B' : index + 1) : index + 1}
@@ -1298,23 +1386,40 @@ export function BlockConnectionEditorModal({
                           ({cp.x.toFixed(1)}, {cp.y.toFixed(1)})
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPoints((prev) => {
-                            const next = prev.filter((p) => p.id !== cp.id);
-                            if (selectedCpId === cp.id) {
-                              setSelectedCpId(next[0]?.id ?? null);
-                            }
-                            return next;
-                          });
-                        }}
-                        className="text-slate-400 hover:text-rose-600 p-0.5 rounded"
-                        title="刪除此接續點"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            togglePointGender(cp.id);
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${
+                            isMale
+                              ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
+                              : 'bg-orange-50 text-orange-700 border-orange-400 hover:bg-orange-100'
+                          }`}
+                          title="點擊切換公／母極性"
+                        >
+                          {isMale ? '公' : '母'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPoints((prev) => {
+                              const next = prev.filter((p) => p.id !== cp.id);
+                              if (selectedCpId === cp.id) {
+                                setSelectedCpId(next[0]?.id ?? null);
+                              }
+                              return next;
+                            });
+                          }}
+                          className="text-slate-400 hover:text-rose-600 p-0.5 rounded"
+                          title="刪除此接續點"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })
@@ -1337,8 +1442,12 @@ export function BlockConnectionEditorModal({
                 線段中點
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-                正式接續點
+                <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />
+                公接續點
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-orange-50 border-2 border-orange-600 inline-block" />
+                母接續點
               </span>
             </div>
           </div>

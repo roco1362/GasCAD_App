@@ -2,6 +2,7 @@ import { getDefById } from '../data/blocks';
 import type {
   BlockAttributesConfig,
   BlockDef,
+  ConnectionGender,
   ConnectionPoint,
   CustomBlockRecord,
   ScaleContext,
@@ -33,6 +34,7 @@ export interface ResolvedConnectionPointWorld {
   y: number;
   localX: number;
   localY: number;
+  gender?: ConnectionGender;
 }
 
 export interface PipeAxisGeometry {
@@ -197,11 +199,13 @@ export function computeSyncedPipeSnapPoints(
     id: pipeGeom.cpA.id,
     x: Number(pipeGeom.scaledLocalA.x.toFixed(4)),
     y: Number(pipeGeom.scaledLocalA.y.toFixed(4)),
+    ...(pipeGeom.cpA.gender ? { gender: pipeGeom.cpA.gender } : {}),
   };
   const endB: ConnectionPoint = {
     id: pipeGeom.cpB.id,
     x: Number(pipeGeom.scaledLocalB.x.toFixed(4)),
     y: Number(pipeGeom.scaledLocalB.y.toFixed(4)),
+    ...(pipeGeom.cpB.gender ? { gender: pipeGeom.cpB.gender } : {}),
   };
 
   const extras: ConnectionPoint[] = [];
@@ -236,6 +240,7 @@ export function computeSyncedPipeSnapPoints(
         id: sp.id,
         x: Number((midLocal.x + unitAxisLocal.x * nextAxial + nx * perp).toFixed(4)),
         y: Number((midLocal.y + unitAxisLocal.y * nextAxial + ny * perp).toFixed(4)),
+        ...(sp.gender ? { gender: sp.gender } : {}),
       });
     }
   }
@@ -262,6 +267,7 @@ export function getElementConnectionWorldPoints(
         y: wA.y,
         localX: pipeGeom.scaledLocalA.x,
         localY: pipeGeom.scaledLocalA.y,
+        ...(pipeGeom.cpA.gender ? { gender: pipeGeom.cpA.gender } : {}),
       },
       {
         id: pipeGeom.cpB.id,
@@ -270,6 +276,7 @@ export function getElementConnectionWorldPoints(
         y: wB.y,
         localX: pipeGeom.scaledLocalB.x,
         localY: pipeGeom.scaledLocalB.y,
+        ...(pipeGeom.cpB.gender ? { gender: pipeGeom.cpB.gender } : {}),
       },
     ];
     if (Array.isArray(el.snapPoints) && el.snapPoints.length > 0) {
@@ -292,6 +299,7 @@ export function getElementConnectionWorldPoints(
           y: w.y,
           localX: sp.x,
           localY: sp.y,
+          ...(sp.gender ? { gender: sp.gender } : {}),
         });
       }
     }
@@ -324,6 +332,7 @@ export function getElementConnectionWorldPoints(
       y: w.y,
       localX: cp.x,
       localY: cp.y,
+      ...(cp.gender ? { gender: cp.gender } : {}),
     };
   });
 }

@@ -6303,28 +6303,60 @@ function SingleElementOverlay({
   const ep = getEndpointVisualMetrics(el.strokeWidth || 2, endpointSizeScale, zoom);
   return (
     <g className="no-print">
-      {interactiveNodes.map((n, idx) => (
-        <g key={`${n.kind}-${n.cpId || idx}`}>
-          {canRotateBlockNode && (
+      {interactiveNodes.map((n, idx) => {
+        const isConn = n.kind === 'connection';
+        const isMale = isConn && n.gender === 'male';
+        const isFemale = isConn && n.gender === 'female';
+        return (
+          <g key={`${n.kind}-${n.cpId || idx}`}>
+            {canRotateBlockNode && (
+              <circle
+                cx={n.x}
+                cy={n.y}
+                r={ep.hitRadius}
+                fill="transparent"
+                data-block-rotate-endpoint="true"
+              />
+            )}
+            {isFemale && (
+              <circle
+                cx={n.x}
+                cy={n.y}
+                r={ep.radius + 2.4}
+                fill="none"
+                stroke="#ea580c"
+                strokeWidth={Math.max(1, ep.strokeWidth * 0.85)}
+                className="pointer-events-none"
+              />
+            )}
             <circle
               cx={n.x}
               cy={n.y}
-              r={ep.hitRadius}
-              fill="transparent"
-              data-block-rotate-endpoint="true"
+              r={isConn ? ep.radius + 0.6 : ep.radius}
+              fill={
+                isMale
+                  ? '#2563eb'
+                  : isFemale
+                    ? '#fff7ed'
+                    : isConn
+                      ? '#ecfdf5'
+                      : '#ffffff'
+              }
+              stroke={
+                isMale
+                  ? '#ffffff'
+                  : isFemale
+                    ? '#ea580c'
+                    : isConn
+                      ? '#10b981'
+                      : '#2563eb'
+              }
+              strokeWidth={Math.max(1.1, ep.strokeWidth)}
+              className="pointer-events-none"
             />
-          )}
-          <circle
-            cx={n.x}
-            cy={n.y}
-            r={n.kind === 'connection' ? ep.radius + 0.6 : ep.radius}
-            fill={n.kind === 'connection' ? '#ecfdf5' : '#ffffff'}
-            stroke={n.kind === 'connection' ? '#10b981' : '#2563eb'}
-            strokeWidth={Math.max(1.1, ep.strokeWidth)}
-            className="pointer-events-none"
-          />
-        </g>
-      ))}
+          </g>
+        );
+      })}
     </g>
   );
 }
