@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getDefById } from '../data/blocks';
+import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type { CanvasElement } from '../types/element';
 import {
   buildTextEditElementPatch,
@@ -85,7 +85,7 @@ describe('textQuickEdit', () => {
   it('draw_text 支援多行文字 tspan 渲染並輸出 data-text-edit-hit 屬性', () => {
     const def = getDefById('draw_text')!;
     const el = makeEl({ defId: 'draw_text', customText: '第一行\n第二行' });
-    const svg = def.renderSvg(el, false);
+    const svg = getBlockSvgContent(def, el, false);
     expect(svg).toContain('data-text-edit-hit="1"');
     expect(svg).toContain('<tspan');
     expect(svg).toContain('第一行');
