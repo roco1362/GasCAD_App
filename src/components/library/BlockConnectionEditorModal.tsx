@@ -28,7 +28,9 @@ import {
 import {
   buildTriAxisGuideLines,
   formatTriAxisDistanceMm,
+  nudgePointAlongDelta,
   projectPointToTriAxis,
+  TRI_AXIS_NUDGE_DIRECTIONS,
 } from '../../engine/connectionPointTriAxis';
 import {
   classifyBlockConnectionGenders,
@@ -240,6 +242,27 @@ export function BlockConnectionEditorModal({
     setSelectedCpId(cpId);
   }, []);
 
+  const nudgeSelectedPoint = useCallback(
+    (dx: number, dy: number) => {
+      setPoints((prev) => {
+        if (prev.length === 0) return prev;
+        const targetId =
+          selectedCpId && prev.some((p) => p.id === selectedCpId)
+            ? selectedCpId
+            : prev[0].id;
+        if (selectedCpId !== targetId) {
+          setSelectedCpId(targetId);
+        }
+        return prev.map((cp) => {
+          if (cp.id !== targetId) return cp;
+          const moved = nudgePointAlongDelta(cp, dx, dy, 1);
+          return { ...cp, x: moved.x, y: moved.y };
+        });
+      });
+    },
+    [selectedCpId]
+  );
+
   const addConnectionPoint = useCallback(
     (pt: Point) => {
       const rx = Number(pt.x.toFixed(2));
@@ -373,20 +396,9 @@ export function BlockConnectionEditorModal({
       ) {
         e.preventDefault();
         e.stopPropagation();
-        if (!selectedCpId) return;
         const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
         const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-        setPoints((prev) =>
-          prev.map((cp) =>
-            cp.id === selectedCpId
-              ? {
-                  ...cp,
-                  x: Number((cp.x + dx).toFixed(2)),
-                  y: Number((cp.y + dy).toFixed(2)),
-                }
-              : cp
-          )
-        );
+        nudgeSelectedPoint(dx, dy);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -402,7 +414,7 @@ export function BlockConnectionEditorModal({
     defId,
     midpointFirstPt,
     onClose,
-    selectedCpId,
+    nudgeSelectedPoint,
     toolMode,
     triAxisRefPt,
     triAxisProjection,
@@ -1634,11 +1646,41 @@ export function BlockConnectionEditorModal({
                 })
               )}
             </div>
-            {selectedCpId && (
-              <div className="px-3 py-1.5 border-t border-blue-100 bg-blue-50/70 text-[10px] text-blue-700 font-medium">
-                已選中接續點：可用鍵盤方向鍵 ↑↓←→ 微調 1mm
-              </div>
-            )}
+            {points.length > 0 && (() => {
+              const activeIdx = selectedCpId ? points.findIndex((p) => p.id === selectedCpId) : 0;
+              const resolvedIdx = activeIdx >= 0 ? activeIdx : 0;
+              const activeLabel = isResizablePipe
+                ? resolvedIdx === 0
+                  ? 'A'
+                  : resolvedIdx === 1
+                    ? 'B'
+                    : `#${resolvedIdx + 1}`
+                : `#${resolvedIdx + 1}`;
+              return (
+                <div className="px-3 py-2 border-t border-blue-100 bg-blue-50/75 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-semibold text-blue-800">
+                    <span>1mm 微調（三向軸線）</span>
+                    <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white font-bold">
+                      目前：{activeLabel}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-6 gap-1">
+                    {TRI_AXIS_NUDGE_DIRECTIONS.map((dir) => (
+                      <button
+                        key={dir.id}
+                        type="button"
+                        onClick={() => nudgeSelectedPoint(dir.dx, dir.dy)}
+                        title={`${dir.label} 微調 1mm`}
+                        aria-label={`${dir.label} 微調 1mm`}
+                        className="h-9 rounded-lg border border-blue-200 bg-white text-blue-700 hover:bg-blue-600 hover:text-white active:scale-95 font-bold text-sm flex items-center justify-center shadow-2xs transition"
+                      >
+                        {dir.symbol}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* 圖例說明 */}
             <div className="px-3 py-2 border-t border-slate-100 bg-slate-50/70 text-[10px] text-slate-500 flex flex-wrap gap-x-3 gap-y-1">

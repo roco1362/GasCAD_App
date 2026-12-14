@@ -57,6 +57,32 @@ export const CONNECTION_POINT_TRI_AXES: readonly TriAxisDefinition[] = [
   },
 ] as const;
 
+export interface TriAxisNudgeDirection {
+  id: 'UP' | 'DOWN' | 'LEFT' | 'RIGHT' | 'UP_RIGHT' | 'DOWN_LEFT';
+  symbol: string;
+  label: string;
+  angleDeg: TriAxisRayAngleDeg;
+  dx: number;
+  dy: number;
+}
+
+/** 六向 1mm 微調方向定義（嚴格沿用三向選點 0°/180°、90°/270°、45°/225° 三組主軸線） */
+export const TRI_AXIS_NUDGE_DIRECTIONS: readonly TriAxisNudgeDirection[] = [
+  { id: 'UP', symbol: '↑', label: '垂直向上 (90°)', angleDeg: 90, dx: 0, dy: -1 },
+  { id: 'DOWN', symbol: '↓', label: '垂直向下 (270°)', angleDeg: 270, dx: 0, dy: 1 },
+  { id: 'LEFT', symbol: '←', label: '水平向左 (180°)', angleDeg: 180, dx: -1, dy: 0 },
+  { id: 'RIGHT', symbol: '→', label: '水平向右 (0°)', angleDeg: 0, dx: 1, dy: 0 },
+  { id: 'UP_RIGHT', symbol: '↗', label: '右上斜向 (45°)', angleDeg: 45, dx: SQRT1_2, dy: -SQRT1_2 },
+  { id: 'DOWN_LEFT', symbol: '↙', label: '左下斜向 (225°)', angleDeg: 225, dx: -SQRT1_2, dy: SQRT1_2 },
+] as const;
+
+export function nudgePointAlongDelta(pt: Point, dx: number, dy: number, stepMm = 1): Point {
+  return {
+    x: Number((pt.x + dx * stepMm).toFixed(2)),
+    y: Number((pt.y + dy * stepMm).toFixed(2)),
+  };
+}
+
 export interface TriAxisGuideLine {
   id: TriAxisId;
   x1: number;
