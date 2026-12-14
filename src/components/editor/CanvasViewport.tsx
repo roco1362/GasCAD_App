@@ -1378,8 +1378,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         occupiedCpKeys,
       }
     );
-    setNearbyNodes(pairRes.nearby);
-    setMovingSnapNodes(pairRes.nearbyMoving);
+    setNearbyNodes([]);
+    setMovingSnapNodes([]);
     setActiveSnapNode(pairRes.targetNode);
     if (pairRes.targetNode && pairRes.sourceNode) {
       setHudText('🧲 放開以接續點完全重合對接');
@@ -2764,8 +2764,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           occupiedCpKeys,
         }
       );
-      setNearbyNodes(pairRes.nearby);
-      setMovingSnapNodes(pairRes.nearbyMoving);
+      setNearbyNodes([]);
+      setMovingSnapNodes([]);
       setActiveSnapNode(pairRes.targetNode);
 
       if (pairRes.targetNode && pairRes.sourceNode) {
@@ -4640,6 +4640,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       el={el}
                       allElements={elements}
                       isSingleSelected={isSelected && selectedIds.length === 1}
+                      isDraggingElement={isCanvasDraggingElement}
                       hoveredHandleKey={hoveredHandleKey}
                       scaleCtx={scaleCtx}
                       customBlocks={customBlocks}
@@ -5931,6 +5932,7 @@ interface SingleOverlayProps {
   el: CanvasElement;
   allElements?: CanvasElement[];
   isSingleSelected: boolean;
+  isDraggingElement?: boolean;
   hoveredHandleKey: string | null;
   scaleCtx: { scaleCm: number; scaleM: number };
   customBlocks: ReturnType<typeof useLibraryStore.getState>['customBlocks'];
@@ -5962,6 +5964,7 @@ function SingleElementOverlay({
   el,
   allElements,
   isSingleSelected,
+  isDraggingElement = false,
   hoveredHandleKey,
   scaleCtx,
   customBlocks,
@@ -6328,14 +6331,16 @@ function SingleElementOverlay({
 
   const snapNodes = getElementNodes(el, scaleCtx, customBlocks, blockMetadata);
   const visibleNodes = snapNodes.filter((n) => {
-    if (n.kind === 'endpoint') return true;
+    if (n.kind === 'endpoint') return !isDraggingElement;
     if (n.kind === 'connection') {
+      if (isDraggingElement) return false;
       return !n.cpId || !connectedCpIds.has(n.cpId);
     }
     return false;
   });
 
-  const canRotateBlockNode = isSingleSelected && !el.locked && canRotateEndpoint && !def.isFrame;
+  const canRotateBlockNode =
+    isSingleSelected && !isDraggingElement && !el.locked && canRotateEndpoint && !def.isFrame;
   let interactiveNodes = visibleNodes;
   if (interactiveNodes.length === 0 && canRotateBlockNode) {
     const b = getUnionBounds([el], scaleCtx, customBlocks, blockMetadata);

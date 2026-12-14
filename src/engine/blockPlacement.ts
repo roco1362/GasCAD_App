@@ -14,6 +14,7 @@ import {
   isBlockResizablePipe,
 } from './connectionTopology';
 import { areConnectionGendersCompatible } from './connectionPolarity';
+import { doElementPrimitivesIntersect } from './dragIntersections';
 import { getElementWorldBounds } from './geometry';
 
 export interface SafeViewportWorld {
@@ -276,14 +277,24 @@ export function computeBlockPlacement({
           };
           if (!fallbackCandidate) fallbackCandidate = candidateResult;
 
-          // 向內縮 2px 檢查碰撞，排除端點對接接觸（距離為 0）的誤判，同時略過正在對接的基準物件
-          const candBox = makeCenteredBounds(candX + bboxOffsetX, candY + bboxOffsetY);
+          // 以真實幾何線段／圓周交叉檢測取代外接矩形碰撞判定（並排除對接吸附點周圍 2.5px 端點接觸）
+          const candEl: CanvasElement = { ...probe, x: candX, y: candY };
           const collidesOther = elements.some((other) => {
             if (other.id === selEl.id) return false;
             const otherDef = getDefById(other.defId, customBlocks);
             if (otherDef?.isFrame) return false;
-            const ob = getElementWorldBounds(other, scaleCtx, customBlocks, blockMetadata);
-            return boundsOverlap(candBox, ob, -2);
+            return doElementPrimitivesIntersect(
+              candEl,
+              other,
+              scaleCtx,
+              customBlocks,
+              blockMetadata,
+              {
+                ignoreNearPoint: { x: targetCp.x, y: targetCp.y },
+                ignoreRadiusPx: 2.5,
+                touchEps: 0.5,
+              }
+            );
           });
           if (!collidesOther) {
             return candidateResult;

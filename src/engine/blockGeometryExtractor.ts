@@ -481,3 +481,359 @@ export function extractBlockEditorGeometryPoints(
 
   return deduped;
 }
+
+export interface BlockGeomPrimitives {
+  segments: Array<{ a: Point; b: Point }>;
+  circles: Array<{ center: Point; radius: number }>;
+}
+
+function appendPathSegments(
+  d: string,
+  m: SvgMatrix2D,
+  outSegments: Array<{ a: Point; b: Point }>
+): void {
+  const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?/g);
+  if (!tokens) return;
+  let i = 0;
+  let cmd = '';
+  let curX = 0;
+  let curY = 0;
+  let startX = 0;
+  let startY = 0;
+  const isNumberToken = (t: string) => /^[-+.\d]/.test(t);
+  const nextNum = () => {
+    const val = Number(tokens[i]);
+    i += 1;
+    return Number.isFinite(val) ? val : 0;
+  };
+  const pushSeg = (x1: number, y1: number, x2: number, y2: number) => {
+    const p1 = applyMatrix(m, { x: x1, y: y1 });
+    const p2 = applyMatrix(m, { x: x2, y: y2 });
+    if (Math.hypot(p2.x - p1.x, p2.y - p1.y) >= 0.4) {
+      outSegments.push({ a: p1, b: p2 });
+    }
+  };
+  while (i < tokens.length) {
+    if (!isNumberToken(tokens[i])) {
+      cmd = tokens[i];
+      i += 1;
+      if (cmd !== 'Z' && cmd !== 'z' && i >= tokens.length) break;
+    } else if (!cmd) {
+      i += 1;
+      continue;
+    }
+    switch (cmd) {
+      case 'M':
+      case 'm': {
+        const isRel = cmd === 'm';
+        curX = (isRel ? curX : 0) + nextNum();
+        curY = (isRel ? curY : 0) + nextNum();
+        startX = curX;
+        startY = curY;
+        cmd = isRel ? 'l' : 'L';
+        break;
+      }
+      case 'L':
+      case 'l': {
+        const isRel = cmd === 'l';
+        const nx = (isRel ? curX : 0) + nextNum();
+        const ny = (isRel ? curY : 0) + nextNum();
+        pushSeg(curX, curY, nx, ny);
+        curX = nx;
+        curY = ny;
+        break;
+      }
+      case 'H':
+      case 'h': {
+        const isRel = cmd === 'h';
+        const nx = (isRel ? curX : 0) + nextNum();
+        pushSeg(curX, curY, nx, curY);
+        curX = nx;
+        break;
+      }
+      case 'V':
+      case 'v': {
+        const isRel = cmd === 'v';
+        const ny = (isRel ? curY : 0) + nextNum();
+        pushSeg(curX, curY, curX, ny);
+        curY = ny;
+        break;
+      }
+      case 'Q':
+      case 'q': {
+        const isRel = cmd === 'q';
+        const cx = (isRel ? curX : 0) + nextNum();
+        const cy = (isRel ? curY : 0) + nextNum();
+        const nx = (isRel ? curX : 0) + nextNum();
+        const ny = (isRel ? curY : 0) + nextNum();
+        const midX = 0.25 * curX + 0.5 * cx + 0.25 * nx;
+        const midY = 0.25 * curY + 0.5 * cy + 0.25 * ny;
+        pushSeg(curX, curY, midX, midY);
+        pushSeg(midX, midY, nx, ny);
+        curX = nx;
+        curY = ny;
+        break;
+      }
+      case 'C':
+      case 'c': {
+        const isRel = cmd === 'c';
+        nextNum();
+        nextNum();
+        nextNum();
+        nextNum();
+        const nx = (isRel ? curX : 0) + nextNum();
+        const ny = (isRel ? curY : 0) + nextNum();
+        pushSeg(curX, curY, nx, ny);
+        curX = nx;
+        curY = ny;
+        break;
+      }
+      case 'A':
+      case 'a': {
+        const isRel = cmd === 'a';
+        nextNum();
+        nextNum();
+        nextNum();
+        nextNum();
+        nextNum();
+        const nx = (isRel ? curX : 0) + nextNum();
+        const ny = (isRel ? curY : 0) + nextNum();
+        pushSeg(curX, curY, nx, ny);
+        curX = nx;
+        curY = ny;
+        break;
+      }
+      case 'Z':
+      case 'z': {
+        pushSeg(curX, curY, startX, startY);
+        curX = startX;
+        curY = startY;
+        cmd = '';
+        break;
+      }
+      default: {
+        while (i < tokens.length && isNumberToken(tokens[i])) i += 1;
+        cmd = '';
+        break;
+      }
+    }
+  }
+}
+
+function extractPrimitivesFromSvgRegexFallback(svgMarkup: string, out: BlockGeomPrimitives): void {
+  const getAttr = (attrs: string, name: string): string | null => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i').exec(attrs);
+    return m ? m[1] : null;
+  };
+  const isTransparentTag = (attrs: string) => {
+    const stroke = (getAttr(attrs, 'stroke') || '').trim().toLowerCase();
+    const fill = (getAttr(attrs, 'fill') || '').trim().toLowerCase();
+    return stroke === 'transparent' || (stroke === 'none' && fill === 'transparent');
+  };
+
+  const lineRe = /<line\b([^>]*)\/?>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = lineRe.exec(svgMarkup)) !== null) {
+    if (isTransparentTag(m[1])) continue;
+    const x1 = Number(getAttr(m[1], 'x1') ?? 0);
+    const y1 = Number(getAttr(m[1], 'y1') ?? 0);
+    const x2 = Number(getAttr(m[1], 'x2') ?? 0);
+    const y2 = Number(getAttr(m[1], 'y2') ?? 0);
+    if (Math.hypot(x2 - x1, y2 - y1) >= 0.4) {
+      out.segments.push({ a: { x: x1, y: y1 }, b: { x: x2, y: y2 } });
+    }
+  }
+
+  const rectRe = /<rect\b([^>]*)\/?>/gi;
+  while ((m = rectRe.exec(svgMarkup)) !== null) {
+    if (isTransparentTag(m[1])) continue;
+    const x = Number(getAttr(m[1], 'x') ?? 0);
+    const y = Number(getAttr(m[1], 'y') ?? 0);
+    const w = Number(getAttr(m[1], 'width') ?? 0);
+    const h = Number(getAttr(m[1], 'height') ?? 0);
+    if (w > 0 && h > 0) {
+      const c0 = { x, y };
+      const c1 = { x: x + w, y };
+      const c2 = { x: x + w, y: y + h };
+      const c3 = { x, y: y + h };
+      out.segments.push({ a: c0, b: c1 }, { a: c1, b: c2 }, { a: c2, b: c3 }, { a: c3, b: c0 });
+    }
+  }
+
+  const circleRe = /<circle\b([^>]*)\/?>/gi;
+  while ((m = circleRe.exec(svgMarkup)) !== null) {
+    if (isTransparentTag(m[1])) continue;
+    const cx = Number(getAttr(m[1], 'cx') ?? 0);
+    const cy = Number(getAttr(m[1], 'cy') ?? 0);
+    const r = Number(getAttr(m[1], 'r') ?? 0);
+    if (r > 0) {
+      out.circles.push({ center: { x: cx, y: cy }, radius: r });
+    }
+  }
+
+  const pathRe = /<path\b([^>]*)\/?>/gi;
+  while ((m = pathRe.exec(svgMarkup)) !== null) {
+    if (isTransparentTag(m[1])) continue;
+    const d = getAttr(m[1], 'd') || '';
+    if (d) appendPathSegments(d, IDENTITY_MATRIX, out.segments);
+  }
+}
+
+/**
+ * 提取圖塊在本地座標系下的真實幾何線段（segments）與圓（circles），
+ * 供放置／拖曳碰撞檢測使用（避免用整體外接矩形誤判凹陷接續點重疊）。
+ */
+export function extractBlockLocalPrimitives(
+  def: BlockDef,
+  scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 }
+): BlockGeomPrimitives {
+  const out: BlockGeomPrimitives = { segments: [], circles: [] };
+
+  if (def.isCustom && Array.isArray(def.sourceElements) && def.sourceElements.length > 0) {
+    for (const el of def.sourceElements) {
+      if (el.defId === 'draw_line') {
+        const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+        const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+        if (Math.hypot(p2.x - p1.x, p2.y - p1.y) >= 0.4) {
+          out.segments.push({ a: p1, b: p2 });
+        }
+      } else if (el.defId === 'draw_curve') {
+        const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+        const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+        const ctrl = localToWorld(el, el.cx ?? 0, el.cy ?? -28);
+        const mid = {
+          x: 0.25 * p1.x + 0.5 * ctrl.x + 0.25 * p2.x,
+          y: 0.25 * p1.y + 0.5 * ctrl.y + 0.25 * p2.y,
+        };
+        out.segments.push({ a: p1, b: mid }, { a: mid, b: p2 });
+      } else if (el.defId === 'draw_rect') {
+        const hw = (el.w || 60) / 2;
+        const hh = (el.h || 40) / 2;
+        const corners = [
+          localToWorld(el, -hw, -hh),
+          localToWorld(el, hw, -hh),
+          localToWorld(el, hw, hh),
+          localToWorld(el, -hw, hh),
+        ];
+        for (let i = 0; i < 4; i += 1) {
+          out.segments.push({ a: corners[i], b: corners[(i + 1) % 4] });
+        }
+      } else if (el.defId === 'draw_circle') {
+        const r = el.r || 24;
+        out.circles.push({ center: localToWorld(el, 0, 0), radius: r });
+      } else if (el.defId === 'draw_polygon') {
+        const dims = getPolygonElementDimensions(el);
+        if (dims.sides === 0 || dims.sides > 16) {
+          out.circles.push({ center: localToWorld(el, 0, 0), radius: dims.r });
+        } else {
+          const verts = getPolygonLocalVertices(el).map((v) => localToWorld(el, v.x, v.y));
+          for (let i = 0; i < verts.length; i += 1) {
+            out.segments.push({ a: verts[i], b: verts[(i + 1) % verts.length] });
+          }
+        }
+      } else if (el.defId === 'draw_freehand' && Array.isArray(el.points) && el.points.length >= 2) {
+        const worldPts = el.points.map((p) => localToWorld(el, p.x, p.y));
+        for (let i = 0; i < worldPts.length - 1; i += 1) {
+          out.segments.push({ a: worldPts[i], b: worldPts[i + 1] });
+        }
+      }
+    }
+  }
+
+  if (out.segments.length === 0 && out.circles.length === 0) {
+    const svgMarkup = getBlockSvgContent(def, null, false, scaleCtx);
+    if (svgMarkup.trim()) {
+      if (typeof DOMParser !== 'undefined') {
+        try {
+          const doc = new DOMParser().parseFromString(
+            `<svg xmlns="http://www.w3.org/2000/svg">${svgMarkup}</svg>`,
+            'image/svg+xml'
+          );
+          const walk = (node: Element, parentMat: SvgMatrix2D) => {
+            const localMat = parseSvgTransformToMatrix(node.getAttribute('transform'));
+            const curMat = multiplyMatrix(parentMat, localMat);
+            const tag = node.tagName.toLowerCase();
+            if (isInvisibleElement(node)) return;
+            if (tag === 'line') {
+              const p1 = applyMatrix(curMat, {
+                x: Number(node.getAttribute('x1') ?? 0),
+                y: Number(node.getAttribute('y1') ?? 0),
+              });
+              const p2 = applyMatrix(curMat, {
+                x: Number(node.getAttribute('x2') ?? 0),
+                y: Number(node.getAttribute('y2') ?? 0),
+              });
+              if (Math.hypot(p2.x - p1.x, p2.y - p1.y) >= 0.4) {
+                out.segments.push({ a: p1, b: p2 });
+              }
+              return;
+            }
+            if (tag === 'rect') {
+              const x = Number(node.getAttribute('x') ?? 0);
+              const y = Number(node.getAttribute('y') ?? 0);
+              const w = Number(node.getAttribute('width') ?? 0);
+              const h = Number(node.getAttribute('height') ?? 0);
+              if (w > 0 && h > 0) {
+                const c = [
+                  applyMatrix(curMat, { x, y }),
+                  applyMatrix(curMat, { x: x + w, y }),
+                  applyMatrix(curMat, { x: x + w, y: y + h }),
+                  applyMatrix(curMat, { x, y: y + h }),
+                ];
+                for (let i = 0; i < 4; i += 1) {
+                  out.segments.push({ a: c[i], b: c[(i + 1) % 4] });
+                }
+              }
+              return;
+            }
+            if (tag === 'circle') {
+              const r = Number(node.getAttribute('r') ?? 0);
+              if (r > 0) {
+                const center = applyMatrix(curMat, {
+                  x: Number(node.getAttribute('cx') ?? 0),
+                  y: Number(node.getAttribute('cy') ?? 0),
+                });
+                const scaleX = Math.hypot(curMat.a, curMat.b);
+                out.circles.push({ center, radius: r * (scaleX || 1) });
+              }
+              return;
+            }
+            if (tag === 'polyline' || tag === 'polygon') {
+              const nums = (node.getAttribute('points') || '')
+                .trim()
+                .split(/[\s,]+/)
+                .map(Number)
+                .filter((n) => Number.isFinite(n));
+              const pts: Point[] = [];
+              for (let i = 0; i + 1 < nums.length; i += 2) {
+                pts.push(applyMatrix(curMat, { x: nums[i], y: nums[i + 1] }));
+              }
+              for (let i = 0; i < pts.length - 1; i += 1) {
+                out.segments.push({ a: pts[i], b: pts[i + 1] });
+              }
+              if (tag === 'polygon' && pts.length >= 3) {
+                out.segments.push({ a: pts[pts.length - 1], b: pts[0] });
+              }
+              return;
+            }
+            if (tag === 'path') {
+              const d = node.getAttribute('d') || '';
+              if (d) appendPathSegments(d, curMat, out.segments);
+              return;
+            }
+            for (const child of Array.from(node.children)) {
+              walk(child, curMat);
+            }
+          };
+          walk(doc.documentElement, IDENTITY_MATRIX);
+        } catch {
+          extractPrimitivesFromSvgRegexFallback(svgMarkup, out);
+        }
+      } else {
+        extractPrimitivesFromSvgRegexFallback(svgMarkup, out);
+      }
+    }
+  }
+
+  return out;
+}
