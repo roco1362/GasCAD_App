@@ -699,7 +699,7 @@ export function BlockConnectionEditorModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden flex flex-col max-h-[90dvh] sm:max-h-[92vh]">
         {/* Header */}
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -888,11 +888,14 @@ export function BlockConnectionEditorModal({
         </div>
 
         {/* Main Workspace + Right Sidebar */}
-        <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
+        <div
+          style={{ WebkitOverflowScrolling: 'touch' }}
+          className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-y-auto sm:overflow-hidden overscroll-contain pb-4 sm:pb-0"
+        >
           {/* Interactive SVG Editor Canvas */}
           <div
             ref={canvasContainerRef}
-            className="relative flex-1 bg-slate-100/80 min-h-[280px] sm:min-h-[380px] select-none overflow-hidden"
+            className="relative h-[230px] sm:h-auto sm:flex-1 bg-slate-100/80 sm:min-h-[380px] shrink-0 sm:shrink select-none overflow-hidden"
           >
             <svg
               ref={svgRef}
@@ -909,6 +912,9 @@ export function BlockConnectionEditorModal({
                 setHoveredRefCpId(null);
               }}
               onContextMenu={(e) => e.preventDefault()}
+              style={{
+                touchAction: isPanning || toolMode === 'PAN' ? 'none' : 'pan-y',
+              }}
               className={`w-full h-full block ${
                 isPanning || spacePressed || toolMode === 'PAN'
                   ? 'cursor-grab active:cursor-grabbing'
@@ -1345,7 +1351,7 @@ export function BlockConnectionEditorModal({
           </div>
 
           {/* Right Settings Panel */}
-          <div className="w-full sm:w-64 border-t sm:border-t-0 sm:border-l border-slate-200 bg-white flex flex-col shrink-0">
+          <div className="w-full sm:w-64 border-t sm:border-t-0 sm:border-l border-slate-200 bg-white flex flex-col shrink-0 sm:overflow-hidden">
             {/* 管段屬性勾選 */}
             <div className="p-3 border-b border-slate-200 space-y-2">
               <label className="flex items-start gap-2 cursor-pointer select-none">
@@ -1404,7 +1410,7 @@ export function BlockConnectionEditorModal({
               )}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-2 space-y-1 max-h-44 sm:max-h-none">
+            <div className="sm:flex-1 sm:overflow-y-auto p-2 space-y-1">
               {points.length === 0 ? (
                 <div className="text-[11px] text-slate-400 text-center py-6 px-2 leading-relaxed">
                   尚未設定接續點。
@@ -1511,7 +1517,7 @@ export function BlockConnectionEditorModal({
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2 flex-wrap">
+        <div className="sticky bottom-0 z-10 shrink-0 px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <button
               type="button"
