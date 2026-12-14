@@ -301,7 +301,7 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
       defId: pipe.id,
       elements: [el0, el1],
       connections: [
-        { id: 'c_up', fromElId: el0.id, fromCpId: 'cp_2', toElId: el1.id, toCpId: 'cp_1' },
+        { id: 'c_up', fromElId: el0.id, fromCpId: 'p_out', toElId: el1.id, toCpId: 'cp_in' },
       ],
       selectedIds: [el1.id],
       safeViewport: defaultSafeViewport,
