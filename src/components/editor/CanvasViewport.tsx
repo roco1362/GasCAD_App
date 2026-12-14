@@ -1363,7 +1363,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setMovingSnapNodes([]);
     setActiveSnapNode(pairRes.targetNode);
     if (pairRes.targetNode && pairRes.sourceNode) {
-      setHudText('🧲 放開以接續點完全重合對接');
+      setHudText(
+        pairRes.targetNode.onLine
+          ? '🧲 放開以將母點停佇於線段上'
+          : '🧲 放開以接續點完全重合對接'
+      );
     } else {
       setHudText(null);
     }
@@ -2771,7 +2775,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         dx += pairRes.dx;
         dy += pairRes.dy;
         setGridSnapPoint(null);
-        if (pairRes.targetNode.kind === 'connection' || pairRes.sourceNode.kind === 'connection') {
+        if (pairRes.targetNode.onLine) {
+          setHudText('🧲 母點已吸附於線段（可沿線移動佇點）');
+        } else if (pairRes.targetNode.kind === 'connection' || pairRes.sourceNode.kind === 'connection') {
           setHudText('🧲 接續點完全重合對接');
         } else {
           const srcLabel = pairRes.sourceNode.kind === 'midpoint' ? '中點' : '端點';
@@ -5299,7 +5305,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             {activeSnapNode && (
               <NodeMarker
                 node={activeSnapNode}
-                color={activeSnapNode.kind === 'connection' ? '#10b981' : '#2563eb'}
+                color={
+                  activeSnapNode.onLine
+                    ? '#ea580c'
+                    : activeSnapNode.kind === 'connection'
+                      ? '#10b981'
+                      : '#2563eb'
+                }
                 strong
                 sizeScale={endpointSizeScale}
               />

@@ -895,4 +895,96 @@ describe('connectionPolarity', () => {
     expect(nextTee.x - teeEl.x).toBeCloseTo(res.delta!.x, 2);
     expect(nextTail.x - tailPipe.x).toBeCloseTo(res.delta!.x, 2);
   });
+
+  it('母點（female）靠近 draw_line 線段中段時可吸附投影在線上滑動佇點，且公點不吸線段、端點仍優先於線段', () => {
+    const scaleCtx = { scaleCm: 100, scaleM: 1 };
+    const saddleFemale: CustomBlockRecord = {
+      id: 'blk_saddle_f',
+      name: '分歧鞍座',
+      category: 'PE',
+      svgTemplate: '<line x1="0" y1="0" x2="0" y2="-16" stroke="red" />',
+      connectionPoints: [{ id: 'cp_f', x: 0, y: 0, gender: 'female' }],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const maleOnly: CustomBlockRecord = {
+      id: 'blk_male_only',
+      name: '單公接頭',
+      category: 'PE',
+      svgTemplate: '<line x1="0" y1="0" x2="0" y2="-16" stroke="red" />',
+      connectionPoints: [{ id: 'cp_m', x: 0, y: 0, gender: 'male' }],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const base: Omit<CanvasElement, 'id' | 'defId' | 'x' | 'y'> = {
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+    const drawLine: CanvasElement = {
+      ...base,
+      id: 'el_line',
+      defId: 'draw_line',
+      x: 0,
+      y: 0,
+      x1: -100,
+      y1: 0,
+      x2: 100,
+      y2: 0,
+    };
+
+    // 1. 母點靠近線段中段 (33, 6) -> 吸附投影至 (33, 0)，dy = -6
+    const movingFemale: CanvasElement = { ...base, id: 'el_f', defId: saddleFemale.id, x: 33, y: 6 };
+    const resLine = findClosestEndpointSnapPair(
+      [movingFemale],
+      [drawLine, movingFemale],
+      1,
+      true,
+      scaleCtx,
+      [saddleFemale],
+      {},
+      { snapRadiusPx: 20 }
+    );
+    expect(resLine.targetNode?.onLine).toBe(true);
+    expect(resLine.targetNode?.x).toBeCloseTo(33, 2);
+    expect(resLine.targetNode?.y).toBeCloseTo(0, 2);
+    expect(resLine.dy).toBeCloseTo(-6, 2);
+
+    // 2. 公點靠近線段中段 (33, 6) -> 不觸發吸線
+    const movingMale: CanvasElement = { ...base, id: 'el_m', defId: maleOnly.id, x: 33, y: 6 };
+    const resMale = findClosestEndpointSnapPair(
+      [movingMale],
+      [drawLine, movingMale],
+      1,
+      true,
+      scaleCtx,
+      [maleOnly],
+      {},
+      { snapRadiusPx: 20 }
+    );
+    expect(resMale.targetNode).toBeNull();
+
+    // 3. 母點靠近線段端點 (-97, 3) -> 點對點端點優先於線上投影
+    const movingNearEnd: CanvasElement = { ...base, id: 'el_f_end', defId: saddleFemale.id, x: -97, y: 3 };
+    const resEnd = findClosestEndpointSnapPair(
+      [movingNearEnd],
+      [drawLine, movingNearEnd],
+      1,
+      true,
+      scaleCtx,
+      [saddleFemale],
+      {},
+      { snapRadiusPx: 20 }
+    );
+    expect(resEnd.targetNode?.onLine).toBeUndefined();
+    expect(resEnd.targetNode?.x).toBeCloseTo(-100, 2);
+    expect(resEnd.targetNode?.y).toBeCloseTo(0, 2);
+  });
 });

@@ -131,6 +131,8 @@ export interface SnapNode {
   cpId?: string;
   /** 若為圖塊自製接續點，記錄其公／母極性 */
   gender?: ConnectionGender;
+  /** 若為母點滑動吸附至線段上的投影佇點 */
+  onLine?: boolean;
 }
 
 export interface WorldBounds {
