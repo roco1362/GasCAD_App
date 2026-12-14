@@ -1,6 +1,7 @@
 import { getDefById } from '../data/blocks';
 import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
+import { extractBlockLocalPrimitives } from './blockGeometryExtractor';
 import { getElementConnectionWorldPoints } from './connectionTopology';
 import {
   getDrawCurveMetrics,
@@ -127,13 +128,29 @@ function extractElementPrimitives(
     return { segments, circles, points };
   }
 
-  // 一般內建圖塊與自訂圖塊：以外框四邊與自製接續點參與碰撞／接觸偵測
-  const b = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
-  const c0: Point = { x: b.minX, y: b.minY };
-  const c1: Point = { x: b.maxX, y: b.minY };
-  const c2: Point = { x: b.maxX, y: b.maxY };
-  const c3: Point = { x: b.minX, y: b.maxY };
-  segments.push({ a: c0, b: c1 }, { a: c1, b: c2 }, { a: c2, b: c3 }, { a: c3, b: c0 });
+  // 一般內建圖塊與自訂圖塊：優先提取內部真實線段與圓周幾何（避免用外接矩形誤判凹陷接續點相交）
+  const localPrims = extractBlockLocalPrimitives(def, scaleCtx);
+  for (const s of localPrims.segments) {
+    segments.push({
+      a: localToWorld(el, s.a.x, s.a.y),
+      b: localToWorld(el, s.b.x, s.b.y),
+    });
+  }
+  const elScale = el.scale || 1;
+  for (const c of localPrims.circles) {
+    circles.push({
+      center: localToWorld(el, c.center.x, c.center.y),
+      radius: c.radius * elScale,
+    });
+  }
+  if (segments.length === 0 && circles.length === 0) {
+    const b = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
+    const c0: Point = { x: b.minX, y: b.minY };
+    const c1: Point = { x: b.maxX, y: b.minY };
+    const c2: Point = { x: b.maxX, y: b.maxY };
+    const c3: Point = { x: b.minX, y: b.maxY };
+    segments.push({ a: c0, b: c1 }, { a: c1, b: c2 }, { a: c2, b: c3 }, { a: c3, b: c0 });
+  }
   for (const cp of getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata)) {
     points.push({ x: cp.x, y: cp.y });
   }
@@ -400,4 +417,68 @@ export function computeDragIntersections(
   }
 
   return results;
+}
+
+export interface PrimitivesIntersectOptions {
+  /** 正在對接的吸附點世界座標（此點周圍極小容差內的端點接觸視為合法連接，不判定為相交） */
+  ignoreNearPoint?: Point;
+  ignoreRadiusPx?: number;
+  touchEps?: number;
+}
+
+/**
+ * 以兩物件內部「真實線段／圓周幾何圖元」判斷是否發生交叉或重疊（嚴禁使用外接矩形誤判）：
+ * - 僅當真實線段／圓周發生交叉（`cross`）且距離正在對接的吸附點超過容差時，才判定為相交碰撞。
+ */
+export function doElementPrimitivesIntersect(
+  elA: CanvasElement,
+  elB: CanvasElement,
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  options: PrimitivesIntersectOptions = {}
+): boolean {
+  const touchEps = options.touchEps ?? 0.5;
+  const ignorePt = options.ignoreNearPoint;
+  const ignoreRadius = options.ignoreRadiusPx ?? 2.5;
+
+  const primA = extractElementPrimitives(elA, scaleCtx, customBlocks, blockMetadata);
+  const primB = extractElementPrimitives(elB, scaleCtx, customBlocks, blockMetadata);
+  if (!primA || !primB) return false;
+
+  const isIgnoredContact = (hit: DragIntersectionPoint): boolean => {
+    if (hit.kind === 'touch' && !ignorePt) return false;
+    if (ignorePt && Math.hypot(hit.x - ignorePt.x, hit.y - ignorePt.y) <= ignoreRadius) {
+      return true;
+    }
+    return hit.kind === 'touch';
+  };
+
+  for (const sa of primA.segments) {
+    for (const sb of primB.segments) {
+      for (const hit of intersectSegments(sa, sb, touchEps)) {
+        if (!isIgnoredContact(hit)) return true;
+      }
+    }
+    for (const cb of primB.circles) {
+      for (const hit of intersectSegmentCircle(sa, cb, touchEps)) {
+        if (!isIgnoredContact(hit)) return true;
+      }
+    }
+  }
+
+  for (const ca of primA.circles) {
+    for (const sb of primB.segments) {
+      for (const hit of intersectSegmentCircle(sb, ca, touchEps)) {
+        if (!isIgnoredContact(hit)) return true;
+      }
+    }
+    for (const cb of primB.circles) {
+      for (const hit of intersectCircles(ca, cb, touchEps)) {
+        if (!isIgnoredContact(hit)) return true;
+      }
+    }
+  }
+
+  return false;
 }

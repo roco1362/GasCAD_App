@@ -9,6 +9,7 @@ import {
   migrateLibraryConnectionGenders,
 } from './connectionPolarity';
 import { reconcileConnections } from './connectionTopology';
+import { doElementPrimitivesIntersect } from './dragIntersections';
 import { findClosestEndpointSnapPair } from './nodes';
 
 describe('connectionPolarity', () => {
@@ -273,5 +274,88 @@ describe('connectionPolarity', () => {
     );
     expect(freeSnap.targetNode?.cpId).toBe('cp_2');
     expect(freeSnap.sourceNode?.cpId).toBe('cp_1');
+  });
+
+  it('凹陷處接續點即使外接矩形重疊，只要實際線段無交叉仍判定為合法吸附（開關＋短接情境）', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    // 開關左側有一條向下延伸至 y=40 的線段，使其外接矩形向下包住位於 (0, 10) 的母接續點
+    const switchBlock: CustomBlockRecord = {
+      id: 'blk_switch',
+      name: '開關',
+      category: 'PE',
+      svgTemplate:
+        '<line x1="-20" y1="-10" x2="-20" y2="40" stroke="red" /><line x1="0" y1="-10" x2="0" y2="10" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_top', x: 0, y: -10, gender: 'female' },
+        { id: 'cp_bottom', x: 0, y: 10, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const nippleBlock: CustomBlockRecord = {
+      id: 'blk_nipple',
+      name: '短接',
+      category: 'PE',
+      svgTemplate: '<line x1="0" y1="-10" x2="0" y2="10" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: 0, y: -10, gender: 'male' },
+        { id: 'cp_2', x: 0, y: 10, gender: 'male' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const elSwitch: CanvasElement = {
+      id: 'el_switch',
+      defId: switchBlock.id,
+      x: 0,
+      y: 0,
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+    // 短接置於 (0, 20)，其頂端 (0, 10) 精準對接開關下方母點 (0, 10)，兩者外接矩形高度重疊但實際線段不交叉
+    const elNippleAtBottom: CanvasElement = {
+      ...elSwitch,
+      id: 'el_nipple',
+      defId: nippleBlock.id,
+      x: 0,
+      y: 20,
+    };
+
+    expect(
+      doElementPrimitivesIntersect(
+        elNippleAtBottom,
+        elSwitch,
+        scaleCtx,
+        [switchBlock, nippleBlock],
+        {},
+        { ignoreNearPoint: { x: 0, y: 10 }, ignoreRadiusPx: 2.5, touchEps: 0.5 }
+      )
+    ).toBe(false);
+
+    const placement = computeBlockPlacement({
+      defId: nippleBlock.id,
+      elements: [elSwitch],
+      connections: [],
+      selectedIds: [elSwitch.id],
+      safeViewport: {
+        center: { x: 0, y: 0 },
+        bounds: { minX: -200, maxX: 200, minY: -200, maxY: 200 },
+      },
+      scaleCtx,
+      customBlocks: [switchBlock, nippleBlock],
+    });
+    expect(placement.rule).toBe('C_SNAP_CHAIN');
+    expect(placement.connection?.targetCpId).toBe('cp_bottom');
+    expect(placement.x).toBeCloseTo(0, 2);
+    expect(placement.y).toBeCloseTo(20, 2);
   });
 });
