@@ -57,7 +57,7 @@ import {
   updateLeaderTextFromPointer,
 } from '../../engine/labelLayout';
 import { computeCutIntersections } from '../../engine/lineCutter';
-import { buildMarqueeRect, selectElementsByMarquee, type MarqueeRect } from '../../engine/marquee';
+import { selectElementsByLasso } from '../../engine/marquee';
 import {
   createMultiFingerTapState,
   disqualifyMultiFingerTap,
@@ -348,7 +348,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const [movingSnapNodes, setMovingSnapNodes] = useState<SnapNode[]>([]);
   const [activeSnapNode, setActiveSnapNode] = useState<SnapNode | null>(null);
   const [gridSnapPoint, setGridSnapPoint] = useState<(Point & { strong?: boolean }) | null>(null);
-  const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
+  const [lassoPoints, setLassoPoints] = useState<Point[] | null>(null);
+  const lassoPointsRef = useRef<Point[]>([]);
+  const lassoTotalScreenDistRef = useRef(0);
   const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
   const [hudText, setHudText] = useState<string | null>(null);
   const [inlineTextEdit, setInlineTextEdit] = useState<InlineTextEditState | null>(null);
@@ -1566,7 +1568,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         setCutStartWorld(null);
         setCutCursor(null);
         setIsDraggingCutCursor(false);
-        setMarquee(null);
+        lassoPointsRef.current = [];
+        lassoTotalScreenDistRef.current = 0;
+        setLassoPoints(null);
         setDraftShape(null);
     setPolyDrawHud(null);
     setMeasureDraft(null);
@@ -2266,13 +2270,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // F. 未按 Shift 且於空白畫布區域按下左鍵：啟動 AutoCAD 雙向框選
+    // F. 未按 Shift 且於空白畫布區域按下左鍵：啟動不規則套索框選（Freehand Lasso Selection）
+    e.preventDefault();
     st.clearSelection();
     inter.mode = 'MARQUEE';
     inter.startClient = { x: e.clientX, y: e.clientY };
     inter.startWorld = worldPt;
     inter.dragMoved = false;
     inter.startedFromEmptySpace = false;
+    lassoPointsRef.current = [worldPt];
+    lassoTotalScreenDistRef.current = 0;
+    setLassoPoints(null);
     svg.setPointerCapture(e.pointerId);
   };
 
@@ -2615,19 +2623,32 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 3. AutoCAD 雙向框選（按住 Shift 期間完全禁用框選）
+    // 3. 不規則套索框選（按住 Shift 期間完全禁用框選）
     if (inter.mode === 'MARQUEE') {
+      e.preventDefault();
       if (e.shiftKey || isShiftDownRef.current) {
         inter.mode = null;
-        setMarquee(null);
+        lassoPointsRef.current = [];
+        lassoTotalScreenDistRef.current = 0;
+        setLassoPoints(null);
         setHudText(null);
         return;
       }
-      if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 4) {
+      const pts = lassoPointsRef.current;
+      const lastPt = pts.length > 0 ? pts[pts.length - 1] : inter.startWorld;
+      const segScreenDist = Math.hypot(worldPt.x - lastPt.x, worldPt.y - lastPt.y) * st.zoom;
+      if (segScreenDist >= 5) {
+        pts.push(worldPt);
+        lassoTotalScreenDistRef.current += segScreenDist;
+      }
+      const straightScreenDist = Math.hypot(
+        e.clientX - inter.startClient.x,
+        e.clientY - inter.startClient.y
+      );
+      if (lassoTotalScreenDistRef.current >= 8 || straightScreenDist >= 8) {
         inter.dragMoved = true;
-        const rect = buildMarqueeRect(inter.startWorld, worldPt);
-        setMarquee(rect);
-        setHudText(rect.mode === 'WINDOW' ? '藍框窗選（完全包覆）' : '綠框交錯框選（碰觸即選）');
+        setLassoPoints([...pts, worldPt]);
+        setHudText('不規則套索框選（繞過無關管線，放開即選取）');
       }
       return;
     }
@@ -3591,19 +3612,26 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       blankDoubleTapRef.current = null;
     }
 
-    // B. AutoCAD 雙向框選結束（空白處左鍵雙擊／單指快點 2 下觸發全圖置中 Zoom Extents）
+    // B. 不規則套索框選結束（軌跡 < 8px 短按空白處則取消選取並支援雙擊置中 Zoom Extents）
     if (inter.mode === 'MARQUEE') {
-      if (inter.dragMoved && marquee) {
+      const pts = lassoPointsRef.current;
+      if (inter.dragMoved && pts.length >= 3) {
         blankDoubleTapRef.current = null;
-        const hits = selectElementsByMarquee(st.elements, marquee, sc, cBlocks);
+        const hits = selectElementsByLasso(st.elements, pts, sc, cBlocks, bMeta);
         if (e.shiftKey) {
           st.setSelectedIds(Array.from(new Set([...st.selectedIds, ...hits])), true);
         } else {
           st.setSelectedIds(hits, true);
         }
-      } else if (!inter.dragMoved) {
-        registerBlankDoubleTap(e);
+      } else {
+        st.clearSelection();
+        if (!inter.dragMoved) {
+          registerBlankDoubleTap(e);
+        }
       }
+      lassoPointsRef.current = [];
+      lassoTotalScreenDistRef.current = 0;
+      setLassoPoints(null);
     }
 
     // C. 完成繪製三向直線（獨立物件）
@@ -3876,7 +3904,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setIsDraggingCutCursor(false);
     setOrthoDragGuide(null);
     setDragIntersections([]);
-    setMarquee(null);
+    lassoPointsRef.current = [];
+    lassoTotalScreenDistRef.current = 0;
+    setLassoPoints(null);
     setDraftShape(null);
     setPolyDrawHud(null);
     setMeasureDraft(null);
@@ -3941,7 +3971,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setIsDraggingCutCursor(false);
     setOrthoDragGuide(null);
     setDragIntersections([]);
-    setMarquee(null);
+    lassoPointsRef.current = [];
+    lassoTotalScreenDistRef.current = 0;
+    setLassoPoints(null);
     setDraftShape(null);
     setPolyDrawHud(null);
     setMeasureDraft(null);
@@ -3997,25 +4029,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     if (selectedElements.length < 2) return null;
     return getUnionBounds(selectedElements, scaleCtx, customBlocks);
   }, [selectedElements, scaleCtx, customBlocks]);
-
-  // 以獨立 GPU 合成的 HTML 圖層繪製框選框與選取虛線框，徹底避免 iOS Chrome/Safari (WebKit) SVG 虛線重繪殘影
-  const marqueeOverlay = useMemo(() => {
-    if (!marquee) return null;
-    const w = (marquee.maxX - marquee.minX) * zoom;
-    const h = (marquee.maxY - marquee.minY) * zoom;
-    const center = worldToContainerPoint(
-      (marquee.minX + marquee.maxX) / 2,
-      (marquee.minY + marquee.maxY) / 2,
-      { panX, panY, zoom, canvasAngle }
-    );
-    return {
-      left: center.x - w / 2,
-      top: center.y - h / 2,
-      width: w,
-      height: h,
-      mode: marquee.mode,
-    };
-  }, [marquee, panX, panY, zoom, canvasAngle]);
 
   const selectedBoxOverlays = useMemo(() => {
     const vp = { panX, panY, zoom, canvasAngle };
@@ -5200,6 +5213,51 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 );
               })()}
 
+            {/* 不規則套索框選（Freehand Lasso）：半透明淡藍填充＋藍色虛線軌跡＋自動閉合預覽虛線 */}
+            {lassoPoints &&
+              lassoPoints.length >= 2 &&
+              (() => {
+                const inv = 1 / Math.max(0.15, zoom);
+                const ptsStr = lassoPoints
+                  .map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`)
+                  .join(' ');
+                const first = lassoPoints[0];
+                const last = lassoPoints[lassoPoints.length - 1];
+                return (
+                  <g className="no-print pointer-events-none" pointerEvents="none">
+                    {lassoPoints.length >= 3 && (
+                      <polygon
+                        points={ptsStr}
+                        fill="rgba(37, 99, 235, 0.12)"
+                        stroke="none"
+                      />
+                    )}
+                    <polyline
+                      points={ptsStr}
+                      fill="none"
+                      stroke="#2563eb"
+                      strokeWidth={1.8 * inv}
+                      strokeDasharray={`${6 * inv} ${4 * inv}`}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {lassoPoints.length >= 3 && (
+                      <line
+                        x1={last.x}
+                        y1={last.y}
+                        x2={first.x}
+                        y2={first.y}
+                        stroke="#2563eb"
+                        strokeOpacity={0.45}
+                        strokeWidth={1.4 * inv}
+                        strokeDasharray={`${4 * inv} ${4 * inv}`}
+                        strokeLinecap="round"
+                      />
+                    )}
+                  </g>
+                );
+              })()}
+
             {/* 懸停最近節點提示（端點圓圈 / 中點三角） */}
             {hoverNode && <NodeMarker node={hoverNode} color="#10b981" sizeScale={endpointSizeScale} />}
 
@@ -5321,24 +5379,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             pointerEvents: 'none',
           }}
           className="no-print pointer-events-none absolute left-0 top-0 z-10 rounded will-change-transform border-[1.5px] border-dashed border-blue-600 bg-blue-600/[0.04]"
-        />
-      )}
-
-      {/* AutoCAD 雙向框選框（獨立 GPU 合成 HTML 圖層，徹底杜絕 iPhone Chrome / WebKit SVG 虛線殘影） */}
-      {marqueeOverlay && (
-        <div
-          aria-hidden="true"
-          style={{
-            transform: `translate3d(${marqueeOverlay.left.toFixed(1)}px, ${marqueeOverlay.top.toFixed(1)}px, 0) rotate(${canvasAngle.toFixed(2)}deg)`,
-            width: `${Math.max(0, marqueeOverlay.width).toFixed(1)}px`,
-            height: `${Math.max(0, marqueeOverlay.height).toFixed(1)}px`,
-            pointerEvents: 'none',
-          }}
-          className={`no-print pointer-events-none absolute left-0 top-0 z-20 will-change-transform ${
-            marqueeOverlay.mode === 'WINDOW'
-              ? 'border-[1.5px] border-solid border-blue-600 bg-blue-600/12'
-              : 'border-[1.5px] border-dashed border-green-600 bg-green-600/12'
-          }`}
         />
       )}
 
