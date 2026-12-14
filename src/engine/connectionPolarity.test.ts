@@ -186,10 +186,10 @@ describe('connectionPolarity', () => {
     });
 
     expect(placement.rule).toBe('C_SNAP_CHAIN');
-    // el1.cp_2 (20,0, male) 必須跳過 streetElbow.cp_1 (male)，對接 streetElbow.cp_2 (+15,0, female) → 中心 (5, 0)
-    expect(placement.connection?.targetCpId).toBe('cp_2');
+    // 依 #1 → #2 序號優先，el1.cp_1 (-20,0, male) 優先於 cp_2，且跳過 streetElbow.cp_1 (male)，對接 streetElbow.cp_2 (+15,0, female) → 中心 (-35, 0)
+    expect(placement.connection?.targetCpId).toBe('cp_1');
     expect(placement.connection?.sourceCpId).toBe('cp_2');
-    expect(placement.x).toBeCloseTo(5, 2);
+    expect(placement.x).toBeCloseTo(-35, 2);
     expect(placement.y).toBeCloseTo(0, 2);
   });
 
@@ -358,9 +358,10 @@ describe('connectionPolarity', () => {
     expect(placementTop.connection?.targetCpId).toBe('cp_top');
 
     // 當 cp_top (#1) 已被佔用時，自動順延至凹陷處的 cp_bottom (#2) 並通過真實線段無碰撞檢查
+    const elPrevTop: CanvasElement = { ...elSwitch, id: 'el_prev', defId: nippleBlock.id, x: 0, y: -40 };
     const placementBottom = computeBlockPlacement({
       defId: nippleBlock.id,
-      elements: [elSwitch],
+      elements: [elPrevTop, elSwitch],
       connections: [
         { id: 'c_top', fromElId: 'el_prev', fromCpId: 'cp_2', toElId: elSwitch.id, toCpId: 'cp_top' },
       ],
@@ -435,11 +436,12 @@ describe('connectionPolarity', () => {
     };
 
     // 2 母配 4 公：cp_1 未佔用時先選 cp_1，若 cp_1 佔用則選 cp_2，並從 4 公選最先合法無碰撞的端點
+    const elPrevValve: CanvasElement = { ...elValve, id: 'el_prev', defId: cross4M.id, x: -25, y: 0 };
     const res2x4 = computeBlockPlacement({
       defId: cross4M.id,
-      elements: [elValve],
+      elements: [elPrevValve, elValve],
       connections: [
-        { id: 'c_occ', fromElId: 'el_prev', fromCpId: 'cp_1', toElId: elValve.id, toCpId: 'cp_1' },
+        { id: 'c_occ', fromElId: 'el_prev', fromCpId: 'cp_2', toElId: elValve.id, toCpId: 'cp_1' },
       ],
       selectedIds: [elValve.id],
       safeViewport: {

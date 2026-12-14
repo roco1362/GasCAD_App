@@ -182,12 +182,14 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
     const el1 = st.createAndAddElement(seg.id, 0, 0, [seg], {}, true, true, {});
     expect(useEditorStore.getState().selectedIds).toEqual([el1.id]);
 
-    // 若 el1 的入口 cp_1 已連接上游（或僅剩 cp_2 空閒），第 2 個圖塊對齊 el1 的 cp_2 (20, 0) → 中心位於 (40, 0)
+    const el0 = makeEl('el_0', seg.id, -40, 0);
+
+    // 若 el1 的入口 cp_1 已連接上游（僅剩 cp_2 空閒），第 2 個圖塊對齊 el1 的 cp_2 (20, 0) → 中心位於 (40, 0)
     const p2 = computeBlockPlacement({
       defId: seg.id,
-      elements: useEditorStore.getState().elements,
+      elements: [el0, ...useEditorStore.getState().elements],
       connections: [
-        { id: 'c_upstream', fromElId: 'el_0', fromCpId: 'cp_2', toElId: el1.id, toCpId: 'cp_1' },
+        { id: 'c_upstream', fromElId: el0.id, fromCpId: 'cp_2', toElId: el1.id, toCpId: 'cp_1' },
       ],
       selectedIds: useEditorStore.getState().selectedIds,
       safeViewport: defaultSafeViewport,
@@ -294,10 +296,13 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
     const el1Def = getDefById(elbow.id, cBlocks);
     const el1OutWorld = localToWorld(el1, 22, 4);
 
+    const el0 = makeEl('el_0', pipe.id, -200, -200);
     const p2 = computeBlockPlacement({
       defId: pipe.id,
-      elements: [el1],
-      connections: [],
+      elements: [el0, el1],
+      connections: [
+        { id: 'c_up', fromElId: el0.id, fromCpId: 'cp_2', toElId: el1.id, toCpId: 'cp_1' },
+      ],
       selectedIds: [el1.id],
       safeViewport: defaultSafeViewport,
       scaleCtx,
@@ -336,6 +341,7 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
         { id: 'cp_2', x: 10, y: 0 },
       ],
     });
+    const el0 = makeEl('el_0', valve.id, -40, 0);
     // 使用者事後於「設定接續點」將 cp_1/cp_2 微調至 (-20, 0) 與 (20, 0)
     const blockMetadata: Record<string, BlockAttributesConfig> = {
       [valve.id]: {
@@ -348,8 +354,10 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
 
     const p2 = computeBlockPlacement({
       defId: valve.id,
-      elements: [el1],
-      connections: [],
+      elements: [el0, el1],
+      connections: [
+        { id: 'c_up', fromElId: el0.id, fromCpId: 'cp_2', toElId: el1.id, toCpId: 'cp_1' },
+      ],
       selectedIds: [el1.id],
       safeViewport: defaultSafeViewport,
       scaleCtx,
