@@ -309,7 +309,11 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
       customBlocks: cBlocks,
     });
     expect(p2.rule).toBe('C_SNAP_CHAIN');
-    const el2 = makeEl('el_2', pipe.id, p2.x, p2.y);
+    const el2 = makeEl('el_2', pipe.id, p2.x, p2.y, {
+      angle: p2.angle ?? 0,
+      flipX: Boolean(p2.flipX),
+      flipY: Boolean(p2.flipY),
+    });
     const el2Def = getDefById(pipe.id, cBlocks);
     const el2InGeomWorld = localToWorld(el2, -16, 2);
     const el2CpsWorld = getElementConnectionWorldPoints(el2, el2Def, scaleCtx, {});
