@@ -822,4 +822,77 @@ describe('connectionPolarity', () => {
     );
     expect(nearFree.snap?.cpId).toBe('cp_f_free');
   });
+
+  it('可變長度管段雙端保留 male 極性，拉伸右端時下游三通與水平管整串同步平移', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    const pipeNoGender: CustomBlockRecord = {
+      id: 'blk_pipe_no_g',
+      name: 'PE直管',
+      category: 'PE',
+      isResizablePipe: true,
+      svgTemplate: '<line x1="-50" y1="0" x2="50" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -50, y: 0 },
+        { id: 'cp_2', x: 50, y: 0 },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const teeF: CustomBlockRecord = {
+      id: 'blk_tee_down',
+      name: '三通',
+      category: 'PE',
+      svgTemplate: '<line x1="-10" y1="0" x2="10" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_l', x: -10, y: 0, gender: 'female' },
+        { id: 'cp_r', x: 10, y: 0, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const base: Omit<CanvasElement, 'id' | 'defId' | 'x' | 'y'> = {
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+
+    const mainPipe: CanvasElement = { ...base, id: 'el_main', defId: pipeNoGender.id, x: 0, y: 0, lengthM: 1 };
+    const [, mainRight] = getElementConnectionWorldPoints(mainPipe, pipeNoGender, scaleCtx, {});
+    expect(mainRight.gender).toBe('male');
+
+    const teeEl: CanvasElement = { ...base, id: 'el_tee', defId: teeF.id, x: mainRight.x + 10, y: 0 };
+    const tailPipeBase: CanvasElement = { ...base, id: 'el_tail', defId: pipeNoGender.id, x: 0, y: 0, lengthM: 1 };
+    const [tailLeft] = getElementConnectionWorldPoints(tailPipeBase, pipeNoGender, scaleCtx, {});
+    const tailPipe: CanvasElement = { ...tailPipeBase, x: teeEl.x + 10 - tailLeft.x };
+
+    const res = computePipeResizeWithTopology(
+      mainPipe.id,
+      2.0,
+      { forcedFixedEnd: 0 },
+      [mainPipe, teeEl, tailPipe],
+      [],
+      [pipeNoGender, teeF],
+      {},
+      scaleCtx
+    );
+    expect(res.ok).toBe(true);
+    expect(res.movedDownstreamIds).toEqual(expect.arrayContaining(['el_tee', 'el_tail']));
+
+    const nextMain = res.elements.find((e) => e.id === 'el_main')!;
+    const nextTee = res.elements.find((e) => e.id === 'el_tee')!;
+    const nextTail = res.elements.find((e) => e.id === 'el_tail')!;
+    const nextMainPts = getElementConnectionWorldPoints(nextMain, pipeNoGender, scaleCtx, {});
+    expect(nextMainPts[0].gender).toBe('male');
+    expect(nextMainPts[1].gender).toBe('male');
+    expect(nextTee.x - teeEl.x).toBeCloseTo(res.delta!.x, 2);
+    expect(nextTail.x - tailPipe.x).toBeCloseTo(res.delta!.x, 2);
+  });
 });
