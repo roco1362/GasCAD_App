@@ -11,6 +11,7 @@ import {
   buildEffectiveConnectionsForTopology,
   getElementConnectionWorldPoints,
   getInitialPipeLengthM,
+  ISOMETRIC_ANGLES,
   isBlockResizablePipe,
 } from './connectionTopology';
 import { areConnectionGendersCompatible } from './connectionPolarity';
@@ -35,6 +36,9 @@ export interface BlockPlacementResult {
   rule: BlockPlacementRule;
   x: number;
   y: number;
+  angle?: number;
+  flipX?: boolean;
+  flipY?: boolean;
   connection?: BlockPlacementConnection;
 }
 
@@ -253,51 +257,128 @@ export function computeBlockPlacement({
       const freeCps = selCps.filter((cp) => !isCpOccupied(selEl.id, cp.id));
       if (freeCps.length === 0) continue;
 
-      // 優先從出口端／最後一個未配對連接點起，尋找極性相容（公↔母）且不與他物重疊的配對
+      // 多對多（M × N）有序窮舉：
+      // 1. 第一優先：基準圖塊空閒點依序號由小到大（#1 → #2 → #3...）
+      // 2. 第二優先：新圖塊依序號由小到大（#1 → #2 → #3 → #4...）尋找極性相反（公↔母）的點
+      // 3. 對每組候選 (A_i, B_j) 測試合法姿態（原始 → 三向旋轉 → 鏡射翻轉），以真實幾何線段無交叉且出口朝向開闊為優
+      interface PoseSpec {
+        angle: number;
+        flipX: boolean;
+        flipY: boolean;
+        transformPenalty: number;
+      }
+      const baseAngle = probe.angle;
+      const baseFlipX = Boolean(probe.flipX);
+      const baseFlipY = Boolean(probe.flipY);
+      const poseCandidates: PoseSpec[] = [
+        { angle: baseAngle, flipX: baseFlipX, flipY: baseFlipY, transformPenalty: 0 },
+      ];
+      const seenPoseKeys = new Set<string>([`${baseAngle}|${baseFlipX}|${baseFlipY}`]);
+      const pushPose = (angle: number, flipX: boolean, flipY: boolean, transformPenalty: number) => {
+        const key = `${angle}|${flipX}|${flipY}`;
+        if (seenPoseKeys.has(key)) return;
+        seenPoseKeys.add(key);
+        poseCandidates.push({ angle, flipX, flipY, transformPenalty });
+      };
+      for (const a of ISOMETRIC_ANGLES) {
+        pushPose(a, baseFlipX, baseFlipY, 100);
+      }
+      pushPose(baseAngle, !baseFlipX, baseFlipY, 200);
+      pushPose(baseAngle, baseFlipX, !baseFlipY, 200);
+      for (const a of ISOMETRIC_ANGLES) {
+        pushPose(a, !baseFlipX, baseFlipY, 300);
+      }
+
       let fallbackCandidate: BlockPlacementResult | null = null;
-      for (let tIdx = freeCps.length - 1; tIdx >= 0; tIdx -= 1) {
+
+      for (let tIdx = 0; tIdx < freeCps.length; tIdx += 1) {
         const targetCp = freeCps[tIdx];
         for (let sIdx = 0; sIdx < probeCps.length; sIdx += 1) {
           const sourceCp = probeCps[sIdx];
           if (!areConnectionGendersCompatible(targetCp.gender, sourceCp.gender)) {
             continue;
           }
-          const candX = Number((targetCp.x - sourceCp.x).toFixed(4));
-          const candY = Number((targetCp.y - sourceCp.y).toFixed(4));
-          const candidateResult: BlockPlacementResult = {
-            rule: 'C_SNAP_CHAIN',
-            x: candX,
-            y: candY,
-            connection: {
-              targetElId: selEl.id,
-              targetCpId: targetCp.id,
-              sourceCpId: sourceCp.id,
-              snapPointWorld: { x: targetCp.x, y: targetCp.y },
-            },
-          };
-          if (!fallbackCandidate) fallbackCandidate = candidateResult;
 
-          // 以真實幾何線段／圓周交叉檢測取代外接矩形碰撞判定（並排除對接吸附點周圍 2.5px 端點接觸）
-          const candEl: CanvasElement = { ...probe, x: candX, y: candY };
-          const collidesOther = elements.some((other) => {
-            if (other.id === selEl.id) return false;
-            const otherDef = getDefById(other.defId, customBlocks);
-            if (otherDef?.isFrame) return false;
-            return doElementPrimitivesIntersect(
-              candEl,
-              other,
-              scaleCtx,
-              customBlocks,
-              blockMetadata,
-              {
-                ignoreNearPoint: { x: targetCp.x, y: targetCp.y },
-                ignoreRadiusPx: 2.5,
-                touchEps: 0.5,
+          let bestPairResult: BlockPlacementResult | null = null;
+          let bestPairScore = Infinity;
+
+          for (const pose of poseCandidates) {
+            const poseProbe: CanvasElement = {
+              ...probe,
+              angle: pose.angle,
+              flipX: pose.flipX,
+              flipY: pose.flipY,
+            };
+            const poseCps = getElementConnectionWorldPoints(poseProbe, def, scaleCtx, blockMetadata);
+            const matchedSource = poseCps.find((c) => c.id === sourceCp.id);
+            if (!matchedSource) continue;
+
+            const candX = Number((targetCp.x - matchedSource.x).toFixed(4));
+            const candY = Number((targetCp.y - matchedSource.y).toFixed(4));
+            const candEl: CanvasElement = { ...poseProbe, x: candX, y: candY };
+
+            const candidateResult: BlockPlacementResult = {
+              rule: 'C_SNAP_CHAIN',
+              x: candX,
+              y: candY,
+              ...(pose.angle !== baseAngle ? { angle: pose.angle } : {}),
+              ...(pose.flipX !== baseFlipX ? { flipX: pose.flipX } : {}),
+              ...(pose.flipY !== baseFlipY ? { flipY: pose.flipY } : {}),
+              connection: {
+                targetElId: selEl.id,
+                targetCpId: targetCp.id,
+                sourceCpId: sourceCp.id,
+                snapPointWorld: { x: targetCp.x, y: targetCp.y },
+              },
+            };
+            if (!fallbackCandidate) fallbackCandidate = candidateResult;
+
+            // 以真實幾何線段／圓周交叉檢測判斷是否與畫布現有物件（含基準圖塊本身）碰撞，排除對接點 2.5px 接觸
+            const collidesAny = elements.some((other) => {
+              const otherDef = getDefById(other.defId, customBlocks);
+              if (otherDef?.isFrame) return false;
+              return doElementPrimitivesIntersect(
+                candEl,
+                other,
+                scaleCtx,
+                customBlocks,
+                blockMetadata,
+                {
+                  ignoreNearPoint: { x: targetCp.x, y: targetCp.y },
+                  ignoreRadiusPx: 2.5,
+                  touchEps: 0.5,
+                }
+              );
+            });
+            if (collidesAny) continue;
+
+            // 評估未連接出口朝向開闊度（距離其他物件中心越遠越佳，避免頂到他物）
+            let minOutletClearance = 40;
+            if (poseCps.length > 1 && obstacleCenters.length > 0) {
+              let minDist = Infinity;
+              for (const oc of poseCps) {
+                if (oc.id === sourceCp.id) continue;
+                const ox = candX + oc.x;
+                const oy = candY + oc.y;
+                for (const obsCenter of obstacleCenters) {
+                  const d = Math.hypot(ox - obsCenter.x, oy - obsCenter.y);
+                  if (d < minDist) minDist = d;
+                }
               }
-            );
-          });
-          if (!collidesOther) {
-            return candidateResult;
+              if (Number.isFinite(minDist)) {
+                minOutletClearance = Math.min(40, minDist);
+              }
+            }
+
+            const score = pose.transformPenalty - minOutletClearance;
+            if (score < bestPairScore) {
+              bestPairScore = score;
+              bestPairResult = candidateResult;
+            }
+          }
+
+          if (bestPairResult) {
+            return bestPairResult;
           }
         }
       }

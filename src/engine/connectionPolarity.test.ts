@@ -341,7 +341,8 @@ describe('connectionPolarity', () => {
       )
     ).toBe(false);
 
-    const placement = computeBlockPlacement({
+    // 基準圖塊空閒點依 #1 → #2 順序：cp_top (#1) 未佔用時優先吸附 cp_top
+    const placementTop = computeBlockPlacement({
       defId: nippleBlock.id,
       elements: [elSwitch],
       connections: [],
@@ -353,9 +354,121 @@ describe('connectionPolarity', () => {
       scaleCtx,
       customBlocks: [switchBlock, nippleBlock],
     });
-    expect(placement.rule).toBe('C_SNAP_CHAIN');
-    expect(placement.connection?.targetCpId).toBe('cp_bottom');
-    expect(placement.x).toBeCloseTo(0, 2);
-    expect(placement.y).toBeCloseTo(20, 2);
+    expect(placementTop.rule).toBe('C_SNAP_CHAIN');
+    expect(placementTop.connection?.targetCpId).toBe('cp_top');
+
+    // 當 cp_top (#1) 已被佔用時，自動順延至凹陷處的 cp_bottom (#2) 並通過真實線段無碰撞檢查
+    const placementBottom = computeBlockPlacement({
+      defId: nippleBlock.id,
+      elements: [elSwitch],
+      connections: [
+        { id: 'c_top', fromElId: 'el_prev', fromCpId: 'cp_2', toElId: elSwitch.id, toCpId: 'cp_top' },
+      ],
+      selectedIds: [elSwitch.id],
+      safeViewport: {
+        center: { x: 0, y: 0 },
+        bounds: { minX: -200, maxX: 200, minY: -200, maxY: 200 },
+      },
+      scaleCtx,
+      customBlocks: [switchBlock, nippleBlock],
+    });
+    expect(placementBottom.rule).toBe('C_SNAP_CHAIN');
+    expect(placementBottom.connection?.targetCpId).toBe('cp_bottom');
+    expect(placementBottom.connection?.sourceCpId).toBe('cp_1');
+    expect(placementBottom.x).toBeCloseTo(0, 2);
+    expect(placementBottom.y).toBeCloseTo(20, 2);
+  });
+
+  it('多對多 M × N 配對：2 母配 4 公與 2 母配 1 公皆依序號 #1→#2 與公母相容配對', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    const valve2F: CustomBlockRecord = {
+      id: 'blk_valve_2f',
+      name: '雙母凡而',
+      category: 'PE',
+      svgTemplate: '<line x1="-15" y1="0" x2="15" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -15, y: 0, gender: 'female' },
+        { id: 'cp_2', x: 15, y: 0, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const cross4M: CustomBlockRecord = {
+      id: 'blk_cross_4m',
+      name: '四公短接',
+      category: 'PE',
+      svgTemplate:
+        '<line x1="-10" y1="0" x2="10" y2="0" stroke="red" /><line x1="0" y1="-10" x2="0" y2="10" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -10, y: 0, gender: 'male' },
+        { id: 'cp_2', x: 10, y: 0, gender: 'male' },
+        { id: 'cp_3', x: 0, y: -10, gender: 'male' },
+        { id: 'cp_4', x: 0, y: 10, gender: 'male' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const vBlock1M: CustomBlockRecord = {
+      id: 'blk_v_1m',
+      name: 'V形單公',
+      category: 'PE',
+      svgTemplate: '<line x1="0" y1="0" x2="12" y2="-12" stroke="red" />',
+      connectionPoints: [{ id: 'cp_1', x: 0, y: 0, gender: 'male' }],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const elValve: CanvasElement = {
+      id: 'el_v',
+      defId: valve2F.id,
+      x: 0,
+      y: 0,
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+
+    // 2 母配 4 公：cp_1 未佔用時先選 cp_1，若 cp_1 佔用則選 cp_2，並從 4 公選最先合法無碰撞的端點
+    const res2x4 = computeBlockPlacement({
+      defId: cross4M.id,
+      elements: [elValve],
+      connections: [
+        { id: 'c_occ', fromElId: 'el_prev', fromCpId: 'cp_1', toElId: elValve.id, toCpId: 'cp_1' },
+      ],
+      selectedIds: [elValve.id],
+      safeViewport: {
+        center: { x: 0, y: 0 },
+        bounds: { minX: -200, maxX: 200, minY: -200, maxY: 200 },
+      },
+      scaleCtx,
+      customBlocks: [valve2F, cross4M],
+    });
+    expect(res2x4.rule).toBe('C_SNAP_CHAIN');
+    expect(res2x4.connection?.targetCpId).toBe('cp_2');
+    expect(res2x4.connection?.sourceCpId).toBe('cp_1');
+    expect(res2x4.x).toBeCloseTo(25, 2);
+
+    // 2 母配 1 公：cp_1 空閒時直接配對 (valve.cp_1, vBlock.cp_1)
+    const res2x1 = computeBlockPlacement({
+      defId: vBlock1M.id,
+      elements: [elValve],
+      connections: [],
+      selectedIds: [elValve.id],
+      safeViewport: {
+        center: { x: 0, y: 0 },
+        bounds: { minX: -200, maxX: 200, minY: -200, maxY: 200 },
+      },
+      scaleCtx,
+      customBlocks: [valve2F, vBlock1M],
+    });
+    expect(res2x1.rule).toBe('C_SNAP_CHAIN');
+    expect(res2x1.connection?.targetCpId).toBe('cp_1');
+    expect(res2x1.connection?.sourceCpId).toBe('cp_1');
   });
 });

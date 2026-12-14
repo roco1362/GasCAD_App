@@ -182,11 +182,13 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
     const el1 = st.createAndAddElement(seg.id, 0, 0, [seg], {}, true, true, {});
     expect(useEditorStore.getState().selectedIds).toEqual([el1.id]);
 
-    // 第 2 個圖塊應自動對齊 el1 的出口端 cp_2 (20, 0) 與新圖塊入口端 cp_1 (-20, 0) → 中心位於 (40, 0)
+    // 若 el1 的入口 cp_1 已連接上游（或僅剩 cp_2 空閒），第 2 個圖塊對齊 el1 的 cp_2 (20, 0) → 中心位於 (40, 0)
     const p2 = computeBlockPlacement({
       defId: seg.id,
       elements: useEditorStore.getState().elements,
-      connections: useEditorStore.getState().connections,
+      connections: [
+        { id: 'c_upstream', fromElId: 'el_0', fromCpId: 'cp_2', toElId: el1.id, toCpId: 'cp_1' },
+      ],
       selectedIds: useEditorStore.getState().selectedIds,
       safeViewport: defaultSafeViewport,
       scaleCtx,
@@ -222,7 +224,7 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
     expect(useEditorStore.getState().selectedIds).toEqual([el2.id]);
     expect(useEditorStore.getState().connections.length).toBe(1);
 
-    // 第 3 個圖塊應持續從 el2 的出口端 cp_2 (60, 0) 串接至 (80, 0)
+    // 第 3 個圖塊應持續從 el2 唯一空閒端 cp_2 (60, 0) 串接至 (80, 0)
     const p3 = computeBlockPlacement({
       defId: seg.id,
       elements: useEditorStore.getState().elements,

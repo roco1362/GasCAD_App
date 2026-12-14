@@ -528,12 +528,19 @@ export function EditorWorkspace() {
         extra: extraDefaults,
       });
 
+      const resolvedExtra = {
+        ...extraDefaults,
+        ...(placement.angle !== undefined ? { angle: placement.angle } : {}),
+        ...(placement.flipX !== undefined ? { flipX: placement.flipX } : {}),
+        ...(placement.flipY !== undefined ? { flipY: placement.flipY } : {}),
+      };
+
       st.createAndAddElement(
         defId,
         placement.x,
         placement.y,
         libSt.customBlocks,
-        extraDefaults,
+        resolvedExtra,
         true,
         true,
         libSt.blockMetadata,

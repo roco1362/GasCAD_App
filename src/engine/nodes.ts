@@ -3,6 +3,7 @@ import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../
 import type { CanvasElement, Point, SnapNode } from '../types/element';
 import { getElementConnectionWorldPoints } from './connectionTopology';
 import { areConnectionGendersCompatible } from './connectionPolarity';
+import { doElementPrimitivesIntersect } from './dragIntersections';
 import { localToWorld } from './geometry';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 
@@ -436,11 +437,8 @@ export function findClosestEndpointSnapPair(
     };
   }
 
-  // 掃描所有「移動端點/中點 ↔ 靜止端點/中點」相容組合，嚴格取吸附半徑內距離最近的唯一配對
-  let bestSource: SnapNode | null = null;
-  let bestTarget: SnapNode | null = null;
-  let bestScore = Infinity;
-
+  // 掃描所有「移動端點/中點 ↔ 靜止端點/中點」相容組合，依歐氏距離由近到遠排序並檢查無實際線段交叉
+  const candidates: Array<{ mNode: SnapNode; tNode: SnapNode; score: number }> = [];
   for (const mNode of movingNodes) {
     for (const tNode of targetNodes) {
       if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
@@ -449,13 +447,48 @@ export function findClosestEndpointSnapPair(
       const penalty =
         (mNode.kind === 'midpoint' ? midpointTiePenalty : 0) +
         (tNode.kind === 'midpoint' ? midpointTiePenalty : 0);
-      const score = d + penalty;
-      if (score < bestScore) {
-        bestScore = score;
-        bestSource = mNode;
-        bestTarget = tNode;
-      }
+      candidates.push({ mNode, tNode, score: d + penalty });
     }
+  }
+  candidates.sort((a, b) => a.score - b.score);
+
+  const stationaryEls = allElements.filter((el) => !movingIds.has(el.id));
+  let bestSource: SnapNode | null = null;
+  let bestTarget: SnapNode | null = null;
+
+  for (const cand of candidates) {
+    if (cand.mNode.kind === 'connection' && cand.tNode.kind === 'connection') {
+      const dx = cand.tNode.x - cand.mNode.x;
+      const dy = cand.tNode.y - cand.mNode.y;
+      let hasCollision = false;
+      for (const mel of movingElements) {
+        const shiftedEl = { ...mel, x: mel.x + dx, y: mel.y + dy };
+        for (const sel of stationaryEls) {
+          if (
+            doElementPrimitivesIntersect(
+              shiftedEl,
+              sel,
+              scaleCtx,
+              customBlocks,
+              blockMetadata,
+              {
+                ignoreNearPoint: { x: cand.tNode.x, y: cand.tNode.y },
+                ignoreRadiusPx: 2.5,
+                touchEps: 0.5,
+              }
+            )
+          ) {
+            hasCollision = true;
+            break;
+          }
+        }
+        if (hasCollision) break;
+      }
+      if (hasCollision) continue;
+    }
+    bestSource = cand.mNode;
+    bestTarget = cand.tNode;
+    break;
   }
 
   if (bestSource && bestTarget) {

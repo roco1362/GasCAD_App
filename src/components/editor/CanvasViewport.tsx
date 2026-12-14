@@ -2347,13 +2347,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const cBlocks = libState.customBlocks;
     const bMeta = libState.blockMetadata;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
-    const liveSnap = getActiveDeviceProfile().snap;
+    const activeProfile = getActiveDeviceProfile();
+    const liveSnap = activeProfile.snap;
     const nodeSnapOpts = {
       snapRadiusPx: liveSnap.nodeSnapRadiusPx,
       showRadiusPx: liveSnap.nearbyShowRadiusPx,
     };
     const pairSnapOpts = {
-      snapRadiusPx: liveSnap.objectPairSnapRadiusPx,
+      snapRadiusPx:
+        activeProfile.mode === 'mobile'
+          ? Math.max(28, liveSnap.objectPairSnapRadiusPx)
+          : liveSnap.objectPairSnapRadiusPx,
       showRadiusPx: liveSnap.nearbyShowRadiusPx,
       midpointTiePenaltyPx: liveSnap.midpointTiePenaltyPx,
     };
