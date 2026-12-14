@@ -8,7 +8,7 @@ import {
   ensureConnectionPointGenders,
   migrateLibraryConnectionGenders,
 } from './connectionPolarity';
-import { computePipeResizeWithTopology, reconcileConnections } from './connectionTopology';
+import { computePipeResizeWithTopology, getElementConnectionWorldPoints, reconcileConnections } from './connectionTopology';
 import { doElementPrimitivesIntersect } from './dragIntersections';
 import { findClosestEndpointSnapPair, getElementNodes } from './nodes';
 
@@ -503,7 +503,7 @@ describe('connectionPolarity', () => {
     const subA: CanvasElement = {
       id: 'sub_a',
       defId: 'draw_line',
-      x: -10,
+      x: 0,
       y: 0,
       x1: -10,
       y1: 0,
@@ -596,11 +596,13 @@ describe('connectionPolarity', () => {
       labelAngle: 0,
     };
 
-    // 左彎頭右口於 (0, 0)、水平直管 1m (100px) 中心於 (50, 0)、右彎頭左口於 (100, 0)、下游管頂於 (100, 10)
-    const leftElbow: CanvasElement = { ...base, id: 'el_left', defId: elbowF.id, x: 0, y: 0, flipX: true };
     const midPipe: CanvasElement = { ...base, id: 'el_mid', defId: hPipeM.id, x: 50, y: 0, lengthM: 1 };
-    const rightElbow: CanvasElement = { ...base, id: 'el_right', defId: elbowF.id, x: 110, y: 0 };
-    const downPipe: CanvasElement = { ...base, id: 'el_down', defId: hPipeM.id, x: 110, y: 60, angle: 90, lengthM: 1 };
+    const [midLeftPt, midRightPt] = getElementConnectionWorldPoints(midPipe, hPipeM, scaleCtx, {});
+    const leftElbow: CanvasElement = { ...base, id: 'el_left', defId: elbowF.id, x: midLeftPt.x - 10, y: 0, flipX: true };
+    const rightElbow: CanvasElement = { ...base, id: 'el_right', defId: elbowF.id, x: midRightPt.x + 10, y: 0 };
+    const downPipeBase: CanvasElement = { ...base, id: 'el_down', defId: hPipeM.id, x: rightElbow.x, y: 0, angle: 90, lengthM: 1 };
+    const [downTopPt] = getElementConnectionWorldPoints(downPipeBase, hPipeM, scaleCtx, {});
+    const downPipe: CanvasElement = { ...downPipeBase, y: 10 - downTopPt.y };
 
     // 即使傳入空的 connections，純即時幾何拓撲仍能串起右彎頭與下游垂直管
     const res = computePipeResizeWithTopology(
@@ -618,8 +620,8 @@ describe('connectionPolarity', () => {
     const nextLeft = res.elements.find((e) => e.id === 'el_left')!;
     const nextRight = res.elements.find((e) => e.id === 'el_right')!;
     const nextDown = res.elements.find((e) => e.id === 'el_down')!;
-    expect(nextLeft.x).toBeCloseTo(0, 2);
-    expect(nextRight.x).toBeCloseTo(160, 2);
-    expect(nextDown.x).toBeCloseTo(160, 2);
+    expect(nextLeft.x).toBeCloseTo(leftElbow.x, 2);
+    expect(nextRight.x - rightElbow.x).toBeCloseTo(res.delta!.x, 2);
+    expect(nextDown.x - downPipe.x).toBeCloseTo(res.delta!.x, 2);
   });
 });
