@@ -170,11 +170,29 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
       const ff = resolveTextFontFamily(el?.fontFamily);
       const show = el?.showLabel !== false;
       if (!show) return '<circle cx="0" cy="0" r="3" fill="#64748b" />';
+      if (txt.includes('\n')) {
+        const lines = txt.split('\n');
+        const lineH = fs * 1.25;
+        const maxLen = Math.max(...lines.map((l) => l.length), 1);
+        const hitW = Math.max(64, maxLen * fs * 0.8 + 16);
+        const hitH = Math.max(24, lines.length * lineH + fs * 0.4);
+        const startY = -((lines.length - 1) * lineH) / 2 + fs * 0.35;
+        const tspans = lines
+          .map(
+            (line, i) =>
+              `<tspan x="0" dy="${i === 0 ? '0' : lineH.toFixed(1)}">${escXml(line || ' ')}</tspan>`
+          )
+          .join('');
+        return `
+        <rect x="${(-hitW / 2).toFixed(1)}" y="${(-hitH / 2).toFixed(1)}" width="${hitW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="transparent" data-text-edit-hit="1" />
+        <text x="0" y="${startY.toFixed(1)}" text-anchor="middle" font-size="${fs}" font-family="${escXml(ff)}" font-weight="${fw}" fill="${col}" data-text-edit-hit="1">${tspans}</text>
+      `;
+      }
       const hitW = Math.max(64, txt.length * fs * 0.8 + 16);
       const hitH = Math.max(24, fs * 1.6);
       return `
-        <rect x="${(-hitW / 2).toFixed(1)}" y="${(-hitH / 2).toFixed(1)}" width="${hitW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="transparent" />
-        <text x="0" y="${(fs * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fs}" font-family="${escXml(ff)}" font-weight="${fw}" fill="${col}">${escXml(txt)}</text>
+        <rect x="${(-hitW / 2).toFixed(1)}" y="${(-hitH / 2).toFixed(1)}" width="${hitW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="transparent" data-text-edit-hit="1" />
+        <text x="0" y="${(fs * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fs}" font-family="${escXml(ff)}" font-weight="${fw}" fill="${col}" data-text-edit-hit="1">${escXml(txt)}</text>
       `;
     },
   },

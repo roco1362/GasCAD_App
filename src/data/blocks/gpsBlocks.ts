@@ -71,11 +71,17 @@ export const GPS_BLOCK_DEFS: BlockDef[] = [
         : typeof el?.fontSize === 'number' && Number.isFinite(el.fontSize) && el.fontSize > 0
           ? el.fontSize
           : 12.5;
+      const hitW = Math.max(56, txt.length * fs * 0.7 + 14);
+      const hitH = Math.max(20, fs * 1.6);
       return `
         <g>
           <polyline points="0,0 -22,-22 -64,-22" fill="none" stroke="#94a3b8" stroke-width="1.5" />
           <circle cx="0" cy="0" r="2.5" fill="#94a3b8" />
-          ${show ? `<text x="-62" y="-26" font-size="${fs}" fill="#64748b" font-weight="500">${escXml(txt)}</text>` : ''}
+          ${
+            show
+              ? `<rect x="-66" y="${(-26 - fs * 1.1).toFixed(1)}" width="${hitW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="transparent" data-text-edit-hit="1" /><text x="-62" y="-26" font-size="${fs}" fill="#64748b" font-weight="500" data-text-edit-hit="1">${escXml(txt)}</text>`
+              : ''
+          }
         </g>
       `;
     },
@@ -101,12 +107,12 @@ export const GPS_BLOCK_DEFS: BlockDef[] = [
           : 13;
       return `
         <g>
-          <rect x="-32" y="-18" width="64" height="36" fill="transparent" />
+          <rect x="-32" y="-18" width="64" height="36" fill="transparent" data-text-edit-hit="1" />
           ${
             show
               ? `
-            <text x="0" y="-3" text-anchor="middle" font-size="${fs}" fill="#0284c7" font-weight="600">${escXml(l1)}</text>
-            <text x="0" y="13" text-anchor="middle" font-size="${fs}" fill="#0284c7" font-weight="600">${escXml(l2)}</text>
+            <text x="0" y="-3" text-anchor="middle" font-size="${fs}" fill="#0284c7" font-weight="600" data-text-edit-hit="1">${escXml(l1)}</text>
+            <text x="0" y="13" text-anchor="middle" font-size="${fs}" fill="#0284c7" font-weight="600" data-text-edit-hit="1">${escXml(l2)}</text>
           `
               : '<circle cx="0" cy="0" r="3" fill="#0284c7" />'
           }

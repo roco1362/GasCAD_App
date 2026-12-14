@@ -100,6 +100,12 @@ import {
   getViewportSvgTransform,
   worldToContainerPoint,
 } from '../../engine/viewport';
+import {
+  buildTextEditElementPatch,
+  isWithinLongPressMoveThreshold,
+  resolveInitialEditableText,
+  TEXT_LONG_PRESS_MS,
+} from '../../engine/textQuickEdit';
 import { getActiveDeviceProfile, useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -210,6 +216,29 @@ interface InlineTextEditState {
   fontSize: number;
   fontFamily?: string;
   fontWeight?: number;
+}
+
+interface FloatingTextEditState {
+  elId: string;
+  value: string;
+  initialText: string;
+  origCustomText: string;
+  origShowLabel: boolean;
+  origPipeLabelLength: string | undefined;
+  origSelectedIds: string[];
+  title: string;
+}
+
+function buildLabelSvgInnerHtml(text: string, x: number, fontSize: number): string {
+  if (!text.includes('\n')) return escXml(text);
+  const lines = text.split('\n');
+  const lineH = fontSize * 1.25;
+  return lines
+    .map(
+      (line, i) =>
+        `<tspan x="${x}" dy="${i === 0 ? '0' : lineH.toFixed(1)}">${escXml(line || ' ')}</tspan>`
+    )
+    .join('');
 }
 
 function NodeMarker({
@@ -551,6 +580,175 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setInlineTextEdit(null);
     if (!edit.elId) {
       useEditorStore.getState().setActiveTool('SELECT');
+    }
+  };
+
+  const [floatingTextEdit, setFloatingTextEdit] = useState<FloatingTextEditState | null>(null);
+  const floatingTextEditRef = useRef<FloatingTextEditState | null>(null);
+  floatingTextEditRef.current = floatingTextEdit;
+  const floatingTextDoneRef = useRef(false);
+  const floatingTextComposingRef = useRef(false);
+  const floatingTextInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const justOpenedFloatingTextAtRef = useRef<number>(0);
+  const textLongPressRef = useRef<{
+    timerId: ReturnType<typeof setTimeout> | null;
+    elId: string;
+    pointerId: number;
+    startClient: { x: number; y: number };
+    fired: boolean;
+  } | null>(null);
+
+  const clearTextLongPress = useCallback(() => {
+    const lp = textLongPressRef.current;
+    if (lp?.timerId) {
+      clearTimeout(lp.timerId);
+    }
+    textLongPressRef.current = null;
+  }, []);
+
+  useEffect(() => () => clearTextLongPress(), [clearTextLongPress]);
+
+  useLayoutEffect(() => {
+    if (!floatingTextEdit) return;
+    floatingTextDoneRef.current = false;
+    floatingTextComposingRef.current = false;
+    const input = floatingTextInputRef.current;
+    if (input) {
+      input.focus({ preventScroll: true });
+      try {
+        input.setSelectionRange(0, input.value.length);
+      } catch {
+        input.select();
+      }
+    }
+  }, [floatingTextEdit?.elId]);
+
+  const openFloatingTextEditForElement = (elId: string) => {
+    const st = useEditorStore.getState();
+    const target = st.elements.find((item) => item.id === elId);
+    if (!target) return;
+    if (target.locked) {
+      showToast('此文字已鎖定，請先解鎖再修改');
+      return;
+    }
+    const cBlocks = useLibraryStore.getState().customBlocks;
+    const def = getDefById(target.defId, cBlocks);
+    const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+    const initialText = resolveInitialEditableText(target, def, sc);
+
+    // 取消任何進行中的拖曳／框選準備，避免長按放開後誤觸發移動或取消選取
+    const inter = interactionRef.current;
+    inter.mode = null;
+    inter.dragMoved = false;
+    inter.historyPushed = false;
+    inter.origPositions.clear();
+    inter.pendingShiftDeselectId = null;
+    inter.startedFromEmptySpace = false;
+    inter.anchorOffset = null;
+    inter.resizeElId = null;
+    setLassoPoints(null);
+    lassoPointsRef.current = [];
+    if (useUiStore.getState().isCanvasDraggingElement) {
+      useUiStore.getState().setCanvasDraggingElement(false);
+    }
+
+    st.setFloatDetailsOpen(false);
+    floatingTextDoneRef.current = false;
+    floatingTextComposingRef.current = false;
+    justOpenedFloatingTextAtRef.current = Date.now();
+    setFloatingTextEdit({
+      elId: target.id,
+      value: initialText,
+      initialText,
+      origCustomText: target.customText || '',
+      origShowLabel: target.showLabel,
+      origPipeLabelLength: target.pipeLabelLength,
+      origSelectedIds: [...st.selectedIds],
+      title: target.defId === 'draw_text' ? '編輯文字' : '編輯標註文字',
+    });
+  };
+
+  const handleFloatingTextChange = (nextVal: string) => {
+    const edit = floatingTextEditRef.current;
+    if (!edit || floatingTextDoneRef.current) return;
+    setFloatingTextEdit((prev) => (prev ? { ...prev, value: nextVal } : null));
+    if (nextVal.trim() === '') return;
+
+    const st = useEditorStore.getState();
+    const target = st.elements.find((item) => item.id === edit.elId);
+    if (!target || target.locked) return;
+    const cBlocks = useLibraryStore.getState().customBlocks;
+    const bMeta = useLibraryStore.getState().blockMetadata;
+    const def = getDefById(target.defId, cBlocks);
+    const patch = buildTextEditElementPatch(target, def, nextVal, bMeta);
+    st.updateElementById(target.id, patch);
+  };
+
+  const commitFloatingTextEdit = (overrideValue?: string, preserveTouches = false) => {
+    const edit = floatingTextEditRef.current;
+    if (!edit || floatingTextDoneRef.current) return;
+    floatingTextDoneRef.current = true;
+    floatingTextComposingRef.current = false;
+
+    const raw = overrideValue ?? edit.value;
+    const trimmed = raw.trim();
+    const st = useEditorStore.getState();
+    const cBlocks = useLibraryStore.getState().customBlocks;
+    const bMeta = useLibraryStore.getState().blockMetadata;
+
+    if (!preserveTouches) {
+      activeTouchesRef.current.clear();
+      pinchRef.current = null;
+    }
+    setFloatingTextEdit(null);
+
+    const target = st.elements.find((item) => item.id === edit.elId);
+    if (!target || target.locked) return;
+
+    const restoreOrigProps: Partial<CanvasElement> = {
+      customText: edit.origCustomText,
+      showLabel: edit.origShowLabel,
+      pipeLabelLength: edit.origPipeLabelLength,
+    };
+
+    // 若清空文字或未實際變更，還原編輯前狀態（避免誤刪文字物件或產生空快照）
+    if (trimmed === '' || trimmed === edit.initialText.trim()) {
+      st.updateElementById(target.id, restoreOrigProps);
+      return;
+    }
+
+    // 先還原為編輯前文字與選取狀態，再寫入單筆歷史快照，最後套用最終修改
+    st.updateElementById(target.id, restoreOrigProps);
+    if (
+      edit.origSelectedIds.length !== st.selectedIds.length ||
+      edit.origSelectedIds.some((id, idx) => st.selectedIds[idx] !== id)
+    ) {
+      st.setSelectedIds(edit.origSelectedIds, false);
+    }
+    st.pushHistory();
+
+    const def = getDefById(target.defId, cBlocks);
+    const finalPatch = buildTextEditElementPatch(target, def, trimmed, bMeta);
+    st.updateElementById(target.id, finalPatch);
+  };
+
+  const cancelFloatingTextEdit = () => {
+    const edit = floatingTextEditRef.current;
+    if (!edit || floatingTextDoneRef.current) return;
+    floatingTextDoneRef.current = true;
+    floatingTextComposingRef.current = false;
+    activeTouchesRef.current.clear();
+    pinchRef.current = null;
+    setFloatingTextEdit(null);
+
+    const st = useEditorStore.getState();
+    const target = st.elements.find((item) => item.id === edit.elId);
+    if (target && !target.locked) {
+      st.updateElementById(target.id, {
+        customText: edit.origCustomText,
+        showLabel: edit.origShowLabel,
+        pipeLabelLength: edit.origPipeLabelLength,
+      });
     }
   };
 
@@ -1540,11 +1738,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         // ignore
       }
       if (activeTouchesRef.current.size >= 2) {
+        clearTextLongPress();
         if (useUiStore.getState().isCanvasDraggingElement) {
           useUiStore.getState().setCanvasDraggingElement(false);
         }
         if (inlineTextEditRef.current) {
           commitInlineTextEdit(undefined, true);
+        }
+        if (floatingTextEditRef.current) {
+          commitFloatingTextEdit(undefined, true);
         }
         if (inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') {
           if (inter.historyPushed) {
@@ -1592,6 +1794,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 中鍵、Alt+左鍵 或 平移工具
     if (e.button === 1 || (e.button === 0 && (e.altKey || st.activeTool === 'PAN'))) {
+      clearTextLongPress();
       if (e.button === 1) e.preventDefault();
       if (inter.mode === 'DRAW_CURVE_CTRL' || inter.mode === 'DRAW_CURVE_END') {
         inter.curveStage2Pressed = false;
@@ -1613,10 +1816,42 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     if (e.button !== 0) return;
 
-    // 若原地文字輸入框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框（保留觸控點供雙指縮放立即接管）
+    // 若原地文字輸入框或長按浮動文字編輯框開啟中，點擊畫布他處即自動完成輸入並關閉輸入框（保留觸控點供雙指縮放立即接管）
     if (inlineTextEditRef.current) {
       commitInlineTextEdit(undefined, e.pointerType === 'touch');
       return;
+    }
+    if (floatingTextEditRef.current) {
+      commitFloatingTextEdit(undefined, e.pointerType === 'touch');
+      return;
+    }
+
+    // 偵測畫布文字長按（500ms 且移動 < 8px）：涵蓋獨立文字與管線／引線／圖塊群上的標註文字
+    clearTextLongPress();
+    if (st.activeTool === 'SELECT' || st.activeTool === 'TEXT') {
+      const textHitNode = target?.closest?.('[data-text-edit-el-id], [data-text-edit-hit]');
+      const textElId =
+        textHitNode?.getAttribute('data-text-edit-el-id') ||
+        textHitNode?.closest?.('[data-el-id]')?.getAttribute('data-el-id') ||
+        null;
+      if (textElId) {
+        const pointerId = e.pointerId;
+        const startClient = { x: e.clientX, y: e.clientY };
+        const timerId = setTimeout(() => {
+          const lp = textLongPressRef.current;
+          if (!lp || lp.pointerId !== pointerId || lp.fired) return;
+          lp.fired = true;
+          textLongPressRef.current = null;
+          openFloatingTextEditForElement(textElId);
+        }, TEXT_LONG_PRESS_MS);
+        textLongPressRef.current = {
+          timerId,
+          elId: textElId,
+          pointerId,
+          startClient,
+          fired: false,
+        };
+      }
     }
 
     // 曲線繪製第 2 階段（已定起終點，點擊或拖曳決定彎度並於放開時完成）
@@ -2294,6 +2529,18 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
       activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    const activeLongPress = textLongPressRef.current;
+    if (
+      activeLongPress &&
+      activeLongPress.pointerId === e.pointerId &&
+      !isWithinLongPressMoveThreshold(activeLongPress.startClient, {
+        x: e.clientX,
+        y: e.clientY,
+      })
+    ) {
+      clearTextLongPress();
     }
 
     // 0. 雙指手勢縮放（2 指外撥放大、2 指往內縮小，並同步跟隨雙指中點平移；加上啟動死區以避開 2/3 指輕點復原重做）
@@ -3464,9 +3711,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    clearTextLongPress();
     const svg = svgRef.current;
     const inter = interactionRef.current;
-
     if (useUiStore.getState().isCanvasDraggingElement) {
       useUiStore.getState().setCanvasDraggingElement(false);
     }
@@ -3497,9 +3744,20 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     if (!inter.mode) {
-      // iOS Safari 需在同步 pointerup 手勢內 focus() 才能立即彈出鍵盤
+      // iOS Safari / Chrome 需在同步 pointerup 手勢內 focus() 才能立即彈出鍵盤
       if (inlineTextEditRef.current && Date.now() - justOpenedTextAtRef.current < 350) {
         inlineTextInputRef.current?.focus({ preventScroll: true });
+      }
+      if (floatingTextEditRef.current && Date.now() - justOpenedFloatingTextAtRef.current < 1500) {
+        const input = floatingTextInputRef.current;
+        if (input) {
+          input.focus({ preventScroll: true });
+          try {
+            input.setSelectionRange(0, input.value.length);
+          } catch {
+            input.select();
+          }
+        }
       }
       return;
     }
@@ -3928,6 +4186,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   };
 
   const handlePointerCancel = (e: React.PointerEvent<SVGSVGElement>) => {
+    clearTextLongPress();
     const svg = svgRef.current;
     const inter = interactionRef.current;
     if (useUiStore.getState().isCanvasDraggingElement) {
@@ -4228,9 +4487,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       <svg
         id="main-svg"
         ref={svgRef}
-        style={{ cursor: toolCursor }}
-        className="w-full h-full block touch-none"
+        style={{
+          cursor: toolCursor,
+          WebkitTouchCallout: 'none',
+          WebkitUserSelect: 'none',
+          userSelect: 'none',
+        }}
+        className="w-full h-full block touch-none select-none"
         xmlns="http://www.w3.org/2000/svg"
+        onContextMenu={(e) => e.preventDefault()}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -4496,22 +4761,33 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       <g
                         transform={`translate(${linearLayout.x.toFixed(1)}, ${linearLayout.y.toFixed(1)}) rotate(${linearLayout.angleDeg.toFixed(2)})`}
                       >
-                        {isSingleUnlocked && (
-                          <rect
-                            x={-hitW / 2}
-                            y={linearLayout.localCenterY - hitH / 2}
-                            width={hitW}
-                            height={hitH}
-                            rx={5}
-                            fill={isLabelHovered ? 'rgba(37, 99, 235, 0.12)' : 'rgba(37, 99, 235, 0.04)'}
-                            stroke="#2563eb"
-                            strokeWidth={isLabelHovered ? 1.15 : 0.85}
-                            strokeDasharray="3 2"
-                            strokeOpacity={isLabelHovered ? 0.85 : 0.45}
-                            data-linear-label-drag={el.id}
-                            className="no-print cursor-ew-resize"
-                          />
-                        )}
+                        <rect
+                          x={-hitW / 2}
+                          y={linearLayout.localCenterY - hitH / 2}
+                          width={hitW}
+                          height={hitH}
+                          rx={5}
+                          fill={
+                            isSingleUnlocked
+                              ? isLabelHovered
+                                ? 'rgba(37, 99, 235, 0.12)'
+                                : 'rgba(37, 99, 235, 0.04)'
+                              : 'transparent'
+                          }
+                          stroke={isSingleUnlocked ? '#2563eb' : 'none'}
+                          strokeWidth={isSingleUnlocked ? (isLabelHovered ? 1.15 : 0.85) : 0}
+                          strokeDasharray={isSingleUnlocked ? '3 2' : undefined}
+                          strokeOpacity={isSingleUnlocked ? (isLabelHovered ? 0.85 : 0.45) : 0}
+                          data-linear-label-drag={isSingleUnlocked ? el.id : undefined}
+                          data-text-edit-el-id={el.id}
+                          onContextMenu={(e) => e.preventDefault()}
+                          style={{
+                            WebkitTouchCallout: 'none',
+                            WebkitUserSelect: 'none',
+                            userSelect: 'none',
+                          }}
+                          className={isSingleUnlocked ? 'no-print cursor-ew-resize' : 'no-print'}
+                        />
                         <text
                           x={0}
                           y={linearLayout.baselineOffsetY}
@@ -4520,8 +4796,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                           fill={labelColor}
                           fontWeight={600}
                           data-linear-label-drag={isSingleUnlocked ? el.id : undefined}
-                          className={isSingleUnlocked ? 'cursor-ew-resize select-none' : 'pointer-events-none'}
-                          dangerouslySetInnerHTML={{ __html: escXml(labelText) }}
+                          data-text-edit-el-id={el.id}
+                          onContextMenu={(e) => e.preventDefault()}
+                          style={{
+                            WebkitTouchCallout: 'none',
+                            WebkitUserSelect: 'none',
+                            userSelect: 'none',
+                          }}
+                          className={isSingleUnlocked ? 'cursor-ew-resize select-none' : 'select-none'}
+                          dangerouslySetInnerHTML={{
+                            __html: buildLabelSvgInnerHtml(labelText, 0, linearLayout.fontSize),
+                          }}
                         />
                       </g>
                     );
@@ -4549,22 +4834,29 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                           strokeLinejoin="round"
                           className="pointer-events-none"
                         />
-                        {isSingleUnlocked && (
-                          <rect
-                            x={leaderLayout.textHitRect.x}
-                            y={leaderLayout.textHitRect.y}
-                            width={leaderLayout.textHitRect.width}
-                            height={leaderLayout.textHitRect.height}
-                            rx={4}
-                            fill={hText ? 'rgba(37, 99, 235, 0.1)' : 'transparent'}
-                            stroke={hText ? '#2563eb' : 'none'}
-                            strokeWidth={0.9}
-                            strokeDasharray="3 2"
-                            data-leader-handle="text"
-                            data-leader-el-id={el.id}
-                            className="no-print cursor-move"
-                          />
-                        )}
+                        <rect
+                          x={leaderLayout.textHitRect.x}
+                          y={leaderLayout.textHitRect.y}
+                          width={leaderLayout.textHitRect.width}
+                          height={leaderLayout.textHitRect.height}
+                          rx={4}
+                          fill={
+                            isSingleUnlocked && hText ? 'rgba(37, 99, 235, 0.1)' : 'transparent'
+                          }
+                          stroke={isSingleUnlocked && hText ? '#2563eb' : 'none'}
+                          strokeWidth={0.9}
+                          strokeDasharray="3 2"
+                          data-leader-handle={isSingleUnlocked ? 'text' : undefined}
+                          data-leader-el-id={isSingleUnlocked ? el.id : undefined}
+                          data-text-edit-el-id={el.id}
+                          onContextMenu={(e) => e.preventDefault()}
+                          style={{
+                            WebkitTouchCallout: 'none',
+                            WebkitUserSelect: 'none',
+                            userSelect: 'none',
+                          }}
+                          className={isSingleUnlocked ? 'no-print cursor-move' : 'no-print'}
+                        />
                         <text
                           x={leaderLayout.textX}
                           y={leaderLayout.textBaselineY}
@@ -4574,8 +4866,21 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                           fontWeight={600}
                           data-leader-handle={isSingleUnlocked ? 'text' : undefined}
                           data-leader-el-id={isSingleUnlocked ? el.id : undefined}
-                          className={isSingleUnlocked ? 'cursor-move select-none' : 'pointer-events-none'}
-                          dangerouslySetInnerHTML={{ __html: escXml(labelText) }}
+                          data-text-edit-el-id={el.id}
+                          onContextMenu={(e) => e.preventDefault()}
+                          style={{
+                            WebkitTouchCallout: 'none',
+                            WebkitUserSelect: 'none',
+                            userSelect: 'none',
+                          }}
+                          className={isSingleUnlocked ? 'cursor-move select-none' : 'select-none'}
+                          dangerouslySetInnerHTML={{
+                            __html: buildLabelSvgInnerHtml(
+                              labelText,
+                              leaderLayout.textX,
+                              leaderLayout.fontSize
+                            ),
+                          }}
                         />
                         {isSingleUnlocked && (
                           <g className="no-print">
@@ -5795,8 +6100,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         </div>
       )}
 
-      {/* 浮動功能列（由父層傳入渲染，避免版面跳動；原地輸入文字期間暫時隱藏避免干擾） */}
-      {!inlineTextEdit && children}
+      {/* 浮動功能列（由父層傳入渲染，避免版面跳動；原地或長按輸入文字期間暫時隱藏避免干擾） */}
+      {!inlineTextEdit && !floatingTextEdit && children}
 
       {/* 畫布原地文字輸入框（點畫布新增或快點 2 下既有文字即出現；完整支援中文輸入法與 iPhone 鍵盤） */}
       {inlineTextOverlay && inlineTextEdit && (
@@ -5870,6 +6175,83 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           >
             ✓
           </button>
+        </div>
+      )}
+
+      {/* 長按文字快速編輯浮動框（固定於畫布可視安全區中上方，避開手機虛擬鍵盤與底部圖塊列） */}
+      {floatingTextEdit && (
+        <div
+          role="dialog"
+          aria-label={floatingTextEdit.title}
+          className="no-print absolute top-3 left-1/2 -translate-x-1/2 z-50 w-[min(calc(100%-24px),400px)] rounded-2xl border border-blue-500/80 bg-white/95 backdrop-blur-md shadow-xl shadow-slate-900/15 p-3"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-xs font-bold text-slate-700 tracking-wide">
+              {floatingTextEdit.title}
+            </span>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                commitFloatingTextEdit();
+              }}
+              className="px-3 py-1 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 active:scale-95 transition shrink-0"
+            >
+              完成
+            </button>
+          </div>
+          <textarea
+            ref={floatingTextInputRef}
+            value={floatingTextEdit.value}
+            rows={Math.min(4, Math.max(1, floatingTextEdit.value.split('\n').length))}
+            placeholder="輸入文字…"
+            aria-label={floatingTextEdit.title}
+            style={{ fontSize: '16px' }}
+            onCompositionStart={() => {
+              floatingTextComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              floatingTextComposingRef.current = false;
+            }}
+            onChange={(e) => {
+              handleFloatingTextChange(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (
+                floatingTextComposingRef.current ||
+                e.nativeEvent.isComposing ||
+                e.keyCode === 229
+              ) {
+                return;
+              }
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.shiftKey) {
+                // 桌機版按 Enter 直接完成，Shift+Enter 換行；手機端可透過「完成」按鈕或點擊外部儲存
+                const isCoarsePointer =
+                  typeof window !== 'undefined' &&
+                  typeof window.matchMedia === 'function' &&
+                  window.matchMedia('(pointer: coarse)').matches;
+                if (!isCoarsePointer) {
+                  e.preventDefault();
+                  commitFloatingTextEdit(e.currentTarget.value);
+                }
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelFloatingTextEdit();
+              }
+            }}
+            onBlur={(e) => {
+              commitFloatingTextEdit(e.currentTarget.value);
+            }}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-slate-900 font-semibold leading-snug resize-none focus:outline-none focus:border-blue-500 focus:bg-white placeholder:text-slate-400 placeholder:font-normal"
+          />
         </div>
       )}
 
