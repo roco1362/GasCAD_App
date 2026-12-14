@@ -21,7 +21,6 @@ import {
   getElementConnectionWorldPoints,
   getInitialPipeLengthM,
   isBlockResizablePipe,
-  resolvePipeFixedEndIndex,
   snapDragRotationAngle,
 } from '../../engine/connectionTopology';
 import {
@@ -2016,13 +2015,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // A. 可伸縮管線端點手把（依 rotationLocked / stretchUnlocked 決定旋轉、拉伸或方向分流）
+    // A. 可伸縮管線端點手把（藍藍雙端皆支援拉伸；若未鎖定旋轉則依初期拖曳方向自動分流拉伸／旋轉）
     const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
     if (pipeHandle && st.selectedIds.length === 1) {
       const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
       if (targetEl && !targetEl.locked) {
+        const def = getDefById(targetEl.defId, cBlocks);
+        const isResizable = isBlockResizablePipe(def, bMeta);
         const canRotate = !targetEl.rotationLocked;
-        const canStretch = Boolean(targetEl.stretchUnlocked);
+        const canStretch = Boolean(targetEl.stretchUnlocked) || isResizable;
         if (canRotate || canStretch) {
           const side: 1 | 2 = pipeHandle.getAttribute('data-pipe-resize-side') === '1' ? 1 : 2;
           inter.resizeElId = targetEl.id;
@@ -2037,7 +2038,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             inter.mode = 'RESIZE_PIPE';
           } else {
             initEndpointRotateState(targetEl);
-            const def = getDefById(targetEl.defId, cBlocks);
             const cps = def ? getElementConnectionWorldPoints(targetEl, def, sc, bMeta) : [];
             let axisUnit: Point = { x: 1, y: 0 };
             if (cps.length >= 2) {
@@ -6148,40 +6148,20 @@ function SingleElementOverlay({
     );
   }
 
-  // 可伸縮管段圖塊（僅 isResizablePipe === true 且具備 2 個接續點）：
-  // 靜止選取時透過即時幾何距離（< 1px）只顯示「已吸附連接」的端點控點；若兩端皆未連接且已解鎖拉伸則顯示兩端供拉伸
+  // 可伸縮管段圖塊（isResizablePipe === true 且具備 2 個接續點）：
+  // 靜止選取時統一顯示「藍藍 2 點」（雙端全功能實心藍點 ●），移除無作用的空心白點，雙端皆可獨立拖曳拉伸與磁吸
   if (isBlockResizablePipe(def, blockMetadata)) {
     const worldCps = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
     if (worldCps.length < 2) return null;
     const p1 = worldCps[0];
     const p2 = worldCps[1];
-    const effectiveConns = allElements
-      ? buildLiveGeometricConnections(
-          allElements,
-          customBlocks,
-          blockMetadata,
-          scaleCtx,
-          1.0
-        )
-      : connections;
-    const connectedPipeCpIds = new Set<string>();
-    for (const edge of effectiveConns) {
-      if (edge.fromElId === el.id) connectedPipeCpIds.add(edge.fromCpId);
-      if (edge.toElId === el.id) connectedPipeCpIds.add(edge.toCpId);
-    }
-    const isConn1 = connectedPipeCpIds.has(p1.id);
-    const isConn2 = connectedPipeCpIds.has(p2.id);
-    const showP1 = isConn1 || (!isConn1 && !isConn2);
-    const showP2 = isConn2 || (!isConn1 && !isConn2);
-    const anchorInfo = resolvePipeFixedEndIndex(el, effectiveConns, p1.id, p2.id);
     const lineW = getPipeLineWidth(el.defId, el.strokeWidth);
     const ep = getEndpointVisualMetrics(lineW, endpointSizeScale, zoom);
     const h1 = hoveredHandleKey === 'pipe-1';
     const h2 = hoveredHandleKey === 'pipe-2';
     const midX = (p1.x + p2.x) / 2;
     const midY = (p1.y + p2.y) / 2;
-    const isFixed1 = anchorInfo.fixedEndIndex === 0;
-    const isFixed2 = anchorInfo.fixedEndIndex === 1;
+    const showPipeHandles = isSingleSelected && !isDraggingElement && !el.locked;
     return (
       <g className="no-print">
         <line
@@ -6206,68 +6186,60 @@ function SingleElementOverlay({
             </text>
           </g>
         )}
-        {showInteractiveEndpoints && (
+        {showPipeHandles && (
           <>
-            {showP1 && (
-              <>
-                <circle
-                  cx={p1.x}
-                  cy={p1.y}
-                  r={ep.hitRadius}
-                  fill="transparent"
-                  data-pipe-resize-side="1"
-                />
-                {h1 && (
-                  <circle
-                    cx={p1.x}
-                    cy={p1.y}
-                    r={ep.radius + 4}
-                    fill="#2563eb"
-                    fillOpacity={0.26}
-                    className="pointer-events-none"
-                  />
-                )}
-                <circle
-                  cx={p1.x}
-                  cy={p1.y}
-                  r={h1 ? ep.radius + 1.4 : isFixed1 ? ep.radius + 0.8 : ep.radius + 0.4}
-                  fill={isFixed1 ? '#2563eb' : h1 ? '#dbeafe' : '#ffffff'}
-                  stroke={isFixed1 ? '#ffffff' : '#2563eb'}
-                  strokeWidth={h1 ? ep.strokeWidth * 1.35 : Math.max(1.1, ep.strokeWidth)}
-                  className="pointer-events-none"
-                />
-              </>
+            <circle
+              cx={p1.x}
+              cy={p1.y}
+              r={ep.hitRadius}
+              fill="transparent"
+              data-pipe-resize-side="1"
+            />
+            {h1 && (
+              <circle
+                cx={p1.x}
+                cy={p1.y}
+                r={ep.radius + 4}
+                fill="#2563eb"
+                fillOpacity={0.26}
+                className="pointer-events-none"
+              />
             )}
-            {showP2 && (
-              <>
-                <circle
-                  cx={p2.x}
-                  cy={p2.y}
-                  r={ep.hitRadius}
-                  fill="transparent"
-                  data-pipe-resize-side="2"
-                />
-                {h2 && (
-                  <circle
-                    cx={p2.x}
-                    cy={p2.y}
-                    r={ep.radius + 4}
-                    fill="#2563eb"
-                    fillOpacity={0.26}
-                    className="pointer-events-none"
-                  />
-                )}
-                <circle
-                  cx={p2.x}
-                  cy={p2.y}
-                  r={h2 ? ep.radius + 1.4 : isFixed2 ? ep.radius + 0.8 : ep.radius + 0.4}
-                  fill={isFixed2 ? '#2563eb' : h2 ? '#dbeafe' : '#ffffff'}
-                  stroke={isFixed2 ? '#ffffff' : '#2563eb'}
-                  strokeWidth={h2 ? ep.strokeWidth * 1.35 : Math.max(1.1, ep.strokeWidth)}
-                  className="pointer-events-none"
-                />
-              </>
+            <circle
+              cx={p1.x}
+              cy={p1.y}
+              r={h1 ? ep.radius + 1.4 : ep.radius + 0.8}
+              fill={h1 ? '#1d4ed8' : '#2563eb'}
+              stroke="#ffffff"
+              strokeWidth={h1 ? ep.strokeWidth * 1.35 : Math.max(1.1, ep.strokeWidth)}
+              className="pointer-events-none"
+            />
+            <circle
+              cx={p2.x}
+              cy={p2.y}
+              r={ep.hitRadius}
+              fill="transparent"
+              data-pipe-resize-side="2"
+            />
+            {h2 && (
+              <circle
+                cx={p2.x}
+                cy={p2.y}
+                r={ep.radius + 4}
+                fill="#2563eb"
+                fillOpacity={0.26}
+                className="pointer-events-none"
+              />
             )}
+            <circle
+              cx={p2.x}
+              cy={p2.y}
+              r={h2 ? ep.radius + 1.4 : ep.radius + 0.8}
+              fill={h2 ? '#1d4ed8' : '#2563eb'}
+              stroke="#ffffff"
+              strokeWidth={h2 ? ep.strokeWidth * 1.35 : Math.max(1.1, ep.strokeWidth)}
+              className="pointer-events-none"
+            />
           </>
         )}
       </g>

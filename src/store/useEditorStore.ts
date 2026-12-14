@@ -2553,6 +2553,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({
       elements: result.elements,
       connections: result.connections ?? s.connections,
+      lastAnchoredBlockId: elId,
     });
     return result;
   },

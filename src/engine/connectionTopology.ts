@@ -121,8 +121,8 @@ export function getPipeAxisGeometry(
 ): PipeAxisGeometry | null {
   if (!isBlockResizablePipe(def, blockMetadata)) return null;
   const cps = getEffectiveConnectionPoints(def, blockMetadata);
-  const cpA = cps[0];
-  const cpB = cps[1];
+  const cpA = { ...cps[0], gender: cps[0].gender ?? ('male' as const) };
+  const cpB = { ...cps[1], gender: cps[1].gender ?? ('male' as const) };
   const dx = cpB.x - cpA.x;
   const dy = cpB.y - cpA.y;
   const baseLengthPx = Math.hypot(dx, dy);
