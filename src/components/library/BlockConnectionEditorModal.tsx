@@ -1365,79 +1365,107 @@ export function BlockConnectionEditorModal({
                 </g>
               )}
 
-              {/* 正式已建立的接續點（公：藍實心／母：橘紅空心雙圈＋序號；選中點加上藍色外圈高亮環） */}
+              {/* 正式已建立的接續點（公：藍實心／母：橘紅空心雙圈＋高對比膠囊標籤） */}
               <g className="pointer-events-none">
-                {points.map((cp, index) => {
-                  const isHovered = hoveredCpId === cp.id;
-                  const isSelected = selectedCpId === cp.id;
-                  const isMale = cp.gender === 'male';
-                  const genderLabel = isMale ? '公' : '母';
-                  const pointLabel = isResizablePipe
-                    ? index === 0
-                      ? 'A'
-                      : index === 1
-                        ? 'B'
-                        : String(index + 1)
-                    : String(index + 1);
-                  const baseColor = isMale ? '#2563eb' : '#ea580c';
-                  const textColor = isHovered
-                    ? '#dc2626'
-                    : isSelected
-                      ? '#1d4ed8'
-                      : isMale
-                        ? '#1d4ed8'
-                        : '#c2410c';
-                  return (
-                    <g key={cp.id}>
-                      {isSelected && !isHovered && (
+                {(() => {
+                  const svgWidth = svgRef.current?.getBoundingClientRect().width || VIEWPORT_W;
+                  const cssPxUnit = viewBoxParams.width / Math.max(120, svgWidth);
+                  return points.map((cp, index) => {
+                    const isHovered = hoveredCpId === cp.id;
+                    const isSelected = selectedCpId === cp.id;
+                    const isMale = cp.gender === 'male';
+                    const genderLabel = isMale ? '公' : '母';
+                    const pointLabel = isResizablePipe
+                      ? index === 0
+                        ? 'A'
+                        : index === 1
+                          ? 'B'
+                          : String(index + 1)
+                      : String(index + 1);
+                    const baseColor = isMale ? '#2563eb' : '#ea580c';
+                    const badgeText = `${pointLabel}·${genderLabel}`;
+                    const badgeFontSize = 14 * cssPxUnit;
+                    const badgeH = 22 * cssPxUnit;
+                    const badgeW = Math.max(44, badgeText.length * 10.5 + 14) * cssPxUnit;
+                    const badgeX = cp.x - badgeW / 2;
+                    const badgeY = cp.y - (isSelected ? 18 : 16) * cssPxUnit - badgeH;
+                    const badgeFill = isHovered ? '#dc2626' : baseColor;
+
+                    return (
+                      <g key={cp.id}>
+                        {isSelected && !isHovered && (
+                          <circle
+                            cx={cp.x}
+                            cy={cp.y}
+                            r={13.5 * invZoom}
+                            fill={baseColor}
+                            fillOpacity={0.14}
+                            stroke={baseColor}
+                            strokeWidth={1.6 * invZoom}
+                          />
+                        )}
                         <circle
                           cx={cp.x}
                           cy={cp.y}
-                          r={13.5 * invZoom}
-                          fill={baseColor}
-                          fillOpacity={0.14}
-                          stroke={baseColor}
+                          r={(isHovered ? 12 : isSelected ? 10.5 : 9.5) * invZoom}
+                          fill={isHovered ? '#ef4444' : baseColor}
+                          fillOpacity={isHovered ? 0.28 : isSelected ? 0.26 : 0.18}
+                        />
+                        {!isMale && !isHovered && (
+                          <circle
+                            cx={cp.x}
+                            cy={cp.y}
+                            r={cpDotR + 2.2 * invZoom}
+                            fill="none"
+                            stroke="#ea580c"
+                            strokeWidth={1.4 * invZoom}
+                          />
+                        )}
+                        <circle
+                          cx={cp.x}
+                          cy={cp.y}
+                          r={cpDotR}
+                          fill={isHovered ? '#ef4444' : isMale ? '#2563eb' : '#fff7ed'}
+                          stroke={isHovered ? '#ffffff' : isMale ? '#ffffff' : '#ea580c'}
                           strokeWidth={1.6 * invZoom}
                         />
-                      )}
-                      <circle
-                        cx={cp.x}
-                        cy={cp.y}
-                        r={(isHovered ? 12 : isSelected ? 10.5 : 9.5) * invZoom}
-                        fill={isHovered ? '#ef4444' : baseColor}
-                        fillOpacity={isHovered ? 0.28 : isSelected ? 0.26 : 0.18}
-                      />
-                      {!isMale && !isHovered && (
-                        <circle
-                          cx={cp.x}
-                          cy={cp.y}
-                          r={(cpDotR + 2.2 * invZoom)}
-                          fill="none"
-                          stroke="#ea580c"
-                          strokeWidth={1.4 * invZoom}
+                        {isSelected && !isHovered && (
+                          <rect
+                            x={badgeX - 2.2 * cssPxUnit}
+                            y={badgeY - 2.2 * cssPxUnit}
+                            width={badgeW + 4.4 * cssPxUnit}
+                            height={badgeH + 4.4 * cssPxUnit}
+                            rx={(badgeH / 2 + 2.2 * cssPxUnit)}
+                            fill="none"
+                            stroke="#facc15"
+                            strokeWidth={2.4 * cssPxUnit}
+                          />
+                        )}
+                        <rect
+                          x={badgeX}
+                          y={badgeY}
+                          width={badgeW}
+                          height={badgeH}
+                          rx={badgeH / 2}
+                          fill={badgeFill}
+                          stroke="#ffffff"
+                          strokeWidth={1.6 * cssPxUnit}
                         />
-                      )}
-                      <circle
-                        cx={cp.x}
-                        cy={cp.y}
-                        r={cpDotR}
-                        fill={isHovered ? '#ef4444' : isMale ? '#2563eb' : '#fff7ed'}
-                        stroke={isHovered ? '#ffffff' : isMale ? '#ffffff' : '#ea580c'}
-                        strokeWidth={1.6 * invZoom}
-                      />
-                      <text
-                        x={cp.x}
-                        y={cp.y - (isSelected ? 14 : 10.5) * invZoom}
-                        textAnchor="middle"
-                        fontSize={10 * invZoom}
-                        fontWeight={700}
-                        fill={textColor}
-                      >
-                        {`${pointLabel}·${genderLabel}`}
-                      </text>
-                    </g>
-                  );
-                })}
+                        <text
+                          x={cp.x}
+                          y={badgeY + badgeH / 2}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontSize={badgeFontSize}
+                          fontWeight={800}
+                          fill="#ffffff"
+                        >
+                          {badgeText}
+                        </text>
+                      </g>
+                    );
+                  });
+                })()}
               </g>
             </svg>
 
