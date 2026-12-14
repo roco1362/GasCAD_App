@@ -19,6 +19,7 @@ import {
   type DrawDefaultPrefs,
 } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
+import type { BlockPlacementResult } from '../engine/blockPlacement';
 import {
   applyElementTransformWithPivot,
   computeDirectionalDeltaDeg,
@@ -273,6 +274,16 @@ export interface EditorState {
   /** 相片存留區現場相片清單 */
   photos: ProjectPhotoItem[];
   selectedIds: string[];
+  /** 最新接龍基準圖塊 ID（任何選取、貼圖、移動、旋轉、翻轉、微調後即時同步更新） */
+  lastAnchoredBlockId: string | null;
+  /** 剛透過點擊自動吸附貼入的同組圖塊多出口切換工作階段 */
+  lastSnapChainSession: {
+    placedElId: string;
+    anchorElId: string;
+    defId: string;
+    candidates: BlockPlacementResult[];
+    activeIndex: number;
+  } | null;
   nextId: number;
   nextGroupId: number;
   floatDetailsOpen: boolean;
@@ -393,6 +404,12 @@ export interface EditorState {
 
   // 選取與群組
   setSelectedIds: (ids: string[], expandGroups?: boolean) => void;
+  setLastAnchoredBlockId: (id: string | null) => void;
+  setLastSnapChainSession: (session: EditorState['lastSnapChainSession']) => void;
+  cycleLastSnapChainCandidate: (
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => boolean;
   clearSelection: () => void;
   setFloatDetailsOpen: (open: boolean) => void;
   toggleFloatDetails: () => void;
@@ -609,6 +626,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   caseInfo: createBlankCaseInfo(undefined, { useRememberedContractor: false }),
   photos: [],
   selectedIds: [],
+  lastAnchoredBlockId: null,
+  lastSnapChainSession: null,
   nextId: 1,
   nextGroupId: 1,
   floatDetailsOpen: false,
@@ -1509,15 +1528,83 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       connections: reconciled.connections,
       transformPreview: null,
       renderVersion: s.renderVersion + 1,
+      ...(s.selectedIds.length > 0
+        ? { lastAnchoredBlockId: s.selectedIds[s.selectedIds.length - 1] }
+        : {}),
+      lastSnapChainSession: null,
     });
     return true;
   },
 
   setSelectedIds: (ids, expandGroups = true) => {
     get().commitWheelScaleSnapshot();
-    const elements = get().elements;
+    const s = get();
+    const elements = s.elements;
     const finalIds = expandGroups ? expandIdsWithGroups(elements, ids) : ids;
-    set({ selectedIds: finalIds, transformPreview: null });
+    const keepSession =
+      s.lastSnapChainSession &&
+      finalIds.length === 1 &&
+      finalIds[0] === s.lastSnapChainSession.placedElId;
+    set({
+      selectedIds: finalIds,
+      transformPreview: null,
+      ...(finalIds.length > 0 ? { lastAnchoredBlockId: finalIds[finalIds.length - 1] } : {}),
+      ...(keepSession ? {} : { lastSnapChainSession: null }),
+    });
+  },
+
+  setLastAnchoredBlockId: (id) => set({ lastAnchoredBlockId: id }),
+
+  setLastSnapChainSession: (session) => set({ lastSnapChainSession: session }),
+
+  cycleLastSnapChainCandidate: (customBlocks = [], blockMetadata = {}) => {
+    const s = get();
+    const session = s.lastSnapChainSession;
+    if (!session || session.candidates.length <= 1) return false;
+    const placedIdx = s.elements.findIndex((el) => el.id === session.placedElId);
+    if (placedIdx < 0) {
+      set({ lastSnapChainSession: null });
+      return false;
+    }
+
+    const nextIndex = (session.activeIndex + 1) % session.candidates.length;
+    const nextCand = session.candidates[nextIndex];
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const placedEl = s.elements[placedIdx];
+    const def = getDefById(placedEl.defId, customBlocks);
+    const updated: CanvasElement = {
+      ...placedEl,
+      x: nextCand.x,
+      y: nextCand.y,
+      angle: nextCand.angle ?? 0,
+      flipX: Boolean(nextCand.flipX),
+      flipY: Boolean(nextCand.flipY),
+    };
+    updated.labelAngle = getElementLabelPose(updated, def).angleDeg;
+    const baked = bakeElementGeometry(updated, scaleCtx, customBlocks, blockMetadata);
+    const nextElements = s.elements.map((el, idx) => (idx === placedIdx ? baked : el));
+
+    const nextConnections = reconcileConnections(
+      nextElements,
+      s.connections,
+      customBlocks,
+      blockMetadata,
+      scaleCtx,
+      new Set([placedEl.id])
+    ).connections;
+
+    set({
+      elements: nextElements,
+      connections: nextConnections,
+      selectedIds: [placedEl.id],
+      lastAnchoredBlockId: placedEl.id,
+      lastSnapChainSession: {
+        ...session,
+        activeIndex: nextIndex,
+      },
+      renderVersion: s.renderVersion + 1,
+    });
+    return true;
   },
 
   clearSelection: () => {
@@ -1770,6 +1857,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: nextElements,
       connections: nextConnections,
       selectedIds: selectAfterAdd ? [id] : [],
+      ...(selectAfterAdd ? { lastAnchoredBlockId: id } : {}),
+      lastSnapChainSession: null,
       floatDetailsOpen: false,
     });
     return el;
@@ -2242,7 +2331,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       scaleCtx,
       movableIds
     );
-    set({ elements: bakedElements, connections: reconciled.connections });
+    set({
+      elements: bakedElements,
+      connections: reconciled.connections,
+      lastAnchoredBlockId: movable[movable.length - 1].id,
+      lastSnapChainSession: null,
+    });
   },
 
   rotateSelected: (deltaDeg, customBlocks = [], blockMetadata = {}, recordHistory = true) => {
@@ -2319,7 +2413,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       scaleCtx,
       movableIds
     );
-    set({ elements: bakedElements, connections: reconciled.connections });
+    set({
+      elements: bakedElements,
+      connections: reconciled.connections,
+      lastAnchoredBlockId: movable[movable.length - 1].id,
+      lastSnapChainSession: null,
+    });
   },
 
   rotateSelectedByDirection: (direction, customBlocks = [], blockMetadata = {}) => {
@@ -2370,7 +2469,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         scaleCtx,
         new Set([target.id])
       );
-      set({ elements: nextElements, connections: reconciled.connections });
+      set({
+        elements: nextElements,
+        connections: reconciled.connections,
+        lastAnchoredBlockId: target.id,
+        lastSnapChainSession: null,
+      });
       return;
     }
 
@@ -2396,8 +2500,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       scaleCtx,
       movedIds ? new Set(movedIds) : undefined
     );
-    if (res.addedCount > 0 || res.removedCount > 0 || res.connections.length !== s.connections.length) {
-      set({ connections: res.connections });
+    const nextAnchor =
+      movedIds && movedIds.length > 0
+        ? movedIds[movedIds.length - 1]
+        : s.selectedIds.length > 0
+          ? s.selectedIds[s.selectedIds.length - 1]
+          : s.lastAnchoredBlockId;
+    if (
+      res.addedCount > 0 ||
+      res.removedCount > 0 ||
+      res.connections.length !== s.connections.length ||
+      nextAnchor !== s.lastAnchoredBlockId ||
+      (movedIds && movedIds.length > 0 && s.lastSnapChainSession !== null)
+    ) {
+      set({
+        connections: res.connections,
+        lastAnchoredBlockId: nextAnchor,
+        ...(movedIds && movedIds.length > 0 ? { lastSnapChainSession: null } : {}),
+      });
     }
     return { addedCount: res.addedCount, removedCount: res.removedCount };
   },

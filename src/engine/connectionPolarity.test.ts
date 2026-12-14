@@ -357,8 +357,8 @@ describe('connectionPolarity', () => {
     expect(placementTop.rule).toBe('C_SNAP_CHAIN');
     expect(placementTop.connection?.targetCpId).toBe('cp_top');
 
-    // 當 cp_top (#1) 已被佔用時，自動順延至凹陷處的 cp_bottom (#2) 並通過真實線段無碰撞檢查
-    const elPrevTop: CanvasElement = { ...elSwitch, id: 'el_prev', defId: nippleBlock.id, x: 0, y: -40 };
+    // 當 cp_top (#1) 已被真實幾何貼合佔用時，自動順延至凹陷處的 cp_bottom (#2) 並通過真實線段無碰撞檢查
+    const elPrevTop: CanvasElement = { ...elSwitch, id: 'el_prev', defId: nippleBlock.id, x: 0, y: -20 };
     const placementBottom = computeBlockPlacement({
       defId: nippleBlock.id,
       elements: [elPrevTop, elSwitch],
@@ -472,5 +472,26 @@ describe('connectionPolarity', () => {
     expect(res2x1.rule).toBe('C_SNAP_CHAIN');
     expect(res2x1.connection?.targetCpId).toBe('cp_1');
     expect(res2x1.connection?.sourceCpId).toBe('cp_1');
+    // 應同時收集 cp_1 與 cp_2 兩個合法候選落點供「換接下一個點位」循環切換
+    expect(res2x1.candidates?.map((c) => c.connection?.targetCpId)).toEqual(['cp_1', 'cp_2']);
+
+    // 動態即時幾何判定：即使 connections 仍殘留歷史舊邊，只要兩物件已拉開（距離 > 1.5px），cp_1 立即恢復空閒可吸附
+    const elPulledAway: CanvasElement = { ...elValve, id: 'el_pulled', defId: cross4M.id, x: -60, y: 0 };
+    const resAfterPull = computeBlockPlacement({
+      defId: vBlock1M.id,
+      elements: [elPulledAway, elValve],
+      connections: [
+        { id: 'c_stale', fromElId: elPulledAway.id, fromCpId: 'cp_2', toElId: elValve.id, toCpId: 'cp_1' },
+      ],
+      selectedIds: [elValve.id],
+      safeViewport: {
+        center: { x: 0, y: 0 },
+        bounds: { minX: -200, maxX: 200, minY: -200, maxY: 200 },
+      },
+      scaleCtx,
+      customBlocks: [valve2F, cross4M, vBlock1M],
+    });
+    expect(resAfterPull.rule).toBe('C_SNAP_CHAIN');
+    expect(resAfterPull.connection?.targetCpId).toBe('cp_1');
   });
 });

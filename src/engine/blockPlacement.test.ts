@@ -296,7 +296,8 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
     const el1Def = getDefById(elbow.id, cBlocks);
     const el1OutWorld = localToWorld(el1, 22, 4);
 
-    const el0 = makeEl('el_0', pipe.id, -200, -200);
+    const el1InWorld = localToWorld(el1, 5, -18);
+    const el0 = makeEl('el_0', pipe.id, el1InWorld.x - 24, el1InWorld.y - 2);
     const p2 = computeBlockPlacement({
       defId: pipe.id,
       elements: [el0, el1],

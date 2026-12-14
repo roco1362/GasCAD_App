@@ -8,7 +8,7 @@ import type {
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { BlockConnectionEdge } from '../types/project';
 import {
-  buildEffectiveConnectionsForTopology,
+  buildLiveGeometricConnections,
   getElementConnectionWorldPoints,
   getInitialPipeLengthM,
   ISOMETRIC_ANGLES,
@@ -40,6 +40,8 @@ export interface BlockPlacementResult {
   flipX?: boolean;
   flipY?: boolean;
   connection?: BlockPlacementConnection;
+  /** 當基準圖塊或新圖塊有多組合法公母對接點位時，依序收集所有候選落點供「切換出口」循環切換 */
+  candidates?: BlockPlacementResult[];
 }
 
 export interface ComputeBlockPlacementInput {
@@ -234,15 +236,15 @@ export function computeBlockPlacement({
 
   // 規則 C：有設定接續點，且目前畫布已選取具有空閒接續點的物件 → 連續接續點自動吸附
   if (selectedIds.length > 0) {
-    const effectiveConns = buildEffectiveConnectionsForTopology(
+    // 廢除歷史靜態 occupied / connections 依賴：一律以即時世界座標距離判定目前仍貼合的點位
+    const liveConns = buildLiveGeometricConnections(
       elements,
-      connections,
       customBlocks,
       blockMetadata,
       scaleCtx
     );
     const isCpOccupied = (elId: string, cpId: string): boolean =>
-      effectiveConns.some(
+      liveConns.some(
         (edge) =>
           (edge.fromElId === elId && edge.fromCpId === cpId) ||
           (edge.toElId === elId && edge.toCpId === cpId)
@@ -290,6 +292,7 @@ export function computeBlockPlacement({
       }
 
       let fallbackCandidate: BlockPlacementResult | null = null;
+      const allPairResults: BlockPlacementResult[] = [];
 
       for (let tIdx = 0; tIdx < freeCps.length; tIdx += 1) {
         const targetCp = freeCps[tIdx];
@@ -378,9 +381,16 @@ export function computeBlockPlacement({
           }
 
           if (bestPairResult) {
-            return bestPairResult;
+            allPairResults.push(bestPairResult);
           }
         }
+      }
+
+      if (allPairResults.length > 0) {
+        return {
+          ...allPairResults[0],
+          candidates: allPairResults,
+        };
       }
 
       if (fallbackCandidate) {

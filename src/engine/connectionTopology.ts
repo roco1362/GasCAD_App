@@ -357,6 +357,61 @@ export function buildOccupiedCpKeys(connections: BlockConnectionEdge[]): Set<str
 /**
  * 雙重保險合併有效拓撲連線（供管段變長與固定端判定共用）：
  * 1. 保險層一：保留既有的持久化雙向接續紀錄（`connections`）中雙方物件與接續點皆存在之連線；
+/**
+ * 純即時幾何距離判定（廢除歷史靜態 occupied / connections 依賴）：
+ * 即時比對畫布所有物件接續點的世界座標，凡距離 <= `tolerancePx`（預設 1.5px）且極性相容者
+ * 才視為「已連接（佔用）」；一旦使用者手動拉開或改接，分開的點位立即自動恢復為空閒。
+ */
+export function buildLiveGeometricConnections(
+  elements: CanvasElement[],
+  customBlocks: CustomBlockRecord[],
+  blockMetadata: Record<string, BlockAttributesConfig>,
+  scaleCtx: ScaleContext,
+  tolerancePx = PIPE_COINCIDENCE_TOLERANCE_PX
+): BlockConnectionEdge[] {
+  const cpWorldByEl = new Map<string, ResolvedConnectionPointWorld[]>();
+
+  for (const el of elements) {
+    const def = getDefById(el.defId, customBlocks);
+    const pts = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+    if (pts.length > 0) {
+      cpWorldByEl.set(el.id, pts);
+    }
+  }
+
+  const liveEdges: BlockConnectionEdge[] = [];
+  const seenKeys = new Set<string>();
+  const entries = Array.from(cpWorldByEl.entries());
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const [elAId, ptsA] = entries[i];
+    for (let j = i + 1; j < entries.length; j += 1) {
+      const [elBId, ptsB] = entries[j];
+      for (const ptA of ptsA) {
+        for (const ptB of ptsB) {
+          if (!areConnectionGendersCompatible(ptA.gender, ptB.gender)) continue;
+          if (Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y) > tolerancePx) continue;
+          const key = makeEdgeKey(elAId, ptA.id, elBId, ptB.id);
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          liveEdges.push({
+            id: `conn_${key}`,
+            fromElId: elAId,
+            fromCpId: ptA.id,
+            toElId: elBId,
+            toCpId: ptB.id,
+          });
+        }
+      }
+    }
+  }
+
+  return liveEdges;
+}
+
+/**
+ * 依據目前畫布元件實際世界座標與既有連線紀錄，產生完整拓撲邊：
+ * 1. 保險層一：保留仍然存在於 `elements` 的既有 `connections`（即使尚未重新對齊）。
  * 2. 保險層二：即時比對畫布所有物件接續點的世界座標，凡距離 <= `tolerancePx`（預設 1.5px ≈ 0.4mm）且極性相容者
  *    自動補齊為相連管件，確保微調貼齊或舊檔載入之黏附管件在管段變長時絕不脫落。
  */

@@ -516,11 +516,18 @@ export function EditorWorkspace() {
 
     // 貼圖區（STAMP）限定：套用三大智慧放置與連續接續點純向量貼附規則（桌面版與手機版一致）
     if (st.workspaceMode === 'STAMP') {
+      const effectiveAnchorIds =
+        st.selectedIds.length > 0
+          ? st.selectedIds
+          : st.lastAnchoredBlockId && st.elements.some((e) => e.id === st.lastAnchoredBlockId)
+            ? [st.lastAnchoredBlockId]
+            : [];
+
       const placement = computeBlockPlacement({
         defId,
         elements: st.elements,
         connections: st.connections,
-        selectedIds: st.selectedIds,
+        selectedIds: effectiveAnchorIds,
         safeViewport,
         scaleCtx: { scaleCm: st.scaleCm, scaleM: st.scaleM },
         customBlocks: libSt.customBlocks,
@@ -535,7 +542,7 @@ export function EditorWorkspace() {
         ...(placement.flipY !== undefined ? { flipY: placement.flipY } : {}),
       };
 
-      st.createAndAddElement(
+      const created = st.createAndAddElement(
         defId,
         placement.x,
         placement.y,
@@ -552,6 +559,23 @@ export function EditorWorkspace() {
             }
           : undefined
       );
+
+      if (
+        placement.rule === 'C_SNAP_CHAIN' &&
+        placement.connection &&
+        placement.candidates &&
+        placement.candidates.length > 1
+      ) {
+        st.setLastSnapChainSession({
+          placedElId: created.id,
+          anchorElId: placement.connection.targetElId,
+          defId,
+          candidates: placement.candidates,
+          activeIndex: 0,
+        });
+      } else {
+        st.setLastSnapChainSession(null);
+      }
       return;
     }
 
