@@ -213,7 +213,27 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
   const [stampAttrTab, setStampAttrTab] = useState<'material' | 'object' | 'text'>('material');
   const [secondaryBarOpen, setSecondaryBarOpen] = useState(false);
+  const [measuredBarSize, setMeasuredBarSize] = useState<{ width: number; height: number }>({
+    width: 240,
+    height: 46,
+  });
   const [lineUnit, setLineUnit] = useState<'m' | 'cm' | 'mm'>(defaultDimUnit);
+
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (w > 0 && h > 0) {
+        setMeasuredBarSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [secondaryBarOpen, selectedElements.length, lastSnapChainSession]);
 
   useEffect(() => {
     setLineUnit(defaultDimUnit);
@@ -837,6 +857,18 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       zoom,
       canvasAngle,
     });
+    const rightCenter = worldToContainerPoint(bounds.maxX, (bounds.minY + bounds.maxY) / 2, {
+      panX,
+      panY,
+      zoom,
+      canvasAngle,
+    });
+    const leftCenter = worldToContainerPoint(bounds.minX, (bounds.minY + bounds.maxY) / 2, {
+      panX,
+      panY,
+      zoom,
+      canvasAngle,
+    });
 
     const hasCyclePill =
       workspaceMode === 'STAMP' &&
@@ -846,35 +878,37 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           lastSnapChainSession.placedElId === selectedIds[0] &&
           lastSnapChainSession.candidates.length > 1
       );
-    const cycleOffset = hasCyclePill ? 36 : 0;
-    const secondaryOffset = secondaryBarOpen ? 50 : 0;
-    const baseLayer1Height = 46;
+    const estH = 46 + (hasCyclePill ? 36 : 0) + (secondaryBarOpen ? 92 : 0);
+    const barW = barRef.current?.offsetWidth || measuredBarSize.width || 240;
+    const barH = Math.max(barRef.current?.offsetHeight || 0, measuredBarSize.height || 0, estH);
     const gap = 14;
 
-    const halfBarW = Math.min(cw / 2 - 8, (barRef.current?.offsetWidth || 240) / 2 + 8);
-    const clampedX = Math.max(halfBarW, Math.min(cw - halfBarW, topCenter.x));
-
-    const canPlaceSecondaryAbove = topCenter.y - baseLayer1Height - cycleOffset - secondaryOffset - gap >= 8;
-    const secondaryPlacement: 'above' | 'below' = canPlaceSecondaryAbove ? 'above' : 'below';
-
-    const effectiveAboveHeight =
-      baseLayer1Height + cycleOffset + (secondaryPlacement === 'above' ? secondaryOffset : 0);
-    const aboveTop = topCenter.y - effectiveAboveHeight - gap;
+    const halfBarW = Math.min(cw / 2 - 8, barW / 2 + 8);
+    let finalX = Math.max(halfBarW, Math.min(cw - halfBarW, topCenter.x));
+    const aboveTop = topCenter.y - barH - gap;
     const belowTop = bottomCenter.y + gap;
-    const totalFullHeight = baseLayer1Height + cycleOffset + secondaryOffset;
+    const secondaryPlacement: 'above' | 'below' = aboveTop >= 8 ? 'above' : 'below';
 
     let rawTop = aboveTop;
-    if (aboveTop < 8 && belowTop + totalFullHeight <= ch - 8) {
-      rawTop = belowTop;
+    if (aboveTop < 8) {
+      if (belowTop + barH <= ch - 8) {
+        rawTop = belowTop;
+      } else if (rightCenter.x + gap + barW <= cw - 8) {
+        finalX = Math.max(halfBarW, Math.min(cw - halfBarW, rightCenter.x + gap + barW / 2));
+        rawTop = rightCenter.y - barH / 2;
+      } else if (leftCenter.x - gap - barW >= 8) {
+        finalX = Math.max(halfBarW, Math.min(cw - halfBarW, leftCenter.x - gap - barW / 2));
+        rawTop = leftCenter.y - barH / 2;
+      }
     }
 
-    const maxTop = Math.max(8, ch - totalFullHeight - 8);
+    const maxTop = Math.max(8, ch - barH - 8);
     const clampedY = Math.max(8, Math.min(maxTop, rawTop));
 
     return {
-      left: `${clampedX.toFixed(0)}px`,
+      left: `${finalX.toFixed(0)}px`,
       top: `${clampedY.toFixed(0)}px`,
-      centerX: clampedX,
+      centerX: finalX,
       topNum: clampedY,
       secondaryPlacement,
     };
@@ -894,6 +928,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     selectionBox,
     floatDetailsOpen,
     secondaryBarOpen,
+    measuredBarSize.width,
+    measuredBarSize.height,
     workspaceMode,
     lastSnapChainSession,
     selectedIds,
