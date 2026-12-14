@@ -145,11 +145,13 @@ export function BlockConnectionEditorModal({
   const [viewZoom, setViewZoom] = useState(3.2);
   const [spacePressed, setSpacePressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
+  const [touchPickActive, setTouchPickActive] = useState(false);
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const contentGroupRef = useRef<SVGGElement | null>(null);
   const lastTriAxisCursorRef = useRef<Point | null>(null);
+  const touchPickRef = useRef<{ pointerId: number } | null>(null);
   const panStateRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -201,9 +203,9 @@ export function BlockConnectionEditorModal({
       if (bb.width > 0 && bb.height > 0) {
         const cx = bb.x + bb.width / 2;
         const cy = bb.y + bb.height / 2;
-        const padW = Math.max(bb.width * 1.65, 36);
-        const padH = Math.max(bb.height * 1.65, 36);
-        const fitZoom = Math.min(VIEWPORT_W / padW, VIEWPORT_H / padH, 8);
+        const padW = Math.max(bb.width / 0.75, 16);
+        const padH = Math.max(bb.height / 0.75, 16);
+        const fitZoom = Math.min(VIEWPORT_W / padW, VIEWPORT_H / padH, 16);
         const clampedZoom = Math.max(0.8, Number(fitZoom.toFixed(2)));
         initialFitRef.current = { center: { x: cx, y: cy }, zoom: clampedZoom };
         setViewCenter({ x: cx, y: cy });
@@ -452,8 +454,14 @@ export function BlockConnectionEditorModal({
   );
 
   const findNearestSnap = useCallback(
-    (localPt: Point): { geom: BlockGeometrySnapPoint | null; cpId: string | null } => {
-      const cpHitRadius = 11 / viewZoom;
+    (
+      localPt: Point,
+      isTouchPointer = false
+    ): { geom: BlockGeometrySnapPoint | null; cpId: string | null } => {
+      const svgWidth = svgRef.current?.getBoundingClientRect().width || VIEWPORT_W;
+      const localPerCssPx = viewBoxParams.width / Math.max(120, svgWidth);
+
+      const cpHitRadius = (isTouchPointer ? 22 : 11) * localPerCssPx;
       let hitCpId: string | null = null;
       let bestCpDist = cpHitRadius;
       for (const cp of points) {
@@ -464,14 +472,15 @@ export function BlockConnectionEditorModal({
         }
       }
 
-      const snapRadius = 16 / viewZoom;
+      const snapRadius = (isTouchPointer ? 32 : 16) * localPerCssPx;
+      const midpointPenalty = (isTouchPointer ? 12 : 3) * localPerCssPx;
       let bestGeom: BlockGeometrySnapPoint | null = null;
-      let bestScore = snapRadius;
+      let bestScore = Infinity;
       for (const gp of geomSnapPoints) {
         const d = Math.hypot(gp.x - localPt.x, gp.y - localPt.y);
         if (d >= snapRadius) continue;
-        // 端點優先於中點
-        const score = d + (gp.kind === 'midpoint' ? 1.2 / viewZoom : 0);
+        // 端點優先於中點（避免短管段誤吸旁邊中點）
+        const score = d + (gp.kind === 'midpoint' ? midpointPenalty : 0);
         if (score < bestScore) {
           bestScore = score;
           bestGeom = gp;
@@ -480,7 +489,7 @@ export function BlockConnectionEditorModal({
 
       return { geom: bestGeom, cpId: hitCpId };
     },
-    [geomSnapPoints, points, viewZoom]
+    [geomSnapPoints, points, viewBoxParams.width]
   );
 
   if (!defId || !resolvedBlock) return null;
@@ -518,16 +527,40 @@ export function BlockConnectionEditorModal({
     }
 
     if (e.button !== 0) return;
+    const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+
+    // 手機版／觸控「單點鎖點」：改為按住拖曳預覽（準星上移 50px 避開手指遮擋）→ 放開手指才正式落點
+    if (toolMode === 'PICK' && isTouch) {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      const targetClientY = e.clientY - 50;
+      const localPt = clientToLocal(e.clientX, targetClientY);
+      if (!localPt) return;
+      const screenPt = clientToContainerScreen(e.clientX, targetClientY);
+      const { geom, cpId } = findNearestSnap(localPt, true);
+      touchPickRef.current = { pointerId: e.pointerId };
+      setTouchPickActive(true);
+      setCursorLocal(geom ? { x: geom.x, y: geom.y } : localPt);
+      if (screenPt) setCursorScreen(screenPt);
+      setSnappedGeom(cpId ? null : geom);
+      setHoveredCpId(cpId);
+      return;
+    }
+
     const localPt = clientToLocal(e.clientX, e.clientY);
     if (!localPt) return;
     const screenPt = clientToContainerScreen(e.clientX, e.clientY);
     setCursorLocal(localPt);
     if (screenPt) setCursorScreen(screenPt);
 
-    const { geom, cpId } = findNearestSnap(localPt);
+    const { geom, cpId } = findNearestSnap(localPt, isTouch);
 
     if (toolMode === 'PICK') {
-      // 點擊既有接續點 → 直接刪除該點
+      // 滑鼠點擊既有接續點 → 直接刪除該點
       if (cpId) {
         setPoints((prev) => {
           const next = prev.filter((p) => p.id !== cpId);
@@ -615,6 +648,22 @@ export function BlockConnectionEditorModal({
       return;
     }
 
+    if (touchPickRef.current && touchPickRef.current.pointerId === e.pointerId) {
+      e.preventDefault();
+      const targetClientY = e.clientY - 50;
+      const localPt = clientToLocal(e.clientX, targetClientY);
+      if (!localPt) return;
+      const screenPt = clientToContainerScreen(e.clientX, targetClientY);
+      const { geom, cpId } = findNearestSnap(localPt, true);
+      setCursorLocal(geom ? { x: geom.x, y: geom.y } : localPt);
+      if (screenPt) setCursorScreen(screenPt);
+      setSnappedGeom(cpId ? null : geom);
+      setHoveredCpId(cpId);
+      setHoveredRefCpId(null);
+      return;
+    }
+
+    const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
     const localPt = clientToLocal(e.clientX, e.clientY);
     if (!localPt) return;
     setCursorLocal(localPt);
@@ -628,7 +677,7 @@ export function BlockConnectionEditorModal({
         setHoveredCpId(null);
         setHoveredRefCpId(null);
       } else {
-        const { geom, cpId } = findNearestSnap(localPt);
+        const { geom, cpId } = findNearestSnap(localPt, isTouch);
         setHoveredRefCpId(cpId);
         setSnappedGeom(cpId ? null : geom);
         setHoveredCpId(null);
@@ -636,7 +685,7 @@ export function BlockConnectionEditorModal({
       return;
     }
 
-    const { geom, cpId } = findNearestSnap(localPt);
+    const { geom, cpId } = findNearestSnap(localPt, isTouch);
     setSnappedGeom(geom);
     setHoveredCpId(toolMode === 'PICK' ? cpId : null);
     setHoveredRefCpId(null);
@@ -651,6 +700,39 @@ export function BlockConnectionEditorModal({
       }
       panStateRef.current = null;
       setIsPanning(false);
+      return;
+    }
+
+    if (touchPickRef.current && touchPickRef.current.pointerId === e.pointerId) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      touchPickRef.current = null;
+      setTouchPickActive(false);
+
+      const targetClientY = e.clientY - 50;
+      const localPt = clientToLocal(e.clientX, targetClientY);
+      if (localPt) {
+        const { geom, cpId } = findNearestSnap(localPt, true);
+        if (cpId) {
+          setPoints((prev) => {
+            const next = prev.filter((p) => p.id !== cpId);
+            if (selectedCpId === cpId) {
+              setSelectedCpId(next[0]?.id ?? null);
+            }
+            return next;
+          });
+        } else {
+          const targetPt = geom ? { x: geom.x, y: geom.y } : localPt;
+          addConnectionPoint(targetPt);
+        }
+      }
+      setSnappedGeom(null);
+      setHoveredCpId(null);
+      setCursorLocal(null);
+      setCursorScreen(null);
     }
   };
 
@@ -904,7 +986,19 @@ export function BlockConnectionEditorModal({
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={() => {
+                touchPickRef.current = null;
+                setTouchPickActive(false);
+                panStateRef.current = null;
+                setIsPanning(false);
+                setCursorLocal(null);
+                setCursorScreen(null);
+                setSnappedGeom(null);
+                setHoveredCpId(null);
+                setHoveredRefCpId(null);
+              }}
               onPointerLeave={() => {
+                if (touchPickRef.current) return;
                 setCursorLocal(null);
                 setCursorScreen(null);
                 setSnappedGeom(null);
@@ -913,7 +1007,7 @@ export function BlockConnectionEditorModal({
               }}
               onContextMenu={(e) => e.preventDefault()}
               style={{
-                touchAction: isPanning || toolMode === 'PAN' ? 'none' : 'pan-y',
+                touchAction: isPanning || toolMode === 'PAN' || toolMode === 'PICK' ? 'none' : 'pan-y',
               }}
               className={`w-full h-full block ${
                 isPanning || spacePressed || toolMode === 'PAN'
@@ -1046,6 +1140,58 @@ export function BlockConnectionEditorModal({
                   />
                 </g>
               )}
+
+              {/* 手機版按住滑動磁吸準星預覽（上移 50px 避開手指遮擋，放開才建立） */}
+              {touchPickActive && toolMode === 'PICK' && cursorLocal && (() => {
+                const targetX = snappedGeom ? snappedGeom.x : cursorLocal.x;
+                const targetY = snappedGeom ? snappedGeom.y : cursorLocal.y;
+                const crossColor = hoveredCpId
+                  ? '#dc2626'
+                  : snappedGeom
+                    ? snappedGeom.kind === 'endpoint'
+                      ? '#2563eb'
+                      : '#d97706'
+                    : '#059669';
+                const arm = 12 * invZoom;
+                return (
+                  <g className="pointer-events-none">
+                    <circle
+                      cx={targetX}
+                      cy={targetY}
+                      r={13 * invZoom}
+                      fill={crossColor}
+                      fillOpacity={0.12}
+                      stroke={crossColor}
+                      strokeWidth={1.5 * invZoom}
+                      strokeDasharray={snappedGeom || hoveredCpId ? undefined : `${3 * invZoom} ${2 * invZoom}`}
+                    />
+                    <line
+                      x1={targetX - arm}
+                      y1={targetY}
+                      x2={targetX + arm}
+                      y2={targetY}
+                      stroke={crossColor}
+                      strokeWidth={1.4 * invZoom}
+                    />
+                    <line
+                      x1={targetX}
+                      y1={targetY - arm}
+                      x2={targetX}
+                      y2={targetY + arm}
+                      stroke={crossColor}
+                      strokeWidth={1.4 * invZoom}
+                    />
+                    <circle
+                      cx={targetX}
+                      cy={targetY}
+                      r={3.2 * invZoom}
+                      fill={crossColor}
+                      stroke="#ffffff"
+                      strokeWidth={1.2 * invZoom}
+                    />
+                  </g>
+                );
+              })()}
 
               {/* 三向選點第一階段：游標鎖定既有接續點作為參考點的高亮光環 */}
               {hoveredRefCp && (
