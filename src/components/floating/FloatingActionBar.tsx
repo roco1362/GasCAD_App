@@ -831,16 +831,44 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       zoom,
       canvasAngle,
     });
+    const bottomCenter = worldToContainerPoint((bounds.minX + bounds.maxX) / 2, bounds.maxY, {
+      panX,
+      panY,
+      zoom,
+      canvasAngle,
+    });
+
+    const hasCyclePill =
+      workspaceMode === 'STAMP' &&
+      Boolean(
+        lastSnapChainSession &&
+          selectedIds.length === 1 &&
+          lastSnapChainSession.placedElId === selectedIds[0] &&
+          lastSnapChainSession.candidates.length > 1
+      );
+    const cycleOffset = hasCyclePill ? 36 : 0;
+    const secondaryOffset = secondaryBarOpen ? 50 : 0;
+    const baseLayer1Height = 46;
+    const gap = 14;
 
     const halfBarW = Math.min(cw / 2 - 8, (barRef.current?.offsetWidth || 240) / 2 + 8);
     const clampedX = Math.max(halfBarW, Math.min(cw - halfBarW, topCenter.x));
-    const secondaryOffset = secondaryBarOpen ? 50 : 0;
-    const desiredLayer1Top = topCenter.y - 54;
-    const canPlaceSecondaryAbove = desiredLayer1Top - secondaryOffset >= 8;
+
+    const canPlaceSecondaryAbove = topCenter.y - baseLayer1Height - cycleOffset - secondaryOffset - gap >= 8;
     const secondaryPlacement: 'above' | 'below' = canPlaceSecondaryAbove ? 'above' : 'below';
-    const maxTop = Math.max(8, ch - (secondaryBarOpen ? 104 : 56));
-    const rawTop =
-      secondaryPlacement === 'above' ? desiredLayer1Top - secondaryOffset : desiredLayer1Top;
+
+    const effectiveAboveHeight =
+      baseLayer1Height + cycleOffset + (secondaryPlacement === 'above' ? secondaryOffset : 0);
+    const aboveTop = topCenter.y - effectiveAboveHeight - gap;
+    const belowTop = bottomCenter.y + gap;
+    const totalFullHeight = baseLayer1Height + cycleOffset + secondaryOffset;
+
+    let rawTop = aboveTop;
+    if (aboveTop < 8 && belowTop + totalFullHeight <= ch - 8) {
+      rawTop = belowTop;
+    }
+
+    const maxTop = Math.max(8, ch - totalFullHeight - 8);
     const clampedY = Math.max(8, Math.min(maxTop, rawTop));
 
     return {
@@ -866,6 +894,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     selectionBox,
     floatDetailsOpen,
     secondaryBarOpen,
+    workspaceMode,
+    lastSnapChainSession,
+    selectedIds,
   ]);
 
   const capsuleBox = useMemo<ScreenBox | null>(() => {
