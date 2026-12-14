@@ -207,27 +207,49 @@ export function getElementNodes(
         }))
       : preservedSnapNodes;
 
-  // 繪圖區純幾何化後之自訂圖塊群組：遞迴遍歷內部 sourceElements 提取端點與中點
+  // 繪圖區純幾何化後之自訂圖塊群組：遞迴遍歷內部 sourceElements 提取端點與中點，
+  // 並自動過濾掉群組內部成員之間已相接（距離 <= 1.5px）的內部接點，只保留對外出口
   if (
     el.hasMaterialAttrs === false &&
     def.isCustom &&
     Array.isArray(def.sourceElements) &&
     def.sourceElements.length > 0
   ) {
-    const subNodes: SnapNode[] = [];
-    for (const sub of def.sourceElements) {
+    const taggedNodes: Array<{ subIdx: number; node: SnapNode }> = [];
+    for (let subIdx = 0; subIdx < def.sourceElements.length; subIdx += 1) {
+      const sub = def.sourceElements[subIdx];
       const localNodes = getElementNodes(sub, scaleCtx, customBlocks, blockMetadata);
       for (const ln of localNodes) {
         const wp = localToWorld(el, ln.x, ln.y);
-        subNodes.push({
-          ...ln,
-          x: wp.x,
-          y: wp.y,
-          elId: el.id,
+        taggedNodes.push({
+          subIdx,
+          node: {
+            ...ln,
+            x: wp.x,
+            y: wp.y,
+            elId: el.id,
+          },
         });
       }
     }
-    return [...connectionNodes, ...subNodes];
+    const internalIndices = new Set<number>();
+    for (let i = 0; i < taggedNodes.length; i += 1) {
+      for (let j = i + 1; j < taggedNodes.length; j += 1) {
+        if (taggedNodes[i].subIdx === taggedNodes[j].subIdx) continue;
+        const d = Math.hypot(
+          taggedNodes[i].node.x - taggedNodes[j].node.x,
+          taggedNodes[i].node.y - taggedNodes[j].node.y
+        );
+        if (d <= 1.5) {
+          internalIndices.add(i);
+          internalIndices.add(j);
+        }
+      }
+    }
+    const externalSubNodes = taggedNodes
+      .filter((_, idx) => !internalIndices.has(idx))
+      .map((item) => item.node);
+    return [...connectionNodes, ...externalSubNodes];
   }
 
   return connectionNodes;

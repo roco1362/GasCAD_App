@@ -8,9 +8,9 @@ import {
   ensureConnectionPointGenders,
   migrateLibraryConnectionGenders,
 } from './connectionPolarity';
-import { reconcileConnections } from './connectionTopology';
+import { computePipeResizeWithTopology, reconcileConnections } from './connectionTopology';
 import { doElementPrimitivesIntersect } from './dragIntersections';
-import { findClosestEndpointSnapPair } from './nodes';
+import { findClosestEndpointSnapPair, getElementNodes } from './nodes';
 
 describe('connectionPolarity', () => {
   it('直管類（isResizablePipe 或直管名稱）兩端預設為公（male）', () => {
@@ -493,5 +493,133 @@ describe('connectionPolarity', () => {
     });
     expect(resAfterPull.rule).toBe('C_SNAP_CHAIN');
     expect(resAfterPull.connection?.targetCpId).toBe('cp_1');
+  });
+
+  it('圖塊群過濾內部相接端點且雙線管口／彎頭組合預設極性為母（female）', () => {
+    expect(classifyBlockConnectionGenders({ name: '雙線管口' }, 2)).toEqual(['female', 'female']);
+    expect(classifyBlockConnectionGenders({ name: '彎頭組合' }, 2)).toEqual(['female', 'female']);
+
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    const subA: CanvasElement = {
+      id: 'sub_a',
+      defId: 'draw_line',
+      x: -10,
+      y: 0,
+      x1: -10,
+      y1: 0,
+      x2: 0,
+      y2: 0,
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+    const subB: CanvasElement = {
+      ...subA,
+      id: 'sub_b',
+      x: 0,
+      y: 0,
+      x1: 0,
+      y1: 0,
+      x2: 10,
+      y2: 0,
+    };
+    const comboGroup: CustomBlockRecord = {
+      id: 'blk_combo_grp',
+      name: '彎頭組合',
+      category: 'PE',
+      svgTemplate: '<line x1="-20" y1="0" x2="10" y2="0" stroke="red" />',
+      connectionPoints: [],
+      sourceElements: [subA, subB],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const elCombo: CanvasElement = {
+      ...subA,
+      id: 'el_combo',
+      defId: comboGroup.id,
+      x: 0,
+      y: 0,
+      hasMaterialAttrs: false,
+    };
+    const nodes = getElementNodes(elCombo, scaleCtx, [comboGroup], {});
+    // subA 與 subB 在 (0, 0) 相接為內部點，必須被過濾掉，不應暴露於外部節點清單
+    const hasInternalJunction = nodes.some((n) => Math.hypot(n.x - 0, n.y - 0) <= 1.5);
+    expect(hasInternalJunction).toBe(false);
+  });
+
+  it('門型管路（左彎頭－水平直管－右彎頭＋下游管）調整中間直管長度時，右彎頭與下游整串同步平移不脫開', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    const elbowF: CustomBlockRecord = {
+      id: 'blk_elbow_f',
+      name: '90度彎頭',
+      category: 'PE',
+      svgTemplate: '<line x1="-10" y1="0" x2="0" y2="0" stroke="red" /><line x1="0" y1="0" x2="0" y2="10" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_h', x: -10, y: 0, gender: 'female' },
+        { id: 'cp_v', x: 0, y: 10, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const hPipeM: CustomBlockRecord = {
+      id: 'blk_h_pipe_m',
+      name: 'PE直管',
+      category: 'PE',
+      isResizablePipe: true,
+      svgTemplate: '<line x1="-50" y1="0" x2="50" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -50, y: 0, gender: 'male' },
+        { id: 'cp_2', x: 50, y: 0, gender: 'male' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const base: Omit<CanvasElement, 'id' | 'defId' | 'x' | 'y'> = {
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+
+    // 左彎頭右口於 (0, 0)、水平直管 1m (100px) 中心於 (50, 0)、右彎頭左口於 (100, 0)、下游管頂於 (100, 10)
+    const leftElbow: CanvasElement = { ...base, id: 'el_left', defId: elbowF.id, x: 0, y: 0, flipX: true };
+    const midPipe: CanvasElement = { ...base, id: 'el_mid', defId: hPipeM.id, x: 50, y: 0, lengthM: 1 };
+    const rightElbow: CanvasElement = { ...base, id: 'el_right', defId: elbowF.id, x: 110, y: 0 };
+    const downPipe: CanvasElement = { ...base, id: 'el_down', defId: hPipeM.id, x: 110, y: 60, angle: 90, lengthM: 1 };
+
+    // 即使傳入空的 connections，純即時幾何拓撲仍能串起右彎頭與下游垂直管
+    const res = computePipeResizeWithTopology(
+      midPipe.id,
+      1.5,
+      { forcedFixedEnd: 0 },
+      [leftElbow, midPipe, rightElbow, downPipe],
+      [],
+      [elbowF, hPipeM],
+      {},
+      scaleCtx
+    );
+    expect(res.ok).toBe(true);
+    expect(res.movedDownstreamIds).toEqual(expect.arrayContaining(['el_right', 'el_down']));
+    const nextLeft = res.elements.find((e) => e.id === 'el_left')!;
+    const nextRight = res.elements.find((e) => e.id === 'el_right')!;
+    const nextDown = res.elements.find((e) => e.id === 'el_down')!;
+    expect(nextLeft.x).toBeCloseTo(0, 2);
+    expect(nextRight.x).toBeCloseTo(160, 2);
+    expect(nextDown.x).toBeCloseTo(160, 2);
   });
 });

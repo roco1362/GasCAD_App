@@ -23,11 +23,11 @@ export interface AutoClassifiedBlockSummary {
 
 const STRAIGHT_PIPE_RE = /(直管|管段|pipe)/i;
 const FITTING_EXCLUDE_FROM_PIPE_RE =
-  /(補心|彎頭|三通|四通|大小頭|套管|由令|管帽|閥|考克|整壓|瓦斯表|軟管|鞍座|法蘭|接頭)/i;
+  /(補心|彎頭|彎管|三通|四通|大小頭|套管|由令|管帽|閥|考克|整壓|瓦斯表|軟管|鞍座|法蘭|接頭|雙線管口|組合)/i;
 const MIXED_MALE_FEMALE_RE = /(內外牙|街頭|street\s*elbow|補心|bushing)/i;
 const MALE_THREAD_PORT_RE = /(外牙考克|表接頭|外牙)/i;
 const GENERAL_FITTING_RE =
-  /(彎頭|elbow|三通|tee|四通|cross|大小頭|reducer|套管|由令|coupling|socket|管帽|cap|saddle|鞍座|法蘭|flange)/i;
+  /(彎頭|彎管|elbow|三通|tee|四通|cross|大小頭|reducer|套管|由令|coupling|socket|管帽|cap|saddle|鞍座|法蘭|flange|雙線管口|接頭|組合)/i;
 const VALVE_EQUIPMENT_RE =
   /(球塞閥|凡而|valve|考克|cock|整壓器|regulator|瓦斯表|meter|防震軟管|hose)/i;
 
