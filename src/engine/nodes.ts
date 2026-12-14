@@ -6,11 +6,12 @@ import type {
   ScaleContext,
 } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
-import { getElementConnectionWorldPoints } from './connectionTopology';
+import { getElementConnectionWorldPoints, getPipeAxisGeometry } from './connectionTopology';
 import { areConnectionGendersCompatible } from './connectionPolarity';
 import { doElementPrimitivesIntersect } from './dragIntersections';
-import { localToWorld } from './geometry';
+import { getDrawLineMetrics, localToWorld } from './geometry';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
+import { getPipeHalfPx } from './scale';
 
 function getPreservedSnapPointNodes(el: CanvasElement): SnapNode[] {
   if (!Array.isArray(el.snapPoints) || el.snapPoints.length === 0) return [];
@@ -533,6 +534,108 @@ export function findClosestEndpointSnapPair(
     bestSource = cand.mNode;
     bestTarget = cand.tNode;
     break;
+  }
+
+  // 次優先：當未命中點對點吸附時，允許「母（female）」接續點吸附於繪圖線段（draw_line）與直管段上滑動、佇點
+  if (!bestSource || !bestTarget) {
+    const freeFemaleMovingNodes = movingNodes.filter(
+      (n) =>
+        n.kind === 'connection' &&
+        n.gender === 'female' &&
+        !(occupiedCpKeys && n.cpId && occupiedCpKeys.has(`${n.elId}::${n.cpId}`))
+    );
+    if (freeFemaleMovingNodes.length > 0) {
+      const targetLineSegs: Array<{ a: Point; b: Point; elId: string }> = [];
+      for (const sel of stationaryEls) {
+        const def = getDefById(sel.defId, customBlocks);
+        if (!def || def.isFrame) continue;
+        if (sel.defId === 'draw_line') {
+          const m = getDrawLineMetrics(sel);
+          targetLineSegs.push({ a: m.p1, b: m.p2, elId: sel.id });
+          continue;
+        }
+        if (def.isScalablePipe) {
+          const half = getPipeHalfPx(sel, false, scaleCtx);
+          const p1 = localToWorld(sel, -half, 0);
+          const p2 = localToWorld(sel, half, 0);
+          targetLineSegs.push({ a: p1, b: p2, elId: sel.id });
+          continue;
+        }
+        const pipeGeom = getPipeAxisGeometry(sel, def, scaleCtx, blockMetadata);
+        if (pipeGeom) {
+          const p1 = localToWorld(sel, pipeGeom.scaledLocalA.x, pipeGeom.scaledLocalA.y);
+          const p2 = localToWorld(sel, pipeGeom.scaledLocalB.x, pipeGeom.scaledLocalB.y);
+          targetLineSegs.push({ a: p1, b: p2, elId: sel.id });
+        }
+      }
+
+      if (targetLineSegs.length > 0) {
+        const lineCandidates: Array<{
+          mNode: SnapNode;
+          proj: Point;
+          elId: string;
+          dist: number;
+        }> = [];
+        for (const mNode of freeFemaleMovingNodes) {
+          for (const seg of targetLineSegs) {
+            const sdx = seg.b.x - seg.a.x;
+            const sdy = seg.b.y - seg.a.y;
+            const lenSq = sdx * sdx + sdy * sdy;
+            if (lenSq <= 1e-6) continue;
+            const t = Math.max(
+              0,
+              Math.min(1, ((mNode.x - seg.a.x) * sdx + (mNode.y - seg.a.y) * sdy) / lenSq)
+            );
+            const proj = { x: seg.a.x + t * sdx, y: seg.a.y + t * sdy };
+            const dist = Math.hypot(proj.x - mNode.x, proj.y - mNode.y);
+            if (dist < snapRadius) {
+              lineCandidates.push({ mNode, proj, elId: seg.elId, dist });
+            }
+          }
+        }
+        lineCandidates.sort((a, b) => a.dist - b.dist);
+
+        for (const cand of lineCandidates) {
+          const dx = cand.proj.x - cand.mNode.x;
+          const dy = cand.proj.y - cand.mNode.y;
+          let hasCollision = false;
+          for (const mel of movingElements) {
+            const shiftedEl = { ...mel, x: mel.x + dx, y: mel.y + dy };
+            for (const sel of stationaryEls) {
+              if (
+                doElementPrimitivesIntersect(
+                  shiftedEl,
+                  sel,
+                  scaleCtx,
+                  customBlocks,
+                  blockMetadata,
+                  {
+                    ignoreNearPoint: cand.proj,
+                    ignoreRadiusPx: 4,
+                    touchEps: 0.5,
+                  }
+                )
+              ) {
+                hasCollision = true;
+                break;
+              }
+            }
+            if (hasCollision) break;
+          }
+          if (hasCollision) continue;
+
+          bestSource = cand.mNode;
+          bestTarget = {
+            x: cand.proj.x,
+            y: cand.proj.y,
+            kind: 'endpoint',
+            elId: cand.elId,
+            onLine: true,
+          };
+          break;
+        }
+      }
+    }
   }
 
   if (bestSource && bestTarget) {
