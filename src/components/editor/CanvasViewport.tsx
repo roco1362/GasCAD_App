@@ -3300,7 +3300,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const clampedPx = snapRes.snap
         ? Math.max(stepPx, rawProj)
         : Math.max(stepPx, Math.round(rawProj / stepPx) * stepPx);
-      const newLenM = Math.max(0.05, Number(pxToMeters(clampedPx, sc).toFixed(2)));
+      const newLenM = Math.max(
+        0.05,
+        Number(pxToMeters(clampedPx, sc).toFixed(snapRes.snap ? 4 : 2))
+      );
 
       if (!inter.historyPushed) {
         st.pushHistory();

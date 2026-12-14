@@ -2,7 +2,7 @@ import { getDefById } from '../data/blocks';
 import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
 import { extractBlockLocalPrimitives } from './blockGeometryExtractor';
-import { getElementConnectionWorldPoints } from './connectionTopology';
+import { getElementConnectionWorldPoints, getPipeAxisGeometry } from './connectionTopology';
 import {
   getDrawCurveMetrics,
   getDrawLineMetrics,
@@ -120,6 +120,18 @@ function extractElementPrimitives(
     const half = getPipeHalfPx(el, false, scaleCtx);
     const p1 = localToWorld(el, -half, 0);
     const p2 = localToWorld(el, half, 0);
+    segments.push({ a: p1, b: p2 });
+    points.push(p1, p2);
+    for (const cp of getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata)) {
+      points.push({ x: cp.x, y: cp.y });
+    }
+    return { segments, circles, points };
+  }
+
+  const pipeGeom = getPipeAxisGeometry(el, def, scaleCtx, blockMetadata);
+  if (pipeGeom) {
+    const p1 = localToWorld(el, pipeGeom.scaledLocalA.x, pipeGeom.scaledLocalA.y);
+    const p2 = localToWorld(el, pipeGeom.scaledLocalB.x, pipeGeom.scaledLocalB.y);
     segments.push({ a: p1, b: p2 });
     points.push(p1, p2);
     for (const cp of getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata)) {
