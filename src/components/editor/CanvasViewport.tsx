@@ -4652,6 +4652,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       connections={connections}
                       endpointSizeScale={endpointSizeScale}
                       zoom={zoom}
+                      workspaceMode={workspaceMode}
                     />
                   )}
                 </g>
@@ -6178,7 +6179,7 @@ function SingleElementOverlay({
           strokeLinecap="round"
           className="pointer-events-none"
         />
-        {isSingleSelected && (
+        {isSingleSelected && workspaceMode !== 'STAMP' && (
           <g
             transform={`translate(${midX.toFixed(1)}, ${midY.toFixed(1)})`}
             className="pointer-events-none"
