@@ -2334,10 +2334,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       showRadiusPx: liveSnap.nearbyShowRadiusPx,
     };
     const pairSnapOpts = {
-      snapRadiusPx:
-        activeProfile.mode === 'mobile'
-          ? Math.max(28, liveSnap.objectPairSnapRadiusPx)
-          : liveSnap.objectPairSnapRadiusPx,
+      snapRadiusPx: Math.max(28, liveSnap.objectPairSnapRadiusPx),
       showRadiusPx: liveSnap.nearbyShowRadiusPx,
       midpointTiePenaltyPx: liveSnap.midpointTiePenaltyPx,
     };
@@ -3251,6 +3248,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         liveConns
       );
       const excludeSnapIds = new Set<string>([el.id, ...movingDownstreamIds]);
+      const occupiedCpKeys = new Set<string>();
+      for (const edge of liveConns) {
+        occupiedCpKeys.add(`${edge.fromElId}::${edge.fromCpId}`);
+        occupiedCpKeys.add(`${edge.toElId}::${edge.toCpId}`);
+      }
 
       const snapRes = findNearbyAndSnapNode(
         worldPt,
@@ -3261,7 +3263,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         cBlocks,
         excludeSnapIds,
         bMeta,
-        nodeSnapOpts
+        {
+          ...nodeSnapOpts,
+          snapRadiusPx: Math.max(28, nodeSnapOpts.snapRadiusPx),
+          sourceGender: movingPtOld.gender,
+          occupiedCpKeys,
+        }
       );
       setNearbyNodes([]);
       setActiveSnapNode(snapRes.snap);
@@ -6124,8 +6131,8 @@ function SingleElementOverlay({
     }
     const isConn1 = connectedPipeCpIds.has(p1.id);
     const isConn2 = connectedPipeCpIds.has(p2.id);
-    const showP1 = isConn1 || (!isConn1 && !isConn2 && canStretchEndpoint);
-    const showP2 = isConn2 || (!isConn1 && !isConn2 && canStretchEndpoint);
+    const showP1 = isConn1 || (!isConn1 && !isConn2);
+    const showP2 = isConn2 || (!isConn1 && !isConn2);
     const anchorInfo = resolvePipeFixedEndIndex(el, effectiveConns, p1.id, p2.id);
     const lineW = getPipeLineWidth(el.defId, el.strokeWidth);
     const ep = getEndpointVisualMetrics(lineW, endpointSizeScale, zoom);
@@ -6246,10 +6253,14 @@ function SingleElementOverlay({
 
   const snapNodes = getElementNodes(el, scaleCtx, customBlocks, blockMetadata);
   const hasConnectionPoints = snapNodes.some((n) => n.kind === 'connection');
+  const hasConnectedPoints = snapNodes.some(
+    (n) => n.kind === 'connection' && Boolean(n.cpId && connectedCpIds.has(n.cpId))
+  );
   const visibleNodes = snapNodes.filter((n) => {
     if (isDraggingElement) return false;
     if (n.kind === 'connection') {
-      return Boolean(n.cpId && connectedCpIds.has(n.cpId));
+      // 狀態 A（有已吸附點）：只顯示已吸附連接的點；狀態 B（完全斷開／獨立物件）：顯示所有對外空閒可吸附接續點
+      return hasConnectedPoints ? Boolean(n.cpId && connectedCpIds.has(n.cpId)) : true;
     }
     if (n.kind === 'endpoint') return !hasConnectionPoints;
     return false;

@@ -322,7 +322,49 @@ export function getElementConnectionWorldPoints(
               Number.isFinite(cp.y)
           )
         : [];
-  if (cps.length === 0) return [];
+  if (cps.length === 0) {
+    if (def?.isCustom && Array.isArray(def.sourceElements) && def.sourceElements.length > 0) {
+      const tagged: Array<{ subIdx: number; cp: ResolvedConnectionPointWorld }> = [];
+      for (let subIdx = 0; subIdx < def.sourceElements.length; subIdx += 1) {
+        const sub = def.sourceElements[subIdx];
+        const subDef = getDefById(sub.defId, undefined);
+        const subPts = getElementConnectionWorldPoints(sub, subDef, scaleCtx, blockMetadata);
+        for (const sp of subPts) {
+          const w = localToWorld(el, sp.x, sp.y);
+          tagged.push({
+            subIdx,
+            cp: {
+              id: `grp_${subIdx}_${sp.id}`,
+              index: tagged.length,
+              x: w.x,
+              y: w.y,
+              localX: sp.x,
+              localY: sp.y,
+              ...(sp.gender ? { gender: sp.gender } : {}),
+            },
+          });
+        }
+      }
+      const internalIdx = new Set<number>();
+      for (let i = 0; i < tagged.length; i += 1) {
+        for (let j = i + 1; j < tagged.length; j += 1) {
+          if (tagged[i].subIdx === tagged[j].subIdx) continue;
+          const d = Math.hypot(
+            tagged[i].cp.x - tagged[j].cp.x,
+            tagged[i].cp.y - tagged[j].cp.y
+          );
+          if (d <= 1.0) {
+            internalIdx.add(i);
+            internalIdx.add(j);
+          }
+        }
+      }
+      return tagged
+        .filter((_, idx) => !internalIdx.has(idx))
+        .map((item, idx) => ({ ...item.cp, index: idx }));
+    }
+    return [];
+  }
 
   return cps.map((cp, index) => {
     const w = localToWorld(el, cp.x, cp.y);
