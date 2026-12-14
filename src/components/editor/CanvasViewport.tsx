@@ -2271,8 +2271,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     // F. 未按 Shift 且於空白畫布區域按下左鍵：啟動不規則套索框選（Freehand Lasso Selection）
+    // 注意：不在 pointerdown 提前 clearSelection()，避免雙指 Undo / 三指 Redo 第一指落下時誤清選取狀態
     e.preventDefault();
-    st.clearSelection();
     inter.mode = 'MARQUEE';
     inter.startClient = { x: e.clientX, y: e.clientY };
     inter.startWorld = worldPt;

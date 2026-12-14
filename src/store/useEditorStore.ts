@@ -92,7 +92,6 @@ import type {
 } from '../types/project';
 import { normalizeProjectPhotos, sortPhotosNewestFirst } from '../utils/projectPhoto';
 
-const MAX_HISTORY = 80;
 const GRID_PREFS_KEY = 'giso_grid_prefs_v1';
 const DRAW_DEFAULTS_KEY = 'giso_draw_defaults_v1';
 const LEGACY_ERASER_SIZE_KEY = 'giso_eraser_size_v1';
@@ -187,6 +186,7 @@ interface HistorySnapshot {
   elements: CanvasElement[];
   connections: BlockConnectionEdge[];
   selectedIds: string[];
+  lastAnchoredBlockId: string | null;
   nextId: number;
   nextGroupId: number;
 }
@@ -1343,6 +1343,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         elements: cloneElements(s.elements),
         connections: cloneConnections(s.connections),
         selectedIds: [...s.selectedIds],
+        lastAnchoredBlockId: s.lastAnchoredBlockId,
         nextId: s.nextId,
         nextGroupId: s.nextGroupId,
       },
@@ -1373,7 +1374,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           : el
       );
       const nextPast = [...s.past, snap];
-      if (nextPast.length > MAX_HISTORY) nextPast.shift();
       set({
         elements: bakedElements,
         past: nextPast,
@@ -1392,12 +1392,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: cloneElements(s.elements),
       connections: cloneConnections(s.connections),
       selectedIds: [...s.selectedIds],
+      lastAnchoredBlockId: s.lastAnchoredBlockId,
       nextId: s.nextId,
       nextGroupId: s.nextGroupId,
     };
-    const nextPast = [...s.past, snap];
-    if (nextPast.length > MAX_HISTORY) nextPast.shift();
-    set({ past: nextPast, future: [], pendingScaleSnapshot: null });
+    set({ past: [...s.past, snap], future: [], pendingScaleSnapshot: null });
   },
 
   undo: () => {
@@ -1409,17 +1408,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: cloneElements(s.elements),
       connections: cloneConnections(s.connections),
       selectedIds: [...s.selectedIds],
+      lastAnchoredBlockId: s.lastAnchoredBlockId,
       nextId: s.nextId,
       nextGroupId: s.nextGroupId,
     };
+    const restoredSelectedIds = [...prev.selectedIds];
+    const restoredAnchor =
+      prev.lastAnchoredBlockId ??
+      (restoredSelectedIds.length > 0
+        ? restoredSelectedIds[restoredSelectedIds.length - 1]
+        : null);
     set({
-      elements: prev.elements,
+      elements: cloneElements(prev.elements),
       connections: cloneConnections(prev.connections),
-      selectedIds: prev.selectedIds,
+      selectedIds: restoredSelectedIds,
+      lastAnchoredBlockId: restoredAnchor,
+      lastSnapChainSession: null,
       nextId: prev.nextId,
       nextGroupId: prev.nextGroupId,
       past: s.past.slice(0, -1),
-      future: [currentSnap, ...s.future].slice(0, MAX_HISTORY),
+      future: [currentSnap, ...s.future],
       floatDetailsOpen: false,
       transformPreview: null,
       renderVersion: s.renderVersion + 1,
@@ -1436,16 +1444,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: cloneElements(s.elements),
       connections: cloneConnections(s.connections),
       selectedIds: [...s.selectedIds],
+      lastAnchoredBlockId: s.lastAnchoredBlockId,
       nextId: s.nextId,
       nextGroupId: s.nextGroupId,
     };
+    const restoredSelectedIds = [...next.selectedIds];
+    const restoredAnchor =
+      next.lastAnchoredBlockId ??
+      (restoredSelectedIds.length > 0
+        ? restoredSelectedIds[restoredSelectedIds.length - 1]
+        : null);
     set({
-      elements: next.elements,
+      elements: cloneElements(next.elements),
       connections: cloneConnections(next.connections),
-      selectedIds: next.selectedIds,
+      selectedIds: restoredSelectedIds,
+      lastAnchoredBlockId: restoredAnchor,
+      lastSnapChainSession: null,
       nextId: next.nextId,
       nextGroupId: next.nextGroupId,
-      past: [...s.past, currentSnap].slice(-MAX_HISTORY),
+      past: [...s.past, currentSnap],
       future: s.future.slice(1),
       floatDetailsOpen: false,
       transformPreview: null,
