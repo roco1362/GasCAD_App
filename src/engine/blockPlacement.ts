@@ -111,7 +111,7 @@ function getRingOffsets(ring: number): Array<[number, number]> {
 export function computeBlockPlacement({
   defId,
   elements,
-  connections,
+  connections: _connections,
   selectedIds,
   safeViewport,
   scaleCtx,
