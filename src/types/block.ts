@@ -26,11 +26,15 @@ export interface ScaleContext {
 
 export type BlockMeasureMode = 'METER' | 'UNIT';
 
+/** 接續點極性（公／母） */
+export type ConnectionGender = 'male' | 'female';
+
 /** 圖塊本地座標系下的自製接續點（吸附點） */
 export interface ConnectionPoint {
   id: string;
   x: number;
   y: number;
+  gender?: ConnectionGender;
 }
 
 /** 同一「物料編號-前3碼」下的「規格 ↔ 物料編號-後6碼」雙向記憶項目 */

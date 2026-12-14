@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { DEFAULT_FAVORITE_BLOCK_IDS, LIBRARY_CATEGORIES } from '../constants/categories';
 import { BUILTIN_BLOCK_DEFS, customRecordToBlockDef } from '../data/blocks';
+import { migrateLibraryConnectionGenders } from '../engine/connectionPolarity';
 import {
   combinePartCode,
   mergeSpecSuffixCatalogs,
@@ -1609,7 +1610,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   importPayload: (rawData, merge = true) => {
-    const data = migrateLibraryPartCodes(rawData);
+    const partMigrated = migrateLibraryPartCodes(rawData);
+    const data = migrateLibraryConnectionGenders(partMigrated, BUILTIN_BLOCK_DEFS).payload;
     const s = get();
     const existingIds = new Set(s.customBlocks.map((b) => b.id));
     const incomingCustom = Array.isArray(data.customBlocks) ? data.customBlocks : [];

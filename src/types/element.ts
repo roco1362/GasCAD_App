@@ -1,3 +1,5 @@
+import type { ConnectionGender } from './block';
+
 export interface Point {
   x: number;
   y: number;
@@ -117,7 +119,7 @@ export interface CanvasElement {
   pipeFixedEnd?: 0 | 1;
 
   /** 圖塊置入繪圖區或炸開後保留之專屬連接點（相對於物件中心 el.x, el.y 的局部座標） */
-  snapPoints?: Array<{ id: string; x: number; y: number }>;
+  snapPoints?: Array<{ id: string; x: number; y: number; gender?: ConnectionGender }>;
 }
 
 export interface SnapNode {
@@ -127,6 +129,8 @@ export interface SnapNode {
   elId: string;
   /** 若為圖塊自製接續點，記錄其 connectionPoint ID */
   cpId?: string;
+  /** 若為圖塊自製接續點，記錄其公／母極性 */
+  gender?: ConnectionGender;
 }
 
 export interface WorldBounds {

@@ -19,6 +19,7 @@ function getPreservedSnapPointNodes(el: CanvasElement): SnapNode[] {
       kind: 'connection',
       elId: el.id,
       cpId: sp.id,
+      ...(sp.gender ? { gender: sp.gender } : {}),
     });
   }
   return out;
@@ -200,6 +201,7 @@ export function getElementNodes(
           kind: 'connection',
           elId: el.id,
           cpId: cp.id,
+          ...(cp.gender ? { gender: cp.gender } : {}),
         }))
       : preservedSnapNodes;
 
