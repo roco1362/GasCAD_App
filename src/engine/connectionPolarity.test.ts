@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { BlockAttributesConfig, BlockDef, CustomBlockRecord } from '../types/block';
+import type { BlockAttributesConfig, BlockDef, CustomBlockRecord, ScaleContext } from '../types/block';
+import type { CanvasElement } from '../types/element';
+import { computeBlockPlacement } from './blockPlacement';
 import {
+  areConnectionGendersCompatible,
   classifyBlockConnectionGenders,
   ensureConnectionPointGenders,
   migrateLibraryConnectionGenders,
 } from './connectionPolarity';
+import { reconcileConnections } from './connectionTopology';
+import { findClosestEndpointSnapPair } from './nodes';
 
 describe('connectionPolarity', () => {
   it('直管類（isResizablePipe 或直管名稱）兩端預設為公（male）', () => {
@@ -112,5 +117,161 @@ describe('connectionPolarity', () => {
     expect(
       migrated.payload.blockMetadata?.pe_elbow_90?.connectionPoints?.map((p) => p.gender)
     ).toEqual(['female', 'female']);
+  });
+
+  it('areConnectionGendersCompatible 強制公接母相吸、同性相斥、未設定者向後相容', () => {
+    expect(areConnectionGendersCompatible('male', 'female')).toBe(true);
+    expect(areConnectionGendersCompatible('female', 'male')).toBe(true);
+    expect(areConnectionGendersCompatible('male', 'male')).toBe(false);
+    expect(areConnectionGendersCompatible('female', 'female')).toBe(false);
+    expect(areConnectionGendersCompatible('male', undefined)).toBe(true);
+    expect(areConnectionGendersCompatible(undefined, undefined)).toBe(true);
+  });
+
+  it('computeBlockPlacement 規則 C 依公／母相容配對，即使新圖塊首點同性也能對接相容端點', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    const pipeBlock: CustomBlockRecord = {
+      id: 'blk_pipe_m',
+      name: '直管',
+      category: 'PE',
+      svgTemplate: '<line x1="-20" y1="0" x2="20" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -20, y: 0, gender: 'male' },
+        { id: 'cp_2', x: 20, y: 0, gender: 'male' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const streetElbow: CustomBlockRecord = {
+      id: 'blk_street_elbow',
+      name: '內外牙彎頭',
+      category: 'GIP',
+      svgTemplate: '<line x1="-15" y1="0" x2="15" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -15, y: 0, gender: 'male' },
+        { id: 'cp_2', x: 15, y: 0, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const el1: CanvasElement = {
+      id: 'el_1',
+      defId: pipeBlock.id,
+      x: 0,
+      y: 0,
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+
+    const placement = computeBlockPlacement({
+      defId: streetElbow.id,
+      elements: [el1],
+      connections: [],
+      selectedIds: [el1.id],
+      safeViewport: {
+        center: { x: 0, y: 0 },
+        bounds: { minX: -200, maxX: 200, minY: -200, maxY: 200 },
+      },
+      scaleCtx,
+      customBlocks: [pipeBlock, streetElbow],
+    });
+
+    expect(placement.rule).toBe('C_SNAP_CHAIN');
+    // el1.cp_2 (20,0, male) 必須跳過 streetElbow.cp_1 (male)，對接 streetElbow.cp_2 (+15,0, female) → 中心 (5, 0)
+    expect(placement.connection?.targetCpId).toBe('cp_2');
+    expect(placement.connection?.sourceCpId).toBe('cp_2');
+    expect(placement.x).toBeCloseTo(5, 2);
+    expect(placement.y).toBeCloseTo(0, 2);
+  });
+
+  it('findClosestEndpointSnapPair 與 reconcileConnections 拒絕同性相吸並略過已佔用點', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    const fittingF: CustomBlockRecord = {
+      id: 'blk_fit_f',
+      name: '母彎頭',
+      category: 'PE',
+      svgTemplate: '<line x1="-10" y1="0" x2="10" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -10, y: 0, gender: 'female' },
+        { id: 'cp_2', x: 10, y: 0, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const pipeM: CustomBlockRecord = {
+      id: 'blk_pipe_m2',
+      name: '公直管',
+      category: 'PE',
+      svgTemplate: '<line x1="-10" y1="0" x2="10" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -10, y: 0, gender: 'male' },
+        { id: 'cp_2', x: 10, y: 0, gender: 'male' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const elF1: CanvasElement = {
+      id: 'el_f1',
+      defId: fittingF.id,
+      x: 0,
+      y: 0,
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+    const elF2: CanvasElement = { ...elF1, id: 'el_f2', x: 20, y: 0 };
+    const elM1: CanvasElement = { ...elF1, id: 'el_m1', defId: pipeM.id, x: 22, y: 0 };
+
+    // 母 vs 母（雖完全重合）不得吸附也不得建立拓撲連線
+    const sameSexSnap = findClosestEndpointSnapPair([elF2], [elF1, elF2], 1, true, scaleCtx, [
+      fittingF,
+    ]);
+    expect(sameSexSnap.targetNode).toBeNull();
+    const recSame = reconcileConnections([elF1, elF2], [], [fittingF], {}, scaleCtx);
+    expect(recSame.connections).toHaveLength(0);
+
+    // 公 vs 母：若 el_f1::cp_2 已佔用，則不得吸附到 cp_2
+    const occ = new Set(['el_f1::cp_2']);
+    const occSnap = findClosestEndpointSnapPair(
+      [elM1],
+      [elF1, elM1],
+      1,
+      true,
+      scaleCtx,
+      [fittingF, pipeM],
+      {},
+      { snapRadiusPx: 20, occupiedCpKeys: occ }
+    );
+    expect(occSnap.targetNode).toBeNull();
+
+    // 未佔用時公接母可正常吸附
+    const freeSnap = findClosestEndpointSnapPair(
+      [elM1],
+      [elF1, elM1],
+      1,
+      true,
+      scaleCtx,
+      [fittingF, pipeM],
+      {},
+      { snapRadiusPx: 20 }
+    );
+    expect(freeSnap.targetNode?.cpId).toBe('cp_2');
+    expect(freeSnap.sourceNode?.cpId).toBe('cp_1');
   });
 });

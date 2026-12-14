@@ -13,6 +13,7 @@ import {
   getInitialPipeLengthM,
   isBlockResizablePipe,
 } from './connectionTopology';
+import { areConnectionGendersCompatible } from './connectionPolarity';
 import { getElementWorldBounds } from './geometry';
 
 export interface SafeViewportWorld {
@@ -251,20 +252,48 @@ export function computeBlockPlacement({
       const freeCps = selCps.filter((cp) => !isCpOccupied(selEl.id, cp.id));
       if (freeCps.length === 0) continue;
 
-      // 優先取出口端／最後一個未配對連接點，與新圖塊第 1 連接點（入口端）精準對齊
-      const targetCp = freeCps[freeCps.length - 1];
-      const sourceCp = probeCps[0];
-      return {
-        rule: 'C_SNAP_CHAIN',
-        x: Number((targetCp.x - sourceCp.x).toFixed(4)),
-        y: Number((targetCp.y - sourceCp.y).toFixed(4)),
-        connection: {
-          targetElId: selEl.id,
-          targetCpId: targetCp.id,
-          sourceCpId: sourceCp.id,
-          snapPointWorld: { x: targetCp.x, y: targetCp.y },
-        },
-      };
+      // 優先從出口端／最後一個未配對連接點起，尋找極性相容（公↔母）且不與他物重疊的配對
+      let fallbackCandidate: BlockPlacementResult | null = null;
+      for (let tIdx = freeCps.length - 1; tIdx >= 0; tIdx -= 1) {
+        const targetCp = freeCps[tIdx];
+        for (let sIdx = 0; sIdx < probeCps.length; sIdx += 1) {
+          const sourceCp = probeCps[sIdx];
+          if (!areConnectionGendersCompatible(targetCp.gender, sourceCp.gender)) {
+            continue;
+          }
+          const candX = Number((targetCp.x - sourceCp.x).toFixed(4));
+          const candY = Number((targetCp.y - sourceCp.y).toFixed(4));
+          const candidateResult: BlockPlacementResult = {
+            rule: 'C_SNAP_CHAIN',
+            x: candX,
+            y: candY,
+            connection: {
+              targetElId: selEl.id,
+              targetCpId: targetCp.id,
+              sourceCpId: sourceCp.id,
+              snapPointWorld: { x: targetCp.x, y: targetCp.y },
+            },
+          };
+          if (!fallbackCandidate) fallbackCandidate = candidateResult;
+
+          // 向內縮 2px 檢查碰撞，排除端點對接接觸（距離為 0）的誤判，同時略過正在對接的基準物件
+          const candBox = makeCenteredBounds(candX + bboxOffsetX, candY + bboxOffsetY);
+          const collidesOther = elements.some((other) => {
+            if (other.id === selEl.id) return false;
+            const otherDef = getDefById(other.defId, customBlocks);
+            if (otherDef?.isFrame) return false;
+            const ob = getElementWorldBounds(other, scaleCtx, customBlocks, blockMetadata);
+            return boundsOverlap(candBox, ob, -2);
+          });
+          if (!collidesOther) {
+            return candidateResult;
+          }
+        }
+      }
+
+      if (fallbackCandidate) {
+        return fallbackCandidate;
+      }
     }
   }
 
