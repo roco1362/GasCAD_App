@@ -1349,6 +1349,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta);
     if (!previewEl) return;
 
+    const effectiveConns = buildEffectiveConnectionsForTopology(
+      st.elements,
+      st.connections,
+      cBlocks,
+      bMeta,
+      sc
+    );
+    const occupiedCpKeys = new Set<string>();
+    for (const edge of effectiveConns) {
+      occupiedCpKeys.add(`${edge.fromElId}::${edge.fromCpId}`);
+      occupiedCpKeys.add(`${edge.toElId}::${edge.toCpId}`);
+    }
+
     const liveSnap = getActiveDeviceProfile().snap;
     const pairRes = findClosestEndpointSnapPair(
       [previewEl],
@@ -1362,6 +1375,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         snapRadiusPx: liveSnap.objectPairSnapRadiusPx,
         showRadiusPx: liveSnap.nearbyShowRadiusPx,
         midpointTiePenaltyPx: liveSnap.midpointTiePenaltyPx,
+        occupiedCpKeys,
       }
     );
     setNearbyNodes(pairRes.nearby);
@@ -1416,6 +1430,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     // 以新置入圖塊自身的自製接續點（connectionPoints）與畫布既有圖塊接續點進行點對點重合對接（不自動改角度／翻轉）
     const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta)!;
 
+    const effectiveConns = buildEffectiveConnectionsForTopology(
+      st.elements,
+      st.connections,
+      cBlocks,
+      bMeta,
+      sc
+    );
+    const occupiedCpKeys = new Set<string>();
+    for (const edge of effectiveConns) {
+      occupiedCpKeys.add(`${edge.fromElId}::${edge.fromCpId}`);
+      occupiedCpKeys.add(`${edge.toElId}::${edge.toCpId}`);
+    }
+
     const pairRes = findClosestEndpointSnapPair(
       [previewEl],
       st.elements,
@@ -1428,6 +1455,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         snapRadiusPx: liveSnap.objectPairSnapRadiusPx,
         showRadiusPx: liveSnap.nearbyShowRadiusPx,
         midpointTiePenaltyPx: liveSnap.midpointTiePenaltyPx,
+        occupiedCpKeys,
       }
     );
 
@@ -2706,6 +2734,23 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         tentativeMoving.push({ ...el, x: orig.x + dx, y: orig.y + dy });
       }
 
+      const movingIdSet = new Set(tentativeMoving.map((el) => el.id));
+      const stationaryEls = st.elements.filter((el) => !movingIdSet.has(el.id));
+      const stationaryConns = buildEffectiveConnectionsForTopology(
+        stationaryEls,
+        st.connections.filter(
+          (edge) => !movingIdSet.has(edge.fromElId) && !movingIdSet.has(edge.toElId)
+        ),
+        cBlocks,
+        bMeta,
+        sc
+      );
+      const occupiedCpKeys = new Set<string>();
+      for (const edge of stationaryConns) {
+        occupiedCpKeys.add(`${edge.fromElId}::${edge.fromCpId}`);
+        occupiedCpKeys.add(`${edge.toElId}::${edge.toCpId}`);
+      }
+
       const pairRes = findClosestEndpointSnapPair(
         tentativeMoving,
         st.elements,
@@ -2714,7 +2759,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         sc,
         cBlocks,
         bMeta,
-        pairSnapOpts
+        {
+          ...pairSnapOpts,
+          occupiedCpKeys,
+        }
       );
       setNearbyNodes(pairRes.nearby);
       setMovingSnapNodes(pairRes.nearbyMoving);

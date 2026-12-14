@@ -9,6 +9,7 @@ import type {
 } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
 import type { BlockConnectionEdge } from '../types/project';
+import { areConnectionGendersCompatible } from './connectionPolarity';
 import { getElementLabelPose, localToWorld } from './geometry';
 import { metersToPx, pxToMeters } from './scale';
 
@@ -343,10 +344,20 @@ function makeEdgeKey(aEl: string, aCp: string, bEl: string, bCp: string): string
   return left < right ? `${left}<->${right}` : `${right}<->${left}`;
 }
 
+/** 收集所有已建立接續連線之端點鍵（format: `${elId}::${cpId}`） */
+export function buildOccupiedCpKeys(connections: BlockConnectionEdge[]): Set<string> {
+  const keys = new Set<string>();
+  for (const edge of connections) {
+    keys.add(`${edge.fromElId}::${edge.fromCpId}`);
+    keys.add(`${edge.toElId}::${edge.toCpId}`);
+  }
+  return keys;
+}
+
 /**
  * 雙重保險合併有效拓撲連線（供管段變長與固定端判定共用）：
  * 1. 保險層一：保留既有的持久化雙向接續紀錄（`connections`）中雙方物件與接續點皆存在之連線；
- * 2. 保險層二：即時比對畫布所有物件接續點的世界座標，凡距離 <= `tolerancePx`（預設 1.5px ≈ 0.4mm）者
+ * 2. 保險層二：即時比對畫布所有物件接續點的世界座標，凡距離 <= `tolerancePx`（預設 1.5px ≈ 0.4mm）且極性相容者
  *    自動補齊為相連管件，確保微調貼齊或舊檔載入之黏附管件在管段變長時絕不脫落。
  */
 export function buildEffectiveConnectionsForTopology(
@@ -392,6 +403,7 @@ export function buildEffectiveConnectionsForTopology(
       const [elBId, ptsB] = entries[j];
       for (const ptA of ptsA) {
         for (const ptB of ptsB) {
+          if (!areConnectionGendersCompatible(ptA.gender, ptB.gender)) continue;
           if (Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y) > tolerancePx) continue;
           const key = makeEdgeKey(elAId, ptA.id, elBId, ptB.id);
           if (seenKeys.has(key)) continue;
@@ -413,7 +425,7 @@ export function buildEffectiveConnectionsForTopology(
 
 /**
  * 依據目前畫布元件實際世界座標，清理無效或已拉開脫離的拓撲邊，
- * 並為 `movedElIds` 與其他元件重合（距離 <= tolerancePx）的接續點建立新接續邊。
+ * 並為 `movedElIds` 與其他元件重合（距離 <= tolerancePx）且極性相容的接續點建立新接續邊。
  */
 export function reconcileConnections(
   elements: CanvasElement[],
@@ -481,6 +493,7 @@ export function reconcileConnections(
       for (const [dstId, dstPts] of cpWorldByEl.entries()) {
         if (dstId === srcId) continue;
         for (const dstPt of dstPts.values()) {
+          if (!areConnectionGendersCompatible(srcPt.gender, dstPt.gender)) continue;
           const dist = Math.hypot(srcPt.x - dstPt.x, srcPt.y - dstPt.y);
           if (dist > tolerancePx) continue;
           const key = makeEdgeKey(srcId, srcPt.id, dstId, dstPt.id);

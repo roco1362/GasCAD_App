@@ -92,6 +92,19 @@ export function normalizeConnectionGender(
 }
 
 /**
+ * 判斷兩個接續點極性是否相容（公 ↔ 母相吸、同性相斥；任一方未設定極性時向後相容允許對接）
+ */
+export function areConnectionGendersCompatible(
+  a?: ConnectionGender,
+  b?: ConnectionGender
+): boolean {
+  if ((a === 'male' || a === 'female') && (b === 'male' || b === 'female')) {
+    return a !== b;
+  }
+  return true;
+}
+
+/**
  * 為單一圖塊的 connectionPoints 補齊缺少的 gender 屬性（不覆寫使用者已手動設定的極性）
  */
 export function ensureConnectionPointGenders(

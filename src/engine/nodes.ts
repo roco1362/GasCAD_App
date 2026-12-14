@@ -2,6 +2,7 @@ import { getDefById } from '../data/blocks';
 import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
 import { getElementConnectionWorldPoints } from './connectionTopology';
+import { areConnectionGendersCompatible } from './connectionPolarity';
 import { localToWorld } from './geometry';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 
@@ -268,6 +269,27 @@ export interface NodeSnapRadiusOptions {
   showRadiusPx?: number;
   /** 端點／接續點優先於中點的微小加權補償（螢幕 px） */
   midpointTiePenaltyPx?: number;
+  /** 已被佔用的接續點鍵集合（`${elId}::${cpId}`），拖曳吸附時略過 */
+  occupiedCpKeys?: Set<string>;
+}
+
+function canNodesSnap(
+  mNode: SnapNode,
+  tNode: SnapNode,
+  occupiedCpKeys?: Set<string>
+): boolean {
+  if (occupiedCpKeys) {
+    if (mNode.kind === 'connection' && mNode.cpId && occupiedCpKeys.has(`${mNode.elId}::${mNode.cpId}`)) {
+      return false;
+    }
+    if (tNode.kind === 'connection' && tNode.cpId && occupiedCpKeys.has(`${tNode.elId}::${tNode.cpId}`)) {
+      return false;
+    }
+  }
+  if (mNode.kind === 'connection' && tNode.kind === 'connection') {
+    return areConnectionGendersCompatible(mNode.gender, tNode.gender);
+  }
+  return true;
 }
 
 export function findNearbyAndSnapNode(
@@ -377,12 +399,14 @@ export function findClosestEndpointSnapPair(
     targetNodes.push(...nodes);
   }
 
-  // 收集雙方彼此接近（<= showRadius）的靜止節點與移動節點
+  // 收集雙方彼此接近（<= showRadius）且極性／空閒相容的靜止節點與移動節點
+  const occupiedCpKeys = snapOpts?.occupiedCpKeys;
   const nearby: SnapNode[] = [];
   const rawNearbyMoving: SnapNode[] = [];
 
   for (const tNode of targetNodes) {
     for (const mNode of movingNodes) {
+      if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
       if (Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y) <= showRadius) {
         nearby.push(tNode);
         break;
@@ -392,6 +416,7 @@ export function findClosestEndpointSnapPair(
 
   for (const mNode of movingNodes) {
     for (const tNode of targetNodes) {
+      if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
       if (Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y) <= showRadius) {
         rawNearbyMoving.push(mNode);
         break;
@@ -411,13 +436,14 @@ export function findClosestEndpointSnapPair(
     };
   }
 
-  // 掃描所有「移動端點/中點 ↔ 靜止端點/中點」組合，嚴格取吸附半徑內距離最近的唯一配對
+  // 掃描所有「移動端點/中點 ↔ 靜止端點/中點」相容組合，嚴格取吸附半徑內距離最近的唯一配對
   let bestSource: SnapNode | null = null;
   let bestTarget: SnapNode | null = null;
   let bestScore = Infinity;
 
   for (const mNode of movingNodes) {
     for (const tNode of targetNodes) {
+      if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
       const d = Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y);
       if (d >= snapRadius) continue;
       const penalty =
