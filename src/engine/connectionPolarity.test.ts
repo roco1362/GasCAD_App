@@ -10,7 +10,7 @@ import {
 } from './connectionPolarity';
 import { computePipeResizeWithTopology, getElementConnectionWorldPoints, reconcileConnections } from './connectionTopology';
 import { doElementPrimitivesIntersect } from './dragIntersections';
-import { findClosestEndpointSnapPair, getElementNodes } from './nodes';
+import { findClosestEndpointSnapPair, findNearbyAndSnapNode, getElementNodes } from './nodes';
 
 describe('connectionPolarity', () => {
   it('直管類（isResizablePipe 或直管名稱）兩端預設為公（male）', () => {
@@ -623,5 +623,203 @@ describe('connectionPolarity', () => {
     expect(nextLeft.x).toBeCloseTo(leftElbow.x, 2);
     expect(nextRight.x - rightElbow.x).toBeCloseTo(res.delta!.x, 2);
     expect(nextDown.x - downPipe.x).toBeCloseTo(res.delta!.x, 2);
+  });
+
+  it('自檢 3：開關(2母) → 短接(4公) → 三通(3母) → 管段(2公) → 彎頭(2母) 連續 5 顆自動接龍吸附不斷開', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    const sw2F: CustomBlockRecord = {
+      id: 'blk_sw2f',
+      name: '開關',
+      category: 'PE',
+      svgTemplate: '<line x1="-15" y1="0" x2="15" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -15, y: 0, gender: 'female' },
+        { id: 'cp_2', x: 15, y: 0, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const cross4M: CustomBlockRecord = {
+      id: 'blk_cross4m',
+      name: '短接',
+      category: 'PE',
+      svgTemplate:
+        '<line x1="-10" y1="0" x2="10" y2="0" stroke="red" /><line x1="0" y1="-10" x2="0" y2="10" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -10, y: 0, gender: 'male' },
+        { id: 'cp_2', x: 10, y: 0, gender: 'male' },
+        { id: 'cp_3', x: 0, y: -10, gender: 'male' },
+        { id: 'cp_4', x: 0, y: 10, gender: 'male' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const tee3F: CustomBlockRecord = {
+      id: 'blk_tee3f',
+      name: '三通',
+      category: 'PE',
+      svgTemplate:
+        '<line x1="-12" y1="0" x2="12" y2="0" stroke="red" /><line x1="0" y1="0" x2="0" y2="12" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -12, y: 0, gender: 'female' },
+        { id: 'cp_2', x: 12, y: 0, gender: 'female' },
+        { id: 'cp_3', x: 0, y: 12, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const pipe2M: CustomBlockRecord = {
+      id: 'blk_pipe2m',
+      name: 'PE直管',
+      category: 'PE',
+      isResizablePipe: true,
+      svgTemplate: '<line x1="-20" y1="0" x2="20" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -20, y: 0, gender: 'male' },
+        { id: 'cp_2', x: 20, y: 0, gender: 'male' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const elbow2F: CustomBlockRecord = {
+      id: 'blk_elbow2f',
+      name: '90度彎頭',
+      category: 'PE',
+      svgTemplate:
+        '<line x1="-10" y1="0" x2="0" y2="0" stroke="red" /><line x1="0" y1="0" x2="0" y2="10" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -10, y: 0, gender: 'female' },
+        { id: 'cp_2', x: 0, y: 10, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const cBlocks = [sw2F, cross4M, tee3F, pipe2M, elbow2F];
+    const safeViewport = {
+      center: { x: 0, y: 0 },
+      bounds: { minX: -500, maxX: 500, minY: -500, maxY: 500 },
+    };
+    const makePlaced = (
+      id: string,
+      defId: string,
+      x: number,
+      y: number,
+      extra: Partial<CanvasElement> = {}
+    ): CanvasElement => ({
+      id,
+      defId,
+      x,
+      y,
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+      ...extra,
+    });
+
+    const elements: CanvasElement[] = [makePlaced('el_1', sw2F.id, 0, 0)];
+    const sequence = [cross4M.id, tee3F.id, pipe2M.id, elbow2F.id];
+    for (let i = 0; i < sequence.length; i += 1) {
+      const prevEl = elements[elements.length - 1];
+      const placement = computeBlockPlacement({
+        defId: sequence[i],
+        elements,
+        connections: [],
+        selectedIds: [prevEl.id],
+        safeViewport,
+        scaleCtx,
+        customBlocks: cBlocks,
+      });
+      expect(placement.rule).toBe('C_SNAP_CHAIN');
+      expect(placement.connection?.targetElId).toBe(prevEl.id);
+      elements.push(
+        makePlaced(`el_${i + 2}`, sequence[i], placement.x, placement.y, {
+          angle: placement.angle ?? 0,
+          flipX: Boolean(placement.flipX),
+          flipY: Boolean(placement.flipY),
+        })
+      );
+    }
+    expect(elements).toHaveLength(5);
+  });
+
+  it('自檢 6：findNearbyAndSnapNode 於管段端點拖曳時，僅吸附相反極性且未佔用之接續點', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    const fittingMix: CustomBlockRecord = {
+      id: 'blk_fit_mix',
+      name: '雙口接頭',
+      category: 'PE',
+      svgTemplate: '<line x1="-20" y1="0" x2="20" y2="0" stroke="red" />',
+      connectionPoints: [
+        { id: 'cp_m', x: -20, y: 0, gender: 'male' },
+        { id: 'cp_f_occ', x: 0, y: 0, gender: 'female' },
+        { id: 'cp_f_free', x: 20, y: 0, gender: 'female' },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const elTarget: CanvasElement = {
+      id: 'el_target',
+      defId: fittingMix.id,
+      x: 0,
+      y: 0,
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+    const occupied = new Set<string>(['el_target::cp_f_occ']);
+
+    // 靠近同性 male 端點 (-20, 0) 時不可吸附
+    const nearMale = findNearbyAndSnapNode(
+      { x: -18, y: 0 },
+      [elTarget],
+      1,
+      true,
+      scaleCtx,
+      [fittingMix],
+      new Set(),
+      {},
+      { snapRadiusPx: 28, sourceGender: 'male', occupiedCpKeys: occupied }
+    );
+    expect(nearMale.snap).toBeNull();
+
+    // 靠近已佔用的 female 端點 (0, 0) 時不可吸附
+    const nearOcc = findNearbyAndSnapNode(
+      { x: 1, y: 0 },
+      [elTarget],
+      1,
+      true,
+      scaleCtx,
+      [fittingMix],
+      new Set(),
+      {},
+      { snapRadiusPx: 10, sourceGender: 'male', occupiedCpKeys: occupied }
+    );
+    expect(nearOcc.snap).toBeNull();
+
+    // 靠近空閒的 female 端點 (20, 0) 時順利磁吸
+    const nearFree = findNearbyAndSnapNode(
+      { x: 15, y: 0 },
+      [elTarget],
+      1,
+      true,
+      scaleCtx,
+      [fittingMix],
+      new Set(),
+      {},
+      { snapRadiusPx: 28, sourceGender: 'male', occupiedCpKeys: occupied }
+    );
+    expect(nearFree.snap?.cpId).toBe('cp_f_free');
   });
 });

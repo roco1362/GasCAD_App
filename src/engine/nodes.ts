@@ -1,5 +1,10 @@
 import { getDefById } from '../data/blocks';
-import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
+import type {
+  BlockAttributesConfig,
+  ConnectionGender,
+  CustomBlockRecord,
+  ScaleContext,
+} from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
 import { getElementConnectionWorldPoints } from './connectionTopology';
 import { areConnectionGendersCompatible } from './connectionPolarity';
@@ -294,6 +299,8 @@ export interface NodeSnapRadiusOptions {
   midpointTiePenaltyPx?: number;
   /** 已被佔用的接續點鍵集合（`${elId}::${cpId}`），拖曳吸附時略過 */
   occupiedCpKeys?: Set<string>;
+  /** 拖曳端點之極性（提供時，findNearbyAndSnapNode 僅吸附相反極性之接續點） */
+  sourceGender?: ConnectionGender;
 }
 
 function canNodesSnap(
@@ -338,6 +345,21 @@ export function findNearbyAndSnapNode(
     if (excludeIds.has(other.id)) continue;
     const nodes = getElementNodes(other, scaleCtx, customBlocks, blockMetadata);
     for (const n of nodes) {
+      if (n.kind === 'connection') {
+        if (
+          snapOpts?.occupiedCpKeys &&
+          n.cpId &&
+          snapOpts.occupiedCpKeys.has(`${n.elId}::${n.cpId}`)
+        ) {
+          continue;
+        }
+        if (
+          snapOpts?.sourceGender &&
+          !areConnectionGendersCompatible(snapOpts.sourceGender, n.gender)
+        ) {
+          continue;
+        }
+      }
       const d = Math.hypot(n.x - worldPt.x, n.y - worldPt.y);
       if (d <= showRadius) nearby.push(n);
       if (snapEnabled && d < snapRadius) {
