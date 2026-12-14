@@ -46,21 +46,34 @@ describe('Undo / Redo 無限歷史堆疊與選取狀態／接龍基準還原', (
   });
 
   it('Undo 與 Redo 精準還原當時的 selectedIds 與 lastAnchoredBlockId，且僅在新編輯時清空 Redo 堆疊', () => {
+    const cBlocks = [
+      {
+        id: 'blk_elbow_hist',
+        name: '90度彎頭',
+        category: 'PE' as const,
+        svgTemplate: '<line x1="-10" y1="0" x2="10" y2="0" stroke="red" />',
+        connectionPoints: [
+          { id: 'cp_1', x: -10, y: 0, gender: 'female' as const },
+          { id: 'cp_2', x: 10, y: 0, gender: 'female' as const },
+        ],
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ];
     const st = useEditorStore.getState();
-    const el1 = st.createAndAddElement('draw_line', 0, 0, [], {}, true, true);
+    const el1 = st.createAndAddElement(cBlocks[0].id, 0, 0, cBlocks, {}, true, true);
     expect(useEditorStore.getState().selectedIds).toEqual([el1.id]);
     expect(useEditorStore.getState().lastAnchoredBlockId).toBe(el1.id);
 
-    const el2 = useEditorStore.getState().createAndAddElement('draw_line', 50, 0, [], {}, true, true);
+    const el2 = useEditorStore.getState().createAndAddElement(cBlocks[0].id, 50, 0, cBlocks, {}, true, true);
     expect(useEditorStore.getState().selectedIds).toEqual([el2.id]);
     expect(useEditorStore.getState().lastAnchoredBlockId).toBe(el2.id);
 
     // 對 el2 旋轉 30° 與鏡射，各寫入一筆快照
-    useEditorStore.getState().rotateSelected(30);
+    useEditorStore.getState().rotateSelected(30, cBlocks);
     expect(useEditorStore.getState().elements.find((e) => e.id === el2.id)?.angle).toBe(30);
     expect(useEditorStore.getState().selectedIds).toEqual([el2.id]);
 
-    useEditorStore.getState().flipSelected('X');
+    useEditorStore.getState().flipSelected('X', cBlocks);
     expect(useEditorStore.getState().elements.find((e) => e.id === el2.id)?.flipX).toBe(true);
     expect(useEditorStore.getState().selectedIds).toEqual([el2.id]);
     expect(useEditorStore.getState().lastAnchoredBlockId).toBe(el2.id);
