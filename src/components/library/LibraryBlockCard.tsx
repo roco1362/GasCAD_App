@@ -286,7 +286,7 @@ export function LibraryBlockCard({
           onOpenContextMenu(resolvedEntryId, def.id, e.clientX, e.clientY);
         }
       }}
-      className={`lib-card-item group relative rounded-xl border bg-white hover:border-blue-400 hover:shadow-sm ${
+      className={`lib-card-item group relative rounded-xl hover:shadow-sm ${
         disableNativeDrag ? 'touch-lib-card' : ''
       } ${
         inBottomDock
@@ -296,10 +296,12 @@ export function LibraryBlockCard({
         inBottomDock ? 'w-[52px] h-[52px]' : inExpandedRow ? 'w-14 h-14' : 'lib-card-square'
       } ${
         isMergeTarget
-          ? 'border-indigo-500 ring-2 ring-indigo-400 bg-indigo-50/40 scale-[1.04]'
+          ? 'border-2 border-indigo-500 ring-2 ring-indigo-400 bg-indigo-50/40 scale-[1.04]'
           : isExpandedGroup
-            ? 'border-indigo-500 ring-2 ring-indigo-300'
-            : 'border-slate-200'
+            ? 'border-2 border-indigo-500 ring-2 ring-indigo-300 bg-amber-50/40'
+            : isGroupCard
+              ? 'border-2 border-amber-400 bg-amber-50/40 hover:border-amber-500'
+              : 'border border-slate-200 bg-white hover:border-blue-400'
       } ${
         isDragging
           ? inBottomDock
