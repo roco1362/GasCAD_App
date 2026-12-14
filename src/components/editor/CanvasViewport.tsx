@@ -138,6 +138,7 @@ type InteractionMode =
   | 'RESIZE_LINE'
   | 'RESIZE_CURVE'
   | 'ROTATE_EL'
+  | 'ENDPOINT_PENDING'
   | 'DRAG_LINEAR_LABEL'
   | 'DRAG_LEADER_ELBOW'
   | 'DRAG_LEADER_TEXT'
@@ -167,6 +168,8 @@ interface PointerInteractionRef {
   resizeElId: string | null;
   resizeSide: 1 | 2;
   resizeCurveHandle: '1' | '2' | 'ctrl';
+  endpointPendingKind: 'PIPE' | 'LINE' | 'CURVE';
+  endpointAxisUnit: Point;
   rotatePivotWorld: Point;
   rotateStartPointerAngleDeg: number;
   rotateStartElAngleDeg: number;
@@ -583,6 +586,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     resizeElId: null,
     resizeSide: 2,
     resizeCurveHandle: 'ctrl',
+    endpointPendingKind: 'PIPE',
+    endpointAxisUnit: { x: 1, y: 0 },
     rotatePivotWorld: { x: 0, y: 0 },
     rotateStartPointerAngleDeg: 0,
     rotateStartElAngleDeg: 0,
@@ -1963,37 +1968,31 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // 0. 畫布旋轉控制柄（未鎖定且旋轉未鎖定時顯示；支援單指拖曳即時旋轉並連動三向吸附）
-    const rotateHandle = target?.closest?.('[data-rotate-handle]');
-    if (rotateHandle && st.selectedIds.length > 0) {
-      const rotatable = st.elements.filter(
-        (el) => st.selectedIds.includes(el.id) && !el.locked && !el.rotationLocked
+    const initEndpointRotateState = (targetEl: CanvasElement) => {
+      const pivotInfo = findTransformPivotForElement(
+        targetEl,
+        st.connections,
+        cBlocks,
+        bMeta,
+        sc
       );
-      if (rotatable.length > 0) {
-        let pivotWorld: Point;
-        if (rotatable.length === 1) {
-          const pivotInfo = findTransformPivotForElement(
-            rotatable[0],
-            st.connections,
-            cBlocks,
-            bMeta,
-            sc
-          );
-          pivotWorld = { x: pivotInfo.worldPt.x, y: pivotInfo.worldPt.y };
-        } else {
-          const union = getUnionBounds(rotatable, sc, cBlocks, bMeta);
-          pivotWorld = union
-            ? { x: (union.minX + union.maxX) / 2, y: (union.minY + union.maxY) / 2 }
-            : { x: rotatable[0].x, y: rotatable[0].y };
-        }
-        const startPtrAngle =
-          (Math.atan2(worldPt.y - pivotWorld.y, worldPt.x - pivotWorld.x) * 180) / Math.PI;
-        const startElAngle = rotatable[0].angle || 0;
+      const pivotWorld = { x: pivotInfo.worldPt.x, y: pivotInfo.worldPt.y };
+      const startPtrAngle =
+        (Math.atan2(worldPt.y - pivotWorld.y, worldPt.x - pivotWorld.x) * 180) / Math.PI;
+      const startElAngle = targetEl.angle || 0;
+      inter.rotatePivotWorld = pivotWorld;
+      inter.rotateStartPointerAngleDeg = startPtrAngle;
+      inter.rotateStartElAngleDeg = startElAngle;
+      inter.rotateLastAppliedAngleDeg = startElAngle;
+    };
+
+    // 0. 一般圖塊端點／接續點旋轉控制（未鎖定且旋轉未鎖定時顯示，優先於整體移動）
+    const blockRotateNode = target?.closest?.('[data-block-rotate-endpoint]');
+    if (blockRotateNode && st.selectedIds.length === 1) {
+      const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
+      if (targetEl && !targetEl.locked && !targetEl.rotationLocked) {
+        initEndpointRotateState(targetEl);
         inter.mode = 'ROTATE_EL';
-        inter.rotatePivotWorld = pivotWorld;
-        inter.rotateStartPointerAngleDeg = startPtrAngle;
-        inter.rotateStartElAngleDeg = startElAngle;
-        inter.rotateLastAppliedAngleDeg = startElAngle;
         inter.dragMoved = false;
         inter.historyPushed = false;
         try {
@@ -2005,50 +2004,128 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // A. 可伸縮管線端點手把（僅 isResizablePipe 且已解鎖拉伸 stretchUnlocked === true 時顯示與作動）
+    // A. 可伸縮管線端點手把（依 rotationLocked / stretchUnlocked 決定旋轉、拉伸或方向分流）
     const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
     if (pipeHandle && st.selectedIds.length === 1) {
       const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
-      if (targetEl && !targetEl.locked && targetEl.stretchUnlocked) {
-        inter.mode = 'RESIZE_PIPE';
-        inter.resizeElId = targetEl.id;
-        inter.resizeSide = pipeHandle.getAttribute('data-pipe-resize-side') === '1' ? 1 : 2;
-        inter.dragMoved = false;
-        inter.historyPushed = false;
-        inter.loopWarned = false;
-        svg.setPointerCapture(e.pointerId);
-        return;
+      if (targetEl && !targetEl.locked) {
+        const canRotate = !targetEl.rotationLocked;
+        const canStretch = Boolean(targetEl.stretchUnlocked);
+        if (canRotate || canStretch) {
+          const side: 1 | 2 = pipeHandle.getAttribute('data-pipe-resize-side') === '1' ? 1 : 2;
+          inter.resizeElId = targetEl.id;
+          inter.resizeSide = side;
+          inter.dragMoved = false;
+          inter.historyPushed = false;
+          inter.loopWarned = false;
+          if (canRotate && !canStretch) {
+            initEndpointRotateState(targetEl);
+            inter.mode = 'ROTATE_EL';
+          } else if (!canRotate && canStretch) {
+            inter.mode = 'RESIZE_PIPE';
+          } else {
+            initEndpointRotateState(targetEl);
+            const def = getDefById(targetEl.defId, cBlocks);
+            const cps = def ? getElementConnectionWorldPoints(targetEl, def, sc, bMeta) : [];
+            let axisUnit: Point = { x: 1, y: 0 };
+            if (cps.length >= 2) {
+              const fixedPt = side === 1 ? cps[1] : cps[0];
+              const movingPt = side === 1 ? cps[0] : cps[1];
+              const len = Math.hypot(movingPt.x - fixedPt.x, movingPt.y - fixedPt.y);
+              if (len > 1e-3) {
+                axisUnit = { x: (movingPt.x - fixedPt.x) / len, y: (movingPt.y - fixedPt.y) / len };
+              }
+            }
+            inter.endpointPendingKind = 'PIPE';
+            inter.endpointAxisUnit = axisUnit;
+            inter.startClient = { x: e.clientX, y: e.clientY };
+            inter.startWorld = worldPt;
+            inter.mode = 'ENDPOINT_PENDING';
+          }
+          svg.setPointerCapture(e.pointerId);
+          return;
+        }
       }
     }
 
-    // B. 獨立直線端點手把（已解鎖拉伸時作動）
+    // B. 獨立直線端點手把（依 rotationLocked / stretchUnlocked 決定旋轉、拉伸或方向分流）
     const lineHandle = target?.closest?.('[data-line-resize-side]');
     if (lineHandle && st.selectedIds.length === 1) {
       const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
-      if (targetEl && !targetEl.locked && targetEl.stretchUnlocked) {
-        inter.mode = 'RESIZE_LINE';
-        inter.resizeElId = targetEl.id;
-        inter.resizeSide = lineHandle.getAttribute('data-line-resize-side') === '1' ? 1 : 2;
-        inter.dragMoved = false;
-        inter.historyPushed = false;
-        svg.setPointerCapture(e.pointerId);
-        return;
+      if (targetEl && !targetEl.locked) {
+        const canRotate = !targetEl.rotationLocked;
+        const canStretch = Boolean(targetEl.stretchUnlocked);
+        if (canRotate || canStretch) {
+          const side: 1 | 2 = lineHandle.getAttribute('data-line-resize-side') === '1' ? 1 : 2;
+          inter.resizeElId = targetEl.id;
+          inter.resizeSide = side;
+          inter.dragMoved = false;
+          inter.historyPushed = false;
+          if (canRotate && !canStretch) {
+            initEndpointRotateState(targetEl);
+            inter.mode = 'ROTATE_EL';
+          } else if (!canRotate && canStretch) {
+            inter.mode = 'RESIZE_LINE';
+          } else {
+            initEndpointRotateState(targetEl);
+            const p1 = localToWorld(targetEl, targetEl.x1 ?? -40, targetEl.y1 ?? 0);
+            const p2 = localToWorld(targetEl, targetEl.x2 ?? 40, targetEl.y2 ?? 0);
+            const fixedPt = side === 1 ? p2 : p1;
+            const movingPt = side === 1 ? p1 : p2;
+            const len = Math.hypot(movingPt.x - fixedPt.x, movingPt.y - fixedPt.y);
+            inter.endpointPendingKind = 'LINE';
+            inter.endpointAxisUnit =
+              len > 1e-3
+                ? { x: (movingPt.x - fixedPt.x) / len, y: (movingPt.y - fixedPt.y) / len }
+                : { x: 1, y: 0 };
+            inter.startClient = { x: e.clientX, y: e.clientY };
+            inter.startWorld = worldPt;
+            inter.mode = 'ENDPOINT_PENDING';
+          }
+          svg.setPointerCapture(e.pointerId);
+          return;
+        }
       }
     }
 
-    // B2. 曲線端點與彎曲中點手把（已解鎖拉伸時作動）
+    // B2. 曲線端點與彎曲中點手把
     const curveHandle = target?.closest?.('[data-curve-handle]');
     if (curveHandle && st.selectedIds.length === 1) {
       const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
-      if (targetEl && !targetEl.locked && targetEl.stretchUnlocked) {
+      if (targetEl && !targetEl.locked) {
         const rawHandle = curveHandle.getAttribute('data-curve-handle');
-        inter.mode = 'RESIZE_CURVE';
-        inter.resizeElId = targetEl.id;
-        inter.resizeCurveHandle = rawHandle === '1' ? '1' : rawHandle === '2' ? '2' : 'ctrl';
-        inter.dragMoved = false;
-        inter.historyPushed = false;
-        svg.setPointerCapture(e.pointerId);
-        return;
+        const handleKind: '1' | '2' | 'ctrl' =
+          rawHandle === '1' ? '1' : rawHandle === '2' ? '2' : 'ctrl';
+        const canRotate = !targetEl.rotationLocked && handleKind !== 'ctrl';
+        const canStretch = Boolean(targetEl.stretchUnlocked);
+        if (canRotate || canStretch) {
+          inter.resizeElId = targetEl.id;
+          inter.resizeCurveHandle = handleKind;
+          inter.dragMoved = false;
+          inter.historyPushed = false;
+          if (canRotate && !canStretch) {
+            initEndpointRotateState(targetEl);
+            inter.mode = 'ROTATE_EL';
+          } else if (!canRotate && canStretch) {
+            inter.mode = 'RESIZE_CURVE';
+          } else {
+            initEndpointRotateState(targetEl);
+            const { p1, p2 } = getDrawCurveMetrics(targetEl);
+            const fixedPt = handleKind === '1' ? p2 : p1;
+            const movingPt = handleKind === '1' ? p1 : p2;
+            const len = Math.hypot(movingPt.x - fixedPt.x, movingPt.y - fixedPt.y);
+            inter.endpointPendingKind = 'CURVE';
+            inter.endpointAxisUnit =
+              len > 1e-3
+                ? { x: (movingPt.x - fixedPt.x) / len, y: (movingPt.y - fixedPt.y) / len }
+                : { x: 1, y: 0 };
+            inter.startClient = { x: e.clientX, y: e.clientY };
+            inter.startWorld = worldPt;
+            inter.mode = 'ENDPOINT_PENDING';
+          }
+          svg.setPointerCapture(e.pointerId);
+          return;
+        }
       }
     }
 
@@ -2961,6 +3038,27 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         y2: endPt.y,
       });
       return;
+    }
+
+    // 6.5. 當旋轉與拉伸同時解鎖時，依初期拖曳方向（>= 6px）鎖定該次手勢為「拉伸」或「旋轉」
+    if (inter.mode === 'ENDPOINT_PENDING') {
+      if (Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) < 6) {
+        return;
+      }
+      const dx = worldPt.x - inter.startWorld.x;
+      const dy = worldPt.y - inter.startWorld.y;
+      const axial = Math.abs(dx * inter.endpointAxisUnit.x + dy * inter.endpointAxisUnit.y);
+      const perp = Math.abs(-dx * inter.endpointAxisUnit.y + dy * inter.endpointAxisUnit.x);
+      if (axial >= perp) {
+        inter.mode =
+          inter.endpointPendingKind === 'PIPE'
+            ? 'RESIZE_PIPE'
+            : inter.endpointPendingKind === 'LINE'
+              ? 'RESIZE_LINE'
+              : 'RESIZE_CURVE';
+      } else {
+        inter.mode = 'ROTATE_EL';
+      }
     }
 
     // 7. 拉伸獨立直線端點（維持三向角度約束 + 節點／網格點磁性吸附）
@@ -4233,6 +4331,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       blockMetadata={blockMetadata}
                       connections={connections}
                       endpointSizeScale={endpointSizeScale}
+                      zoom={zoom}
                     />
                   )}
                 </g>
@@ -4284,6 +4383,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       blockMetadata={blockMetadata}
                       connections={connections}
                       endpointSizeScale={endpointSizeScale}
+                      zoom={zoom}
                     />
                   )}
                 </g>
@@ -4498,6 +4598,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       blockMetadata={blockMetadata}
                       connections={connections}
                       endpointSizeScale={endpointSizeScale}
+                      zoom={zoom}
                     />
                   )}
                 </g>
@@ -4520,70 +4621,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 />
               </g>
             )}
-
-            {/* 畫布旋轉控制柄：僅於物件未鎖定且旋轉未鎖定（!el.rotationLocked）時顯示於物件正下方，避免與上方懸浮工具列重疊 */}
-            {!transformPreview &&
-              selectedElements.length > 0 &&
-              (() => {
-                const rotatable = selectedElements.filter((el) => {
-                  if (el.locked || el.rotationLocked) return false;
-                  const def = getDefById(el.defId, customBlocks);
-                  return !def?.isFrame;
-                });
-                if (rotatable.length === 0) return null;
-                const union = getUnionBounds(rotatable, scaleCtx, customBlocks, blockMetadata);
-                if (!union) return null;
-                const invZoom = 1 / Math.max(0.35, zoom);
-                const cx = (union.minX + union.maxX) / 2;
-                const stemStartY = union.maxY + 2 * invZoom;
-                const handleY = union.maxY + 24 * invZoom;
-                const rVis = 8.5 * invZoom;
-                const rHit = 17 * invZoom;
-                return (
-                  <g className="no-print">
-                    <line
-                      x1={cx}
-                      y1={stemStartY}
-                      x2={cx}
-                      y2={handleY - rVis}
-                      stroke="#2563eb"
-                      strokeWidth={1.4 * invZoom}
-                      strokeDasharray={`${3 * invZoom} ${2 * invZoom}`}
-                      className="pointer-events-none"
-                    />
-                    <circle
-                      cx={cx}
-                      cy={handleY}
-                      r={rHit}
-                      fill="transparent"
-                      data-rotate-handle="true"
-                      style={{ cursor: 'grab' }}
-                    />
-                    <circle
-                      cx={cx}
-                      cy={handleY}
-                      r={rVis}
-                      fill="#ffffff"
-                      stroke="#2563eb"
-                      strokeWidth={1.6 * invZoom}
-                      className="pointer-events-none"
-                    />
-                    <path
-                      d={`M ${cx - 3.6 * invZoom} ${handleY - 1.2 * invZoom} A ${3.8 * invZoom} ${3.8 * invZoom} 0 1 1 ${cx + 2.8 * invZoom} ${handleY + 2.6 * invZoom}`}
-                      fill="none"
-                      stroke="#2563eb"
-                      strokeWidth={1.5 * invZoom}
-                      strokeLinecap="round"
-                      className="pointer-events-none"
-                    />
-                    <polygon
-                      points={`${cx + 3.6 * invZoom},${handleY - 2.6 * invZoom} ${cx + 4.4 * invZoom},${handleY + 0.6 * invZoom} ${cx + 1.3 * invZoom},${handleY - 0.3 * invZoom}`}
-                      fill="#2563eb"
-                      className="pointer-events-none"
-                    />
-                  </g>
-                );
-              })()}
 
             {/* 縮放 / 位移 / 旋轉 即時半透明幽靈預覽（Ghost Preview） */}
             {transformPreview &&
@@ -5852,15 +5889,16 @@ interface SingleOverlayProps {
   blockMetadata: Record<string, BlockAttributesConfig>;
   connections: BlockConnectionEdge[];
   endpointSizeScale?: number;
+  zoom?: number;
 }
 
-function getEndpointVisualMetrics(lineWidth: number, endpointScale = 1) {
-  // 視覺端點外徑依線粗與全域「端點顯示大小」設定等比例放大，且點擊熱區不小於顯示半徑
+function getEndpointVisualMetrics(lineWidth: number, endpointScale = 1, zoom = 1) {
+  // 端點視覺半徑放大 2 倍（2x），透明觸控感應半徑至少達螢幕 48px 直徑（>= 視覺直徑 2.8 倍）
   const safeW = Math.max(1.2, lineWidth);
   const scale = Math.max(1.0, Math.min(2.5, endpointScale));
-  const strokeWidth = Math.max(0.6, Number((safeW * 0.36 * scale).toFixed(2)));
-  const radius = Math.max(0.8, Number(((safeW - (safeW * 0.36) / 2) * scale).toFixed(2)));
-  const hitRadius = Math.max(9, safeW * 3, radius + 6);
+  const strokeWidth = Math.max(1.0, Number((safeW * 0.45 * scale).toFixed(2)));
+  const radius = Math.max(1.6, Number(((safeW - (safeW * 0.36) / 2) * scale * 2).toFixed(2)));
+  const hitRadius = Math.max(24 / Math.max(0.4, zoom), Number((radius * 2.8).toFixed(2)));
   return { radius, strokeWidth, hitRadius };
 }
 
@@ -5882,9 +5920,14 @@ function SingleElementOverlay({
   blockMetadata,
   connections,
   endpointSizeScale = 1.5,
+  zoom = 1,
 }: SingleOverlayProps) {
   const def = getDefById(el.defId, customBlocks);
   if (!def) return null;
+  const canRotateEndpoint = !el.rotationLocked;
+  const canStretchEndpoint = Boolean(el.stretchUnlocked);
+  const showInteractiveEndpoints =
+    isSingleSelected && !el.locked && (canRotateEndpoint || canStretchEndpoint);
 
   // 封閉區域填色面：僅顯示細虛線選取輪廓，不額外添加永久邊框線
   if (el.defId === 'draw_fill_region') {
@@ -5903,12 +5946,12 @@ function SingleElementOverlay({
     );
   }
 
-  // 獨立直線：僅顯示高亮與端點伸縮手把（懸停端點時醒目發光提示，不變更鼠標圖樣）
+  // 獨立直線：僅顯示高亮與端點伸縮／旋轉手把
   if (el.defId === 'draw_line') {
     const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
     const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
     const lineW = el.strokeWidth || 2.2;
-    const ep = getEndpointVisualMetrics(lineW, endpointSizeScale);
+    const ep = getEndpointVisualMetrics(lineW, endpointSizeScale, zoom);
     const h1 = hoveredHandleKey === 'line-1';
     const h2 = hoveredHandleKey === 'line-2';
     return (
@@ -5924,7 +5967,7 @@ function SingleElementOverlay({
           strokeLinecap="round"
           className="pointer-events-none"
         />
-        {isSingleSelected && !el.locked && Boolean(el.stretchUnlocked) && (
+        {showInteractiveEndpoints && (
           <>
             <circle
               cx={p1.x}
@@ -5988,7 +6031,7 @@ function SingleElementOverlay({
   if (el.defId === 'draw_curve') {
     const { p1, p2, ctrl, mid } = getDrawCurveMetrics(el);
     const lineW = el.strokeWidth || 2.2;
-    const ep = getEndpointVisualMetrics(lineW, endpointSizeScale);
+    const ep = getEndpointVisualMetrics(lineW, endpointSizeScale, zoom);
     const midR = Math.max(ep.radius + 0.6, 2.8);
     const h1 = hoveredHandleKey === 'curve-1';
     const h2 = hoveredHandleKey === 'curve-2';
@@ -6005,7 +6048,7 @@ function SingleElementOverlay({
           strokeLinecap="round"
           className="pointer-events-none"
         />
-        {isSingleSelected && !el.locked && Boolean(el.stretchUnlocked) && (
+        {showInteractiveEndpoints && (
           <>
             <line
               x1={p1.x}
@@ -6074,33 +6117,37 @@ function SingleElementOverlay({
               className="pointer-events-none"
             />
 
-            {/* 曲線中點彎度控制手把（直接位於曲線上 B(0.5)，拖曳即可即時調彎） */}
-            <circle
-              cx={mid.x}
-              cy={mid.y}
-              r={Math.max(ep.hitRadius + 2, 11)}
-              fill="transparent"
-              data-curve-handle="ctrl"
-            />
-            {hc && (
-              <circle
-                cx={mid.x}
-                cy={mid.y}
-                r={midR + 4.5}
-                fill="#f59e0b"
-                fillOpacity={0.28}
-                className="pointer-events-none"
-              />
+            {/* 曲線中點彎度控制手把（僅於解鎖拉伸時顯示，拖曳即可即時調彎） */}
+            {canStretchEndpoint && (
+              <>
+                <circle
+                  cx={mid.x}
+                  cy={mid.y}
+                  r={Math.max(ep.hitRadius + 2, 11)}
+                  fill="transparent"
+                  data-curve-handle="ctrl"
+                />
+                {hc && (
+                  <circle
+                    cx={mid.x}
+                    cy={mid.y}
+                    r={midR + 4.5}
+                    fill="#f59e0b"
+                    fillOpacity={0.28}
+                    className="pointer-events-none"
+                  />
+                )}
+                <circle
+                  cx={mid.x}
+                  cy={mid.y}
+                  r={hc ? midR + 1.2 : midR}
+                  fill={hc ? '#fef3c7' : '#ffffff'}
+                  stroke="#d97706"
+                  strokeWidth={hc ? ep.strokeWidth * 1.45 : Math.max(1.1, ep.strokeWidth * 1.15)}
+                  className="pointer-events-none"
+                />
+              </>
             )}
-            <circle
-              cx={mid.x}
-              cy={mid.y}
-              r={hc ? midR + 1.2 : midR}
-              fill={hc ? '#fef3c7' : '#ffffff'}
-              stroke="#d97706"
-              strokeWidth={hc ? ep.strokeWidth * 1.45 : Math.max(1.1, ep.strokeWidth * 1.15)}
-              className="pointer-events-none"
-            />
           </>
         )}
       </g>
@@ -6124,7 +6171,7 @@ function SingleElementOverlay({
       : connections;
     const anchorInfo = resolvePipeFixedEndIndex(el, effectiveConns, p1.id, p2.id);
     const lineW = getPipeLineWidth(el.defId, el.strokeWidth);
-    const ep = getEndpointVisualMetrics(lineW, endpointSizeScale);
+    const ep = getEndpointVisualMetrics(lineW, endpointSizeScale, zoom);
     const h1 = hoveredHandleKey === 'pipe-1';
     const h2 = hoveredHandleKey === 'pipe-2';
     const midX = (p1.x + p2.x) / 2;
@@ -6155,7 +6202,7 @@ function SingleElementOverlay({
             </text>
           </g>
         )}
-        {isSingleSelected && !el.locked && Boolean(el.stretchUnlocked) && (
+        {showInteractiveEndpoints && (
           <>
             <circle
               cx={p1.x}
@@ -6239,20 +6286,44 @@ function SingleElementOverlay({
     }
     return false;
   });
-  if (visibleNodes.length === 0) return null;
-  const ep = getEndpointVisualMetrics(el.strokeWidth || 2, endpointSizeScale);
+
+  const canRotateBlockNode = isSingleSelected && !el.locked && canRotateEndpoint && !def.isFrame;
+  let interactiveNodes = visibleNodes;
+  if (interactiveNodes.length === 0 && canRotateBlockNode) {
+    const b = getUnionBounds([el], scaleCtx, customBlocks, blockMetadata);
+    if (b) {
+      const midY = (b.minY + b.maxY) / 2;
+      interactiveNodes = [
+        { x: b.minX, y: midY, kind: 'endpoint' as const },
+        { x: b.maxX, y: midY, kind: 'endpoint' as const },
+      ];
+    }
+  }
+  if (interactiveNodes.length === 0) return null;
+  const ep = getEndpointVisualMetrics(el.strokeWidth || 2, endpointSizeScale, zoom);
   return (
-    <g className="no-print pointer-events-none">
-      {visibleNodes.map((n, idx) => (
-        <circle
-          key={`${n.kind}-${n.cpId || idx}`}
-          cx={n.x}
-          cy={n.y}
-          r={n.kind === 'connection' ? ep.radius + 0.6 : ep.radius}
-          fill={n.kind === 'connection' ? '#ecfdf5' : '#ffffff'}
-          stroke={n.kind === 'connection' ? '#10b981' : '#2563eb'}
-          strokeWidth={Math.max(1.1, ep.strokeWidth)}
-        />
+    <g className="no-print">
+      {interactiveNodes.map((n, idx) => (
+        <g key={`${n.kind}-${n.cpId || idx}`}>
+          {canRotateBlockNode && (
+            <circle
+              cx={n.x}
+              cy={n.y}
+              r={ep.hitRadius}
+              fill="transparent"
+              data-block-rotate-endpoint="true"
+            />
+          )}
+          <circle
+            cx={n.x}
+            cy={n.y}
+            r={n.kind === 'connection' ? ep.radius + 0.6 : ep.radius}
+            fill={n.kind === 'connection' ? '#ecfdf5' : '#ffffff'}
+            stroke={n.kind === 'connection' ? '#10b981' : '#2563eb'}
+            strokeWidth={Math.max(1.1, ep.strokeWidth)}
+            className="pointer-events-none"
+          />
+        </g>
       ))}
     </g>
   );
