@@ -1,7 +1,8 @@
 import { getDefById } from '../data/blocks';
-import type { CustomBlockRecord, ScaleContext } from '../types/block';
+import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { MarqueeMode } from '../types/interaction';
+import { getElementConnectionWorldPoints } from './connectionTopology';
 import { evalQuadBezier, getElementWorldBounds, localToWorld } from './geometry';
 import { getPolygonLocalVertices } from './polygon';
 import { pointInPolygon } from './regionFiller';
@@ -161,6 +162,98 @@ export function selectElementsByMarquee(
       } else {
         hits.push(el.id);
       }
+    }
+  }
+
+  return hits;
+}
+
+/**
+ * 不規則套索多邊形選取（Freehand Lasso Selection）：
+ * - 將軌跡首尾自動連成閉合多邊形，以 Ray-Casting（pointInPolygon）檢查物件中心點、
+ *   對外接續點或關鍵端點是否落於套索多邊形內部，避免誤選旁邊擦邊的無關管線。
+ * - 背景圖框（isFrame）需四個角點皆被完整包覆才選取，防止在圖框內圈選時誤選整張圖框。
+ */
+export function selectElementsByLasso(
+  elements: CanvasElement[],
+  lassoPoints: Point[],
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
+): string[] {
+  if (lassoPoints.length < 3) return [];
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of lassoPoints) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+
+  const hits: string[] = [];
+
+  for (const el of elements) {
+    const def = getDefById(el.defId, customBlocks);
+    const eb = getElementWorldBounds(el, scaleCtx, customBlocks);
+    if (eb.maxX < minX || eb.minX > maxX || eb.maxY < minY || eb.minY > maxY) {
+      continue;
+    }
+
+    if (def?.isFrame) {
+      const corners: Point[] = [
+        { x: eb.minX, y: eb.minY },
+        { x: eb.maxX, y: eb.minY },
+        { x: eb.maxX, y: eb.maxY },
+        { x: eb.minX, y: eb.maxY },
+      ];
+      if (corners.every((c) => pointInPolygon(c, lassoPoints))) {
+        hits.push(el.id);
+      }
+      continue;
+    }
+
+    const candidatePts: Point[] = [
+      { x: (eb.minX + eb.maxX) * 0.5, y: (eb.minY + eb.maxY) * 0.5 },
+      { x: el.x, y: el.y },
+    ];
+
+    const cps = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+    for (const cp of cps) {
+      candidatePts.push({ x: cp.x, y: cp.y });
+    }
+
+    if (el.defId === 'draw_line') {
+      candidatePts.push(localToWorld(el, el.x1 ?? -40, el.y1 ?? 0));
+      candidatePts.push(localToWorld(el, el.x2 ?? 40, el.y2 ?? 0));
+    } else if (el.defId === 'draw_curve') {
+      const p1 = localToWorld(el, el.x1 ?? -40, el.y1 ?? 0);
+      const p2 = localToWorld(el, el.x2 ?? 40, el.y2 ?? 0);
+      const ctrl = localToWorld(el, el.cx ?? 0, el.cy ?? -28);
+      candidatePts.push(p1, p2, evalQuadBezier(p1, ctrl, p2, 0.5));
+    } else if (el.defId === 'draw_polygon') {
+      const verts = getPolygonLocalVertices(el);
+      for (const v of verts) {
+        candidatePts.push(localToWorld(el, v.x, v.y));
+      }
+    } else if (
+      el.defId === 'draw_fill_region' &&
+      Array.isArray(el.fillContours) &&
+      el.fillContours.length > 0
+    ) {
+      for (const v of el.fillContours[0]) {
+        candidatePts.push(localToWorld(el, v.x, v.y));
+      }
+    } else if (def?.isScalablePipe) {
+      const half = getPipeHalfPx(el, false, scaleCtx);
+      candidatePts.push(localToWorld(el, -half, 0), localToWorld(el, half, 0));
+    }
+
+    if (candidatePts.some((pt) => pointInPolygon(pt, lassoPoints))) {
+      hits.push(el.id);
     }
   }
 

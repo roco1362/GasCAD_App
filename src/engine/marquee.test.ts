@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CanvasElement } from '../types/element';
-import { buildMarqueeRect, selectElementsByMarquee } from './marquee';
+import { buildMarqueeRect, selectElementsByLasso, selectElementsByMarquee } from './marquee';
 
 const scaleCtx = { scaleCm: 1, scaleM: 1 };
 
@@ -47,5 +47,24 @@ describe('AutoCAD 雙向框選', () => {
     expect(rect.mode).toBe('CROSSING');
     const hits = selectElementsByMarquee([insideLine, partialLine], rect, scaleCtx);
     expect(hits).toEqual(['inside', 'partial']);
+  });
+
+  it('不規則套索選取（selectElementsByLasso）：凹多邊形精準繞過無關線段，僅選取圈內目標', () => {
+    const targetA = makeLine('target_a', 15, 15, 35, 15);
+    const targetB = makeLine('target_b', 15, 75, 35, 75);
+    const bypassLine = makeLine('bypass_mid', 70, 45, 90, 45);
+    // 凹 C 字形套索：包住左上 (targetA) 與左下 (targetB)，刻意繞開右側中間的 bypassLine
+    const concaveLasso = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 50, y: 30 },
+      { x: 10, y: 30 },
+      { x: 10, y: 60 },
+      { x: 50, y: 60 },
+      { x: 50, y: 95 },
+      { x: 0, y: 95 },
+    ];
+    const hits = selectElementsByLasso([targetA, targetB, bypassLine], concaveLasso, scaleCtx);
+    expect(hits).toEqual(['target_a', 'target_b']);
   });
 });
