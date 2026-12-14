@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BlockDef, CustomBlockRecord } from '../types/block';
+import type { BlockAttributesConfig, BlockDef, CustomBlockRecord } from '../types/block';
 import {
   classifyBlockConnectionGenders,
   ensureConnectionPointGenders,
@@ -86,18 +86,20 @@ describe('connectionPolarity', () => {
           { id: 'cp_1', x: -10, y: 0 },
           { id: 'cp_2', x: 10, y: 0 },
         ],
+        createdAt: '2026-01-01T00:00:00.000Z',
       },
     ];
+    const blockMetadata: Record<string, BlockAttributesConfig> = {
+      pe_elbow_90: {
+        connectionPoints: [
+          { id: 'cp_1', x: 0, y: -10 },
+          { id: 'cp_2', x: 10, y: 0 },
+        ],
+      },
+    };
     const payload = {
       customBlocks,
-      blockMetadata: {
-        pe_elbow_90: {
-          connectionPoints: [
-            { id: 'cp_1', x: 0, y: -10 },
-            { id: 'cp_2', x: 10, y: 0 },
-          ],
-        },
-      },
+      blockMetadata,
     };
 
     const migrated = migrateLibraryConnectionGenders(payload, builtinDefs);
