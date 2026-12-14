@@ -233,7 +233,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [secondaryBarOpen, selectedElements.length, lastSnapChainSession]);
+  }, [secondaryBarOpen, selectedIds.length, lastSnapChainSession]);
 
   useEffect(() => {
     setLineUnit(defaultDimUnit);
