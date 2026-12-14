@@ -541,25 +541,73 @@ export function BlockConnectionEditorModal({
     if (e.button !== 0) return;
     const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
 
-    // 手機版／觸控「單點鎖點」：改為按住拖曳預覽（準星上移 50px 避開手指遮擋）→ 放開手指才正式落點
-    if (toolMode === 'PICK' && isTouch) {
+    const updateTouchPreviewAt = (clientX: number, clientY: number) => {
+      const targetClientY = clientY - 50;
+      const localPt = clientToLocal(clientX, targetClientY);
+      if (!localPt) return;
+      const screenPt = clientToContainerScreen(clientX, targetClientY);
+      if (screenPt) setCursorScreen(screenPt);
+
+      if (toolMode === 'PICK') {
+        const { geom, cpId } = findNearestSnap(localPt, true);
+        setCursorLocal(geom ? { x: geom.x, y: geom.y } : localPt);
+        setSnappedGeom(cpId ? null : geom);
+        setHoveredCpId(cpId);
+        setHoveredRefCpId(null);
+        return;
+      }
+
+      if (toolMode === 'MIDPOINT_2PT') {
+        const { geom } = findNearestSnap(localPt, true);
+        setCursorLocal(geom ? { x: geom.x, y: geom.y } : localPt);
+        setSnappedGeom(geom);
+        setHoveredCpId(null);
+        setHoveredRefCpId(null);
+        return;
+      }
+
+      if (toolMode === 'TRI_AXIS') {
+        if (!triAxisRefPt) {
+          const { geom, cpId } = findNearestSnap(localPt, true);
+          const hitCp = cpId ? points.find((p) => p.id === cpId) : null;
+          setCursorLocal(
+            hitCp
+              ? { x: hitCp.x, y: hitCp.y }
+              : geom
+                ? { x: geom.x, y: geom.y }
+                : localPt
+          );
+          setHoveredRefCpId(cpId);
+          setSnappedGeom(cpId ? null : geom);
+          setHoveredCpId(null);
+        } else {
+          lastTriAxisCursorRef.current = localPt;
+          const proj = projectPointToTriAxis(triAxisRefPt, localPt, {
+            stepMm: 1,
+            overrideDistanceMm: parsedTriAxisDistance,
+          });
+          setCursorLocal(proj.snappedPoint);
+          setSnappedGeom(null);
+          setHoveredCpId(null);
+          setHoveredRefCpId(null);
+        }
+      }
+    };
+
+    // 手機版／觸控統一採用「按住滑動磁吸預覽（準星上移 50px 避開手指）→ 放開才確認選取／建立」
+    if (
+      isTouch &&
+      (toolMode === 'PICK' || toolMode === 'MIDPOINT_2PT' || toolMode === 'TRI_AXIS')
+    ) {
       e.preventDefault();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
         // ignore
       }
-      const targetClientY = e.clientY - 50;
-      const localPt = clientToLocal(e.clientX, targetClientY);
-      if (!localPt) return;
-      const screenPt = clientToContainerScreen(e.clientX, targetClientY);
-      const { geom, cpId } = findNearestSnap(localPt, true);
       touchPickRef.current = { pointerId: e.pointerId };
       setTouchPickActive(true);
-      setCursorLocal(geom ? { x: geom.x, y: geom.y } : localPt);
-      if (screenPt) setCursorScreen(screenPt);
-      setSnappedGeom(cpId ? null : geom);
-      setHoveredCpId(cpId);
+      updateTouchPreviewAt(e.clientX, e.clientY);
       return;
     }
 
@@ -666,12 +714,46 @@ export function BlockConnectionEditorModal({
       const localPt = clientToLocal(e.clientX, targetClientY);
       if (!localPt) return;
       const screenPt = clientToContainerScreen(e.clientX, targetClientY);
-      const { geom, cpId } = findNearestSnap(localPt, true);
-      setCursorLocal(geom ? { x: geom.x, y: geom.y } : localPt);
       if (screenPt) setCursorScreen(screenPt);
-      setSnappedGeom(cpId ? null : geom);
-      setHoveredCpId(cpId);
-      setHoveredRefCpId(null);
+
+      if (toolMode === 'PICK') {
+        const { geom, cpId } = findNearestSnap(localPt, true);
+        setCursorLocal(geom ? { x: geom.x, y: geom.y } : localPt);
+        setSnappedGeom(cpId ? null : geom);
+        setHoveredCpId(cpId);
+        setHoveredRefCpId(null);
+      } else if (toolMode === 'MIDPOINT_2PT') {
+        const { geom } = findNearestSnap(localPt, true);
+        setCursorLocal(geom ? { x: geom.x, y: geom.y } : localPt);
+        setSnappedGeom(geom);
+        setHoveredCpId(null);
+        setHoveredRefCpId(null);
+      } else if (toolMode === 'TRI_AXIS') {
+        if (!triAxisRefPt) {
+          const { geom, cpId } = findNearestSnap(localPt, true);
+          const hitCp = cpId ? points.find((p) => p.id === cpId) : null;
+          setCursorLocal(
+            hitCp
+              ? { x: hitCp.x, y: hitCp.y }
+              : geom
+                ? { x: geom.x, y: geom.y }
+                : localPt
+          );
+          setHoveredRefCpId(cpId);
+          setSnappedGeom(cpId ? null : geom);
+          setHoveredCpId(null);
+        } else {
+          lastTriAxisCursorRef.current = localPt;
+          const proj = projectPointToTriAxis(triAxisRefPt, localPt, {
+            stepMm: 1,
+            overrideDistanceMm: parsedTriAxisDistance,
+          });
+          setCursorLocal(proj.snappedPoint);
+          setSnappedGeom(null);
+          setHoveredCpId(null);
+          setHoveredRefCpId(null);
+        }
+      }
       return;
     }
 
@@ -727,22 +809,64 @@ export function BlockConnectionEditorModal({
       const targetClientY = e.clientY - 50;
       const localPt = clientToLocal(e.clientX, targetClientY);
       if (localPt) {
-        const { geom, cpId } = findNearestSnap(localPt, true);
-        if (cpId) {
-          setPoints((prev) => {
-            const next = prev.filter((p) => p.id !== cpId);
-            if (selectedCpId === cpId) {
-              setSelectedCpId(next[0]?.id ?? null);
-            }
-            return next;
-          });
-        } else {
-          const targetPt = geom ? { x: geom.x, y: geom.y } : localPt;
-          addConnectionPoint(targetPt);
+        if (toolMode === 'PICK') {
+          const { geom, cpId } = findNearestSnap(localPt, true);
+          if (cpId) {
+            setPoints((prev) => {
+              const next = prev.filter((p) => p.id !== cpId);
+              if (selectedCpId === cpId) {
+                setSelectedCpId(next[0]?.id ?? null);
+              }
+              return next;
+            });
+          } else {
+            const targetPt = geom ? { x: geom.x, y: geom.y } : localPt;
+            addConnectionPoint(targetPt);
+          }
+        } else if (toolMode === 'MIDPOINT_2PT') {
+          const { geom } = findNearestSnap(localPt, true);
+          const picked = geom ? { x: geom.x, y: geom.y } : localPt;
+          if (!midpointFirstPt) {
+            setMidpointFirstPt(picked);
+          } else {
+            const mid: Point = {
+              x: (midpointFirstPt.x + picked.x) / 2,
+              y: (midpointFirstPt.y + picked.y) / 2,
+            };
+            addConnectionPoint(mid);
+            setMidpointFirstPt(null);
+          }
+        } else if (toolMode === 'TRI_AXIS') {
+          if (!triAxisRefPt) {
+            const { geom, cpId } = findNearestSnap(localPt, true);
+            const hitCp = cpId ? points.find((p) => p.id === cpId) : null;
+            const picked: Point = hitCp
+              ? { x: hitCp.x, y: hitCp.y }
+              : geom
+                ? { x: geom.x, y: geom.y }
+                : localPt;
+            const refPt: Point = {
+              x: Number(picked.x.toFixed(2)),
+              y: Number(picked.y.toFixed(2)),
+            };
+            setTriAxisRefPt(refPt);
+            setTriAxisDistanceInput('');
+            lastTriAxisCursorRef.current = refPt;
+          } else {
+            const proj = projectPointToTriAxis(triAxisRefPt, localPt, {
+              stepMm: 1,
+              overrideDistanceMm: parsedTriAxisDistance,
+            });
+            addConnectionPoint(proj.snappedPoint);
+            setTriAxisRefPt(null);
+            setTriAxisDistanceInput('');
+            lastTriAxisCursorRef.current = null;
+          }
         }
       }
       setSnappedGeom(null);
       setHoveredCpId(null);
+      setHoveredRefCpId(null);
       setCursorLocal(null);
       setCursorScreen(null);
     }
@@ -1019,7 +1143,14 @@ export function BlockConnectionEditorModal({
               }}
               onContextMenu={(e) => e.preventDefault()}
               style={{
-                touchAction: isPanning || toolMode === 'PAN' || toolMode === 'PICK' ? 'none' : 'pan-y',
+                touchAction:
+                  isPanning ||
+                  toolMode === 'PAN' ||
+                  toolMode === 'PICK' ||
+                  toolMode === 'MIDPOINT_2PT' ||
+                  toolMode === 'TRI_AXIS'
+                    ? 'none'
+                    : 'pan-y',
               }}
               className={`w-full h-full block ${
                 isPanning || spacePressed || toolMode === 'PAN'
@@ -1153,57 +1284,66 @@ export function BlockConnectionEditorModal({
                 </g>
               )}
 
-              {/* 手機版按住滑動磁吸準星預覽（上移 50px 避開手指遮擋，放開才建立） */}
-              {touchPickActive && toolMode === 'PICK' && cursorLocal && (() => {
-                const targetX = snappedGeom ? snappedGeom.x : cursorLocal.x;
-                const targetY = snappedGeom ? snappedGeom.y : cursorLocal.y;
-                const crossColor = hoveredCpId
-                  ? '#dc2626'
-                  : snappedGeom
-                    ? snappedGeom.kind === 'endpoint'
-                      ? '#2563eb'
-                      : '#d97706'
-                    : '#059669';
-                const arm = 12 * invZoom;
-                return (
-                  <g className="pointer-events-none">
-                    <circle
-                      cx={targetX}
-                      cy={targetY}
-                      r={13 * invZoom}
-                      fill={crossColor}
-                      fillOpacity={0.12}
-                      stroke={crossColor}
-                      strokeWidth={1.5 * invZoom}
-                      strokeDasharray={snappedGeom || hoveredCpId ? undefined : `${3 * invZoom} ${2 * invZoom}`}
-                    />
-                    <line
-                      x1={targetX - arm}
-                      y1={targetY}
-                      x2={targetX + arm}
-                      y2={targetY}
-                      stroke={crossColor}
-                      strokeWidth={1.4 * invZoom}
-                    />
-                    <line
-                      x1={targetX}
-                      y1={targetY - arm}
-                      x2={targetX}
-                      y2={targetY + arm}
-                      stroke={crossColor}
-                      strokeWidth={1.4 * invZoom}
-                    />
-                    <circle
-                      cx={targetX}
-                      cy={targetY}
-                      r={3.2 * invZoom}
-                      fill={crossColor}
-                      stroke="#ffffff"
-                      strokeWidth={1.2 * invZoom}
-                    />
-                  </g>
-                );
-              })()}
+              {/* 手機版按住滑動磁吸準星預覽（上移 50px 避開手指遮擋，放開才確認） */}
+              {touchPickActive &&
+                (toolMode === 'PICK' || toolMode === 'MIDPOINT_2PT' || toolMode === 'TRI_AXIS') &&
+                cursorLocal &&
+                (() => {
+                  const targetX = snappedGeom ? snappedGeom.x : cursorLocal.x;
+                  const targetY = snappedGeom ? snappedGeom.y : cursorLocal.y;
+                  const crossColor = hoveredCpId
+                    ? '#dc2626'
+                    : hoveredRefCp
+                      ? '#0284c7'
+                      : snappedGeom
+                        ? snappedGeom.kind === 'endpoint'
+                          ? '#2563eb'
+                          : '#d97706'
+                        : '#059669';
+                  const arm = 12 * invZoom;
+                  return (
+                    <g className="pointer-events-none">
+                      <circle
+                        cx={targetX}
+                        cy={targetY}
+                        r={13 * invZoom}
+                        fill={crossColor}
+                        fillOpacity={0.12}
+                        stroke={crossColor}
+                        strokeWidth={1.5 * invZoom}
+                        strokeDasharray={
+                          snappedGeom || hoveredCpId || hoveredRefCp
+                            ? undefined
+                            : `${3 * invZoom} ${2 * invZoom}`
+                        }
+                      />
+                      <line
+                        x1={targetX - arm}
+                        y1={targetY}
+                        x2={targetX + arm}
+                        y2={targetY}
+                        stroke={crossColor}
+                        strokeWidth={1.4 * invZoom}
+                      />
+                      <line
+                        x1={targetX}
+                        y1={targetY - arm}
+                        x2={targetX}
+                        y2={targetY + arm}
+                        stroke={crossColor}
+                        strokeWidth={1.4 * invZoom}
+                      />
+                      <circle
+                        cx={targetX}
+                        cy={targetY}
+                        r={3.2 * invZoom}
+                        fill={crossColor}
+                        stroke="#ffffff"
+                        strokeWidth={1.2 * invZoom}
+                      />
+                    </g>
+                  );
+                })()}
 
               {/* 三向選點第一階段：游標鎖定既有接續點作為參考點的高亮光環 */}
               {hoveredRefCp && (
@@ -1232,6 +1372,16 @@ export function BlockConnectionEditorModal({
                     stroke="#ffffff"
                     strokeWidth={1.4 * invZoom}
                   />
+                  <text
+                    x={midpointFirstPt.x}
+                    y={midpointFirstPt.y - 9 * invZoom}
+                    textAnchor="middle"
+                    fontSize={10 * invZoom}
+                    fontWeight={800}
+                    fill="#1d4ed8"
+                  >
+                    P1
+                  </text>
                   {activeTargetPt && (
                     <>
                       <line
