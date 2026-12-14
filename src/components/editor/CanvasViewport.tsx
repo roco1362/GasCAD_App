@@ -6294,8 +6294,8 @@ function SingleElementOverlay({
     if (b) {
       const midY = (b.minY + b.maxY) / 2;
       interactiveNodes = [
-        { x: b.minX, y: midY, kind: 'endpoint' as const },
-        { x: b.maxX, y: midY, kind: 'endpoint' as const },
+        { x: b.minX, y: midY, kind: 'endpoint' as const, elId: el.id },
+        { x: b.maxX, y: midY, kind: 'endpoint' as const, elId: el.id },
       ];
     }
   }
