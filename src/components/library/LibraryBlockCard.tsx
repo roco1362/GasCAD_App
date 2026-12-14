@@ -11,6 +11,7 @@ export function getActiveLibraryDragDefId(): string | null {
 }
 
 const LEFT_LONG_PRESS_MS = 340;
+const MOBILE_LONG_PRESS_MS = 500;
 
 interface LibraryBlockCardProps {
   def: BlockDef;
@@ -43,6 +44,7 @@ interface LibraryBlockCardProps {
   onDragStartBlock: (entryId: string, defId: string, sourceGroupId?: string) => void;
   onDragEndBlock: () => void;
   onLongPressGroup?: (groupId: string, cardRect: DOMRect) => void;
+  onLongPressSingle?: (entryId: string, defId: string, cardRect: DOMRect) => void;
 }
 
 /**
@@ -50,6 +52,7 @@ interface LibraryBlockCardProps {
  * - 僅保留純白背景與置中放大的圖塊幾何圖形本身（移除所有角標、箭頭、徽章與 Tooltip）
  * - 單擊／觸控輕點（位移 < 8px 且未捲動）：立即放上貼圖區畫布並選取
  * - 長按圖塊群：浮出一列顯示群內全部圖塊
+ * - 手機版長按單一圖塊：開啟圖塊編輯／管理視窗
  * - 桌面拖曳：拖至畫布放置、拖至卡片上下縫隙排序、拖至另一張卡片中央合併成圖塊群
  * - 右鍵：開啟管理選單（設定接續點、編輯屬性、加入／移出／解散圖塊群、設為封面、刪除）
  */
@@ -70,6 +73,7 @@ export function LibraryBlockCard({
   onDragStartBlock,
   onDragEndBlock,
   onLongPressGroup,
+  onLongPressSingle,
 }: LibraryBlockCardProps) {
   const resolvedEntryId = entryId || def.id;
   const isGroupCard = Boolean(groupCount && groupCount >= 2);
@@ -211,26 +215,51 @@ export function LibraryBlockCard({
           };
         }
 
-        if (e.button === 0 && isGroupCard && onLongPressGroup) {
+        if (e.button === 0 && ((isGroupCard && onLongPressGroup) || (!isGroupCard && onLongPressSingle))) {
           leftHoldTriggeredRef.current = false;
           leftPressStartRef.current = { x: e.clientX, y: e.clientY };
           clearLeftHold();
-          const holdMs = e.pointerType === 'touch' ? 420 : LEFT_LONG_PRESS_MS;
+          const scroller = getScrollParent();
+          const startScrollLeft = scroller?.scrollLeft ?? 0;
+          const startScrollTop = scroller?.scrollTop ?? 0;
+          const holdMs = inBottomDock || e.pointerType === 'touch' ? MOBILE_LONG_PRESS_MS : LEFT_LONG_PRESS_MS;
           leftHoldTimerRef.current = setTimeout(() => {
-            if (isScrollingRef?.current || suppressTapRef?.current) return;
+            const curScroller = getScrollParent();
+            const scrollDeltaX = curScroller ? Math.abs(curScroller.scrollLeft - startScrollLeft) : 0;
+            const scrollDeltaY = curScroller ? Math.abs(curScroller.scrollTop - startScrollTop) : 0;
+            if (isScrollingRef?.current || scrollDeltaX >= 4 || scrollDeltaY >= 4) {
+              return;
+            }
             leftHoldTriggeredRef.current = true;
+            if (suppressTapRef) {
+              suppressTapRef.current = true;
+              setTimeout(() => {
+                suppressTapRef.current = false;
+              }, 500);
+            }
             tapStartRef.current = null;
             const rect = cardRef.current?.getBoundingClientRect();
-            if (rect) {
+            if (!rect) return;
+            if (isGroupCard && onLongPressGroup) {
               onLongPressGroup(resolvedEntryId, rect);
+            } else if (!isGroupCard && onLongPressSingle) {
+              onLongPressSingle(resolvedEntryId, def.id, rect);
             }
           }, holdMs);
         }
       }}
       onPointerMove={(e) => {
         if (tapStartRef.current && tapStartRef.current.pointerId === e.pointerId) {
-          if (Math.hypot(e.clientX - tapStartRef.current.x, e.clientY - tapStartRef.current.y) >= 8) {
+          const scroller = getScrollParent();
+          const scrollDeltaX = scroller ? Math.abs(scroller.scrollLeft - tapStartRef.current.scrollLeft) : 0;
+          const scrollDeltaY = scroller ? Math.abs(scroller.scrollTop - tapStartRef.current.scrollTop) : 0;
+          if (
+            Math.hypot(e.clientX - tapStartRef.current.x, e.clientY - tapStartRef.current.y) >= 8 ||
+            scrollDeltaX >= 4 ||
+            scrollDeltaY >= 4
+          ) {
             tapStartRef.current.moved = true;
+            clearLeftHold();
           }
         }
         if (!leftPressStartRef.current) return;
