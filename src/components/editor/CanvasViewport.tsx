@@ -107,6 +107,12 @@ import {
   resolveInitialEditableText,
   TEXT_LONG_PRESS_MS,
 } from '../../engine/textQuickEdit';
+import {
+  applyMultiTouchObjectTransform,
+  getTwoFingerAngleDeg,
+  shortestAngleDeltaDeg,
+} from '../../engine/pinchObjectTransform';
+import { bakeElementGeometry } from '../../engine/transformBake';
 import { getActiveDeviceProfile, useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -1138,10 +1144,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const activeTouchesRef = useRef<Map<number, Point>>(new Map());
   const pinchRef = useRef<{
     startDist: number;
+    startAngleDeg: number;
     startZoom: number;
     startMid: Point;
+    startTouches: [Point, Point];
     anchorWorld: Point;
     activated: boolean;
+    targetMode: 'VIEWPORT' | 'OBJECT';
+    baseElements: CanvasElement[] | null;
+    baseSelectedIds: string[];
+    historyPushed: boolean;
+    objectChanged: boolean;
   } | null>(null);
   const multiTouchTapRef = useRef(createMultiFingerTapState());
   const blankDoubleTapRef = useRef<{
@@ -1705,13 +1718,40 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       zoom: st.zoom,
       canvasAngle: st.canvasAngle,
     });
+    const isObjectMode = st.workspaceMode === 'STAMP' && st.selectedIds.length > 0;
     pinchRef.current = {
       startDist: dist,
+      startAngleDeg: getTwoFingerAngleDeg(p1, p2),
       startZoom: st.zoom,
       startMid: { x: midX, y: midY },
+      startTouches: [
+        { x: p1.x, y: p1.y },
+        { x: p2.x, y: p2.y },
+      ],
       anchorWorld,
       activated: false,
+      targetMode: isObjectMode ? 'OBJECT' : 'VIEWPORT',
+      baseElements: isObjectMode ? st.elements : null,
+      baseSelectedIds: isObjectMode ? [...st.selectedIds] : [],
+      historyPushed: false,
+      objectChanged: false,
     };
+  };
+
+  const finalizePinchObjectGesture = () => {
+    const pinch = pinchRef.current;
+    if (!pinch || pinch.targetMode !== 'OBJECT' || !pinch.objectChanged) return;
+    const st = useEditorStore.getState();
+    const libState = useLibraryStore.getState();
+    const cBlocks = libState.customBlocks;
+    const bMeta = libState.blockMetadata;
+    const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+    const idSet = new Set(pinch.baseSelectedIds);
+    const baked = st.elements.map((el) =>
+      idSet.has(el.id) && !el.locked ? bakeElementGeometry(el, sc, cBlocks, bMeta) : el
+    );
+    st.replaceElements(baked);
+    st.reconcileElementConnections(pinch.baseSelectedIds, cBlocks, bMeta);
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -2544,7 +2584,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       clearTextLongPress();
     }
 
-    // 0. 雙指手勢縮放（2 指外撥放大、2 指往內縮小，並同步跟隨雙指中點平移；加上啟動死區以避開 2/3 指輕點復原重做）
+    // 0. 雙指手勢：貼圖區已選取物件時執行「縮放＋旋轉」；未選取物件或非貼圖區時執行「畫布縮放＋平移」（8px 啟動死區避開 2/3 指輕點復原重做）
     if (inter.mode === 'PINCH') {
       const svg = svgRef.current;
       const pinch = pinchRef.current;
@@ -2554,13 +2594,72 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const p2 = pts[1];
         const curDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
         const curMid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+        const maxFingerMovePx = Math.max(
+          Math.hypot(p1.x - pinch.startTouches[0].x, p1.y - pinch.startTouches[0].y),
+          Math.hypot(p2.x - pinch.startTouches[1].x, p2.y - pinch.startTouches[1].y)
+        );
         if (!pinch.activated) {
-          if (!shouldActivatePinchTransform(pinch.startDist, curDist, pinch.startMid, curMid)) {
+          if (
+            !shouldActivatePinchTransform(
+              pinch.startDist,
+              curDist,
+              pinch.startMid,
+              curMid,
+              maxFingerMovePx
+            )
+          ) {
             return;
           }
           pinch.activated = true;
           disqualifyMultiFingerTap(multiTouchTapRef.current);
         }
+
+        if (pinch.targetMode === 'OBJECT' && pinch.baseElements) {
+          if (!useUiStore.getState().isCanvasDraggingElement) {
+            useUiStore.getState().setCanvasDraggingElement(true);
+          }
+          const libState = useLibraryStore.getState();
+          const cBlocks = libState.customBlocks;
+          const bMeta = libState.blockMetadata;
+          const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
+          const scaleFactor = curDist / Math.max(8, pinch.startDist);
+          const deltaAngleDeg = shortestAngleDeltaDeg(
+            pinch.startAngleDeg,
+            getTwoFingerAngleDeg(p1, p2)
+          );
+          const res = applyMultiTouchObjectTransform({
+            baseElements: pinch.baseElements,
+            selectedIds: pinch.baseSelectedIds,
+            scaleFactor,
+            deltaAngleDeg,
+            triAxisLock: st.triAxisLock,
+            scaleCtx: sc,
+            customBlocks: cBlocks,
+            blockMetadata: bMeta,
+          });
+          if (res.changed) {
+            if (!pinch.historyPushed) {
+              st.pushHistory();
+              pinch.historyPushed = true;
+            }
+            pinch.objectChanged = true;
+            st.replaceElements(res.elements);
+            const parts: string[] = [];
+            if (res.scaled && res.scalePercent !== null) {
+              parts.push(`縮放 ${res.scalePercent}%`);
+            }
+            if (res.rotated && res.angleDeg !== null) {
+              parts.push(`角度 ${res.angleDeg}°`);
+            }
+            if (parts.length > 0) {
+              setHudText(parts.join(' · '));
+            }
+          } else if (!pinch.objectChanged) {
+            setHudText('物件已鎖定（縮放／旋轉）');
+          }
+          return;
+        }
+
         const rect = svg.getBoundingClientRect();
         const curLocalX = curMid.x - rect.left;
         const curLocalY = curMid.y - rect.top;
@@ -3736,10 +3835,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         beginPinchFromTouches();
         inter.mode = 'PINCH';
       } else if (activeTouchesRef.current.size === 1) {
+        finalizePinchObjectGesture();
         pinchRef.current = null;
         inter.mode = 'PINCH_SETTLE';
         setHudText(null);
       } else {
+        finalizePinchObjectGesture();
         pinchRef.current = null;
         inter.mode = null;
         setHudText(null);
@@ -4209,10 +4310,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         beginPinchFromTouches();
         inter.mode = 'PINCH';
       } else if (activeTouchesRef.current.size === 1) {
+        finalizePinchObjectGesture();
         pinchRef.current = null;
         inter.mode = 'PINCH_SETTLE';
         setHudText(null);
       } else {
+        finalizePinchObjectGesture();
         pinchRef.current = null;
         inter.mode = null;
         setHudText(null);

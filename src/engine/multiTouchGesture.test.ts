@@ -105,9 +105,10 @@ describe('多指同時輕點復原／重做手勢狀態機（防誤觸與雙指�
     expect(onMultiTouchEnd(stCancel, [], pair, 10080)).toBeNull();
   });
 
-  it('雙指縮放死區判斷正確保護微小抖動並即時放行真實縮放與平移', () => {
-    expect(shouldActivatePinchTransform(100, 103, { x: 50, y: 50 }, { x: 52, y: 51 })).toBe(false);
+  it('雙指縮放死區判斷正確保護微小抖動並即時放行真實縮放、平移與旋轉（8px 門檻）', () => {
+    expect(shouldActivatePinchTransform(100, 103, { x: 50, y: 50 }, { x: 52, y: 51 }, 3)).toBe(false);
     expect(shouldActivatePinchTransform(100, 108, { x: 50, y: 50 }, { x: 50, y: 50 })).toBe(true);
     expect(shouldActivatePinchTransform(100, 100, { x: 50, y: 50 }, { x: 58, y: 50 })).toBe(true);
+    expect(shouldActivatePinchTransform(100, 100, { x: 50, y: 50 }, { x: 50, y: 50 }, 9)).toBe(true);
   });
 });

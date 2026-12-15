@@ -20,22 +20,27 @@ export interface MultiFingerTapConfig {
 export const DEFAULT_MULTI_FINGER_TAP_CONFIG: MultiFingerTapConfig = {
   maxFingerJoinSpreadMs: 140,
   maxTapDurationMs: 320,
-  maxFingerMovePx: 16,
-  maxPinchDeltaPx: 12,
+  maxFingerMovePx: 8,
+  maxPinchDeltaPx: 8,
 };
 
-/** 雙指捏合縮放／平移啟動死區 (px)，避免 2/3 指輕點復原重做時產生微幅畫面抖動 */
-export const PINCH_ACTIVATION_DEADZONE_PX = 5;
+/** 雙指捏合縮放／旋轉／平移啟動死區 (px)，避免 2/3 指輕點復原重做時產生微幅畫面或物件抖動 */
+export const PINCH_ACTIVATION_DEADZONE_PX = 8;
 
 export function shouldActivatePinchTransform(
   startDist: number,
   curDist: number,
   startMid: { x: number; y: number },
-  curMid: { x: number; y: number }
+  curMid: { x: number; y: number },
+  maxFingerMovePx = 0
 ): boolean {
   const distDelta = Math.abs(curDist - startDist);
   const midDelta = Math.hypot(curMid.x - startMid.x, curMid.y - startMid.y);
-  return distDelta > PINCH_ACTIVATION_DEADZONE_PX || midDelta > PINCH_ACTIVATION_DEADZONE_PX;
+  return (
+    distDelta >= PINCH_ACTIVATION_DEADZONE_PX ||
+    midDelta >= PINCH_ACTIVATION_DEADZONE_PX ||
+    maxFingerMovePx >= PINCH_ACTIVATION_DEADZONE_PX
+  );
 }
 
 export interface MultiFingerTapState {
