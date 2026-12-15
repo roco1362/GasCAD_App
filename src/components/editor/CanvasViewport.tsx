@@ -47,10 +47,11 @@ import {
 import { applyCutTouchScreenOffset, resolveCutCursorSnap } from '../../engine/cutCursorSnap';
 import {
   computeLeaderLabelLayout,
-  computeLinearLabelGrabOffsetPx,
+  computeLinearLabelGrabOffset,
   computeLinearLabelLayout,
   estimateLabelTextWidthPx,
   isNonLinearLeaderElement,
+  type LinearLabelGrabOffset,
   projectPointerOntoLinearLabel,
   updateLeaderElbowFromPointer,
   updateLeaderTextFromPointer,
@@ -189,7 +190,7 @@ interface PointerInteractionRef {
   erasedInStroke: boolean;
   overLibrary: boolean;
   startedFromEmptySpace: boolean;
-  labelGrabOffsetPx: number;
+  labelGrabOffset: LinearLabelGrabOffset;
   relativeStartScreen: Point;
   dragPointerType: string;
   lastDragWorld: Point;
@@ -780,7 +781,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     erasedInStroke: false,
     overLibrary: false,
     startedFromEmptySpace: false,
-    labelGrabOffsetPx: 0,
+    labelGrabOffset: { alongPx: 0, normalPx: 0 },
     relativeStartScreen: { x: 0, y: 0 },
     dragPointerType: '',
     lastDragWorld: { x: 0, y: 0 },
@@ -2180,7 +2181,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.startWorld = worldPt;
         inter.dragMoved = false;
         inter.historyPushed = false;
-        inter.labelGrabOffsetPx = computeLinearLabelGrabOffsetPx(worldPt, el, def, sc, bMeta);
+        inter.labelGrabOffset = computeLinearLabelGrabOffset(worldPt, el, def, sc, bMeta);
         if (!useUiStore.getState().isCanvasDraggingElement) {
           useUiStore.getState().setCanvasDraggingElement(true);
         }
@@ -3652,14 +3653,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         def,
         sc,
         bMeta,
-        inter.labelGrabOffsetPx
+        inter.labelGrabOffset
       );
       st.updateElementById(el.id, {
         labelPosRatio: next.labelPosRatio,
         labelSide: next.labelSide,
+        labelNormalOffsetPx: next.labelNormalOffsetPx,
       });
       setHudText(
-        `沿線位置 ${Math.round(next.labelPosRatio * 100)}% · ${next.labelSide === -1 ? '上側' : '下側'}`
+        next.labelNormalOffsetPx === 0
+          ? `沿線位置 ${Math.round(next.labelPosRatio * 100)}% · ${next.labelSide === -1 ? '上側貼齊' : '下側貼齊'}`
+          : `沿線位置 ${Math.round(next.labelPosRatio * 100)}% · 線外偏移 ${next.labelNormalOffsetPx > 0 ? '+' : ''}${Math.round(next.labelNormalOffsetPx)}px`
       );
       return;
     }
@@ -4786,7 +4790,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                             WebkitUserSelect: 'none',
                             userSelect: 'none',
                           }}
-                          className={isSingleUnlocked ? 'no-print cursor-ew-resize' : 'no-print'}
+                          className={isSingleUnlocked ? 'no-print cursor-move' : 'no-print'}
                         />
                         <text
                           x={0}
@@ -4803,7 +4807,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                             WebkitUserSelect: 'none',
                             userSelect: 'none',
                           }}
-                          className={isSingleUnlocked ? 'cursor-ew-resize select-none' : 'select-none'}
+                          className={isSingleUnlocked ? 'cursor-move select-none' : 'select-none'}
                           dangerouslySetInnerHTML={{
                             __html: buildLabelSvgInnerHtml(labelText, 0, linearLayout.fontSize),
                           }}

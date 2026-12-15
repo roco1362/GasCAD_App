@@ -3,6 +3,7 @@ import { getDefById } from '../data/blocks';
 import type { CanvasElement } from '../types/element';
 import {
   computeLeaderLabelLayout,
+  computeLinearLabelGrabOffset,
   computeLinearLabelLayout,
   computeLinearLabelNormalBaselineY,
   isLinearLabelElement,
@@ -90,13 +91,41 @@ describe('線型圖塊文字平行自動對齊、沿線滑動與線寬安全間�
     expect(flipped.labelPosRatio).toBeCloseTo(0.25, 3);
     expect(flipped.labelSide).toBe(1);
 
-    // 拉超過右端點極遠，夾緊在最大比例 1.25
-    const clampedRight = projectPointerOntoLinearLabel({ x: 999, y: 80 }, el, lineDef, DEFAULT_SCALE);
-    expect(clampedRight.labelPosRatio).toBe(1.25);
+    // 拉超過右端點與左端點外，允許自由滑出線段端點之外（不受限於 [-0.25, 1.25]）
+    const outRight = projectPointerOntoLinearLabel({ x: 300, y: 80 }, el, lineDef, DEFAULT_SCALE);
+    expect(outRight.labelPosRatio).toBeCloseTo(1.5, 3);
 
-    // 拉超過左端點極遠，夾緊在最小比例 -0.25
-    const clampedLeft = projectPointerOntoLinearLabel({ x: -999, y: 80 }, el, lineDef, DEFAULT_SCALE);
-    expect(clampedLeft.labelPosRatio).toBe(-0.25);
+    const outLeft = projectPointerOntoLinearLabel({ x: -100, y: 80 }, el, lineDef, DEFAULT_SCALE);
+    expect(outLeft.labelPosRatio).toBeCloseTo(-0.5, 3);
+
+    // 2D 拖曳可自由往法線方向拉離管線外，拉回接近標準貼線距離時自動磁吸回 labelNormalOffsetPx = 0
+    const grab = computeLinearLabelGrabOffset({ x: 100, y: 88 }, el, lineDef, DEFAULT_SCALE);
+    const pulledAway = projectPointerOntoLinearLabel(
+      { x: 100, y: 38 },
+      el,
+      lineDef,
+      DEFAULT_SCALE,
+      {},
+      grab
+    );
+    expect(pulledAway.labelNormalOffsetPx).toBeLessThan(-30);
+    const layoutPulled = computeLinearLabelLayout(
+      { ...el, ...pulledAway },
+      lineDef,
+      DEFAULT_SCALE
+    );
+    expect(layoutPulled.textCenterWorld.y).toBeCloseTo(38, 0);
+
+    const snappedNear = projectPointerOntoLinearLabel(
+      { x: 100, y: 90 },
+      el,
+      lineDef,
+      DEFAULT_SCALE,
+      {},
+      grab
+    );
+    expect(snappedNear.labelNormalOffsetPx).toBe(0);
+    expect(snappedNear.labelSide).toBe(-1);
   });
 
   it('依管線線寬動態維持上下兩側對稱不壓線安全間距', () => {
