@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { getDefById } from '../data/blocks';
 import type { CanvasElement } from '../types/element';
+import {
+  buildLiveGeometricConnections,
+  getElementConnectionWorldPoints,
+} from './connectionTopology';
 import {
   applyMultiTouchObjectTransform,
   getTwoFingerAngleDeg,
@@ -151,6 +156,69 @@ describe('pinchObjectTransform（貼圖區雙指物件縮放與旋轉）', () =>
     expect(res.elements[1].scale).toBeCloseTo(2, 3);
     expect(res.elements[0].angle).toBe(90);
     expect(res.elements[1].angle).toBe(90);
+  });
+
+  it('雙指縮放時，兩端吸附的下游管件與延伸分支同步平移跟隨、保持接續不脫離', () => {
+    const pipeDef = getDefById('pe_pipe_iso')!;
+    const valveDef = getDefById('pe_ball_valve')!;
+    const midPipe = makeEl({
+      id: 'mid_pipe',
+      defId: 'pe_pipe_iso',
+      x: 200,
+      y: 200,
+      stretchUnlocked: true,
+      rotationLocked: true,
+    });
+    const midCps = getElementConnectionWorldPoints(midPipe, pipeDef, DEFAULT_SCALE);
+    const leftCp = midCps[0];
+    const rightCp = midCps[1];
+
+    // 左端與右端各自接上閥件／延伸物件（利用 snapPoints 對齊接續點）
+    const leftBranch = makeEl({
+      id: 'left_branch',
+      defId: 'pe_ball_valve',
+      x: leftCp.x - 18,
+      y: leftCp.y,
+      snapPoints: [{ id: 'cp_r', x: 18, y: 0 }],
+    });
+    const rightBranch = makeEl({
+      id: 'right_branch',
+      defId: 'pe_ball_valve',
+      x: rightCp.x + 18,
+      y: rightCp.y,
+      snapPoints: [{ id: 'cp_l', x: -18, y: 0 }],
+    });
+
+    const baseElements = [midPipe, leftBranch, rightBranch];
+    const baseConnections = buildLiveGeometricConnections(baseElements, [], {}, DEFAULT_SCALE, 2.5);
+    expect(baseConnections.length).toBe(2);
+
+    const res = applyMultiTouchObjectTransform({
+      baseElements,
+      selectedIds: ['mid_pipe'],
+      scaleFactor: 1.5,
+      deltaAngleDeg: 0,
+      triAxisLock: true,
+      scaleCtx: DEFAULT_SCALE,
+      baseConnections,
+    });
+
+    expect(res.changed).toBe(true);
+    expect(res.movedDownstreamIds).toContain('left_branch');
+    expect(res.movedDownstreamIds).toContain('right_branch');
+
+    const newMid = res.elements.find((e) => e.id === 'mid_pipe')!;
+    const newLeft = res.elements.find((e) => e.id === 'left_branch')!;
+    const newRight = res.elements.find((e) => e.id === 'right_branch')!;
+    const newMidCps = getElementConnectionWorldPoints(newMid, pipeDef, DEFAULT_SCALE);
+    const newLeftCps = getElementConnectionWorldPoints(newLeft, valveDef, DEFAULT_SCALE);
+    const newRightCps = getElementConnectionWorldPoints(newRight, valveDef, DEFAULT_SCALE);
+
+    // 縮放後兩端連接點仍與左右下游分支緊密重合（距離 < 0.1px），且下游自身 scale 維持不變
+    expect(Math.hypot(newMidCps[0].x - newLeftCps[0].x, newMidCps[0].y - newLeftCps[0].y)).toBeLessThan(0.1);
+    expect(Math.hypot(newMidCps[1].x - newRightCps[0].x, newMidCps[1].y - newRightCps[0].y)).toBeLessThan(0.1);
+    expect(newLeft.scale).toBeUndefined();
+    expect(newRight.scale).toBeUndefined();
   });
 
   it('角度工具函式正確計算雙指連線角與最短有號角差', () => {

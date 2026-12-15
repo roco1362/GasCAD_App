@@ -1153,6 +1153,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     targetMode: 'VIEWPORT' | 'OBJECT';
     baseElements: CanvasElement[] | null;
     baseSelectedIds: string[];
+    baseConnections: BlockConnectionEdge[];
+    movedDownstreamIds: string[];
     historyPushed: boolean;
     objectChanged: boolean;
   } | null>(null);
@@ -1719,6 +1721,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       canvasAngle: st.canvasAngle,
     });
     const isObjectMode = st.workspaceMode === 'STAMP' && st.selectedIds.length > 0;
+    const libState = useLibraryStore.getState();
+    const baseConnections = isObjectMode
+      ? buildLiveGeometricConnections(
+          st.elements,
+          libState.customBlocks,
+          libState.blockMetadata,
+          { scaleCm: st.scaleCm, scaleM: st.scaleM },
+          2.5
+        )
+      : [];
     pinchRef.current = {
       startDist: dist,
       startAngleDeg: getTwoFingerAngleDeg(p1, p2),
@@ -1733,6 +1745,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       targetMode: isObjectMode ? 'OBJECT' : 'VIEWPORT',
       baseElements: isObjectMode ? st.elements : null,
       baseSelectedIds: isObjectMode ? [...st.selectedIds] : [],
+      baseConnections,
+      movedDownstreamIds: [],
       historyPushed: false,
       objectChanged: false,
     };
@@ -1746,12 +1760,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const cBlocks = libState.customBlocks;
     const bMeta = libState.blockMetadata;
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
-    const idSet = new Set(pinch.baseSelectedIds);
+    const affectedIds = Array.from(
+      new Set([...pinch.baseSelectedIds, ...pinch.movedDownstreamIds])
+    );
+    const idSet = new Set(affectedIds);
     const baked = st.elements.map((el) =>
       idSet.has(el.id) && !el.locked ? bakeElementGeometry(el, sc, cBlocks, bMeta) : el
     );
     st.replaceElements(baked);
-    st.reconcileElementConnections(pinch.baseSelectedIds, cBlocks, bMeta);
+    st.reconcileElementConnections(affectedIds, cBlocks, bMeta);
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -2636,6 +2653,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             scaleCtx: sc,
             customBlocks: cBlocks,
             blockMetadata: bMeta,
+            baseConnections: pinch.baseConnections,
           });
           if (res.changed) {
             if (!pinch.historyPushed) {
@@ -2643,6 +2661,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               pinch.historyPushed = true;
             }
             pinch.objectChanged = true;
+            pinch.movedDownstreamIds = res.movedDownstreamIds;
             st.replaceElements(res.elements);
             const parts: string[] = [];
             if (res.scaled && res.scalePercent !== null) {

@@ -1,7 +1,12 @@
 import { getDefById } from '../data/blocks';
 import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement } from '../types/element';
-import { snapDragRotationAngle } from './connectionTopology';
+import type { BlockConnectionEdge } from '../types/project';
+import {
+  collectDownstreamElementsBFS,
+  getElementConnectionWorldPoints,
+  snapDragRotationAngle,
+} from './connectionTopology';
 import { clampElementScale } from './elementScale';
 import { getElementLabelPose, getElementScale, getUnionBounds } from './geometry';
 
@@ -12,6 +17,7 @@ export interface MultiTouchObjectTransformResult {
   rotated: boolean;
   scalePercent: number | null;
   angleDeg: number | null;
+  movedDownstreamIds: string[];
 }
 
 /**
@@ -37,7 +43,8 @@ export function shortestAngleDeltaDeg(fromDeg: number, toDeg: number): number {
  * 貼圖區選取物件雙指「等比例縮放＋旋轉」純函式：
  * - 縮放：僅對開啟 `stretchUnlocked`（且非鎖定／非圖框）之選取物件生效，不限制顏色或 6 屬性；
  * - 旋轉：僅對未開啟 `rotationLocked`（且非鎖定）之選取物件生效，若 `triAxisLock` 開啟則依三向角度吸附（0/45/90/180/225/270，排除 315°）；
- * - 以手勢起始時選取群組的幾何中心為共同縮放與旋轉基準點。
+ * - 以手勢起始時選取群組的幾何中心為共同縮放與旋轉基準點；
+ * - 若提供 `baseConnections`，同步依各連接點之世界座標位移 `(Δx, Δy)` 平移所吸附的整串非迴路下游分支（保持下游尺寸與角度不變）。
  */
 export function applyMultiTouchObjectTransform(params: {
   baseElements: CanvasElement[];
@@ -48,6 +55,7 @@ export function applyMultiTouchObjectTransform(params: {
   scaleCtx: ScaleContext;
   customBlocks?: CustomBlockRecord[];
   blockMetadata?: Record<string, BlockAttributesConfig>;
+  baseConnections?: BlockConnectionEdge[];
 }): MultiTouchObjectTransformResult {
   const {
     baseElements,
@@ -58,6 +66,7 @@ export function applyMultiTouchObjectTransform(params: {
     scaleCtx,
     customBlocks = [],
     blockMetadata = {},
+    baseConnections = [],
   } = params;
 
   const selSet = new Set(selectedIds);
@@ -70,6 +79,7 @@ export function applyMultiTouchObjectTransform(params: {
       rotated: false,
       scalePercent: null,
       angleDeg: null,
+      movedDownstreamIds: [],
     };
   }
 
@@ -124,6 +134,7 @@ export function applyMultiTouchObjectTransform(params: {
       scalePercent:
         scalableTargets.length > 0 ? Math.round(getElementScale(scalableTargets[0]) * 100) : null,
       angleDeg: rotatableTargets.length > 0 ? Math.round(rotatableTargets[0].angle || 0) : null,
+      movedDownstreamIds: [],
     };
   }
 
@@ -132,7 +143,8 @@ export function applyMultiTouchObjectTransform(params: {
   const sin = Math.sin(rad);
 
   let changed = false;
-  const nextElements = baseElements.map((el) => {
+  const transformedById = new Map<string, CanvasElement>();
+  let nextElements = baseElements.map((el) => {
     if (!selSet.has(el.id) || el.locked) return el;
     const canScaleEl = hasScaleChange && scalableIds.has(el.id);
     const canRotateEl = hasRotateChange && rotatableIds.has(el.id);
@@ -174,8 +186,52 @@ export function applyMultiTouchObjectTransform(params: {
     }
 
     changed = true;
+    transformedById.set(el.id, nextEl);
     return nextEl;
   });
+
+  // 3. 依各連接點世界座標位移，同步平移對應的非迴路下游分支（保持下游尺寸與角度不變）
+  const downstreamDeltaMap = new Map<string, { dx: number; dy: number }>();
+  if (changed && baseConnections.length > 0) {
+    for (const oldEl of selectedTargets) {
+      const newEl = transformedById.get(oldEl.id);
+      if (!newEl) continue;
+      const def = getDefById(oldEl.defId, customBlocks);
+      const oldCps = getElementConnectionWorldPoints(oldEl, def, scaleCtx, blockMetadata);
+      const newCps = getElementConnectionWorldPoints(newEl, def, scaleCtx, blockMetadata);
+      for (const oldCp of oldCps) {
+        const newCp = newCps.find((cp) => cp.id === oldCp.id);
+        if (!newCp) continue;
+        const dx = newCp.x - oldCp.x;
+        const dy = newCp.y - oldCp.y;
+        if (Math.hypot(dx, dy) < 1e-4) continue;
+        const { hasLoop, downstreamIds } = collectDownstreamElementsBFS(
+          oldEl.id,
+          oldCp.id,
+          baseConnections
+        );
+        if (hasLoop) continue;
+        for (const dsId of downstreamIds) {
+          if (selSet.has(dsId) || downstreamDeltaMap.has(dsId)) continue;
+          downstreamDeltaMap.set(dsId, { dx, dy });
+        }
+      }
+    }
+  }
+
+  const movedDownstreamIds: string[] = [];
+  if (downstreamDeltaMap.size > 0) {
+    nextElements = nextElements.map((el) => {
+      const delta = downstreamDeltaMap.get(el.id);
+      if (!delta || el.locked) return el;
+      movedDownstreamIds.push(el.id);
+      return {
+        ...el,
+        x: Number((el.x + delta.dx).toFixed(2)),
+        y: Number((el.y + delta.dy).toFixed(2)),
+      };
+    });
+  }
 
   const leadScaledEl =
     scalableTargets.length > 0
@@ -189,5 +245,6 @@ export function applyMultiTouchObjectTransform(params: {
     rotated: hasRotateChange,
     scalePercent: leadScaledEl ? Math.round(getElementScale(leadScaledEl) * 100) : null,
     angleDeg: hasRotateChange ? leadFinalAngle : null,
+    movedDownstreamIds,
   };
 }
