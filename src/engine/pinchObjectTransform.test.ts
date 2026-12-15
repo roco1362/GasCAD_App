@@ -168,6 +168,10 @@ describe('pinchObjectTransform（貼圖區雙指物件縮放與旋轉）', () =>
       y: 200,
       stretchUnlocked: true,
       rotationLocked: true,
+      snapPoints: [
+        { id: 'cp_a', x: -30, y: 0 },
+        { id: 'cp_b', x: 30, y: 0 },
+      ],
     });
     const midCps = getElementConnectionWorldPoints(midPipe, pipeDef, DEFAULT_SCALE);
     const leftCp = midCps[0];
