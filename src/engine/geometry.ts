@@ -360,18 +360,22 @@ export interface LabelPose {
 export function getElementLabelPose(el: CanvasElement, def: BlockDef | undefined): LabelPose {
   const ratio =
     typeof el.labelPosRatio === 'number' && Number.isFinite(el.labelPosRatio)
-      ? Math.max(-0.25, Math.min(1.25, el.labelPosRatio))
+      ? Math.max(-10, Math.min(11, el.labelPosRatio))
       : 0.5;
   const side: -1 | 1 = el.labelSide === 1 ? 1 : -1;
   const fs = el.fontSize || 12.5;
+  const normalOffset =
+    typeof el.labelNormalOffsetPx === 'number' && Number.isFinite(el.labelNormalOffsetPx)
+      ? el.labelNormalOffsetPx
+      : 0;
   const computeOffsetY = (defaultSw: number): number => {
     const sw =
       typeof el.strokeWidth === 'number' && Number.isFinite(el.strokeWidth) && el.strokeWidth > 0
         ? el.strokeWidth
         : defaultSw;
-    return side === -1
-      ? Number(-(sw / 2 + 6).toFixed(2))
-      : Number((sw / 2 + 6 + fs * 0.78).toFixed(2));
+    const base =
+      side === -1 ? -(sw / 2 + 6) : sw / 2 + 6 + fs * 0.78;
+    return Number((base + normalOffset).toFixed(2));
   };
 
   if (el.defId === 'draw_line') {
