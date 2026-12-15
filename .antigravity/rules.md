@@ -58,3 +58,16 @@
    - 僅更新視角狀態（`zoom`、`panX`、`panY`），嚴禁修改圖元座標或寫入 Undo 紀錄，且不得干擾雙指 Undo、三指 Redo 與雙指捏合縮放。
 5. **出圖區手機雙指中心點縮放（Pinch-to-Zoom around Midpoint）**：
    - 出圖區（`OutputWorkspace`）與主繪圖區（`CanvasViewport`）手機雙指縮放必須以兩指中心點（Midpoint）為基準進行縮放與同步平移補償（使兩指中點對應的世界／紙張座標緊跟目前兩指中點），且雙指發生明顯移動或縮放後放開手指嚴禁誤觸雙指輕點復原（Undo）。
+
+---
+
+## 四、PR 合併與 CI／部署自檢規範
+
+1. **分支、PR 建立與合併流程**：
+   - `main` 分支受保護，所有程式碼與規範變更一律建立獨立功能／修正分支並推送後透過 `gh pr create` 建立 Pull Request（附帶 `.url.json` 連結方便使用者檢視）。
+   - 若使用者指示合併或確認推進，可透過 `gh pr merge`（或由使用者於 GitHub 合併）合入 `main`，並立即切換／同步最新 `main` 狀態。
+2. **本地與 GitHub Actions 自檢（Self-Check）**：
+   - **本地自檢**：若工作區已安裝 `node_modules`，提交前須先執行 `npm run typecheck`（`tsc --noEmit`）與 `npm test` 確認零型別錯誤與全數測試通過。
+   - **遠端 CI／部署自檢**：每次 PR 合併至 `main` 後，**必須主動透過 `gh run list`／`gh run watch` 追蹤 `Deploy GasCAD App to GitHub Pages` 工作流狀態**，確認 `Run unit tests`、`Build production bundle`（`tsc -b && vite build`）與 `Deploy to GitHub Pages` 全數通過（`success`）才算交付完成。
+   - **失敗自動定位與修正**：若遠端建置或測試失敗，應主動透過 `gh run view --json jobs` 與 `gh api repos/<owner>/<repo>/check-runs/<job_id>/annotations` 取得精確錯誤行號與訊息，立即修正並重新開 PR 驗證至部署成功為止。
+
