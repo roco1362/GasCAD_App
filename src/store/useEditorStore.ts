@@ -447,6 +447,7 @@ export interface EditorState {
   ) => void;
   setSelectedColor: (color: string | undefined, recordHistory?: boolean) => void;
   setSelectedInstallStatus: (status: 'NEW' | 'EXISTING', recordHistory?: boolean) => void;
+  setSelectedExcludeFromBom: (exclude: boolean, recordHistory?: boolean) => void;
   updateSelectedFrameField: (field: keyof FrameData, value: string) => void;
   toggleSelectedLabelVisibility: () => void;
   alignSelectedLabelToBlock: () => void;
@@ -2011,6 +2012,34 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ...el,
           strokeColor: nextColor,
           installStatus: status,
+        };
+      }),
+      renderVersion: s.renderVersion + 1,
+    });
+  },
+
+  setSelectedExcludeFromBom: (exclude, recordHistory = true) => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    const selSet = new Set(expandIdsWithGroups(s.elements, s.selectedIds));
+    const hasEditable = s.elements.some((el) => {
+      if (!selSet.has(el.id) || el.locked) return false;
+      return !getDefById(el.defId)?.isFrame;
+    });
+    if (!hasEditable) return;
+    if (recordHistory) s.pushHistory();
+    const nextColor = exclude ? ELEMENT_COLOR_EXISTING : ELEMENT_COLOR_NEW;
+    const nextStatus: 'NEW' | 'EXISTING' = exclude ? 'EXISTING' : 'NEW';
+    set({
+      elements: s.elements.map((el) => {
+        if (!selSet.has(el.id) || el.locked) return el;
+        if (getDefById(el.defId)?.isFrame) return el;
+        // 轉為不計入 BOM 零件時，保留全部 6 項物料屬性，並同步將顏色切為既設藍（恢復計入時切回新設紅）
+        return {
+          ...el,
+          excludeFromBom: exclude,
+          strokeColor: nextColor,
+          installStatus: nextStatus,
         };
       }),
       renderVersion: s.renderVersion + 1,

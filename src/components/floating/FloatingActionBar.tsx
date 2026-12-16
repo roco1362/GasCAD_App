@@ -178,6 +178,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const resizeSelectedDrawLine = useEditorStore((s) => s.resizeSelectedDrawLine);
   const resizeSelectedDrawCurve = useEditorStore((s) => s.resizeSelectedDrawCurve);
   const setSelectedColor = useEditorStore((s) => s.setSelectedColor);
+  const setSelectedExcludeFromBom = useEditorStore((s) => s.setSelectedExcludeFromBom);
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
   const toggleSelectedLabelVisibility = useEditorStore((s) => s.toggleSelectedLabelVisibility);
   const scaleSelectedElements = useEditorStore((s) => s.scaleSelectedElements);
@@ -2153,6 +2154,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       return {
         text: '新設零件・計入 BOM',
         cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      };
+    }
+    if (materialState.excludeFromBom) {
+      return {
+        text: '不計入 BOM',
+        cls: 'bg-slate-100 text-slate-600 border-slate-200',
       };
     }
     return {
@@ -4903,11 +4910,30 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 <div className="space-y-2">
                   {!isMultiBatch && (
                     <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-100">
-                      <span className="font-bold text-slate-800 text-[11px] shrink-0">
-                        物料屬性
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-bold text-slate-800 text-[11px] shrink-0">
+                          物料屬性
+                        </span>
+                        <button
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => setSelectedExcludeFromBom(!materialState.excludeFromBom)}
+                          title={
+                            materialState.excludeFromBom
+                              ? '恢復計入 BOM 並將圖塊切回新設紅'
+                              : '轉為不計入 BOM 零件（保留規格與後6碼，並將圖塊轉為既設藍）'
+                          }
+                          className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold transition shrink-0 whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                            materialState.excludeFromBom
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                          }`}
+                        >
+                          {materialState.excludeFromBom ? '恢復計入 BOM' : '轉為不計 BOM'}
+                        </button>
+                      </div>
                       <span
-                        className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold flex items-center gap-1 shrink-0 ${stampBomBadge.cls}`}
+                        className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap ${stampBomBadge.cls}`}
                       >
                         {materialState.countsInBom && (
                           <CheckCircle2 className="w-3 h-3 shrink-0" />
@@ -4920,7 +4946,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   {/* 補齊「規格」與「物料編號-後6碼」（含規格↔後6碼雙向自動記憶） */}
                   <div
                     className={`rounded-xl p-2.5 border space-y-2 transition ${
-                      !isMultiBatch && materialState.isCompletePart
+                      !isMultiBatch && materialState.countsInBom
                         ? 'border-emerald-200/90 bg-emerald-50/30'
                         : 'border-slate-200/90 bg-slate-50/60'
                     }`}
@@ -4931,7 +4957,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                         <span>{canEditSuffixInPanel ? '規格與後 6 碼' : '規格（批次調整）'}</span>
                       </span>
                       {!isMultiBatch && materialState.isCompletePart && effectiveFullPartCode ? (
-                        <span className="text-[10px] font-mono font-bold text-emerald-700 bg-white/90 px-1.5 py-0.5 rounded border border-emerald-200">
+                        <span
+                          className={`text-[10px] font-mono font-bold bg-white/90 px-1.5 py-0.5 rounded border ${
+                            materialState.countsInBom
+                              ? 'text-emerald-700 border-emerald-200'
+                              : 'text-slate-600 border-slate-200'
+                          }`}
+                        >
                           {effectiveFullPartCode}
                         </span>
                       ) : !isMultiBatch ? (
