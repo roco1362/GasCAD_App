@@ -3,6 +3,7 @@ import { getBlockSvgContent, getDefById } from '../data/blocks';
 import {
   applyColorOverrideToSvg,
   applyStrokeWidthOverrideToSvg,
+  applyStrokeWidthScaleCompensation,
   classifyHexColor,
   extractVisibleSvgColors,
   getColorRoleFromColors,
@@ -116,5 +117,40 @@ describe('圖塊內物件色彩解析、變色與語意角色引擎', () => {
       scaleCtx
     );
     expect(leaderSvg).toContain('font-size="18"');
+  });
+
+  it('applyStrokeWidthScaleCompensation 與 getBlockSvgContent 在物件縮放時反向補償線寬，保持視覺線寬不變', () => {
+    const raw =
+      '<line x1="-10" y1="0" x2="10" y2="0" stroke="transparent" stroke-width="16" />' +
+      '<line x1="-10" y1="0" x2="10" y2="0" stroke="#2563eb" stroke-width="2" />' +
+      '<path d="M0,0 L5,5" stroke="#2563eb" style="stroke-width: 4; fill: none" />' +
+      '<circle cx="0" cy="0" r="3" stroke="#2563eb" fill="none" />' +
+      '<text x="0" y="3" font-size="12" fill="#2563eb">A</text>';
+
+    const doubled = applyStrokeWidthScaleCompensation(raw, 2);
+    // 隱形命中區略過、屬性線寬 2 -> 1、style 線寬 4 -> 2、未指定預設 1 -> 0.5、文字不加描邊
+    expect(doubled).toContain('stroke="transparent" stroke-width="16"');
+    expect(doubled).toContain('stroke="#2563eb" stroke-width="1"');
+    expect(doubled).toContain('style="stroke-width: 2; fill: none"');
+    expect(doubled).toContain('<circle cx="0" cy="0" r="3" stroke="#2563eb" fill="none" stroke-width="0.5"');
+    expect(doubled).not.toContain('<text x="0" y="3" font-size="12" fill="#2563eb" stroke-width');
+
+    const scaleCtx = { scaleCm: 1, scaleM: 1 };
+    const pePipe = getDefById('pe_pipe_iso')!;
+    const scaledPipeSvg = getBlockSvgContent(
+      pePipe,
+      { strokeWidth: 4, scale: 2 },
+      false,
+      scaleCtx
+    );
+    expect(scaledPipeSvg).toContain('stroke="#dc2626" stroke-width="2"');
+
+    const halvedPipeSvg = getBlockSvgContent(
+      pePipe,
+      { strokeWidth: 4, scale: 0.5 },
+      false,
+      scaleCtx
+    );
+    expect(halvedPipeSvg).toContain('stroke="#dc2626" stroke-width="8"');
   });
 });
