@@ -1293,6 +1293,31 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     });
   };
 
+  const handleFirstLayerSpecSelect = (segment: 1 | 2, nextToken: string) => {
+    if (allLocked) return;
+    const clean = sanitizeSpecDiameterPartInput(nextToken);
+    const nextP1 = segment === 1 ? clean : displayedSpecPart1;
+    let nextP2 = segment === 2 ? clean : displayedSpecPart2;
+    if (segment === 1 && nextP2 && !isValidSpecDiameterOrder(nextP1, nextP2)) {
+      nextP2 = '';
+    }
+    if (!isValidSpecDiameterOrder(nextP1, nextP2)) {
+      showToast('支口徑須小於主口徑（角度 45、90 除外）');
+      return;
+    }
+    specFocusedRef.current = false;
+    specHistoryPushedOnFocusRef.current = false;
+    setSpecActiveSegment(null);
+    setSpecPart1Draft(nextP1);
+    setSpecPart2Draft(nextP2);
+    const composed = composeSpecFromDiameterParts(nextP1, nextP2);
+    handleStage2SpecChange(composed, {
+      pushToHistory: true,
+      forceAutoFillSuffix: true,
+      recordMemory: false,
+    });
+  };
+
   const handleClearSpec = () => {
     if (allLocked) return;
     specFocusedRef.current = false;
@@ -3296,7 +3321,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         )}
 
       {/* 第一層（主操作列）：僅保留 5 個核心按鈕（複製、水平翻轉、垂直翻轉、逆時針旋轉、順時針旋轉）+ 展開第二層切換鍵 */}
-      <div className="flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-lg px-1.5 py-1 gap-1 max-w-[95vw] [&>*]:shrink-0">
+      <div className="flex flex-wrap items-center justify-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-lg px-1.5 py-1 gap-1 max-w-[95vw] [&>*]:shrink-0">
         {/* 1. 複製 */}
         <button
           type="button"
@@ -3436,6 +3461,93 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2Zm-7-3a2 2 0 1 1 4 0v3h-4V7Z" />
               </svg>
             </span>
+          )}
+        </button>
+
+        {/* 6. 規格雙框下拉快選（Ø [主口徑] x [支口徑]） */}
+        {materialState.hasMaterialAttrs && (
+          <div
+            className="flex items-center gap-0.5 px-1 h-[34px] rounded-lg border border-slate-200 bg-slate-50/80"
+            title="快速選擇規格（主口徑 × 支口徑）"
+          >
+            <span className="text-[11px] font-mono font-bold text-slate-500 pl-0.5 select-none">
+              Ø
+            </span>
+            <select
+              disabled={allLocked}
+              aria-label="浮動列快速選擇規格-主口徑"
+              value={displayedSpecPart1}
+              onChange={(e) => handleFirstLayerSpecSelect(1, e.target.value)}
+              className={`h-[26px] min-w-[46px] max-w-[62px] px-1 rounded border bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                !displayedSpecPart1.trim() ? 'border-amber-400 text-slate-500' : 'border-slate-300 text-slate-800'
+              }`}
+            >
+              <option value="">主口徑</option>
+              {displayedSpecPart1 &&
+                !(COMMON_SPEC_PRESETS as readonly string[]).includes(displayedSpecPart1) && (
+                  <option value={displayedSpecPart1}>{displayedSpecPart1}</option>
+                )}
+              {COMMON_SPEC_PRESETS.map((token) => (
+                <option key={`fl-p1-${token}`} value={token}>
+                  {token}
+                </option>
+              ))}
+            </select>
+            <span className="text-[10px] font-mono font-bold text-slate-400 select-none">x</span>
+            <select
+              disabled={allLocked}
+              aria-label="浮動列快速選擇規格-支口徑"
+              value={displayedSpecPart2}
+              onChange={(e) => handleFirstLayerSpecSelect(2, e.target.value)}
+              className="h-[26px] min-w-[42px] max-w-[56px] px-1 rounded border border-slate-300 bg-white text-[11px] font-mono font-semibold text-slate-800 text-center focus:outline-none focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
+            >
+              <option value="">無</option>
+              {displayedSpecPart2 &&
+                !(COMMON_SPEC_PRESETS as readonly string[]).includes(displayedSpecPart2) && (
+                  <option value={displayedSpecPart2}>{displayedSpecPart2}</option>
+                )}
+              {COMMON_SPEC_PRESETS.map((token) => (
+                <option
+                  key={`fl-p2-${token}`}
+                  value={token}
+                  disabled={isSpecQuickPickTokenDisabled(
+                    token,
+                    [displayedSpecPart1, displayedSpecPart2],
+                    2
+                  )}
+                >
+                  {token}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* 7. 標註文字顯示 / 隱藏切換鈕 */}
+        <button
+          type="button"
+          disabled={allLocked}
+          onClick={() => {
+            if (!isMultiBatch && singleEl) {
+              toggleSelectedLabelVisibility();
+            } else {
+              updateSelectedProps({ showLabel: !batchLabelSummary.allVisible }, true);
+            }
+          }}
+          data-tooltip={batchLabelSummary.allVisible ? '隱藏標註文字' : '顯示標註文字'}
+          data-tooltip-pos="top"
+          aria-label={batchLabelSummary.allVisible ? '隱藏標註文字' : '顯示標註文字'}
+          aria-pressed={batchLabelSummary.allVisible}
+          className={`w-[34px] h-[34px] rounded-lg border flex items-center justify-center transition disabled:opacity-35 shrink-0 ${
+            batchLabelSummary.allVisible
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100'
+              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          {batchLabelSummary.allVisible ? (
+            <Eye className="w-[18px] h-[18px]" />
+          ) : (
+            <EyeOff className="w-[18px] h-[18px]" />
           )}
         </button>
 
