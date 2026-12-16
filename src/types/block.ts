@@ -82,6 +82,8 @@ export interface BlockAttributesConfig {
   connectionPoints?: ConnectionPoint[];
   /** 是否為可變更長度的管子圖塊（預設 false；僅勾選為 true 且具備 2 個接續點時允許變更長度） */
   isResizablePipe?: boolean;
+  /** 圖塊預設旋轉角度（度，覆寫 BlockDef.defaultAngle） */
+  defaultAngle?: number;
 }
 
 export interface BlockDef {

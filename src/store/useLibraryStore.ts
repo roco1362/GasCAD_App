@@ -184,6 +184,7 @@ export function resolveEffectiveBlockDef(
     diameter: resolvedSpec,
     material: meta?.material !== undefined ? meta.material : base.material,
     defaultColor: resolvedDefaultColor,
+    defaultAngle: meta?.defaultAngle !== undefined ? meta.defaultAngle : base.defaultAngle,
     measureMode: resolvedMeasureMode,
     connectionPoints: resolvedConnectionPoints,
     isResizablePipe: resolvedIsResizablePipe,
