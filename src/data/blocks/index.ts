@@ -1,6 +1,7 @@
 import {
   applyColorOverrideToSvg,
   applyStrokeWidthOverrideToSvg,
+  applyStrokeWidthScaleCompensation,
 } from '../../engine/elementColor';
 import { metersToPx } from '../../engine/scale';
 import type { BlockAttributesConfig, BlockDef, CustomBlockRecord, ScaleContext } from '../../types/block';
@@ -132,6 +133,14 @@ export function getBlockSvgContent(
     const axialTransform = computePipeAxialSvgTransform(def, el, scaleCtx, blockMetadata);
     if (axialTransform) {
       finalSvg = `<g transform="${axialTransform}" class="pipe-axial-stretch">${finalSvg}</g>`;
+    }
+  }
+
+  if (!isThumb && !def.isFrame && el) {
+    const elScale =
+      typeof el.scale === 'number' && Number.isFinite(el.scale) && el.scale > 0 ? el.scale : 1;
+    if (Math.abs(elScale - 1) >= 1e-6) {
+      finalSvg = applyStrokeWidthScaleCompensation(finalSvg, elScale);
     }
   }
 

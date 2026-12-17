@@ -4,6 +4,7 @@ import {
   Hand,
   Minus,
   RotateCcw,
+  RotateCw,
   Save,
   Trash2,
   X,
@@ -77,6 +78,24 @@ interface BlockConnectionEditorModalProps {
 const VIEWPORT_W = 560;
 const VIEWPORT_H = 400;
 
+function normalizeAngleDeg(deg: number): number {
+  if (!Number.isFinite(deg)) return 0;
+  const wrapped = ((deg % 360) + 360) % 360;
+  const rounded = Number(wrapped.toFixed(2));
+  return rounded === 360 ? 0 : rounded;
+}
+
+function rotatePoint(pt: Point, deg: number): Point {
+  if (!deg) return { x: pt.x, y: pt.y };
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: Number((pt.x * cos - pt.y * sin).toFixed(4)),
+    y: Number((pt.x * sin + pt.y * cos).toFixed(4)),
+  };
+}
+
 function createCpId(existing: ConnectionPoint[]): string {
   let idx = existing.length + 1;
   while (existing.some((c) => c.id === `cp_${idx}`)) {
@@ -131,6 +150,8 @@ export function BlockConnectionEditorModal({
   const [blockCategoryInput, setBlockCategoryInput] = useState<Exclude<LibraryCategoryId, 'FAVORITES'>>('PE');
   const [points, setPoints] = useState<ConnectionPoint[]>([]);
   const [isResizablePipe, setIsResizablePipe] = useState(false);
+  const [blockAngle, setBlockAngle] = useState(0);
+  const [angleDraft, setAngleDraft] = useState('0');
   const [toolMode, setToolMode] = useState<EditorToolMode>('PICK');
   const [midpointFirstPt, setMidpointFirstPt] = useState<Point | null>(null);
   const [triAxisRefPt, setTriAxisRefPt] = useState<Point | null>(null);
@@ -141,6 +162,44 @@ export function BlockConnectionEditorModal({
   const [hoveredCpId, setHoveredCpId] = useState<string | null>(null);
   const [hoveredRefCpId, setHoveredRefCpId] = useState<string | null>(null);
   const [selectedCpId, setSelectedCpId] = useState<string | null>(null);
+
+  const applyBlockAngle = useCallback((nextRawDeg: number) => {
+    const normalized = normalizeAngleDeg(nextRawDeg);
+    setBlockAngle(normalized);
+    setAngleDraft(String(normalized));
+    setMidpointFirstPt(null);
+    setTriAxisRefPt(null);
+    setTriAxisDistanceInput('');
+    setSnappedGeom(null);
+    setCursorLocal(null);
+    setHoveredRefCpId(null);
+    lastTriAxisCursorRef.current = null;
+  }, []);
+
+  const commitAngleDraft = useCallback(() => {
+    const parsed = Number(angleDraft.trim());
+    if (!Number.isFinite(parsed)) {
+      setAngleDraft(String(blockAngle));
+      return;
+    }
+    applyBlockAngle(parsed);
+  }, [angleDraft, blockAngle, applyBlockAngle]);
+
+  const viewGeomSnapPoints = useMemo<BlockGeometrySnapPoint[]>(() => {
+    if (!blockAngle) return geomSnapPoints;
+    return geomSnapPoints.map((gp) => ({
+      ...gp,
+      ...rotatePoint(gp, blockAngle),
+    }));
+  }, [geomSnapPoints, blockAngle]);
+
+  const viewPoints = useMemo<ConnectionPoint[]>(() => {
+    if (!blockAngle) return points;
+    return points.map((cp) => ({
+      ...cp,
+      ...rotatePoint(cp, blockAngle),
+    }));
+  }, [points, blockAngle]);
 
   // 視口控制（支援滾輪局部縮放與拖曳平移）
   const [viewCenter, setViewCenter] = useState<Point>({ x: 0, y: 0 });
@@ -177,12 +236,15 @@ export function BlockConnectionEditorModal({
       category: resolvedBlock.category,
       isResizablePipe: Boolean(resolvedBlock.isResizablePipe),
     });
+    const initialAngle = normalizeAngleDeg(resolvedBlock.defaultAngle || 0);
     setBlockNameInput(resolvedBlock.name);
     setBlockCategoryInput(
       (resolvedBlock.category as Exclude<LibraryCategoryId, 'FAVORITES'>) || 'PE'
     );
     setPoints(initialPoints);
     setIsResizablePipe(Boolean(resolvedBlock.isResizablePipe));
+    setBlockAngle(initialAngle);
+    setAngleDraft(String(initialAngle));
     setToolMode('PICK');
     setMidpointFirstPt(null);
     setTriAxisRefPt(null);
@@ -218,7 +280,7 @@ export function BlockConnectionEditorModal({
       setViewCenter({ x: 0, y: 0 });
       setViewZoom(3.2);
     }
-  }, [resolvedBlock?.id, svgMarkup]);
+  }, [resolvedBlock?.id, svgMarkup, blockAngle]);
 
   const viewBoxParams = useMemo(() => {
     const w = VIEWPORT_W / viewZoom;
@@ -276,14 +338,15 @@ export function BlockConnectionEditorModal({
   const selectPointAndFocus = useCallback(
     (cp: ConnectionPoint) => {
       setSelectedCpId(cp.id);
-      focusPointInCanvas({ x: cp.x, y: cp.y }, true);
+      const viewPt = rotatePoint({ x: cp.x, y: cp.y }, blockAngle);
+      focusPointInCanvas(viewPt, true);
     },
-    [focusPointInCanvas]
+    [focusPointInCanvas, blockAngle]
   );
 
   const nudgeSelectedPoint = useCallback(
     (dx: number, dy: number) => {
-      let movedPt: Point | null = null;
+      let movedViewPt: Point | null = null;
       setPoints((prev) => {
         if (prev.length === 0) return prev;
         const targetId =
@@ -295,22 +358,29 @@ export function BlockConnectionEditorModal({
         }
         return prev.map((cp) => {
           if (cp.id !== targetId) return cp;
-          const moved = nudgePointAlongDelta(cp, dx, dy, 1);
-          movedPt = moved;
-          return { ...cp, x: moved.x, y: moved.y };
+          const viewCp = rotatePoint({ x: cp.x, y: cp.y }, blockAngle);
+          const movedView = nudgePointAlongDelta(viewCp, dx, dy, 1);
+          movedViewPt = movedView;
+          const movedLocal = rotatePoint(movedView, -blockAngle);
+          return {
+            ...cp,
+            x: Number(movedLocal.x.toFixed(2)),
+            y: Number(movedLocal.y.toFixed(2)),
+          };
         });
       });
-      if (movedPt) {
-        focusPointInCanvas(movedPt, false);
+      if (movedViewPt) {
+        focusPointInCanvas(movedViewPt, false);
       }
     },
-    [selectedCpId, focusPointInCanvas]
+    [selectedCpId, focusPointInCanvas, blockAngle]
   );
 
   const addConnectionPoint = useCallback(
-    (pt: Point) => {
-      const rx = Number(pt.x.toFixed(2));
-      const ry = Number(pt.y.toFixed(2));
+    (viewPt: Point) => {
+      const localPt = rotatePoint(viewPt, -blockAngle);
+      const rx = Number(localPt.x.toFixed(2));
+      const ry = Number(localPt.y.toFixed(2));
       const dup = points.find((p) => Math.hypot(p.x - rx, p.y - ry) < 0.6);
       if (dup) {
         setSelectedCpId(dup.id);
@@ -330,7 +400,7 @@ export function BlockConnectionEditorModal({
       setPoints((prev) => [...prev, { id: newId, x: rx, y: ry, gender: defaultGender }]);
       setSelectedCpId(newId);
     },
-    [points, resolvedBlock, isResizablePipe]
+    [points, resolvedBlock, isResizablePipe, blockAngle]
   );
 
   const parsedTriAxisDistance = useMemo<number | null>(() => {
@@ -520,7 +590,7 @@ export function BlockConnectionEditorModal({
       const cpHitRadius = (isTouchPointer ? 22 : 11) * localPerCssPx;
       let hitCpId: string | null = null;
       let bestCpDist = cpHitRadius;
-      for (const cp of points) {
+      for (const cp of viewPoints) {
         const d = Math.hypot(cp.x - localPt.x, cp.y - localPt.y);
         if (d < bestCpDist) {
           bestCpDist = d;
@@ -532,7 +602,7 @@ export function BlockConnectionEditorModal({
       const midpointPenalty = (isTouchPointer ? 12 : 3) * localPerCssPx;
       let bestGeom: BlockGeometrySnapPoint | null = null;
       let bestScore = Infinity;
-      for (const gp of geomSnapPoints) {
+      for (const gp of viewGeomSnapPoints) {
         const d = Math.hypot(gp.x - localPt.x, gp.y - localPt.y);
         if (d >= snapRadius) continue;
         // 端點優先於中點（避免短管段誤吸旁邊中點）
@@ -545,7 +615,7 @@ export function BlockConnectionEditorModal({
 
       return { geom: bestGeom, cpId: hitCpId };
     },
-    [geomSnapPoints, points, viewBoxParams.width]
+    [viewGeomSnapPoints, viewPoints, viewBoxParams.width]
   );
 
   if (!defId || !resolvedBlock) return null;
@@ -613,7 +683,7 @@ export function BlockConnectionEditorModal({
       if (toolMode === 'TRI_AXIS') {
         if (!triAxisRefPt) {
           const { geom, cpId } = findNearestSnap(localPt, true);
-          const hitCp = cpId ? points.find((p) => p.id === cpId) : null;
+          const hitCp = cpId ? viewPoints.find((p) => p.id === cpId) : null;
           setCursorLocal(
             hitCp
               ? { x: hitCp.x, y: hitCp.y }
@@ -706,7 +776,7 @@ export function BlockConnectionEditorModal({
     if (toolMode === 'TRI_AXIS') {
       // 第一階段：選取參考點（優先鎖點已設接續點 → 幾何端點／中點 → 任意位置；不刪除既有接續點）
       if (!triAxisRefPt) {
-        const hitCp = cpId ? points.find((p) => p.id === cpId) : null;
+        const hitCp = cpId ? viewPoints.find((p) => p.id === cpId) : null;
         const picked: Point = hitCp
           ? { x: hitCp.x, y: hitCp.y }
           : geom
@@ -775,7 +845,7 @@ export function BlockConnectionEditorModal({
       } else if (toolMode === 'TRI_AXIS') {
         if (!triAxisRefPt) {
           const { geom, cpId } = findNearestSnap(localPt, true);
-          const hitCp = cpId ? points.find((p) => p.id === cpId) : null;
+          const hitCp = cpId ? viewPoints.find((p) => p.id === cpId) : null;
           setCursorLocal(
             hitCp
               ? { x: hitCp.x, y: hitCp.y }
@@ -883,7 +953,7 @@ export function BlockConnectionEditorModal({
         } else if (toolMode === 'TRI_AXIS') {
           if (!triAxisRefPt) {
             const { geom, cpId } = findNearestSnap(localPt, true);
-            const hitCp = cpId ? points.find((p) => p.id === cpId) : null;
+            const hitCp = cpId ? viewPoints.find((p) => p.id === cpId) : null;
             const picked: Point = hitCp
               ? { x: hitCp.x, y: hitCp.y }
               : geom
@@ -924,10 +994,13 @@ export function BlockConnectionEditorModal({
       category: blockCategoryInput,
       connectionPoints: points,
       isResizablePipe,
+      defaultAngle: blockAngle,
       ...(isResizablePipe ? { measureMode: 'METER' } : {}),
     });
     onSaved?.(
-      `已儲存「${trimmedName}」${points.length} 個接續點${isResizablePipe ? '（可伸縮管段）' : ''}`
+      `已儲存「${trimmedName}」${points.length} 個接續點${isResizablePipe ? '（可伸縮管段）' : ''}${
+        blockAngle ? `（預設角度 ${blockAngle}°）` : ''
+      }`
     );
     onClose();
   };
@@ -946,7 +1019,7 @@ export function BlockConnectionEditorModal({
 
   const hoveredRefCp =
     toolMode === 'TRI_AXIS' && !triAxisRefPt && hoveredRefCpId
-      ? (points.find((p) => p.id === hoveredRefCpId) ?? null)
+      ? (viewPoints.find((p) => p.id === hoveredRefCpId) ?? null)
       : null;
 
   const invZoom = 1 / Math.max(0.4, viewZoom);
@@ -1112,6 +1185,48 @@ export function BlockConnectionEditorModal({
               <Hand className="w-3.5 h-3.5" />
               <span>平移</span>
             </button>
+            <div className="flex items-center gap-1 pl-1 ml-0.5 border-l border-slate-200">
+              <button
+                type="button"
+                onClick={() => applyBlockAngle(blockAngle - 90)}
+                className="px-2 py-1.5 rounded-lg font-medium flex items-center gap-1 transition border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95"
+                title="逆時針旋轉 90°"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>-90°</span>
+              </button>
+              <label
+                className="flex items-center gap-0.5 px-1.5 h-7 rounded-lg border border-slate-200 bg-slate-50/70 text-[11px] font-mono text-slate-700"
+                title="輸入任意旋轉角度（度），按 Enter 套用"
+              >
+                <input
+                  type="number"
+                  step="any"
+                  value={angleDraft}
+                  onChange={(e) => setAngleDraft(e.target.value)}
+                  onBlur={commitAngleDraft}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitAngleDraft();
+                      (e.currentTarget as HTMLInputElement).blur();
+                    }
+                  }}
+                  aria-label="圖塊旋轉角度"
+                  className="w-10 bg-transparent text-center font-mono text-[11px] font-semibold text-slate-800 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                />
+                <span className="text-slate-400 select-none">°</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => applyBlockAngle(blockAngle + 90)}
+                className="px-2 py-1.5 rounded-lg font-medium flex items-center gap-1 transition border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95"
+                title="順時針旋轉 90°"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>+90°</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-1">
@@ -1253,20 +1368,22 @@ export function BlockConnectionEditorModal({
                 strokeOpacity={0.45}
               />
 
-              {/* 圖塊原始向量圖形 */}
-              <g
-                ref={contentGroupRef}
-                dangerouslySetInnerHTML={{ __html: svgMarkup }}
-              />
+              {/* 圖塊原始向量圖形（套用預設旋轉角度預覽） */}
+              <g ref={contentGroupRef}>
+                <g
+                  transform={blockAngle ? `rotate(${blockAngle})` : undefined}
+                  dangerouslySetInnerHTML={{ __html: svgMarkup }}
+                />
+              </g>
 
               {/* 若勾選管段且有 2 個接續點：顯示管軸延伸方向預覽 A → B */}
-              {isResizablePipe && points.length === 2 && (
+              {isResizablePipe && viewPoints.length === 2 && (
                 <g className="pointer-events-none">
                   <line
-                    x1={points[0].x}
-                    y1={points[0].y}
-                    x2={points[1].x}
-                    y2={points[1].y}
+                    x1={viewPoints[0].x}
+                    y1={viewPoints[0].y}
+                    x2={viewPoints[1].x}
+                    y2={viewPoints[1].y}
                     stroke="#2563eb"
                     strokeWidth={1.8 * invZoom}
                     strokeDasharray={`${5 * invZoom} ${3 * invZoom}`}
@@ -1277,7 +1394,7 @@ export function BlockConnectionEditorModal({
 
               {/* 方案 A：臨時顯示圖塊內部所有幾何端點（藍圓）與中點（琥珀方塊） */}
               <g className="pointer-events-none">
-                {geomSnapPoints.map((gp, idx) => {
+                {viewGeomSnapPoints.map((gp, idx) => {
                   const isSnapped =
                     snappedGeom &&
                     Math.abs(snappedGeom.x - gp.x) < 0.01 &&
@@ -1565,7 +1682,7 @@ export function BlockConnectionEditorModal({
                 {(() => {
                   const svgWidth = svgRef.current?.getBoundingClientRect().width || VIEWPORT_W;
                   const cssPxUnit = viewBoxParams.width / Math.max(120, svgWidth);
-                  return points.map((cp, index) => {
+                  return viewPoints.map((cp, index) => {
                     const isHovered = hoveredCpId === cp.id;
                     const isSelected = selectedCpId === cp.id;
                     const isMale = cp.gender === 'male';
@@ -1837,6 +1954,7 @@ export function BlockConnectionEditorModal({
                 </div>
               ) : (
                 points.map((cp, index) => {
+                  const viewCp = viewPoints[index] ?? cp;
                   const isSelected = selectedCpId === cp.id;
                   const isMale = cp.gender === 'male';
                   return (
@@ -1864,7 +1982,7 @@ export function BlockConnectionEditorModal({
                             isSelected ? 'text-blue-900 font-semibold' : 'text-slate-600'
                           }`}
                         >
-                          ({cp.x.toFixed(1)}, {cp.y.toFixed(1)})
+                          ({viewCp.x.toFixed(1)}, {viewCp.y.toFixed(1)})
                         </span>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">

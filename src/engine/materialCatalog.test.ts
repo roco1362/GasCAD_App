@@ -542,4 +542,38 @@ describe('圖塊物料屬性與「集齊 6 屬性＝新設零件」引擎 (mater
     expect(splitPartCodeSuffixParts(derivePartCodeSuffixFromSpec('Ø32'))).toEqual(['032', '000']);
     expect(splitPartCodeSuffixParts(derivePartCodeSuffixFromSpec('Ø32x45'))).toEqual(['032', '045']);
   });
+
+  it('手動標記 excludeFromBom 時保留完整 6 項屬性並排除於 BOM 統計，取消標記後恢復計入', () => {
+    const def = getDefById('pe_ball_valve');
+    const excludedEl = makeEl('pe_ball_valve', {
+      id: 'excluded_valve',
+      strokeColor: '#2563eb',
+      diameter: 'Ø50',
+      partCodePrefix: 'B02',
+      partCodeSuffix: '050000',
+      excludeFromBom: true,
+    });
+
+    const excludedState = resolveElementMaterialState(excludedEl, def);
+    expect(excludedState.isCompletePart).toBe(true);
+    expect(excludedState.excludeFromBom).toBe(true);
+    expect(excludedState.countsInBom).toBe(false);
+    expect(excludedState.installStatus).toBe('EXISTING');
+    expect(excludedState.spec).toBe('Ø50');
+    expect(excludedState.partCodeSuffix).toBe('050000');
+
+    const bomExcluded = generateBomSummary([excludedEl]);
+    expect(bomExcluded.totalFittingCount).toBe(0);
+    expect(bomExcluded.fittings).toHaveLength(0);
+
+    const restoredEl = { ...excludedEl, excludeFromBom: false, strokeColor: '#dc2626' };
+    const restoredState = resolveElementMaterialState(restoredEl, def);
+    expect(restoredState.excludeFromBom).toBe(false);
+    expect(restoredState.countsInBom).toBe(true);
+    expect(restoredState.installStatus).toBe('NEW');
+
+    const bomRestored = generateBomSummary([restoredEl]);
+    expect(bomRestored.totalFittingCount).toBe(1);
+    expect(bomRestored.fittings[0]?.partCode).toBe('B02-050000');
+  });
 });

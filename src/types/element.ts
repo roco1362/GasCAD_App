@@ -112,6 +112,8 @@ export interface CanvasElement {
   hasMaterialAttrs?: boolean;
   /** 施工狀態（NEW=新設紅・計入領料統計 / EXISTING=既設藍・僅供標示查詢） */
   installStatus?: 'NEW' | 'EXISTING';
+  /** 手動標記為「不計入 BOM 零件」：true 時即使集齊 6 項物料屬性也不計入材料表，保留規格與後6碼供日後恢復 */
+  excludeFromBom?: boolean;
 
   // 若此物件由自訂圖塊展開置入，記錄來源圖塊 ID 與名稱（供全紅圖塊零件統計）
   sourceBlockId?: string;

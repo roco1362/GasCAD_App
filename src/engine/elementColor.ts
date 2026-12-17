@@ -229,6 +229,78 @@ export function applyStrokeWidthOverrideToSvg(svg: string, overrideWidth: number
 }
 
 /**
+ * 依物件縮放倍率反向補償 SVG 內所有可見線條的 stroke-width（w / scale），
+ * 使任何物件縮放（雙指捏合、浮動列縮放 % 等）都不會改變實際線寬，同時不影響畫布鏡頭縮放。
+ */
+export function applyStrokeWidthScaleCompensation(svg: string, scale: number): string {
+  if (!svg || !Number.isFinite(scale) || scale <= 0 || Math.abs(scale - 1) < 1e-6) {
+    return svg;
+  }
+
+  return svg.replace(SVG_GRAPHIC_TAG_RE, (_full, rawTag: string, attrs: string, selfClose: string) => {
+    const tag = rawTag.toLowerCase();
+    if (tag === 'text' || tag === 'tspan') {
+      return `<${rawTag}${attrs}${selfClose}>`;
+    }
+
+    const strokeVal = getSvgAttrValue(attrs, 'stroke');
+    if (tag === 'g') {
+      const hasSwAttr = /\bstroke-width\s*=|\bstroke-width\s*:/i.test(attrs);
+      if (isIgnoredCssColor(strokeVal) && !hasSwAttr) {
+        return `<${rawTag}${attrs}${selfClose}>`;
+      }
+    } else if (isIgnoredCssColor(strokeVal)) {
+      return `<${rawTag}${attrs}${selfClose}>`;
+    }
+
+    let nextAttrs = attrs;
+    const swAttrRe = /(\bstroke-width\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
+    const swAttrMatch = swAttrRe.exec(nextAttrs);
+    if (swAttrMatch) {
+      const rawVal = swAttrMatch[2] ?? swAttrMatch[3] ?? '';
+      const num = parseFloat(rawVal);
+      if (Number.isFinite(num) && num > 0) {
+        const compensated = String(Number((num / scale).toFixed(3)));
+        const unitSuffix = rawVal.trim().endsWith('px') ? 'px' : '';
+        nextAttrs = nextAttrs.replace(swAttrRe, `$1"${compensated}${unitSuffix}"`);
+      }
+      return `<${rawTag}${nextAttrs}${selfClose}>`;
+    }
+
+    const styleRe = /(\bstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
+    const styleMatch = styleRe.exec(nextAttrs);
+    const styleStr = styleMatch ? (styleMatch[2] ?? styleMatch[3] ?? '') : '';
+    const propRe = /((?:^|;)\s*stroke-width\s*:\s*)([^;]+)/i;
+    const propMatch = styleMatch ? propRe.exec(styleStr) : null;
+    if (styleMatch && propMatch) {
+      const rawVal = propMatch[2].trim();
+      const num = parseFloat(rawVal);
+      if (Number.isFinite(num) && num > 0) {
+        const compensated = String(Number((num / scale).toFixed(3)));
+        const unitSuffix = rawVal.endsWith('px') ? 'px' : '';
+        nextAttrs = nextAttrs.replace(
+          styleRe,
+          (_sFull, prefix: string, dq: string | undefined, sq: string | undefined) => {
+            const inner = dq ?? sq ?? '';
+            return `${prefix}"${inner.replace(propRe, `$1${compensated}${unitSuffix}`)}"`;
+          }
+        );
+      }
+      return `<${rawTag}${nextAttrs}${selfClose}>`;
+    }
+
+    // 具明確可見 stroke 但未顯式指定 stroke-width 的圖元（SVG 預設 1）
+    if (tag !== 'g' && strokeVal && !isIgnoredCssColor(strokeVal)) {
+      const compensated = String(Number((1 / scale).toFixed(3)));
+      const spacer = nextAttrs.length > 0 && !/\s$/.test(nextAttrs) ? ' ' : '';
+      nextAttrs = `${nextAttrs}${spacer}stroke-width="${compensated}"`;
+    }
+
+    return `<${rawTag}${nextAttrs}${selfClose}>`;
+  });
+}
+
+/**
  * 擷取 SVG 圖塊內所有可見物件的實際色彩（已正規化為 Hex），用於判定是否為「全紅 / 全藍 / 其他」。
  * - 忽略 transparent / none（隱形命中區）
  * - 忽略有框線幾何圖形上的白色遮罩填底（#ffffff）

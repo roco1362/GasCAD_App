@@ -39,6 +39,7 @@ import {
   localToWorld,
   normalizeReadableLineAngle,
 } from '../../engine/geometry';
+import { applyStrokeWidthScaleCompensation } from '../../engine/elementColor';
 import {
   areSelectedElementsScalableNonRed,
   clampElementScale,
@@ -5162,13 +5163,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       {previewEls.map((el) => {
                         const def = getDefById(el.defId, customBlocks);
                         if (!def) return null;
-                        const svgMarkup = getBlockSvgContent(
+                        const rawSvgMarkup = getBlockSvgContent(
                           def,
                           el,
                           false,
                           scaleCtx,
                           blockMetadata
                         );
+                        const svgMarkup =
+                          !def.isFrame && Math.abs(scaleFactor - 1) >= 1e-6
+                            ? applyStrokeWidthScaleCompensation(rawSvgMarkup, scaleFactor)
+                            : rawSvgMarkup;
                         return (
                           <g
                             key={`ghost-${el.id}`}

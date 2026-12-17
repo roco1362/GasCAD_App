@@ -445,8 +445,10 @@ export interface ElementMaterialState {
   missingFields: string[];
   /** 是否湊齊全部 6 項有效屬性（新設零件判定） */
   isCompletePart: boolean;
-  /** 是否應列入新設材料領料統計清單（唯一依據：完整集齊全部 6 項屬性） */
+  /** 是否應列入新設材料領料統計清單（需完整集齊全部 6 項屬性且未手動標記不計入 BOM） */
   countsInBom: boolean;
+  /** 是否手動標記為「不計入 BOM 零件」 */
+  excludeFromBom: boolean;
   /** 未集齊 6 屬性者一律視為正常「既設」，不顯示異常未完成警告 */
   showIncompleteHint: boolean;
 }
@@ -495,6 +497,7 @@ export function resolveElementMaterialState(
     missingFields: [],
     isCompletePart: false,
     countsInBom: false,
+    excludeFromBom: false,
     showIncompleteHint: false,
   };
 
@@ -611,8 +614,10 @@ export function resolveElementMaterialState(
   if (!partCodeSuffix) missingFields.push('物料編號-後6碼');
 
   const isCompletePart = missingFields.length === 0;
-  const installStatus: 'NEW' | 'EXISTING' = isCompletePart ? 'NEW' : 'EXISTING';
-  const countsInBom = isCompletePart;
+  const excludeFromBom = Boolean(el.excludeFromBom);
+  const installStatus: 'NEW' | 'EXISTING' =
+    isCompletePart && !excludeFromBom ? 'NEW' : 'EXISTING';
+  const countsInBom = isCompletePart && !excludeFromBom;
   const showIncompleteHint = false;
 
   return {
@@ -630,6 +635,7 @@ export function resolveElementMaterialState(
     missingFields,
     isCompletePart,
     countsInBom,
+    excludeFromBom,
     showIncompleteHint,
   };
 }

@@ -333,8 +333,16 @@ export function generateBomSummary(
       latestDef?.measureMode ||
       'UNIT';
 
-    // 未集齊全部 6 項屬性 -> 視為既設，不計入 BOM
-    if (!fullPartCode || !blockName || !rawCat || !diameter || !measureMode) {
+    // 未集齊全部 6 項屬性或手動標記不計入 BOM -> 視為既設，不計入 BOM
+    if (
+      !fullPartCode ||
+      !blockName ||
+      !rawCat ||
+      !diameter ||
+      !measureMode ||
+      Boolean(lead.excludeFromBom) ||
+      instance.members.every((m) => Boolean(m.excludeFromBom))
+    ) {
       continue;
     }
 
