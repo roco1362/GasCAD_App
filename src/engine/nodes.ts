@@ -8,7 +8,7 @@ import type {
 } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
 import {
-  areGuideAnglesOpposite,
+  areGuideAnglesCompatible,
   isAllowedGuideAngle,
   transformGuideAngle,
 } from './connectionGuide';
@@ -346,7 +346,7 @@ function canNodesSnap(
     if (!areConnectionGendersCompatible(mNode.gender, tNode.gender)) return false;
     if (enforceSixWayGuides) {
       if (mNode.allGuidesValidSixWay === false || tNode.allGuidesValidSixWay === false) return false;
-      if (!areGuideAnglesOpposite(mNode.guideAngle, tNode.guideAngle)) return false;
+      if (!areGuideAnglesCompatible(mNode.guideAngle, tNode.guideAngle)) return false;
     }
     return true;
   }
@@ -397,7 +397,7 @@ export function findNearbyAndSnapNode(
           }
           if (
             snapOpts?.sourceGuideAngle !== undefined &&
-            !areGuideAnglesOpposite(snapOpts.sourceGuideAngle, n.guideAngle)
+            !areGuideAnglesCompatible(snapOpts.sourceGuideAngle, n.guideAngle)
           ) {
             continue;
           }

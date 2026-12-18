@@ -15,7 +15,7 @@ import {
   ISOMETRIC_ANGLES,
   isBlockResizablePipe,
 } from './connectionTopology';
-import { areGuideAnglesOpposite } from './connectionGuide';
+import { areGuideAnglesCompatible } from './connectionGuide';
 import { areConnectionGendersCompatible } from './connectionPolarity';
 import { doElementPrimitivesIntersect } from './dragIntersections';
 import { getElementWorldBounds } from './geometry';
@@ -298,7 +298,7 @@ export function computeBlockPlacement({
 
       for (let tIdx = 0; tIdx < freeCps.length; tIdx += 1) {
         const targetCp = freeCps[tIdx];
-        if (targetCp.isGuideValidSixWay === false || targetCp.guideAngle == null) {
+        if (targetCp.isGuideValidSixWay === false || targetCp.guideAngle === null) {
           continue;
         }
         for (let sIdx = 0; sIdx < probeCps.length; sIdx += 1) {
@@ -321,7 +321,7 @@ export function computeBlockPlacement({
             if (!areElementGuidesAllValidSixWay(poseCps)) continue;
             const matchedSource = poseCps.find((c) => c.id === sourceCp.id);
             if (!matchedSource) continue;
-            if (!areGuideAnglesOpposite(matchedSource.guideAngle, targetCp.guideAngle)) {
+            if (!areGuideAnglesCompatible(matchedSource.guideAngle, targetCp.guideAngle)) {
               continue;
             }
 

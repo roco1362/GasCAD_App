@@ -79,6 +79,14 @@ describe('connectionGuide: 6 向導引線規則與驗收', () => {
     expect(res.points[0].guideAngle).toBe(180);
     expect(res.points[1].guideAngle).toBe(90);
 
+    // L 型 90° 彎頭以圖塊中心 (0, 0) 推定：(-25, 0) → 180°(左)、(0, -25) → 90°(上)
+    const elbowRes = ensureConnectionPointGuides([
+      { id: 'cp_1', x: -25, y: 0, gender: 'female' },
+      { id: 'cp_2', x: 0, y: -25, gender: 'female' },
+    ]);
+    expect(elbowRes.points[0].guideAngle).toBe(180);
+    expect(elbowRes.points[1].guideAngle).toBe(90);
+
     const pipeBlock = makeCustomBlock({
       id: 'legacy_pipe',
       name: '直管',
@@ -281,14 +289,14 @@ describe('connectionGuide: 6 向導引線規則與驗收', () => {
     );
     expect(areElementGuidesAllValidSixWay(correctedPts)).toBe(true);
 
-    // 貼圖區循環旋轉（cw）：45° 彎頭僅停在所有端點皆符合 6 向的角度 [0, 135, 180, 315]
+    // 貼圖區循環旋轉（cw）：45° 彎頭僅停在所有端點皆符合 6 向的角度 [0, 45, 180, 225]
     const baseEl = makeEl('eb_rot', 'elbow_45', 0, 0, { angle: 0 });
     const step1 = resolveNearestSixWayAngleForElement(baseEl, 0, customBlocks, {}, SCALE_CTX, 'cw');
-    expect(step1).toBe(135);
+    expect(step1).toBe(45);
     const step2 = resolveNearestSixWayAngleForElement(baseEl, step1, customBlocks, {}, SCALE_CTX, 'cw');
     expect(step2).toBe(180);
     const step3 = resolveNearestSixWayAngleForElement(baseEl, step2, customBlocks, {}, SCALE_CTX, 'cw');
-    expect(step3).toBe(315);
+    expect(step3).toBe(225);
 
     // 其他區（enforceSixWayGuides: false）：垂直對水平亦可吸附（不受 6 向導引線限制）
     const pipeM = makeCustomBlock({

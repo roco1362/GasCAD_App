@@ -192,6 +192,23 @@ export function areGuideAnglesOpposite(
 }
 
 /**
+ * 判斷兩個世界導引方向是否相容（用於吸附、自動串接與即時拓撲判定）：
+ * - 任一方為 null（旋轉／鏡射後脫離 6 向）→ 一律拒絕（false）
+ * - 雙方皆具備 6 向導引線 → 必須共線且方向相對（相差 180°）
+ * - 任一方為 undefined（未附導引資料之舊測試／舊資料相容）→ 允許對接（與 areConnectionGendersCompatible 一致）
+ */
+export function areGuideAnglesCompatible(
+  a?: GuideDirectionAngle | null,
+  b?: GuideDirectionAngle | null
+): boolean {
+  if (a === null || b === null) return false;
+  if (isAllowedGuideAngle(a) && isAllowedGuideAngle(b)) {
+    return getOppositeGuideAngle(a) === b;
+  }
+  return true;
+}
+
+/**
  * 依接續點相對位置／管段軸向推定各接續點預設的 6 向導引線方向（向外延伸）。
  */
 export function inferDefaultGuideAnglesForPoints(
@@ -217,24 +234,25 @@ export function inferDefaultGuideAnglesForPoints(
     }
   }
 
-  let cx = options.center?.x ?? 0;
-  let cy = options.center?.y ?? 0;
-  if (!options.center && points.length >= 2) {
-    cx = points.reduce((sum, p) => sum + p.x, 0) / points.length;
-    cy = points.reduce((sum, p) => sum + p.y, 0) / points.length;
-  }
+  // 預設以圖塊本地中心 (0, 0)（或顯式傳入之 center）向外推定各接續點方向，
+  // 避免 L 型彎頭（如 (-25, 0) 與 (0, -25)）因採兩點質心而誤判成 45° 斜向。
+  const cx = options.center?.x ?? 0;
+  const cy = options.center?.y ?? 0;
+  const centroidX = points.reduce((sum, p) => sum + p.x, 0) / points.length;
+  const centroidY = points.reduce((sum, p) => sum + p.y, 0) / points.length;
 
   return points.map((pt) => {
     const vx = pt.x - cx;
     const vy = pt.y - cy;
-    if (Math.hypot(vx, vy) <= 1e-4) {
-      // 單點位於幾何中心時退回基準中心 (0, 0) 或預設向右 0°
-      if (Math.hypot(pt.x, pt.y) > 1e-4) {
-        return snapVectorToNearestGuideAngle(pt.x, pt.y);
-      }
-      return 0;
+    if (Math.hypot(vx, vy) > 1e-4) {
+      return snapVectorToNearestGuideAngle(vx, vy);
     }
-    return snapVectorToNearestGuideAngle(vx, vy);
+    const rx = pt.x - centroidX;
+    const ry = pt.y - centroidY;
+    if (Math.hypot(rx, ry) > 1e-4) {
+      return snapVectorToNearestGuideAngle(rx, ry);
+    }
+    return 0;
   });
 }
 
