@@ -324,12 +324,15 @@ export interface NodeSnapRadiusOptions {
   sourceGuideAngle?: GuideDirectionAngle | null;
   /** 拖曳端點所屬圖塊所有導引線是否皆符合 6 向 */
   sourceAllGuidesValidSixWay?: boolean;
+  /** 是否強制執行 6 向導引線對齊檢查（貼圖區為 true，繪圖區等其他區為 false；預設 true） */
+  enforceSixWayGuides?: boolean;
 }
 
 function canNodesSnap(
   mNode: SnapNode,
   tNode: SnapNode,
-  occupiedCpKeys?: Set<string>
+  occupiedCpKeys?: Set<string>,
+  enforceSixWayGuides = true
 ): boolean {
   if (occupiedCpKeys) {
     if (mNode.kind === 'connection' && mNode.cpId && occupiedCpKeys.has(`${mNode.elId}::${mNode.cpId}`)) {
@@ -341,8 +344,10 @@ function canNodesSnap(
   }
   if (mNode.kind === 'connection' && tNode.kind === 'connection') {
     if (!areConnectionGendersCompatible(mNode.gender, tNode.gender)) return false;
-    if (mNode.allGuidesValidSixWay === false || tNode.allGuidesValidSixWay === false) return false;
-    if (!areGuideAnglesOpposite(mNode.guideAngle, tNode.guideAngle)) return false;
+    if (enforceSixWayGuides) {
+      if (mNode.allGuidesValidSixWay === false || tNode.allGuidesValidSixWay === false) return false;
+      if (!areGuideAnglesOpposite(mNode.guideAngle, tNode.guideAngle)) return false;
+    }
     return true;
   }
   return true;
@@ -362,6 +367,7 @@ export function findNearbyAndSnapNode(
   const safeZoom = Math.max(0.2, zoom);
   const snapRadius = (snapOpts?.snapRadiusPx ?? 18) / safeZoom;
   const showRadius = (snapOpts?.showRadiusPx ?? 96) / safeZoom;
+  const enforceSixWay = snapOpts?.enforceSixWayGuides !== false;
 
   let bestSnap: SnapNode | null = null;
   let bestSnapScore = Infinity;
@@ -385,14 +391,16 @@ export function findNearbyAndSnapNode(
         ) {
           continue;
         }
-        if (snapOpts?.sourceAllGuidesValidSixWay === false || n.allGuidesValidSixWay === false) {
-          continue;
-        }
-        if (
-          snapOpts?.sourceGuideAngle !== undefined &&
-          !areGuideAnglesOpposite(snapOpts.sourceGuideAngle, n.guideAngle)
-        ) {
-          continue;
+        if (enforceSixWay) {
+          if (snapOpts?.sourceAllGuidesValidSixWay === false || n.allGuidesValidSixWay === false) {
+            continue;
+          }
+          if (
+            snapOpts?.sourceGuideAngle !== undefined &&
+            !areGuideAnglesOpposite(snapOpts.sourceGuideAngle, n.guideAngle)
+          ) {
+            continue;
+          }
         }
       }
       const d = Math.hypot(n.x - worldPt.x, n.y - worldPt.y);
@@ -481,12 +489,13 @@ export function findClosestEndpointSnapPair(
 
   // 收集雙方彼此接近（<= showRadius）且極性／空閒相容的靜止節點與移動節點
   const occupiedCpKeys = snapOpts?.occupiedCpKeys;
+  const enforceSixWay = snapOpts?.enforceSixWayGuides !== false;
   const nearby: SnapNode[] = [];
   const rawNearbyMoving: SnapNode[] = [];
 
   for (const tNode of targetNodes) {
     for (const mNode of movingNodes) {
-      if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
+      if (!canNodesSnap(mNode, tNode, occupiedCpKeys, enforceSixWay)) continue;
       if (Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y) <= showRadius) {
         nearby.push(tNode);
         break;
@@ -496,7 +505,7 @@ export function findClosestEndpointSnapPair(
 
   for (const mNode of movingNodes) {
     for (const tNode of targetNodes) {
-      if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
+      if (!canNodesSnap(mNode, tNode, occupiedCpKeys, enforceSixWay)) continue;
       if (Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y) <= showRadius) {
         rawNearbyMoving.push(mNode);
         break;
@@ -520,7 +529,7 @@ export function findClosestEndpointSnapPair(
   const candidates: Array<{ mNode: SnapNode; tNode: SnapNode; score: number }> = [];
   for (const mNode of movingNodes) {
     for (const tNode of targetNodes) {
-      if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
+      if (!canNodesSnap(mNode, tNode, occupiedCpKeys, enforceSixWay)) continue;
       const d = Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y);
       if (d >= snapRadius) continue;
       const penalty =

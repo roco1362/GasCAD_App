@@ -13,6 +13,7 @@ import {
   buildLiveGeometricConnections,
   getElementConnectionWorldPoints,
   getPipeAxisGeometry,
+  resolveNearestSixWayAngleForElement,
 } from './connectionTopology';
 import { findClosestEndpointSnapPair } from './nodes';
 import { computeBlockPlacement } from './blockPlacement';
@@ -257,5 +258,65 @@ describe('connectionGuide: 6 向導引線規則與驗收', () => {
       );
       expect(areElementGuidesAllValidSixWay(placedWorldPts)).toBe(true);
     }
+  });
+
+  it('7. 貼圖區旋轉／鏡射／翻轉自動保持 6 向導引線，其他區（enforceSixWayGuides: false）不受限', () => {
+    const elbow45 = makeCustomBlock({
+      id: 'elbow_45',
+      name: '45度彎頭',
+      connectionPoints: [
+        { id: 'cp_1', x: 0, y: 20, gender: 'female', guideAngle: 270 },
+        { id: 'cp_2', x: 14, y: -14, gender: 'female', guideAngle: 45 },
+      ],
+    });
+    const customBlocks = [elbow45];
+
+    // 貼圖區鏡射（flipX: true）：原本 45° 變成 135°，自動校正角度至最近的合法 6 向姿態（90° 或 270°）
+    const flippedEl = makeEl('eb_flip', 'elbow_45', 0, 0, { flipX: true });
+    const correctedAngle = resolveNearestSixWayAngleForElement(flippedEl, 0, customBlocks, {}, SCALE_CTX);
+    const correctedPts = getElementConnectionWorldPoints(
+      { ...flippedEl, angle: correctedAngle },
+      { ...elbow45, isCustom: true },
+      SCALE_CTX
+    );
+    expect(areElementGuidesAllValidSixWay(correctedPts)).toBe(true);
+
+    // 貼圖區循環旋轉（cw）：45° 彎頭僅停在所有端點皆符合 6 向的角度 [0, 135, 180, 315]
+    const baseEl = makeEl('eb_rot', 'elbow_45', 0, 0, { angle: 0 });
+    const step1 = resolveNearestSixWayAngleForElement(baseEl, 0, customBlocks, {}, SCALE_CTX, 'cw');
+    expect(step1).toBe(135);
+    const step2 = resolveNearestSixWayAngleForElement(baseEl, step1, customBlocks, {}, SCALE_CTX, 'cw');
+    expect(step2).toBe(180);
+    const step3 = resolveNearestSixWayAngleForElement(baseEl, step2, customBlocks, {}, SCALE_CTX, 'cw');
+    expect(step3).toBe(315);
+
+    // 其他區（enforceSixWayGuides: false）：垂直對水平亦可吸附（不受 6 向導引線限制）
+    const pipeM = makeCustomBlock({
+      id: 'pipe_m',
+      name: '公管',
+      connectionPoints: [
+        { id: 'cp_1', x: -20, y: 0, gender: 'male', guideAngle: 180 },
+      ],
+    });
+    const valveF = makeCustomBlock({
+      id: 'valve_f',
+      name: '母閥',
+      connectionPoints: [
+        { id: 'cp_2', x: 20, y: 0, gender: 'female', guideAngle: 0 },
+      ],
+    });
+    const stationary = makeEl('s1', 'valve_f', 0, 0);
+    const movingPerp = makeEl('m_perp', 'pipe_m', 20, 22, { angle: 90 });
+    const nonStampSnap = findClosestEndpointSnapPair(
+      [movingPerp],
+      [stationary, movingPerp],
+      1,
+      true,
+      SCALE_CTX,
+      [pipeM, valveF],
+      {},
+      { enforceSixWayGuides: false }
+    );
+    expect(nonStampSnap.targetNode?.cpId).toBe('cp_2');
   });
 });

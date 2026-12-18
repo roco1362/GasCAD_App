@@ -441,6 +441,73 @@ export function areElementGuidesAllValidSixWay(
   );
 }
 
+const EIGHT_WAY_CANDIDATE_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315] as const;
+
+/**
+ * 在貼圖區中為圖塊尋找「所有接續點導引線皆符合 6 向」的合法旋轉角度：
+ * - 若未指定 direction：挑選與 desiredAngleDeg 圓周距離最近的合法角度
+ * - 若指定 direction ('cw' | 'ccw')：依該方向挑選下一個合法角度（供旋轉鈕／快捷鍵 R 循環切換）
+ */
+export function resolveNearestSixWayAngleForElement(
+  el: CanvasElement,
+  desiredAngleDeg: number,
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 },
+  direction?: RotationDirection
+): number {
+  const def = getDefById(el.defId, customBlocks);
+  const basePts = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+  if (basePts.length === 0) {
+    return normalizeAngle360(desiredAngleDeg);
+  }
+
+  const desired360 = normalizeAngle360(desiredAngleDeg);
+  const candidates: number[] = Array.from(EIGHT_WAY_CANDIDATE_ANGLES);
+  if (!candidates.some((a) => Math.abs(a - desired360) < 0.5)) {
+    candidates.push(desired360);
+    candidates.sort((a, b) => a - b);
+  }
+
+  const validAngles = candidates.filter((cand) => {
+    const probe: CanvasElement = { ...el, angle: cand };
+    const pts = getElementConnectionWorldPoints(probe, def, scaleCtx, blockMetadata);
+    return areElementGuidesAllValidSixWay(pts);
+  });
+
+  if (validAngles.length === 0) {
+    return desired360;
+  }
+
+  if (direction === 'cw') {
+    const EPS = 0.5;
+    for (const cand of validAngles) {
+      if (cand > desired360 + EPS) return cand;
+    }
+    return validAngles[0];
+  }
+
+  if (direction === 'ccw') {
+    const EPS = 0.5;
+    for (let i = validAngles.length - 1; i >= 0; i -= 1) {
+      if (validAngles[i] < desired360 - EPS) return validAngles[i];
+    }
+    return validAngles[validAngles.length - 1];
+  }
+
+  let best = validAngles[0];
+  let bestDist = Infinity;
+  for (const cand of validAngles) {
+    const rawDiff = Math.abs(desired360 - cand);
+    const circDist = Math.min(rawDiff, 360 - rawDiff);
+    if (circDist < bestDist - 1e-6) {
+      bestDist = circDist;
+      best = cand;
+    }
+  }
+  return best;
+}
+
 function makeEdgeKey(aEl: string, aCp: string, bEl: string, bCp: string): string {
   const left = `${aEl}::${aCp}`;
   const right = `${bEl}::${bCp}`;
@@ -598,7 +665,8 @@ export function reconcileConnections(
   blockMetadata: Record<string, BlockAttributesConfig>,
   scaleCtx: ScaleContext,
   movedElIds?: Set<string>,
-  tolerancePx = 2.5
+  tolerancePx = 2.5,
+  enforceSixWayGuides = true
 ): { connections: BlockConnectionEdge[]; addedCount: number; removedCount: number } {
   const elMap = new Map(elements.map((el) => [el.id, el]));
   const cpWorldByEl = new Map<string, Map<string, ResolvedConnectionPointWorld>>();
@@ -654,15 +722,15 @@ export function reconcileConnections(
     const srcPts = cpWorldByEl.get(srcId);
     if (!srcPts) continue;
     const srcList = Array.from(srcPts.values());
-    if (!areElementGuidesAllValidSixWay(srcList)) continue;
+    if (enforceSixWayGuides && !areElementGuidesAllValidSixWay(srcList)) continue;
     for (const srcPt of srcList) {
       for (const [dstId, dstPts] of cpWorldByEl.entries()) {
         if (dstId === srcId) continue;
         const dstList = Array.from(dstPts.values());
-        if (!areElementGuidesAllValidSixWay(dstList)) continue;
+        if (enforceSixWayGuides && !areElementGuidesAllValidSixWay(dstList)) continue;
         for (const dstPt of dstList) {
           if (!areConnectionGendersCompatible(srcPt.gender, dstPt.gender)) continue;
-          if (!areGuideAnglesOpposite(srcPt.guideAngle, dstPt.guideAngle)) continue;
+          if (enforceSixWayGuides && !areGuideAnglesOpposite(srcPt.guideAngle, dstPt.guideAngle)) continue;
           const dist = Math.hypot(srcPt.x - dstPt.x, srcPt.y - dstPt.y);
           if (dist > tolerancePx) continue;
           const key = makeEdgeKey(srcId, srcPt.id, dstId, dstPt.id);
