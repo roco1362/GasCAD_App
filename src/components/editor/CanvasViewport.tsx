@@ -14,6 +14,7 @@ import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { buildFillContoursPathD, getFillPatternLabel } from '../../engine/regionFiller';
 import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
+  areElementGuidesAllValidSixWay,
   buildEffectiveConnectionsForTopology,
   buildLiveGeometricConnections,
   collectDownstreamElementsBFS,
@@ -3661,6 +3662,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           ...nodeSnapOpts,
           snapRadiusPx: Math.max(28, nodeSnapOpts.snapRadiusPx),
           sourceGender: movingPtOld.gender,
+          sourceGuideAngle: movingPtOld.guideAngle,
+          sourceAllGuidesValidSixWay: areElementGuidesAllValidSixWay(worldCps),
           occupiedCpKeys,
         }
       );

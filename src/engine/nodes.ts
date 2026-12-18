@@ -3,10 +3,20 @@ import type {
   BlockAttributesConfig,
   ConnectionGender,
   CustomBlockRecord,
+  GuideDirectionAngle,
   ScaleContext,
 } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
-import { getElementConnectionWorldPoints, getPipeAxisGeometry } from './connectionTopology';
+import {
+  areGuideAnglesOpposite,
+  isAllowedGuideAngle,
+  transformGuideAngle,
+} from './connectionGuide';
+import {
+  areElementGuidesAllValidSixWay,
+  getElementConnectionWorldPoints,
+  getPipeAxisGeometry,
+} from './connectionTopology';
 import { areConnectionGendersCompatible } from './connectionPolarity';
 import { doElementPrimitivesIntersect } from './dragIntersections';
 import { getDrawLineMetrics, localToWorld } from './geometry';
@@ -15,22 +25,27 @@ import { getPipeHalfPx } from './scale';
 
 function getPreservedSnapPointNodes(el: CanvasElement): SnapNode[] {
   if (!Array.isArray(el.snapPoints) || el.snapPoints.length === 0) return [];
-  const out: SnapNode[] = [];
+  const rawNodes: SnapNode[] = [];
   for (const sp of el.snapPoints) {
     if (!sp || typeof sp.id !== 'string' || !Number.isFinite(sp.x) || !Number.isFinite(sp.y)) {
       continue;
     }
     const wp = localToWorld(el, sp.x, sp.y);
-    out.push({
+    const guideRes = isAllowedGuideAngle(sp.guideAngle)
+      ? transformGuideAngle(sp.guideAngle, el)
+      : null;
+    rawNodes.push({
       x: wp.x,
       y: wp.y,
       kind: 'connection',
       elId: el.id,
       cpId: sp.id,
       ...(sp.gender ? { gender: sp.gender } : {}),
+      ...(guideRes ? { guideAngle: guideRes.worldGuide } : {}),
     });
   }
-  return out;
+  const allValid = rawNodes.every((n) => n.guideAngle === undefined || n.guideAngle !== null);
+  return rawNodes.map((n) => ({ ...n, allGuidesValidSixWay: allValid }));
 }
 
 /**
@@ -201,6 +216,7 @@ export function getElementNodes(
 
   // 連接點優先（自製接續點或保留的 snapPoints）
   const worldCps = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+  const allGuidesValidSixWay = areElementGuidesAllValidSixWay(worldCps);
   const connectionNodes: SnapNode[] =
     worldCps.length > 0
       ? worldCps.map((cp) => ({
@@ -210,6 +226,8 @@ export function getElementNodes(
           elId: el.id,
           cpId: cp.id,
           ...(cp.gender ? { gender: cp.gender } : {}),
+          ...(cp.guideAngle !== undefined ? { guideAngle: cp.guideAngle } : {}),
+          allGuidesValidSixWay,
         }))
       : preservedSnapNodes;
 
@@ -302,6 +320,10 @@ export interface NodeSnapRadiusOptions {
   occupiedCpKeys?: Set<string>;
   /** 拖曳端點之極性（提供時，findNearbyAndSnapNode 僅吸附相反極性之接續點） */
   sourceGender?: ConnectionGender;
+  /** 拖曳端點之世界導引方向（提供時，findNearbyAndSnapNode 僅吸附對向共線之接續點） */
+  sourceGuideAngle?: GuideDirectionAngle | null;
+  /** 拖曳端點所屬圖塊所有導引線是否皆符合 6 向 */
+  sourceAllGuidesValidSixWay?: boolean;
 }
 
 function canNodesSnap(
@@ -318,7 +340,10 @@ function canNodesSnap(
     }
   }
   if (mNode.kind === 'connection' && tNode.kind === 'connection') {
-    return areConnectionGendersCompatible(mNode.gender, tNode.gender);
+    if (!areConnectionGendersCompatible(mNode.gender, tNode.gender)) return false;
+    if (mNode.allGuidesValidSixWay === false || tNode.allGuidesValidSixWay === false) return false;
+    if (!areGuideAnglesOpposite(mNode.guideAngle, tNode.guideAngle)) return false;
+    return true;
   }
   return true;
 }
@@ -357,6 +382,15 @@ export function findNearbyAndSnapNode(
         if (
           snapOpts?.sourceGender &&
           !areConnectionGendersCompatible(snapOpts.sourceGender, n.gender)
+        ) {
+          continue;
+        }
+        if (snapOpts?.sourceAllGuidesValidSixWay === false || n.allGuidesValidSixWay === false) {
+          continue;
+        }
+        if (
+          snapOpts?.sourceGuideAngle !== undefined &&
+          !areGuideAnglesOpposite(snapOpts.sourceGuideAngle, n.guideAngle)
         ) {
           continue;
         }

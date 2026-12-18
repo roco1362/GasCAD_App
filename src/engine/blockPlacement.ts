@@ -8,12 +8,14 @@ import type {
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { BlockConnectionEdge } from '../types/project';
 import {
+  areElementGuidesAllValidSixWay,
   buildLiveGeometricConnections,
   getElementConnectionWorldPoints,
   getInitialPipeLengthM,
   ISOMETRIC_ANGLES,
   isBlockResizablePipe,
 } from './connectionTopology';
+import { areGuideAnglesOpposite } from './connectionGuide';
 import { areConnectionGendersCompatible } from './connectionPolarity';
 import { doElementPrimitivesIntersect } from './dragIntersections';
 import { getElementWorldBounds } from './geometry';
@@ -296,6 +298,9 @@ export function computeBlockPlacement({
 
       for (let tIdx = 0; tIdx < freeCps.length; tIdx += 1) {
         const targetCp = freeCps[tIdx];
+        if (targetCp.isGuideValidSixWay === false || targetCp.guideAngle == null) {
+          continue;
+        }
         for (let sIdx = 0; sIdx < probeCps.length; sIdx += 1) {
           const sourceCp = probeCps[sIdx];
           if (!areConnectionGendersCompatible(targetCp.gender, sourceCp.gender)) {
@@ -313,8 +318,12 @@ export function computeBlockPlacement({
               flipY: pose.flipY,
             };
             const poseCps = getElementConnectionWorldPoints(poseProbe, def, scaleCtx, blockMetadata);
+            if (!areElementGuidesAllValidSixWay(poseCps)) continue;
             const matchedSource = poseCps.find((c) => c.id === sourceCp.id);
             if (!matchedSource) continue;
+            if (!areGuideAnglesOpposite(matchedSource.guideAngle, targetCp.guideAngle)) {
+              continue;
+            }
 
             const candX = Number((targetCp.x - matchedSource.x).toFixed(4));
             const candY = Number((targetCp.y - matchedSource.y).toFixed(4));

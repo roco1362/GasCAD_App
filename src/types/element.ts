@@ -1,4 +1,4 @@
-import type { ConnectionGender } from './block';
+import type { ConnectionGender, GuideDirectionAngle } from './block';
 
 export interface Point {
   x: number;
@@ -135,6 +135,10 @@ export interface SnapNode {
   cpId?: string;
   /** 若為圖塊自製接續點，記錄其公／母極性 */
   gender?: ConnectionGender;
+  /** 若為圖塊自製接續點，記錄其世界座標導引方向（非 6 向則為 null） */
+  guideAngle?: GuideDirectionAngle | null;
+  /** 該圖塊所有接續點導引線是否皆符合 6 向之一 */
+  allGuidesValidSixWay?: boolean;
   /** 若為母點滑動吸附至線段上的投影佇點 */
   onLine?: boolean;
 }

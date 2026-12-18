@@ -5,10 +5,19 @@ import type {
   ConnectionGender,
   ConnectionPoint,
   CustomBlockRecord,
+  GuideDirectionAngle,
   ScaleContext,
 } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
 import type { BlockConnectionEdge } from '../types/project';
+import {
+  areGuideAnglesOpposite,
+  ensureConnectionPointGuides,
+  getOppositeGuideAngle,
+  isAllowedGuideAngle,
+  snapVectorToNearestGuideAngle,
+  transformGuideAngle,
+} from './connectionGuide';
 import { areConnectionGendersCompatible } from './connectionPolarity';
 import { getElementLabelPose, localToWorld } from './geometry';
 import { metersToPx, pxToMeters } from './scale';
@@ -36,6 +45,9 @@ export interface ResolvedConnectionPointWorld {
   localX: number;
   localY: number;
   gender?: ConnectionGender;
+  guideAngle?: GuideDirectionAngle | null;
+  snappedGuideAngle?: GuideDirectionAngle;
+  isGuideValidSixWay?: boolean;
 }
 
 export interface PipeAxisGeometry {
@@ -78,7 +90,7 @@ export function isLibraryBlockDef(def: BlockDef | undefined): boolean {
   return Boolean(def && !def.isDrawShape && !def.isFrame);
 }
 
-/** 取得圖塊生效中的自製接續點（徹底不採用舊版自動 ports） */
+/** 取得圖塊生效中的自製接續點（徹底不採用舊版自動 ports，並補齊缺少的 6 向導引方向） */
 export function getEffectiveConnectionPoints(
   def: BlockDef | undefined,
   blockMetadata: Record<string, BlockAttributesConfig> = {}
@@ -87,7 +99,7 @@ export function getEffectiveConnectionPoints(
   const meta = blockMetadata[def.id];
   const raw = meta?.connectionPoints ?? def.connectionPoints ?? [];
   if (!Array.isArray(raw)) return [];
-  return raw.filter(
+  const valid = raw.filter(
     (cp): cp is ConnectionPoint =>
       Boolean(cp) &&
       typeof cp.id === 'string' &&
@@ -95,6 +107,8 @@ export function getEffectiveConnectionPoints(
       Number.isFinite(cp.x) &&
       Number.isFinite(cp.y)
   );
+  const flaggedPipe = Boolean(meta?.isResizablePipe ?? def.isResizablePipe ?? false);
+  return ensureConnectionPointGuides(valid, { isResizablePipe: flaggedPipe }).points;
 }
 
 /** 判斷圖塊是否勾選為「可變更長度的管子（管段）」且具備 2 個有效接續點 */
@@ -121,12 +135,23 @@ export function getPipeAxisGeometry(
 ): PipeAxisGeometry | null {
   if (!isBlockResizablePipe(def, blockMetadata)) return null;
   const cps = getEffectiveConnectionPoints(def, blockMetadata);
-  const cpA = { ...cps[0], gender: cps[0].gender ?? ('male' as const) };
-  const cpB = { ...cps[1], gender: cps[1].gender ?? ('male' as const) };
-  const dx = cpB.x - cpA.x;
-  const dy = cpB.y - cpA.y;
+  const dx = cps[1].x - cps[0].x;
+  const dy = cps[1].y - cps[0].y;
   const baseLengthPx = Math.hypot(dx, dy);
   if (baseLengthPx <= 1e-3) return null;
+
+  const defaultDirB = snapVectorToNearestGuideAngle(dx, dy);
+  const defaultDirA = getOppositeGuideAngle(defaultDirB);
+  const cpA: ConnectionPoint = {
+    ...cps[0],
+    gender: cps[0].gender ?? ('male' as const),
+    guideAngle: isAllowedGuideAngle(cps[0].guideAngle) ? cps[0].guideAngle : defaultDirA,
+  };
+  const cpB: ConnectionPoint = {
+    ...cps[1],
+    gender: cps[1].gender ?? ('male' as const),
+    guideAngle: isAllowedGuideAngle(cps[1].guideAngle) ? cps[1].guideAngle : defaultDirB,
+  };
 
   const ux = dx / baseLengthPx;
   const uy = dy / baseLengthPx;
@@ -201,12 +226,14 @@ export function computeSyncedPipeSnapPoints(
     x: Number(pipeGeom.scaledLocalA.x.toFixed(4)),
     y: Number(pipeGeom.scaledLocalA.y.toFixed(4)),
     ...(pipeGeom.cpA.gender ? { gender: pipeGeom.cpA.gender } : {}),
+    ...(isAllowedGuideAngle(pipeGeom.cpA.guideAngle) ? { guideAngle: pipeGeom.cpA.guideAngle } : {}),
   };
   const endB: ConnectionPoint = {
     id: pipeGeom.cpB.id,
     x: Number(pipeGeom.scaledLocalB.x.toFixed(4)),
     y: Number(pipeGeom.scaledLocalB.y.toFixed(4)),
     ...(pipeGeom.cpB.gender ? { gender: pipeGeom.cpB.gender } : {}),
+    ...(isAllowedGuideAngle(pipeGeom.cpB.guideAngle) ? { guideAngle: pipeGeom.cpB.guideAngle } : {}),
   };
 
   const extras: ConnectionPoint[] = [];
@@ -242,6 +269,7 @@ export function computeSyncedPipeSnapPoints(
         x: Number((midLocal.x + unitAxisLocal.x * nextAxial + nx * perp).toFixed(4)),
         y: Number((midLocal.y + unitAxisLocal.y * nextAxial + ny * perp).toFixed(4)),
         ...(sp.gender ? { gender: sp.gender } : {}),
+        ...(isAllowedGuideAngle(sp.guideAngle) ? { guideAngle: sp.guideAngle } : {}),
       });
     }
   }
@@ -256,6 +284,16 @@ export function getElementConnectionWorldPoints(
   scaleCtx: ScaleContext,
   blockMetadata: Record<string, BlockAttributesConfig> = {}
 ): ResolvedConnectionPointWorld[] {
+  const toWorldGuideFields = (localGuide: GuideDirectionAngle | undefined) => {
+    if (!isAllowedGuideAngle(localGuide)) return {};
+    const res = transformGuideAngle(localGuide, el);
+    return {
+      guideAngle: res.worldGuide,
+      snappedGuideAngle: res.snappedWorldGuide,
+      isGuideValidSixWay: res.isValidSixWay,
+    };
+  };
+
   const pipeGeom = getPipeAxisGeometry(el, def, scaleCtx, blockMetadata);
   if (pipeGeom) {
     const wA = localToWorld(el, pipeGeom.scaledLocalA.x, pipeGeom.scaledLocalA.y);
@@ -269,6 +307,7 @@ export function getElementConnectionWorldPoints(
         localX: pipeGeom.scaledLocalA.x,
         localY: pipeGeom.scaledLocalA.y,
         ...(pipeGeom.cpA.gender ? { gender: pipeGeom.cpA.gender } : {}),
+        ...toWorldGuideFields(pipeGeom.cpA.guideAngle),
       },
       {
         id: pipeGeom.cpB.id,
@@ -278,6 +317,7 @@ export function getElementConnectionWorldPoints(
         localX: pipeGeom.scaledLocalB.x,
         localY: pipeGeom.scaledLocalB.y,
         ...(pipeGeom.cpB.gender ? { gender: pipeGeom.cpB.gender } : {}),
+        ...toWorldGuideFields(pipeGeom.cpB.guideAngle),
       },
     ];
     if (Array.isArray(el.snapPoints) && el.snapPoints.length > 0) {
@@ -301,6 +341,7 @@ export function getElementConnectionWorldPoints(
           localX: sp.x,
           localY: sp.y,
           ...(sp.gender ? { gender: sp.gender } : {}),
+          ...toWorldGuideFields(sp.guideAngle),
         });
       }
     }
@@ -309,7 +350,7 @@ export function getElementConnectionWorldPoints(
 
   const liveCps = getEffectiveConnectionPoints(def, blockMetadata);
   const hasPreservedSnapPoints = Array.isArray(el.snapPoints) && el.snapPoints.length > 0;
-  const cps =
+  const rawCps =
     liveCps.length > 0
       ? liveCps
       : hasPreservedSnapPoints
@@ -322,6 +363,10 @@ export function getElementConnectionWorldPoints(
               Number.isFinite(cp.y)
           )
         : [];
+  const cps =
+    rawCps.length > 0
+      ? ensureConnectionPointGuides(rawCps, { isResizablePipe: false }).points
+      : [];
   if (cps.length === 0) {
     if (def?.isCustom && Array.isArray(def.sourceElements) && def.sourceElements.length > 0) {
       const tagged: Array<{ subIdx: number; cp: ResolvedConnectionPointWorld }> = [];
@@ -331,6 +376,11 @@ export function getElementConnectionWorldPoints(
         const subPts = getElementConnectionWorldPoints(sub, subDef, scaleCtx, blockMetadata);
         for (const sp of subPts) {
           const w = localToWorld(el, sp.x, sp.y);
+          const subGuide = isAllowedGuideAngle(sp.guideAngle)
+            ? toWorldGuideFields(sp.guideAngle)
+            : isAllowedGuideAngle(sp.snappedGuideAngle)
+              ? toWorldGuideFields(sp.snappedGuideAngle)
+              : {};
           tagged.push({
             subIdx,
             cp: {
@@ -341,6 +391,7 @@ export function getElementConnectionWorldPoints(
               localX: sp.x,
               localY: sp.y,
               ...(sp.gender ? { gender: sp.gender } : {}),
+              ...subGuide,
             },
           });
         }
@@ -376,8 +427,18 @@ export function getElementConnectionWorldPoints(
       localX: cp.x,
       localY: cp.y,
       ...(cp.gender ? { gender: cp.gender } : {}),
+      ...toWorldGuideFields(cp.guideAngle),
     };
   });
+}
+
+/** 判斷圖塊所有接續點的導引線在目前世界座標下是否皆符合 6 向之一 */
+export function areElementGuidesAllValidSixWay(
+  worldPts: ResolvedConnectionPointWorld[]
+): boolean {
+  return worldPts.every(
+    (pt) => pt.isGuideValidSixWay !== false && isAllowedGuideAngle(pt.guideAngle)
+  );
 }
 
 function makeEdgeKey(aEl: string, aCp: string, bEl: string, bCp: string): string {
@@ -427,11 +488,14 @@ export function buildLiveGeometricConnections(
 
   for (let i = 0; i < entries.length; i += 1) {
     const [elAId, ptsA] = entries[i];
+    if (!areElementGuidesAllValidSixWay(ptsA)) continue;
     for (let j = i + 1; j < entries.length; j += 1) {
       const [elBId, ptsB] = entries[j];
+      if (!areElementGuidesAllValidSixWay(ptsB)) continue;
       for (const ptA of ptsA) {
         for (const ptB of ptsB) {
           if (!areConnectionGendersCompatible(ptA.gender, ptB.gender)) continue;
+          if (!areGuideAnglesOpposite(ptA.guideAngle, ptB.guideAngle)) continue;
           if (Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y) > tolerancePx) continue;
           const key = makeEdgeKey(elAId, ptA.id, elBId, ptB.id);
           if (seenKeys.has(key)) continue;
@@ -496,11 +560,14 @@ export function buildEffectiveConnectionsForTopology(
   const entries = Array.from(cpWorldByEl.entries());
   for (let i = 0; i < entries.length; i += 1) {
     const [elAId, ptsA] = entries[i];
+    if (!areElementGuidesAllValidSixWay(ptsA)) continue;
     for (let j = i + 1; j < entries.length; j += 1) {
       const [elBId, ptsB] = entries[j];
+      if (!areElementGuidesAllValidSixWay(ptsB)) continue;
       for (const ptA of ptsA) {
         for (const ptB of ptsB) {
           if (!areConnectionGendersCompatible(ptA.gender, ptB.gender)) continue;
+          if (!areGuideAnglesOpposite(ptA.guideAngle, ptB.guideAngle)) continue;
           if (Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y) > tolerancePx) continue;
           const key = makeEdgeKey(elAId, ptA.id, elBId, ptB.id);
           if (seenKeys.has(key)) continue;
@@ -586,11 +653,16 @@ export function reconcileConnections(
   for (const srcId of candidateIds) {
     const srcPts = cpWorldByEl.get(srcId);
     if (!srcPts) continue;
-    for (const srcPt of srcPts.values()) {
+    const srcList = Array.from(srcPts.values());
+    if (!areElementGuidesAllValidSixWay(srcList)) continue;
+    for (const srcPt of srcList) {
       for (const [dstId, dstPts] of cpWorldByEl.entries()) {
         if (dstId === srcId) continue;
-        for (const dstPt of dstPts.values()) {
+        const dstList = Array.from(dstPts.values());
+        if (!areElementGuidesAllValidSixWay(dstList)) continue;
+        for (const dstPt of dstList) {
           if (!areConnectionGendersCompatible(srcPt.gender, dstPt.gender)) continue;
+          if (!areGuideAnglesOpposite(srcPt.guideAngle, dstPt.guideAngle)) continue;
           const dist = Math.hypot(srcPt.x - dstPt.x, srcPt.y - dstPt.y);
           if (dist > tolerancePx) continue;
           const key = makeEdgeKey(srcId, srcPt.id, dstId, dstPt.id);

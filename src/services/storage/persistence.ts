@@ -2,6 +2,7 @@ import { DEFAULT_FAVORITE_BLOCK_IDS } from '../../constants/categories';
 import { BUILTIN_BLOCK_DEFS } from '../../data/blocks';
 import { createInitialDemoProjects } from '../../data/demoProjects';
 import { migrateLibraryConnectionGenders } from '../../engine/connectionPolarity';
+import { migrateLibraryConnectionGuides } from '../../engine/connectionGuide';
 import { migrateLibraryPartCodes, PART_CODE_MIGRATION_VERSION } from '../../engine/materialCatalog';
 import type { LibraryStoragePayload } from '../../types/block';
 import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
@@ -127,7 +128,8 @@ export function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): Li
         : {},
   };
   const partMigrated = migrateLibraryPartCodes(base);
-  return migrateLibraryConnectionGenders(partMigrated, BUILTIN_BLOCK_DEFS).payload;
+  const genderMigrated = migrateLibraryConnectionGenders(partMigrated, BUILTIN_BLOCK_DEFS).payload;
+  return migrateLibraryConnectionGuides(genderMigrated, BUILTIN_BLOCK_DEFS).payload;
 }
 
 function parseTimeMs(iso: string | undefined): number {

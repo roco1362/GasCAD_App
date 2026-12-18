@@ -34,6 +34,16 @@ import {
   TRI_AXIS_NUDGE_DIRECTIONS,
 } from '../../engine/connectionPointTriAxis';
 import {
+  ensureConnectionPointGuides,
+  getGuideDirectionOption,
+  getNextGuideAngle,
+  GUIDE_DIRECTION_OPTIONS,
+  guideAngleToUnitVector,
+  isAllowedGuideAngle,
+  snapVectorToNearestGuideAngle,
+  transformGuideAngle,
+} from '../../engine/connectionGuide';
+import {
   classifyBlockConnectionGenders,
   ensureConnectionPointGenders,
 } from '../../engine/connectionPolarity';
@@ -42,10 +52,15 @@ import {
   resolveEffectiveBlockDef,
   useLibraryStore,
 } from '../../store/useLibraryStore';
-import type { ConnectionGender, ConnectionPoint, LibraryCategoryId } from '../../types/block';
+import type {
+  ConnectionGender,
+  ConnectionPoint,
+  GuideDirectionAngle,
+  LibraryCategoryId,
+} from '../../types/block';
 import type { Point } from '../../types/element';
 
-type EditorToolMode = 'PICK' | 'MIDPOINT_2PT' | 'TRI_AXIS' | 'POLARITY' | 'PAN';
+type EditorToolMode = 'PICK' | 'MIDPOINT_2PT' | 'TRI_AXIS' | 'POLARITY' | 'GUIDE' | 'PAN';
 
 function TriAxisIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   return (
@@ -230,10 +245,13 @@ export function BlockConnectionEditorModal({
     const rawPoints = Array.isArray(resolvedBlock.connectionPoints)
       ? resolvedBlock.connectionPoints.map((p) => ({ ...p }))
       : [];
-    const { points: initialPoints } = ensureConnectionPointGenders(rawPoints, {
+    const { points: genderedPoints } = ensureConnectionPointGenders(rawPoints, {
       id: resolvedBlock.id,
       name: resolvedBlock.name,
       category: resolvedBlock.category,
+      isResizablePipe: Boolean(resolvedBlock.isResizablePipe),
+    });
+    const { points: initialPoints } = ensureConnectionPointGuides(genderedPoints, {
       isResizablePipe: Boolean(resolvedBlock.isResizablePipe),
     });
     const initialAngle = normalizeAngleDeg(resolvedBlock.defaultAngle || 0);
@@ -242,6 +260,7 @@ export function BlockConnectionEditorModal({
       (resolvedBlock.category as Exclude<LibraryCategoryId, 'FAVORITES'>) || 'PE'
     );
     setPoints(initialPoints);
+    setSelectedCpId(initialPoints[0]?.id ?? null);
     setIsResizablePipe(Boolean(resolvedBlock.isResizablePipe));
     setBlockAngle(initialAngle);
     setAngleDraft(String(initialAngle));
@@ -299,6 +318,24 @@ export function BlockConnectionEditorModal({
         if (p.id !== cpId) return p;
         const nextGender: ConnectionGender = p.gender === 'male' ? 'female' : 'male';
         return { ...p, gender: nextGender };
+      })
+    );
+    setSelectedCpId(cpId);
+  }, []);
+
+  const setPointGuideAngle = useCallback((cpId: string, nextGuide: GuideDirectionAngle) => {
+    setPoints((prev) =>
+      prev.map((p) => (p.id === cpId ? { ...p, guideAngle: nextGuide } : p))
+    );
+    setSelectedCpId(cpId);
+  }, []);
+
+  const cyclePointGuideAngle = useCallback((cpId: string) => {
+    setPoints((prev) =>
+      prev.map((p) => {
+        if (p.id !== cpId) return p;
+        const nextGuide = getNextGuideAngle(p.guideAngle);
+        return { ...p, guideAngle: nextGuide };
       })
     );
     setSelectedCpId(cpId);
@@ -397,7 +434,10 @@ export function BlockConnectionEditorModal({
         points.length + 1
       );
       const defaultGender: ConnectionGender = defaults[points.length] ?? 'female';
-      setPoints((prev) => [...prev, { id: newId, x: rx, y: ry, gender: defaultGender }]);
+      setPoints((prev) => {
+        const nextList: ConnectionPoint[] = [...prev, { id: newId, x: rx, y: ry, gender: defaultGender }];
+        return ensureConnectionPointGuides(nextList, { isResizablePipe }).points;
+      });
       setSelectedCpId(newId);
     },
     [points, resolvedBlock, isResizablePipe, blockAngle]
@@ -754,6 +794,13 @@ export function BlockConnectionEditorModal({
     if (toolMode === 'POLARITY') {
       if (cpId) {
         togglePointGender(cpId);
+      }
+      return;
+    }
+
+    if (toolMode === 'GUIDE') {
+      if (cpId) {
+        cyclePointGuideAngle(cpId);
       }
       return;
     }
@@ -1165,6 +1212,26 @@ export function BlockConnectionEditorModal({
             >
               <span className="text-[11px] font-bold">公/母</span>
               <span>切換公／母</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setToolMode('GUIDE');
+                setMidpointFirstPt(null);
+                setTriAxisRefPt(null);
+                setTriAxisDistanceInput('');
+                setHoveredCpId(null);
+                setHoveredRefCpId(null);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 transition border ${
+                toolMode === 'GUIDE'
+                  ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+              title="點擊畫布上的接續點循環切換 6 向導引線方向"
+            >
+              <span className="text-[11px] font-bold">↗</span>
+              <span>導引線</span>
             </button>
             <button
               type="button"
@@ -1703,8 +1770,33 @@ export function BlockConnectionEditorModal({
                     const badgeY = cp.y - (isSelected ? 18 : 16) * cssPxUnit - badgeH;
                     const badgeFill = isHovered ? '#dc2626' : baseColor;
 
+                    const localGuide = isAllowedGuideAngle(cp.guideAngle) ? cp.guideAngle : 0;
+                    const viewGuide = transformGuideAngle(localGuide, { angle: blockAngle }).snappedWorldGuide;
+                    const guideVec = guideAngleToUnitVector(viewGuide);
+                    const guideLen = 30 * invZoom;
+                    const guideEndX = cp.x + guideVec.x * guideLen;
+                    const guideEndY = cp.y + guideVec.y * guideLen;
+
                     return (
                       <g key={cp.id}>
+                        <line
+                          x1={cp.x}
+                          y1={cp.y}
+                          x2={guideEndX}
+                          y2={guideEndY}
+                          stroke={baseColor}
+                          strokeWidth={(isSelected ? 2.1 : 1.5) * invZoom}
+                          strokeDasharray={`${4 * invZoom} ${3 * invZoom}`}
+                          strokeOpacity={isSelected ? 0.95 : 0.72}
+                          strokeLinecap="round"
+                        />
+                        <circle
+                          cx={guideEndX}
+                          cy={guideEndY}
+                          r={(isSelected ? 2.6 : 2.0) * invZoom}
+                          fill={baseColor}
+                          fillOpacity={isSelected ? 0.95 : 0.75}
+                        />
                         {isSelected && !isHovered && (
                           <circle
                             cx={cp.x}
@@ -1921,6 +2013,68 @@ export function BlockConnectionEditorModal({
               )}
             </div>
 
+            {/* 已選接續點的 6 向導引線方向設定（嚴格限定 6 向，不可任意角度） */}
+            {points.length > 0 && (() => {
+              const activeCp =
+                (selectedCpId ? points.find((p) => p.id === selectedCpId) : null) ?? points[0];
+              const activeIdx = points.findIndex((p) => p.id === activeCp.id);
+              const activeLabel = isResizablePipe
+                ? activeIdx === 0
+                  ? 'A'
+                  : activeIdx === 1
+                    ? 'B'
+                    : `#${activeIdx + 1}`
+                : `#${activeIdx + 1}`;
+              const currentLocalGuide = isAllowedGuideAngle(activeCp.guideAngle)
+                ? activeCp.guideAngle
+                : 0;
+              const currentViewGuide = transformGuideAngle(currentLocalGuide, {
+                angle: blockAngle,
+              }).snappedWorldGuide;
+
+              return (
+                <div className="px-3 py-2 border-b border-teal-100 bg-teal-50/70 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-teal-900">
+                    <span>導引線方向（限 6 向）</span>
+                    <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[10px]">
+                      {activeLabel} · {getGuideDirectionOption(currentViewGuide).label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-6 gap-1">
+                    {GUIDE_DIRECTION_OPTIONS.map((opt) => {
+                      const isActive = currentViewGuide === opt.angle;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            const localVec = rotatePoint(
+                              { x: opt.ux, y: opt.uy },
+                              -blockAngle
+                            );
+                            const localGuide = snapVectorToNearestGuideAngle(
+                              localVec.x,
+                              localVec.y
+                            );
+                            setPointGuideAngle(activeCp.id, localGuide);
+                          }}
+                          title={`設定導引線方向：${opt.label}`}
+                          aria-label={`設定導引線方向：${opt.label}`}
+                          className={`h-8 rounded-md border text-sm font-bold flex items-center justify-center transition ${
+                            isActive
+                              ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                              : 'bg-white text-teal-800 border-teal-200 hover:bg-teal-100'
+                          }`}
+                        >
+                          {opt.symbol}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* 已建立的接續點清單 */}
             <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between">
               <span className="text-xs font-bold text-slate-700">
@@ -1957,6 +2111,11 @@ export function BlockConnectionEditorModal({
                   const viewCp = viewPoints[index] ?? cp;
                   const isSelected = selectedCpId === cp.id;
                   const isMale = cp.gender === 'male';
+                  const localGuide = isAllowedGuideAngle(cp.guideAngle) ? cp.guideAngle : 0;
+                  const viewGuide = transformGuideAngle(localGuide, {
+                    angle: blockAngle,
+                  }).snappedWorldGuide;
+                  const guideOpt = getGuideDirectionOption(viewGuide);
                   return (
                     <div
                       key={cp.id}
@@ -1986,6 +2145,17 @@ export function BlockConnectionEditorModal({
                         </span>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            cyclePointGuideAngle(cp.id);
+                          }}
+                          className="px-1.5 py-0.5 rounded text-[11px] font-bold border border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100 transition"
+                          title={`導引線：${guideOpt.label}（點擊切換 6 向）`}
+                        >
+                          {guideOpt.symbol}
+                        </button>
                         <button
                           type="button"
                           onClick={(e) => {
