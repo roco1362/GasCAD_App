@@ -1,5 +1,12 @@
+import { LIBRARY_CATEGORIES } from '../constants/categories';
 import { getDefById } from '../data/blocks';
-import type { BlockAttributesConfig, BlockDef, CustomBlockRecord, ScaleContext } from '../types/block';
+import type {
+  BlockAttributesConfig,
+  BlockDef,
+  CustomBlockRecord,
+  CustomLibraryCategory,
+  ScaleContext,
+} from '../types/block';
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { ProjectPayload } from '../types/project';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
@@ -431,7 +438,123 @@ const KNOWN_PIPE_MATERIAL_CODES = new Set(['PE', 'BPE', 'GIP', 'VI', 'CIP', 'PVC
 
 /** 剝除管徑規格前方的直徑符號（Ø/ø/Φ/φ）與空白，避免組合標示時重複出現 ØØ */
 export function normalizePipeDiameterNumber(rawDiameter: string | undefined | null): string {
-  return (rawDiameter || '').trim().replace(/^[ØøΦφ]+\s*/, '');
+  const { main, branch } = parseBlockDiameterLabelParts(rawDiameter);
+  if (!main) return '';
+  return branch ? `${main}x${branch}` : main;
+}
+
+function cleanDiameterToken(raw: string | undefined | null): string {
+  const cleaned = (raw || '').trim().replace(/^[ØøΦφxX×]+\s*/, '').trim();
+  if (!cleaned || cleaned === '無') return '';
+  return cleaned;
+}
+
+/**
+ * 解析規格／口徑字串為主口徑與支口徑（自動排除空白與「無」；無主口徑時一併省略支口徑，避免出現懸空 x50）
+ */
+export function parseBlockDiameterLabelParts(rawDiameter: string | undefined | null): {
+  main: string;
+  branch: string;
+} {
+  const trimmed = (rawDiameter || '').trim().replace(/^[ØøΦφ]+\s*/, '').trim();
+  if (!trimmed || trimmed === '無') {
+    return { main: '', branch: '' };
+  }
+  const parts = trimmed.split(/[xX×]/);
+  const main = cleanDiameterToken(parts[0]);
+  if (!main) {
+    return { main: '', branch: '' };
+  }
+  const branch = parts.length > 1 ? cleanDiameterToken(parts.slice(1).join('x')) : '';
+  return { main, branch };
+}
+
+/**
+ * 正規化管線標示長度數值字串：
+ * - 空值、「無」、或數值等於 0（含 0 / 0.0 / 0M）→ 回傳空字串（省略該段）
+ * - 自動剝除尾端既有的 M / m / 公尺，避免重複串接成 MM
+ */
+export function normalizePipeLengthNumber(rawLength: string | undefined | null): string {
+  const trimmed = (rawLength || '').trim();
+  if (!trimmed || trimmed === '無') return '';
+  const stripped = trimmed.replace(/\s*(?:[mM]|公尺)+$/i, '').trim();
+  if (!stripped || stripped === '無') return '';
+  const num = Number(stripped);
+  if (Number.isFinite(num) && num <= 0) return '';
+  return stripped;
+}
+
+const BUILTIN_CATEGORY_LABEL_CODES = new Set(['PE', 'GIP', 'CIP', 'GPS']);
+
+/** 將分類 ID（內建或自訂）轉換為自動標註文字用之顯示名稱 */
+export function resolveCategoryLabelForAutoText(
+  categoryId: string | undefined | null,
+  customCategories: CustomLibraryCategory[] = []
+): string {
+  const raw = (categoryId || '').trim();
+  if (!raw || raw === '_DRAW_' || raw === 'FAVORITES' || raw === '無') return '';
+  const upper = raw.toUpperCase();
+  if (BUILTIN_CATEGORY_LABEL_CODES.has(upper)) return upper;
+  const builtin = LIBRARY_CATEGORIES.find((c) => c.id === raw || c.id === upper);
+  if (builtin) return builtin.shortLabel;
+  const custom = customCategories.find((c) => c.id === raw);
+  if (custom) {
+    const name = custom.name.trim();
+    return name === '無' ? '' : name;
+  }
+  return raw;
+}
+
+export interface AutoLabelResolveOptions {
+  blockMetadata?: Record<string, BlockAttributesConfig>;
+  blockGroups?: Array<{ memberIds: string[]; baseCategory?: string }>;
+  customCategories?: CustomLibraryCategory[];
+}
+
+/** 依圖塊實例、圖塊定義、覆寫設定與分類，解析自動標註文字用的「分類」文字 */
+export function resolveBlockAutoLabelCategory(
+  el: Partial<CanvasElement> | undefined,
+  def: BlockDef | undefined,
+  options: AutoLabelResolveOptions = {}
+): string {
+  if (el?.blockCategory !== undefined) {
+    const fromElCat = resolveCategoryLabelForAutoText(el.blockCategory, options.customCategories);
+    if (fromElCat) return fromElCat;
+    if (el.blockCategory.trim() === '') return '';
+  }
+
+  const meta = def ? options.blockMetadata?.[def.id] : undefined;
+  if (meta?.baseCategory !== undefined) {
+    return resolveCategoryLabelForAutoText(meta.baseCategory, options.customCategories);
+  }
+  if (meta?.category !== undefined) {
+    const fromMeta = resolveCategoryLabelForAutoText(meta.category, options.customCategories);
+    if (fromMeta) return fromMeta;
+  }
+
+  const ownerGroup = def
+    ? options.blockGroups?.find((g) => g.memberIds.includes(def.id))
+    : undefined;
+  if (ownerGroup?.baseCategory !== undefined) {
+    return resolveCategoryLabelForAutoText(ownerGroup.baseCategory, options.customCategories);
+  }
+
+  const fromElMat = (el?.material || '').trim();
+  if (fromElMat && fromElMat !== '無') {
+    return resolveCategoryLabelForAutoText(fromElMat, options.customCategories);
+  }
+
+  if (def?.category && def.category !== '_DRAW_') {
+    const fromDefCat = resolveCategoryLabelForAutoText(def.category, options.customCategories);
+    if (fromDefCat) return fromDefCat;
+  }
+
+  const fromMetaMat = (meta?.material || '').trim();
+  if (fromMetaMat && fromMetaMat !== '無') return fromMetaMat;
+  const fromDefMat = (def?.material || '').trim();
+  if (fromDefMat && fromDefMat !== '無') return fromDefMat;
+
+  return '';
 }
 
 /** 依圖塊實例、圖塊定義、覆寫設定與分類，自動抓取管線材質代碼（例：PE / GIP / VI / CIP / PVC） */
@@ -477,50 +600,97 @@ export function resolvePipeMaterialCode(
   return '';
 }
 
-/** 組合線型圖塊標示前綴：`[材質] + [半形空格] + Ø + [尺寸]`（例：`PE Ø25`） */
+export interface AutoBlockLabelInput {
+  category?: string | null;
+  diameter?: string | null;
+  mainDiameter?: string | null;
+  branchDiameter?: string | null;
+  pipeLabelLength?: string | null;
+}
+
+/**
+ * 依統一公式組合貼圖區圖塊「標註文字與方向」預設字串：
+ * `[分類] + Ø[主口徑] + x[支口徑] + -[管線標示長度]M`
+ * - 空值、「無」、或長度為 0 時自動省略該段與前後綴符號
+ * - 長度已含 M/m 時防呆去重，避免出現 MM
+ * - 前三欄皆空但有長度時，去掉開頭連字號直接回傳 `3.0M`
+ */
+export function formatBlockAutoLabelText(input: AutoBlockLabelInput): string {
+  const rawCat = (input.category || '').trim();
+  const category = rawCat && rawCat !== '無' ? rawCat : '';
+
+  let main = '';
+  let branch = '';
+  if (input.mainDiameter !== undefined || input.branchDiameter !== undefined) {
+    main = cleanDiameterToken(input.mainDiameter);
+    branch = main ? cleanDiameterToken(input.branchDiameter) : '';
+  } else {
+    const parsed = parseBlockDiameterLabelParts(input.diameter);
+    main = parsed.main;
+    branch = parsed.branch;
+  }
+
+  const diameterPart = main ? (branch ? `Ø${main}x${branch}` : `Ø${main}`) : '';
+  const prefix =
+    category && diameterPart
+      ? `${category} ${diameterPart}`
+      : category || diameterPart;
+
+  const lenNum = normalizePipeLengthNumber(input.pipeLabelLength);
+  if (!lenNum) return prefix;
+  if (!prefix) return `${lenNum}M`;
+  return `${prefix}-${lenNum}M`;
+}
+
+/** 組合線型圖塊標示前綴：`[分類/材質] + [半形空格] + Ø + [主口徑](x[支口徑])`（例：`PE Ø100`、`PE Ø100x50`） */
 export function formatPipeLabelPrefix(
   material: string | undefined | null,
   diameter: string | undefined | null
 ): string {
-  const mat = (material || '').trim();
-  const size = normalizePipeDiameterNumber(diameter);
-  if (mat && size) return `${mat} Ø${size}`;
-  if (size) return `Ø${size}`;
-  return mat;
+  return formatBlockAutoLabelText({
+    category: material,
+    diameter,
+    pipeLabelLength: '',
+  });
 }
 
 /**
  * 嚴格依格式組合線型圖塊標示文字：
- * `[材質] + [半形空格] + Ø + [尺寸] + - + [長度]`
- * 範例：`PE Ø25-3.0`
+ * `[分類/材質] + [半形空格] + Ø[主口徑](x[支口徑]) + -[長度]M`
+ * 範例：`PE Ø100x50-3.0M`、`PE Ø100-3.0M`、`PE Ø100`、`3.0M`
  */
 export function formatPipeLabelText(
   material: string | undefined | null,
   diameter: string | undefined | null,
   lengthText: string | undefined | null
 ): string {
-  const prefix = formatPipeLabelPrefix(material, diameter);
-  const len = (lengthText || '').trim();
-  if (!len) return prefix;
-  if (!prefix) return len;
-  return `${prefix}-${len}`;
+  return formatBlockAutoLabelText({
+    category: material,
+    diameter,
+    pipeLabelLength: lengthText,
+  });
 }
 
-/** 從線型圖塊標示文字中抓取最後一個連字號 `-` 後方的原始長度字串（保留小數點如 '3.0'） */
+/** 從線型圖塊標示文字中抓取連字號 `-` 後方或純長度 `3.0M` 的原始長度字串（保留小數點如 '3.0'） */
 export function extractPipeLengthTokenFromLabel(labelText: string | undefined | null): string | null {
   if (!labelText || typeof labelText !== 'string') return null;
   const trimmed = labelText.trim();
   if (!trimmed) return null;
   const dashIdx = trimmed.lastIndexOf('-');
-  if (dashIdx < 0) return null;
-  const tail = trimmed.slice(dashIdx + 1).trim();
-  const m = /^(\d+(?:\.\d+)?)\s*(?:[mM]|公尺)?$/.exec(tail);
-  if (!m) return null;
-  const num = Number(m[1]);
-  return Number.isFinite(num) && num > 0 ? m[1] : null;
+  if (dashIdx >= 0) {
+    const tail = trimmed.slice(dashIdx + 1).trim();
+    const m = /^(\d+(?:\.\d+)?)\s*(?:[mM]|公尺)?$/.exec(tail);
+    if (!m) return null;
+    const num = Number(m[1]);
+    return Number.isFinite(num) && num > 0 ? m[1] : null;
+  }
+  const pureLen = /^(\d+(?:\.\d+)?)\s*(?:[mM]|公尺)$/.exec(trimmed);
+  if (!pureLen) return null;
+  const num = Number(pureLen[1]);
+  return Number.isFinite(num) && num > 0 ? pureLen[1] : null;
 }
 
-/** 從線型圖塊標示文字中解析連字號 `-` 後方的長度數值（公尺）；無效則回傳 null */
+/** 從線型圖塊標示文字中解析連字號 `-` 後方或純長度 `3.0M` 的長度數值（公尺）；無效則回傳 null */
 export function parsePipeLengthFromLabel(labelText: string | undefined | null): number | null {
   const token = extractPipeLengthTokenFromLabel(labelText);
   if (!token) return null;
@@ -528,10 +698,35 @@ export function parsePipeLengthFromLabel(labelText: string | undefined | null): 
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
+/** 依圖塊實例與圖庫設定計算預設自動標註文字（用於貼圖區新增與同步） */
+export function computeAutoLabelTextForElement(
+  el: Partial<CanvasElement> | undefined,
+  def: BlockDef | undefined,
+  options: AutoLabelResolveOptions = {}
+): string {
+  if (!el || !def || def.isFrame || def.isDrawShape) return '';
+  if (
+    ['spec_leader', 'gps_of_dp', 'compass_north', 'building_line', 'ditch_line'].includes(
+      def.id
+    )
+  ) {
+    return '';
+  }
+  const category = resolveBlockAutoLabelCategory(el, def, options);
+  const diameter = el.diameter || '';
+  const pipeLabelLength = el.pipeLabelLength || '';
+  return formatBlockAutoLabelText({
+    category,
+    diameter,
+    pipeLabelLength,
+  });
+}
+
 export function getElementLabelText(
   el: CanvasElement,
   def: BlockDef | undefined,
-  scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 }
+  scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 },
+  options: AutoLabelResolveOptions = {}
 ): string {
   if (!def || def.isFrame) return '';
 
@@ -572,13 +767,16 @@ export function getElementLabelText(
     return el.customText.trim();
   }
   if (el.measureMode === 'METER' || def.isResizablePipe || def.isScalablePipe) {
-    const mat = resolvePipeMaterialCode(el, def);
-    return formatPipeLabelText(mat, el.diameter, el.pipeLabelLength);
+    const category =
+      resolveBlockAutoLabelCategory(el, def, options) ||
+      resolvePipeMaterialCode(el, def, options);
+    return formatBlockAutoLabelText({
+      category,
+      diameter: el.diameter,
+      pipeLabelLength: el.pipeLabelLength,
+    });
   }
-  if (el.material || el.diameter) {
-    return [el.material, el.diameter].filter(Boolean).join(' ');
-  }
-  return '';
+  return computeAutoLabelTextForElement(el, def, options);
 }
 
 export function getElementLabelColor(el: CanvasElement): string {

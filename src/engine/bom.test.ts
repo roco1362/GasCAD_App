@@ -228,11 +228,11 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
     expect(summary.fittings[0]?.partCode).toBe('F-IN');
   });
 
-  it('線型圖塊標示文字嚴格組合為 `[材質] Ø[尺寸]-[長度]`，BOM 強制抓取 `-` 後數值並排除畫布線長', () => {
-    // 1. 精確格式組合（自動避免 ØØ 重複）
-    expect(formatPipeLabelText('PE', 'Ø25', '3.0')).toBe('PE Ø25-3.0');
-    expect(formatPipeLabelText('PE', '25', '3.0')).toBe('PE Ø25-3.0');
-    expect(formatPipeLabelText('GIP', 'Ø50', '12.5')).toBe('GIP Ø50-12.5');
+  it('線型圖塊標示文字嚴格組合為 `[分類/材質] Ø[尺寸]-[長度]M`，BOM 強制抓取長度數值並排除畫布線長', () => {
+    // 1. 精確格式組合（自動避免 ØØ 與 MM 重複）
+    expect(formatPipeLabelText('PE', 'Ø25', '3.0')).toBe('PE Ø25-3.0M');
+    expect(formatPipeLabelText('PE', '25', '3.0')).toBe('PE Ø25-3.0M');
+    expect(formatPipeLabelText('GIP', 'Ø50', '12.5')).toBe('GIP Ø50-12.5M');
 
     // 2. 連字號後方長度解析（含材質內建連字號與尾端單位容錯）
     expect(parsePipeLengthFromLabel('PE Ø25-3.0')).toBeCloseTo(3.0, 4);
@@ -259,7 +259,7 @@ describe('出圖區材料統計表 (BOM) 彙總引擎', () => {
         diameter: 'Ø25',
         isScalablePipe: true,
       })
-    ).toBe('PE Ø25-3.0');
+    ).toBe('PE Ø25-3.0M');
 
     // 4. BOM 強制鎖定文字計量：畫布 lengthM 設為 99.0 也不得計入
     const els: CanvasElement[] = [

@@ -40,6 +40,7 @@ import { extractElementsFromCustomBlock } from '../engine/customBlockBuilder';
 import { classifyHexColor } from '../engine/elementColor';
 import { computeScaledElements } from '../engine/elementScale';
 import {
+  computeAutoLabelTextForElement,
   computeResizedDrawCurvePatch,
   computeResizedDrawLinePatch,
   getElementLabelPose,
@@ -1777,7 +1778,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       diameter: isDrawMode ? '' : extra.diameter !== undefined ? extra.diameter : def?.diameter || '',
       lengthM: resolvedLengthM,
       omitDraw: extra.omitDraw !== undefined ? extra.omitDraw : Boolean(def?.defaultOmit),
-      customText: extra.customText !== undefined ? extra.customText : def?.defaultText || '',
+      customText: isDrawMode
+        ? def?.isDrawShape || defId === 'draw_text'
+          ? extra.customText !== undefined
+            ? extra.customText
+            : def?.defaultText || ''
+          : def?.defaultText || ''
+        : extra.customText !== undefined
+          ? extra.customText
+          : def?.defaultText || '',
+      isLabelManuallyEdited: Boolean(extra.isLabelManuallyEdited),
       // 圖塊區貼上圖塊後文字屬性預設隱藏（僅獨立文字工具 draw_text 預設顯示）
       showLabel: extra.showLabel !== undefined ? extra.showLabel : defId === 'draw_text',
       labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
@@ -1849,6 +1859,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         blockMetadata,
         scaleCtx
       );
+      if (extra.customText === undefined && !el.customText && !el.isLabelManuallyEdited) {
+        const autoLabel = computeAutoLabelTextForElement(el, def, { blockMetadata });
+        if (autoLabel) {
+          el.customText = autoLabel;
+        }
+      }
     }
 
     // 確保初始 labelAngle 與線段方向完全平行

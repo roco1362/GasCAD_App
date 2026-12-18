@@ -68,7 +68,9 @@ import {
   type ScreenBox,
 } from '../../engine/floatingDodge';
 import {
+  computeAutoLabelTextForElement,
   extractPipeLengthTokenFromLabel,
+  formatBlockAutoLabelText,
   formatPipeLabelPrefix,
   formatPipeLabelText,
   getDrawCurveMetrics,
@@ -76,6 +78,9 @@ import {
   getElementLabelColor,
   getElementScale,
   getUnionBounds,
+  normalizePipeLengthNumber,
+  resolveBlockAutoLabelCategory,
+  resolveCategoryLabelForAutoText,
   resolvePipeMaterialCode,
   type LineResizeAnchor,
 } from '../../engine/geometry';
@@ -174,6 +179,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const toggleFloatDetails = useEditorStore((s) => s.toggleFloatDetails);
   const setFloatDetailsOpen = useEditorStore((s) => s.setFloatDetailsOpen);
   const updateSelectedProps = useEditorStore((s) => s.updateSelectedProps);
+  const updateElementById = useEditorStore((s) => s.updateElementById);
   const pushHistory = useEditorStore((s) => s.pushHistory);
   const resizeSelectedDrawLine = useEditorStore((s) => s.resizeSelectedDrawLine);
   const resizeSelectedDrawCurve = useEditorStore((s) => s.resizeSelectedDrawCurve);
@@ -296,11 +302,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const customStrokeWidthFocusedRef = useRef(false);
   const blockFontSizeFocusedRef = useRef(false);
   const pipeLabelLenFocusedRef = useRef(false);
+  const pipeLabelLenHistoryPushedRef = useRef(false);
   const fillSpacingFocusedRef = useRef(false);
   const fillOpacityPushedRef = useRef(false);
   const dashLenFocusedRef = useRef(false);
   const dashGapFocusedRef = useRef(false);
   const customTextFocusedRef = useRef(false);
+  const customTextHistoryPushedRef = useRef(false);
   const partCodeSuffixFocusedRef = useRef(false);
   const suffixGroupRef = useRef<HTMLDivElement | null>(null);
   const suffixPart1Ref = useRef<HTMLInputElement | null>(null);
@@ -505,7 +513,26 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         setDashGapDraft(String(dashGap));
       }
       if (!customTextFocusedRef.current) {
-        setCustomTextDraft(leadElementForLength.customText || '');
+        const leadDef = getDefById(leadElementForLength.defId, customBlocks);
+        const isAutoLabelEligible =
+          workspaceMode === 'STAMP' &&
+          Boolean(leadDef && !leadDef.isDrawShape && !leadDef.isFrame) &&
+          !['spec_leader', 'gps_of_dp', 'compass_north', 'building_line', 'ditch_line'].includes(
+            leadElementForLength.defId
+          );
+        if (isAutoLabelEligible && !leadElementForLength.isLabelManuallyEdited) {
+          const expectedAutoLabel = computeAutoLabelTextForElement(leadElementForLength, leadDef, {
+            blockMetadata,
+            blockGroups,
+            customCategories,
+          });
+          setCustomTextDraft(expectedAutoLabel);
+          if ((leadElementForLength.customText || '') !== expectedAutoLabel) {
+            updateElementById(leadElementForLength.id, { customText: expectedAutoLabel });
+          }
+        } else {
+          setCustomTextDraft(leadElementForLength.customText || '');
+        }
       }
     }
   }, [
@@ -530,7 +557,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     leadElementForLength?.fontSize,
     leadElementForLength?.pipeLabelLength,
     leadElementForLength?.customText,
+    leadElementForLength?.diameter,
+    leadElementForLength?.blockCategory,
+    leadElementForLength?.material,
+    leadElementForLength?.isLabelManuallyEdited,
     leadElementForLength?.fillSpacing,
+    customBlocks,
+    blockMetadata,
+    blockGroups,
+    customCategories,
     workspaceMode,
     lineUnit,
     scaleCm,
@@ -1083,8 +1118,16 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         isBlockResizablePipe(backingDef, blockMetadata))
   );
 
+  const resolvedAutoCategoryLabel =
+    resolveCategoryLabelForAutoText(effectiveCategory, customCategories) ||
+    resolveBlockAutoLabelCategory(leadEl, backingDef, {
+      blockMetadata,
+      blockGroups,
+      customCategories,
+    });
   const resolvedPipeMaterial = isLeadPipeBlock
-    ? resolvePipeMaterialCode(leadEl, backingDef, { blockMetadata, blockGroups })
+    ? resolvedAutoCategoryLabel ||
+      resolvePipeMaterialCode(leadEl, backingDef, { blockMetadata, blockGroups })
     : '';
   const resolvedPipeSpec = effectiveSpec || leadEl.diameter || '';
   const pipeLabelPrefix = isLeadPipeBlock
@@ -1093,10 +1136,16 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const getCurrentPipeLenToken = (): string => {
     if (leadEl.pipeLabelLength !== undefined && leadEl.pipeLabelLength.trim() !== '') {
-      return leadEl.pipeLabelLength.trim();
+      return normalizePipeLengthNumber(leadEl.pipeLabelLength);
     }
     return extractPipeLengthTokenFromLabel(leadEl.customText) || '';
   };
+
+  const autoComposedLabelForLead = formatBlockAutoLabelText({
+    category: resolvedAutoCategoryLabel,
+    diameter: resolvedPipeSpec,
+    pipeLabelLength: isLeadPipeBlock ? getCurrentPipeLenToken() : '',
+  });
 
   const isMultiBatch = isMulti && !isSingleCustomBlockGroup;
 
@@ -1200,9 +1249,24 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       suffixOverride,
     } = options;
 
+    const syncAutoLabelsForMulti = (nextSpec: string) => {
+      if (workspaceMode !== 'STAMP') return;
+      for (const el of selectedElements) {
+        if (el.locked || el.isLabelManuallyEdited) continue;
+        const elDef = getDefById(el.defId, customBlocks);
+        const autoText = computeAutoLabelTextForElement(
+          { ...el, diameter: nextSpec },
+          elDef,
+          { blockMetadata, blockGroups, customCategories }
+        );
+        updateElementById(el.id, { customText: autoText });
+      }
+    };
+
     // 多選且圖塊前 3 碼不一致：僅批次套用「規格」，絕不混寫料號也不覆蓋各管段標示長度
     if (isMultiBatch && !canEditSuffixInPanel) {
       updateSelectedProps({ diameter: nextRawSpec }, pushToHistory);
+      syncAutoLabelsForMulti(nextRawSpec);
       return;
     }
 
@@ -1232,10 +1296,17 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             : effectivePartCodeSuffix;
 
     const curLenToken = !isMultiBatch && isLeadPipeBlock ? getCurrentPipeLenToken() : '';
-    const recomposedLabel =
-      !isMultiBatch && isLeadPipeBlock && curLenToken
-        ? formatPipeLabelText(resolvedPipeMaterial, nextRawSpec, curLenToken)
-        : undefined;
+    const shouldRecomposeSingle =
+      workspaceMode === 'STAMP' &&
+      !isMultiBatch &&
+      Boolean(singleEl && !singleEl.isLabelManuallyEdited);
+    const recomposedLabel = shouldRecomposeSingle
+      ? formatBlockAutoLabelText({
+          category: resolvedAutoCategoryLabel,
+          diameter: nextRawSpec,
+          pipeLabelLength: isLeadPipeBlock ? curLenToken : '',
+        })
+      : undefined;
 
     updateSelectedProps(
       {
@@ -1244,11 +1315,17 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         partCodeSuffix: nextSuffix,
         partCode: combinePartCode(prefixForLookup, nextSuffix),
         ...(recomposedLabel !== undefined
-          ? { customText: recomposedLabel, pipeLabelLength: curLenToken }
+          ? {
+              customText: recomposedLabel,
+              ...(isLeadPipeBlock ? { pipeLabelLength: curLenToken } : {}),
+            }
           : {}),
       },
       pushToHistory
     );
+    if (isMultiBatch) {
+      syncAutoLabelsForMulti(nextRawSpec);
+    }
     if (shouldAutoFillSuffix || !partCodeSuffixFocusedRef.current) {
       const [nextPart1, nextPart2] = splitPartCodeSuffixParts(nextSuffix);
       partCodeSuffixFocusedRef.current = false;
@@ -1521,10 +1598,18 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const nextSpec = shouldAutoFillSpec && matchedSpec ? matchedSpec : effectiveSpec;
 
     const curLenToken = !isMultiBatch && isLeadPipeBlock ? getCurrentPipeLenToken() : '';
-    const recomposedLabel =
-      !isMultiBatch && isLeadPipeBlock && nextSpec !== effectiveSpec && curLenToken
-        ? formatPipeLabelText(resolvedPipeMaterial, nextSpec, curLenToken)
-        : undefined;
+    const shouldRecomposeSingle =
+      workspaceMode === 'STAMP' &&
+      !isMultiBatch &&
+      nextSpec !== effectiveSpec &&
+      Boolean(singleEl && !singleEl.isLabelManuallyEdited);
+    const recomposedLabel = shouldRecomposeSingle
+      ? formatBlockAutoLabelText({
+          category: resolvedAutoCategoryLabel,
+          diameter: nextSpec,
+          pipeLabelLength: isLeadPipeBlock ? curLenToken : '',
+        })
+      : undefined;
 
     updateSelectedProps({
       partCodePrefix: prefixForLookup,
@@ -1532,9 +1617,24 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       partCode: combinePartCode(prefixForLookup, cleanSuffix),
       ...(nextSpec !== effectiveSpec ? { diameter: nextSpec } : {}),
       ...(recomposedLabel !== undefined
-        ? { customText: recomposedLabel, pipeLabelLength: curLenToken }
+        ? {
+            customText: recomposedLabel,
+            ...(isLeadPipeBlock ? { pipeLabelLength: curLenToken } : {}),
+          }
         : {}),
     });
+    if (workspaceMode === 'STAMP' && isMultiBatch && nextSpec !== effectiveSpec) {
+      for (const el of selectedElements) {
+        if (el.locked || el.isLabelManuallyEdited) continue;
+        const elDef = getDefById(el.defId, customBlocks);
+        const autoText = computeAutoLabelTextForElement(
+          { ...el, diameter: nextSpec },
+          elDef,
+          { blockMetadata, blockGroups, customCategories }
+        );
+        updateElementById(el.id, { customText: autoText });
+      }
+    }
 
     if (nextSpec !== effectiveSpec) {
       const [nextP1, nextP2] = parseSpecDiameterParts(nextSpec);
@@ -2448,25 +2548,57 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
   const handlePipeLabelLenChange = (raw: string) => {
     setPipeLabelLenDraft(raw);
+    if (!singleEl || !isLeadPipeBlock || allLocked) return;
+    const shouldRecord = !pipeLabelLenHistoryPushedRef.current;
+    if (shouldRecord) {
+      pipeLabelLenHistoryPushedRef.current = true;
+    }
+    const normalizedLen = normalizePipeLengthNumber(raw);
+    const shouldSyncLabel = workspaceMode !== 'STAMP' || !singleEl.isLabelManuallyEdited;
+    const recomposed = shouldSyncLabel
+      ? formatBlockAutoLabelText({
+          category: resolvedAutoCategoryLabel,
+          diameter: resolvedPipeSpec,
+          pipeLabelLength: normalizedLen,
+        })
+      : undefined;
+    updateSelectedProps(
+      {
+        pipeLabelLength: normalizedLen,
+        ...(recomposed !== undefined ? { customText: recomposed } : {}),
+        ...(normalizedLen && singleEl.showLabel === false ? { showLabel: true } : {}),
+      },
+      shouldRecord
+    );
   };
 
   const commitPipeLabelLenDraft = () => {
+    pipeLabelLenHistoryPushedRef.current = false;
     if (!singleEl || !isLeadPipeBlock || allLocked) return;
-    const cleaned = pipeLabelLenDraft.trim();
+    const normalizedLen = normalizePipeLengthNumber(pipeLabelLenDraft);
+    setPipeLabelLenDraft(normalizedLen);
     const prevToken = getCurrentPipeLenToken();
-    if (cleaned === prevToken) return;
-    if (!cleaned) {
-      updateSelectedProps({ pipeLabelLength: '', customText: '' }, true);
+    const shouldSyncLabel = workspaceMode !== 'STAMP' || !singleEl.isLabelManuallyEdited;
+    const recomposed = shouldSyncLabel
+      ? formatBlockAutoLabelText({
+          category: resolvedAutoCategoryLabel,
+          diameter: resolvedPipeSpec,
+          pipeLabelLength: normalizedLen,
+        })
+      : undefined;
+    if (
+      normalizedLen === prevToken &&
+      (recomposed === undefined || (singleEl.customText || '') === recomposed)
+    ) {
       return;
     }
-    const composed = formatPipeLabelText(resolvedPipeMaterial, resolvedPipeSpec, cleaned);
     updateSelectedProps(
       {
-        pipeLabelLength: cleaned,
-        customText: composed,
-        showLabel: true,
+        pipeLabelLength: normalizedLen,
+        ...(recomposed !== undefined ? { customText: recomposed } : {}),
+        ...(normalizedLen && singleEl.showLabel === false ? { showLabel: true } : {}),
       },
-      true
+      false
     );
   };
 
@@ -5504,7 +5636,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                         <span className="text-[10px] font-bold text-blue-800">
                           管線標示長度（BOM 計量依據）
                         </span>
-                        {pipeLabelLenDraft.trim() ? (
+                        {normalizePipeLengthNumber(pipeLabelLenDraft) ? (
                           <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-mono font-bold text-blue-700 truncate max-w-[140px]">
                             {formatPipeLabelText(
                               resolvedPipeMaterial,
@@ -5531,6 +5663,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                           placeholder="例：3.0"
                           onFocus={(e) => {
                             pipeLabelLenFocusedRef.current = true;
+                            pipeLabelLenHistoryPushedRef.current = false;
                             e.currentTarget.select();
                           }}
                           onBlur={() => {
@@ -5548,6 +5681,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             } else if (e.key === 'Escape') {
                               e.preventDefault();
                               pipeLabelLenFocusedRef.current = false;
+                              pipeLabelLenHistoryPushedRef.current = false;
                               setPipeLabelLenDraft(getCurrentPipeLenToken());
                               e.currentTarget.blur();
                             }
@@ -5568,48 +5702,60 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
                   {/* 文字內容（單選）＋ 顯示／隱藏 ＋ 平行／水平切換（單選與多選皆可用） */}
                   <div className="bg-slate-50/85 rounded-xl p-2.5 border border-slate-200/80 space-y-1.5">
-                    <div className="text-[10px] font-semibold text-slate-500">
-                      {!isMultiBatch && singleEl ? '標註文字與方向' : '批次標註顯示與方向'}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        {!isMultiBatch && singleEl ? '標註文字與方向' : '批次標註顯示與方向'}
+                      </span>
+                      {!isMultiBatch &&
+                        singleEl &&
+                        workspaceMode === 'STAMP' &&
+                        singleEl.isLabelManuallyEdited && (
+                          <button
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => {
+                              customTextFocusedRef.current = false;
+                              customTextHistoryPushedRef.current = false;
+                              setCustomTextDraft(autoComposedLabelForLead);
+                              updateSelectedProps(
+                                {
+                                  customText: autoComposedLabelForLead,
+                                  isLabelManuallyEdited: false,
+                                },
+                                true
+                              );
+                            }}
+                            className="text-[10px] font-semibold text-blue-600 hover:text-blue-700 transition"
+                            title="恢復自動組合預設標註文字"
+                          >
+                            恢復自動
+                          </button>
+                        )}
                     </div>
                     <div className="flex items-center gap-1">
                       {!isMultiBatch && singleEl && (
                         <input
                           type="text"
                           value={customTextDraft}
-                          placeholder={isLeadPipeBlock ? '例：PE Ø25-3.0' : '自動 / 自訂'}
+                          placeholder={isLeadPipeBlock ? '例：PE Ø100-3.0M' : '自動 / 自訂'}
                           onFocus={(e) => {
                             customTextFocusedRef.current = true;
+                            customTextHistoryPushedRef.current = false;
                             e.currentTarget.select();
                           }}
                           onBlur={() => {
                             if (!customTextFocusedRef.current) return;
                             customTextFocusedRef.current = false;
-                            const prev = singleEl.customText || '';
-                            if (customTextDraft !== prev) {
-                              if (isLeadPipeBlock) {
-                                const extracted = extractPipeLengthTokenFromLabel(customTextDraft) || '';
-                                setPipeLabelLenDraft(extracted);
-                                updateSelectedProps(
-                                  {
-                                    customText: customTextDraft,
-                                    pipeLabelLength: extracted,
-                                    ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                                      ? { showLabel: true }
-                                      : {}),
-                                  },
-                                  true
-                                );
-                              } else {
-                                updateSelectedProps(
-                                  {
-                                    customText: customTextDraft,
-                                    ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                                      ? { showLabel: true }
-                                      : {}),
-                                  },
-                                  true
-                                );
-                              }
+                            customTextHistoryPushedRef.current = false;
+                            if (workspaceMode === 'STAMP' && customTextDraft.trim() === '') {
+                              setCustomTextDraft(autoComposedLabelForLead);
+                              updateSelectedProps(
+                                {
+                                  customText: autoComposedLabelForLead,
+                                  isLabelManuallyEdited: false,
+                                },
+                                false
+                              );
                             }
                           }}
                           onKeyDown={(e) => {
@@ -5617,42 +5763,77 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             if (e.key === 'Enter') {
                               e.preventDefault();
                               customTextFocusedRef.current = false;
-                              const prev = singleEl.customText || '';
-                              if (customTextDraft !== prev) {
-                                if (isLeadPipeBlock) {
-                                  const extracted = extractPipeLengthTokenFromLabel(customTextDraft) || '';
-                                  setPipeLabelLenDraft(extracted);
-                                  updateSelectedProps(
-                                    {
-                                      customText: customTextDraft,
-                                      pipeLabelLength: extracted,
-                                      ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                                        ? { showLabel: true }
-                                        : {}),
-                                    },
-                                    true
-                                  );
-                                } else {
-                                  updateSelectedProps(
-                                    {
-                                      customText: customTextDraft,
-                                      ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                                        ? { showLabel: true }
-                                        : {}),
-                                    },
-                                    true
-                                  );
-                                }
+                              customTextHistoryPushedRef.current = false;
+                              if (workspaceMode === 'STAMP' && customTextDraft.trim() === '') {
+                                setCustomTextDraft(autoComposedLabelForLead);
+                                updateSelectedProps(
+                                  {
+                                    customText: autoComposedLabelForLead,
+                                    isLabelManuallyEdited: false,
+                                  },
+                                  false
+                                );
                               }
                               e.currentTarget.blur();
                             } else if (e.key === 'Escape') {
                               e.preventDefault();
                               customTextFocusedRef.current = false;
-                              setCustomTextDraft(singleEl.customText || '');
+                              customTextHistoryPushedRef.current = false;
+                              setCustomTextDraft(
+                                singleEl.customText ||
+                                  (workspaceMode === 'STAMP' ? autoComposedLabelForLead : '')
+                              );
                               e.currentTarget.blur();
                             }
                           }}
-                          onChange={(e) => setCustomTextDraft(e.target.value)}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setCustomTextDraft(nextVal);
+                            if (allLocked) return;
+                            const shouldRecord = !customTextHistoryPushedRef.current;
+                            if (shouldRecord) {
+                              customTextHistoryPushedRef.current = true;
+                            }
+                            const trimmed = nextVal.trim();
+                            if (trimmed === '') {
+                              updateSelectedProps(
+                                {
+                                  customText: '',
+                                  isLabelManuallyEdited: false,
+                                },
+                                shouldRecord
+                              );
+                              return;
+                            }
+                            const isManual =
+                              workspaceMode === 'STAMP'
+                                ? trimmed !== autoComposedLabelForLead
+                                : true;
+                            if (isLeadPipeBlock) {
+                              const extracted = extractPipeLengthTokenFromLabel(nextVal);
+                              if (extracted !== null) {
+                                setPipeLabelLenDraft(extracted);
+                              }
+                              updateSelectedProps(
+                                {
+                                  customText: nextVal,
+                                  isLabelManuallyEdited: isManual,
+                                  ...(extracted !== null ? { pipeLabelLength: extracted } : {}),
+                                  ...(singleEl.showLabel === false ? { showLabel: true } : {}),
+                                },
+                                shouldRecord
+                              );
+                            } else {
+                              updateSelectedProps(
+                                {
+                                  customText: nextVal,
+                                  isLabelManuallyEdited: isManual,
+                                  ...(singleEl.showLabel === false ? { showLabel: true } : {}),
+                                },
+                                shouldRecord
+                              );
+                            }
+                          }}
                           className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-blue-500"
                         />
                       )}

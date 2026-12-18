@@ -6,7 +6,7 @@ import type {
   LibraryBlockGroup,
 } from '../types/block';
 import type { CanvasElement } from '../types/element';
-import { parsePipeLengthFromLabel } from './geometry';
+import { normalizePipeLengthNumber, parsePipeLengthFromLabel } from './geometry';
 import {
   combinePartCode,
   normalizePartCodeSegment,
@@ -64,7 +64,7 @@ export function resolveBomPipeLengthM(
     return { lengthM: fromLabel, hasDeclaredLength: true };
   }
 
-  const rawField = (el.pipeLabelLength || '').trim();
+  const rawField = normalizePipeLengthNumber(el.pipeLabelLength);
   if (/^\d+(?:\.\d+)?$/.test(rawField)) {
     const val = Number(rawField);
     if (Number.isFinite(val) && val > 0) {

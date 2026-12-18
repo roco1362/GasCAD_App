@@ -122,6 +122,9 @@ export interface CanvasElement {
   /** 管段圖塊（isResizablePipe）兩端皆已接或皆自由時，鎖定不動的端點索引（0 = 起點 A，1 = 終點 B） */
   pipeFixedEnd?: 0 | 1;
 
+  /** 是否曾於「標註文字與方向」手動修改成自訂文字（true 時改分類／口徑／長度不覆蓋 customText；清空即重置為 false） */
+  isLabelManuallyEdited?: boolean;
+
   /** 圖塊置入繪圖區或炸開後保留之專屬連接點（相對於物件中心 el.x, el.y 的局部座標） */
   snapPoints?: Array<{ id: string; x: number; y: number; gender?: ConnectionGender; guideAngle?: GuideDirectionAngle }>;
 }
