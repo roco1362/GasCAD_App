@@ -4,6 +4,10 @@ import { BUILTIN_BLOCK_DEFS, customRecordToBlockDef } from '../data/blocks';
 import { migrateLibraryConnectionGenders } from '../engine/connectionPolarity';
 import { migrateLibraryConnectionGuides } from '../engine/connectionGuide';
 import {
+  formatBlockAutoLabelText,
+  resolveCategoryLabelForAutoText,
+} from '../engine/geometry';
+import {
   combinePartCode,
   mergeSpecSuffixCatalogs,
   migrateLibraryPartCodes,
@@ -1316,6 +1320,22 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     const legacy = splitLegacyPartCode(resolved.partCode);
     const prefix = normalizePartCodeSegment(resolved.partCodePrefix || legacy.prefix);
+    const isSpecialLabelBlock =
+      Boolean(resolved.isDrawShape || resolved.isFrame || resolved.defaultText) ||
+      ['spec_leader', 'gps_of_dp', 'compass_north', 'building_line', 'ditch_line'].includes(
+        resolved.id
+      );
+    const autoCategoryLabel = resolveCategoryLabelForAutoText(
+      resolvedCategory,
+      state.customCategories
+    );
+    const autoCustomText = isSpecialLabelBlock
+      ? undefined
+      : formatBlockAutoLabelText({
+          category: autoCategoryLabel,
+          diameter: '',
+          pipeLabelLength: '',
+        });
 
     return {
       blockName: resolved.name,
@@ -1331,6 +1351,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       measureMode: resolvedMeasureMode,
       hasMaterialAttrs: true,
       installStatus: 'EXISTING',
+      ...(autoCustomText !== undefined
+        ? { customText: autoCustomText, isLabelManuallyEdited: false }
+        : {}),
     };
   },
 

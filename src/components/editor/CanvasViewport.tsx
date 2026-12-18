@@ -372,6 +372,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
+  const blockGroups = useLibraryStore((s) => s.blockGroups);
+  const customCategories = useLibraryStore((s) => s.customCategories);
   const showToast = useUiStore((s) => s.showToast);
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
   const isCanvasDraggingElement = useUiStore((s) => s.isCanvasDraggingElement);
@@ -4864,7 +4866,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               const isHovered = hoveredElId === el.id && !isSelected;
               const isInlineEditing = inlineTextEdit?.elId === el.id;
               const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
-              const labelText = el.showLabel === true ? getElementLabelText(el, def, scaleCtx) : '';
+              const labelText =
+                el.showLabel === true
+                  ? getElementLabelText(el, def, scaleCtx, {
+                      blockMetadata,
+                      blockGroups,
+                      customCategories,
+                    })
+                  : '';
               const labelColor = labelText ? getElementLabelColor(el) : '#dc2626';
               const isNonLinearLeader = Boolean(
                 labelText && isNonLinearLeaderElement(el, def, blockMetadata)
