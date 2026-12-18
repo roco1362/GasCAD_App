@@ -14,6 +14,7 @@ import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { buildFillContoursPathD, getFillPatternLabel } from '../../engine/regionFiller';
 import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
+  areElementGuidesAllValidSixWay,
   buildEffectiveConnectionsForTopology,
   buildLiveGeometricConnections,
   collectDownstreamElementsBFS,
@@ -21,6 +22,7 @@ import {
   getElementConnectionWorldPoints,
   getInitialPipeLengthM,
   isBlockResizablePipe,
+  resolveNearestSixWayAngleForElement,
   snapDragRotationAngle,
 } from '../../engine/connectionTopology';
 import {
@@ -1572,6 +1574,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         showRadiusPx: liveSnap.nearbyShowRadiusPx,
         midpointTiePenaltyPx: liveSnap.midpointTiePenaltyPx,
         occupiedCpKeys,
+        enforceSixWayGuides: st.workspaceMode === 'STAMP',
       }
     );
     setNearbyNodes([]);
@@ -1656,6 +1659,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         showRadiusPx: liveSnap.nearbyShowRadiusPx,
         midpointTiePenaltyPx: liveSnap.midpointTiePenaltyPx,
         occupiedCpKeys,
+        enforceSixWayGuides: st.workspaceMode === 'STAMP',
       }
     );
 
@@ -3132,6 +3136,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         {
           ...pairSnapOpts,
           occupiedCpKeys,
+          enforceSixWayGuides: st.workspaceMode === 'STAMP',
         }
       );
       setNearbyNodes([]);
@@ -3661,7 +3666,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           ...nodeSnapOpts,
           snapRadiusPx: Math.max(28, nodeSnapOpts.snapRadiusPx),
           sourceGender: movingPtOld.gender,
+          sourceGuideAngle: movingPtOld.guideAngle,
+          sourceAllGuidesValidSixWay: areElementGuidesAllValidSixWay(worldCps),
           occupiedCpKeys,
+          enforceSixWayGuides: st.workspaceMode === 'STAMP',
         }
       );
       setNearbyNodes([]);
@@ -3722,7 +3730,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       while (deltaPtr <= -180) deltaPtr += 360;
 
       const rawTargetAngle = inter.rotateStartElAngleDeg + deltaPtr;
-      const snappedTarget = snapDragRotationAngle(rawTargetAngle, st.triAxisLock);
+      const rotTargetEl =
+        st.workspaceMode === 'STAMP' && st.selectedIds.length === 1
+          ? st.elements.find((item) => item.id === st.selectedIds[0])
+          : undefined;
+      const snappedTarget = rotTargetEl
+        ? resolveNearestSixWayAngleForElement(rotTargetEl, rawTargetAngle, cBlocks, bMeta, sc)
+        : snapDragRotationAngle(rawTargetAngle, st.triAxisLock);
       let stepDelta = snappedTarget - inter.rotateLastAppliedAngleDeg;
       while (stepDelta > 180) stepDelta -= 360;
       while (stepDelta <= -180) stepDelta += 360;

@@ -29,12 +29,16 @@ export type BlockMeasureMode = 'METER' | 'UNIT';
 /** 接續點極性（公／母） */
 export type ConnectionGender = 'male' | 'female';
 
+/** 接續點導引線方向（嚴格限定 3 軸 6 向，SVG 座標 Y 向下：0=右、45=右上、90=上、180=左、225=左下、270=下） */
+export type GuideDirectionAngle = 0 | 45 | 90 | 180 | 225 | 270;
+
 /** 圖塊本地座標系下的自製接續點（吸附點） */
 export interface ConnectionPoint {
   id: string;
   x: number;
   y: number;
   gender?: ConnectionGender;
+  guideAngle?: GuideDirectionAngle;
 }
 
 /** 同一「物料編號-前3碼」下的「規格 ↔ 物料編號-後6碼」雙向記憶項目 */

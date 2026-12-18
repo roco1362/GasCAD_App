@@ -3,10 +3,20 @@ import type {
   BlockAttributesConfig,
   ConnectionGender,
   CustomBlockRecord,
+  GuideDirectionAngle,
   ScaleContext,
 } from '../types/block';
 import type { CanvasElement, Point, SnapNode } from '../types/element';
-import { getElementConnectionWorldPoints, getPipeAxisGeometry } from './connectionTopology';
+import {
+  areGuideAnglesOpposite,
+  isAllowedGuideAngle,
+  transformGuideAngle,
+} from './connectionGuide';
+import {
+  areElementGuidesAllValidSixWay,
+  getElementConnectionWorldPoints,
+  getPipeAxisGeometry,
+} from './connectionTopology';
 import { areConnectionGendersCompatible } from './connectionPolarity';
 import { doElementPrimitivesIntersect } from './dragIntersections';
 import { getDrawLineMetrics, localToWorld } from './geometry';
@@ -15,22 +25,27 @@ import { getPipeHalfPx } from './scale';
 
 function getPreservedSnapPointNodes(el: CanvasElement): SnapNode[] {
   if (!Array.isArray(el.snapPoints) || el.snapPoints.length === 0) return [];
-  const out: SnapNode[] = [];
+  const rawNodes: SnapNode[] = [];
   for (const sp of el.snapPoints) {
     if (!sp || typeof sp.id !== 'string' || !Number.isFinite(sp.x) || !Number.isFinite(sp.y)) {
       continue;
     }
     const wp = localToWorld(el, sp.x, sp.y);
-    out.push({
+    const guideRes = isAllowedGuideAngle(sp.guideAngle)
+      ? transformGuideAngle(sp.guideAngle, el)
+      : null;
+    rawNodes.push({
       x: wp.x,
       y: wp.y,
       kind: 'connection',
       elId: el.id,
       cpId: sp.id,
       ...(sp.gender ? { gender: sp.gender } : {}),
+      ...(guideRes ? { guideAngle: guideRes.worldGuide } : {}),
     });
   }
-  return out;
+  const allValid = rawNodes.every((n) => n.guideAngle === undefined || n.guideAngle !== null);
+  return rawNodes.map((n) => ({ ...n, allGuidesValidSixWay: allValid }));
 }
 
 /**
@@ -201,6 +216,7 @@ export function getElementNodes(
 
   // 連接點優先（自製接續點或保留的 snapPoints）
   const worldCps = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+  const allGuidesValidSixWay = areElementGuidesAllValidSixWay(worldCps);
   const connectionNodes: SnapNode[] =
     worldCps.length > 0
       ? worldCps.map((cp) => ({
@@ -210,6 +226,8 @@ export function getElementNodes(
           elId: el.id,
           cpId: cp.id,
           ...(cp.gender ? { gender: cp.gender } : {}),
+          ...(cp.guideAngle !== undefined ? { guideAngle: cp.guideAngle } : {}),
+          allGuidesValidSixWay,
         }))
       : preservedSnapNodes;
 
@@ -302,12 +320,19 @@ export interface NodeSnapRadiusOptions {
   occupiedCpKeys?: Set<string>;
   /** 拖曳端點之極性（提供時，findNearbyAndSnapNode 僅吸附相反極性之接續點） */
   sourceGender?: ConnectionGender;
+  /** 拖曳端點之世界導引方向（提供時，findNearbyAndSnapNode 僅吸附對向共線之接續點） */
+  sourceGuideAngle?: GuideDirectionAngle | null;
+  /** 拖曳端點所屬圖塊所有導引線是否皆符合 6 向 */
+  sourceAllGuidesValidSixWay?: boolean;
+  /** 是否強制執行 6 向導引線對齊檢查（貼圖區為 true，繪圖區等其他區為 false；預設 true） */
+  enforceSixWayGuides?: boolean;
 }
 
 function canNodesSnap(
   mNode: SnapNode,
   tNode: SnapNode,
-  occupiedCpKeys?: Set<string>
+  occupiedCpKeys?: Set<string>,
+  enforceSixWayGuides = true
 ): boolean {
   if (occupiedCpKeys) {
     if (mNode.kind === 'connection' && mNode.cpId && occupiedCpKeys.has(`${mNode.elId}::${mNode.cpId}`)) {
@@ -318,7 +343,12 @@ function canNodesSnap(
     }
   }
   if (mNode.kind === 'connection' && tNode.kind === 'connection') {
-    return areConnectionGendersCompatible(mNode.gender, tNode.gender);
+    if (!areConnectionGendersCompatible(mNode.gender, tNode.gender)) return false;
+    if (enforceSixWayGuides) {
+      if (mNode.allGuidesValidSixWay === false || tNode.allGuidesValidSixWay === false) return false;
+      if (!areGuideAnglesOpposite(mNode.guideAngle, tNode.guideAngle)) return false;
+    }
+    return true;
   }
   return true;
 }
@@ -337,6 +367,7 @@ export function findNearbyAndSnapNode(
   const safeZoom = Math.max(0.2, zoom);
   const snapRadius = (snapOpts?.snapRadiusPx ?? 18) / safeZoom;
   const showRadius = (snapOpts?.showRadiusPx ?? 96) / safeZoom;
+  const enforceSixWay = snapOpts?.enforceSixWayGuides !== false;
 
   let bestSnap: SnapNode | null = null;
   let bestSnapScore = Infinity;
@@ -359,6 +390,17 @@ export function findNearbyAndSnapNode(
           !areConnectionGendersCompatible(snapOpts.sourceGender, n.gender)
         ) {
           continue;
+        }
+        if (enforceSixWay) {
+          if (snapOpts?.sourceAllGuidesValidSixWay === false || n.allGuidesValidSixWay === false) {
+            continue;
+          }
+          if (
+            snapOpts?.sourceGuideAngle !== undefined &&
+            !areGuideAnglesOpposite(snapOpts.sourceGuideAngle, n.guideAngle)
+          ) {
+            continue;
+          }
         }
       }
       const d = Math.hypot(n.x - worldPt.x, n.y - worldPt.y);
@@ -447,12 +489,13 @@ export function findClosestEndpointSnapPair(
 
   // 收集雙方彼此接近（<= showRadius）且極性／空閒相容的靜止節點與移動節點
   const occupiedCpKeys = snapOpts?.occupiedCpKeys;
+  const enforceSixWay = snapOpts?.enforceSixWayGuides !== false;
   const nearby: SnapNode[] = [];
   const rawNearbyMoving: SnapNode[] = [];
 
   for (const tNode of targetNodes) {
     for (const mNode of movingNodes) {
-      if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
+      if (!canNodesSnap(mNode, tNode, occupiedCpKeys, enforceSixWay)) continue;
       if (Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y) <= showRadius) {
         nearby.push(tNode);
         break;
@@ -462,7 +505,7 @@ export function findClosestEndpointSnapPair(
 
   for (const mNode of movingNodes) {
     for (const tNode of targetNodes) {
-      if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
+      if (!canNodesSnap(mNode, tNode, occupiedCpKeys, enforceSixWay)) continue;
       if (Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y) <= showRadius) {
         rawNearbyMoving.push(mNode);
         break;
@@ -486,7 +529,7 @@ export function findClosestEndpointSnapPair(
   const candidates: Array<{ mNode: SnapNode; tNode: SnapNode; score: number }> = [];
   for (const mNode of movingNodes) {
     for (const tNode of targetNodes) {
-      if (!canNodesSnap(mNode, tNode, occupiedCpKeys)) continue;
+      if (!canNodesSnap(mNode, tNode, occupiedCpKeys, enforceSixWay)) continue;
       const d = Math.hypot(tNode.x - mNode.x, tNode.y - mNode.y);
       if (d >= snapRadius) continue;
       const penalty =

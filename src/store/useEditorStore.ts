@@ -32,6 +32,7 @@ import {
   getNextIsometricAngle,
   isBlockResizablePipe,
   reconcileConnections,
+  resolveNearestSixWayAngleForElement,
   type PipeResizeTopologyResult,
   type RotationDirection,
 } from '../engine/connectionTopology';
@@ -1761,12 +1762,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       : basePreservedSnapPoints;
 
     const id = `el_${s.nextId}`;
+    const rawAngle = extra.angle !== undefined ? extra.angle : def?.defaultAngle || 0;
     const el: CanvasElement = {
       id,
       defId,
       x,
       y,
-      angle: extra.angle !== undefined ? extra.angle : def?.defaultAngle || 0,
+      angle: rawAngle,
       flipX: Boolean(extra.flipX),
       flipY: Boolean(extra.flipY),
       locked: Boolean(extra.locked),
@@ -1838,6 +1840,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             }
           : undefined),
     };
+
+    if (s.workspaceMode === 'STAMP') {
+      el.angle = resolveNearestSixWayAngleForElement(
+        el,
+        el.angle,
+        customBlocks,
+        blockMetadata,
+        scaleCtx
+      );
+    }
 
     // 確保初始 labelAngle 與線段方向完全平行
     el.labelAngle = getElementLabelPose(el, def).angleDeg;
@@ -2310,6 +2322,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
     const movableIds = new Set(movable.map((m) => m.id));
+    const isStamp = s.workspaceMode === 'STAMP';
 
     let nextElements: CanvasElement[];
     if (movable.length === 1) {
@@ -2333,6 +2346,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               flipX: target.flipX,
               flipY: !target.flipY,
             };
+      if (isStamp) {
+        nextPose.angle = resolveNearestSixWayAngleForElement(
+          { ...target, ...nextPose },
+          nextPose.angle,
+          customBlocks,
+          blockMetadata,
+          scaleCtx
+        );
+      }
       const transformed = applyElementTransformWithPivot(
         target,
         nextPose,
@@ -2358,6 +2380,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           next.flipY = !el.flipY;
           if (el.angle) next.angle = -el.angle;
         }
+        if (isStamp) {
+          next.angle = resolveNearestSixWayAngleForElement(
+            next,
+            next.angle || 0,
+            customBlocks,
+            blockMetadata,
+            scaleCtx
+          );
+        }
         next.labelAngle = getElementLabelPose(next, getDefById(next.defId, customBlocks)).angleDeg;
         return next;
       });
@@ -2375,7 +2406,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       customBlocks,
       blockMetadata,
       scaleCtx,
-      movableIds
+      movableIds,
+      2.5,
+      isStamp
     );
     set({
       elements: bakedElements,
@@ -2396,6 +2429,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
     const movableIds = new Set(movable.map((m) => m.id));
+    const isStamp = s.workspaceMode === 'STAMP';
 
     let nextElements: CanvasElement[];
     if (movable.length === 1) {
@@ -2407,10 +2441,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         blockMetadata,
         scaleCtx
       );
+      const desiredAngle = (target.angle || 0) + deltaDeg;
+      const nextAngle = isStamp
+        ? resolveNearestSixWayAngleForElement(
+            target,
+            desiredAngle,
+            customBlocks,
+            blockMetadata,
+            scaleCtx
+          )
+        : desiredAngle;
       const transformed = applyElementTransformWithPivot(
         target,
         {
-          angle: (target.angle || 0) + deltaDeg,
+          angle: nextAngle,
           flipX: target.flipX,
           flipY: target.flipY,
         },
@@ -2439,7 +2483,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (nextAngle > 180) nextAngle -= 360;
         if (nextAngle <= -180) nextAngle += 360;
         if (Math.abs(nextAngle) < 0.001) nextAngle = 0;
-        next.angle = Number(nextAngle.toFixed(2));
+        next.angle = isStamp
+          ? resolveNearestSixWayAngleForElement(
+              next,
+              nextAngle,
+              customBlocks,
+              blockMetadata,
+              scaleCtx
+            )
+          : Number(nextAngle.toFixed(2));
         next.labelAngle = getElementLabelPose(next, getDefById(next.defId, customBlocks)).angleDeg;
         return next;
       });
@@ -2457,7 +2509,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       customBlocks,
       blockMetadata,
       scaleCtx,
-      movableIds
+      movableIds,
+      2.5,
+      isStamp
     );
     set({
       elements: bakedElements,
@@ -2472,15 +2526,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const selSet = new Set(s.selectedIds);
     const movable = s.elements.filter((el) => selSet.has(el.id) && !el.locked && !el.rotationLocked);
     if (movable.length === 0) return;
+    const isStamp = s.workspaceMode === 'STAMP';
 
-    // 關閉三向角度鎖定：自由步進旋轉（SVG +Y 向下：順時針 +15°、逆時針 -15°）
-    if (!s.triAxisLock) {
+    // 非貼圖區且關閉三向角度鎖定：自由步進旋轉（SVG +Y 向下：順時針 +15°、逆時針 -15°）
+    if (!isStamp && !s.triAxisLock) {
       const stepDeg = direction === 'cw' ? FREE_ROTATION_STEP_DEG : -FREE_ROTATION_STEP_DEG;
       s.rotateSelected(stepDeg, customBlocks, blockMetadata);
       return;
     }
 
-    // 開啟三向角度鎖定：依 ISOMETRIC_ANGLES 順／逆序循環並自動吸附非標準角度
+    // 貼圖區或開啟三向角度鎖定：貼圖區一律依各圖塊 6 向導引線合法角度循環切換
     if (movable.length === 1) {
       s.pushHistory();
       const target = movable[0];
@@ -2492,7 +2547,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         blockMetadata,
         scaleCtx
       );
-      const nextAngle = getNextIsometricAngle(target.angle || 0, direction);
+      const nextAngle = isStamp
+        ? resolveNearestSixWayAngleForElement(
+            target,
+            target.angle || 0,
+            customBlocks,
+            blockMetadata,
+            scaleCtx,
+            direction
+          )
+        : getNextIsometricAngle(target.angle || 0, direction);
       const transformed = applyElementTransformWithPivot(
         target,
         {
@@ -2513,7 +2577,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         customBlocks,
         blockMetadata,
         scaleCtx,
-        new Set([target.id])
+        new Set([target.id]),
+        2.5,
+        isStamp
       );
       set({
         elements: nextElements,
@@ -2525,8 +2591,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
 
     // 多選時依領頭物件與方向計算有號角度差（順時針恆正、逆時針恆負），整體繞聯集中心旋轉
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
     const leadAngle = movable[0].angle || 0;
-    const nextAngle = getNextIsometricAngle(leadAngle, direction);
+    const nextAngle = isStamp
+      ? resolveNearestSixWayAngleForElement(
+          movable[0],
+          leadAngle,
+          customBlocks,
+          blockMetadata,
+          scaleCtx,
+          direction
+        )
+      : getNextIsometricAngle(leadAngle, direction);
     const deltaDeg = computeDirectionalDeltaDeg(leadAngle, nextAngle, direction);
     s.rotateSelected(deltaDeg, customBlocks, blockMetadata);
   },
@@ -2544,7 +2620,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       customBlocks,
       blockMetadata,
       scaleCtx,
-      movedIds ? new Set(movedIds) : undefined
+      movedIds ? new Set(movedIds) : undefined,
+      2.5,
+      s.workspaceMode === 'STAMP'
     );
     const nextAnchor =
       movedIds && movedIds.length > 0
