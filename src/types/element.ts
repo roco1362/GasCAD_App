@@ -123,7 +123,7 @@ export interface CanvasElement {
   pipeFixedEnd?: 0 | 1;
 
   /** 圖塊置入繪圖區或炸開後保留之專屬連接點（相對於物件中心 el.x, el.y 的局部座標） */
-  snapPoints?: Array<{ id: string; x: number; y: number; gender?: ConnectionGender }>;
+  snapPoints?: Array<{ id: string; x: number; y: number; gender?: ConnectionGender; guideAngle?: GuideDirectionAngle }>;
 }
 
 export interface SnapNode {
