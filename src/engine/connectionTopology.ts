@@ -11,8 +11,7 @@ import type {
 import type { CanvasElement, Point } from '../types/element';
 import type { BlockConnectionEdge } from '../types/project';
 import {
-  areGuideAnglesOpposite,
-  ensureConnectionPointGuides,
+  areGuideAnglesCompatible,
   getOppositeGuideAngle,
   isAllowedGuideAngle,
   snapVectorToNearestGuideAngle,
@@ -90,7 +89,7 @@ export function isLibraryBlockDef(def: BlockDef | undefined): boolean {
   return Boolean(def && !def.isDrawShape && !def.isFrame);
 }
 
-/** 取得圖塊生效中的自製接續點（徹底不採用舊版自動 ports，並補齊缺少的 6 向導引方向） */
+/** 取得圖塊生效中的自製接續點（徹底不採用舊版自動 ports） */
 export function getEffectiveConnectionPoints(
   def: BlockDef | undefined,
   blockMetadata: Record<string, BlockAttributesConfig> = {}
@@ -99,7 +98,7 @@ export function getEffectiveConnectionPoints(
   const meta = blockMetadata[def.id];
   const raw = meta?.connectionPoints ?? def.connectionPoints ?? [];
   if (!Array.isArray(raw)) return [];
-  const valid = raw.filter(
+  return raw.filter(
     (cp): cp is ConnectionPoint =>
       Boolean(cp) &&
       typeof cp.id === 'string' &&
@@ -107,8 +106,6 @@ export function getEffectiveConnectionPoints(
       Number.isFinite(cp.x) &&
       Number.isFinite(cp.y)
   );
-  const flaggedPipe = Boolean(meta?.isResizablePipe ?? def.isResizablePipe ?? false);
-  return ensureConnectionPointGuides(valid, { isResizablePipe: flaggedPipe }).points;
 }
 
 /** 判斷圖塊是否勾選為「可變更長度的管子（管段）」且具備 2 個有效接續點 */
@@ -350,7 +347,7 @@ export function getElementConnectionWorldPoints(
 
   const liveCps = getEffectiveConnectionPoints(def, blockMetadata);
   const hasPreservedSnapPoints = Array.isArray(el.snapPoints) && el.snapPoints.length > 0;
-  const rawCps =
+  const cps =
     liveCps.length > 0
       ? liveCps
       : hasPreservedSnapPoints
@@ -363,10 +360,6 @@ export function getElementConnectionWorldPoints(
               Number.isFinite(cp.y)
           )
         : [];
-  const cps =
-    rawCps.length > 0
-      ? ensureConnectionPointGuides(rawCps, { isResizablePipe: false }).points
-      : [];
   if (cps.length === 0) {
     if (def?.isCustom && Array.isArray(def.sourceElements) && def.sourceElements.length > 0) {
       const tagged: Array<{ subIdx: number; cp: ResolvedConnectionPointWorld }> = [];
@@ -432,12 +425,12 @@ export function getElementConnectionWorldPoints(
   });
 }
 
-/** 判斷圖塊所有接續點的導引線在目前世界座標下是否皆符合 6 向之一 */
+/** 判斷圖塊所有具導引線設定的接續點在目前世界座標下是否皆符合 6 向之一 */
 export function areElementGuidesAllValidSixWay(
   worldPts: ResolvedConnectionPointWorld[]
 ): boolean {
   return worldPts.every(
-    (pt) => pt.isGuideValidSixWay !== false && isAllowedGuideAngle(pt.guideAngle)
+    (pt) => pt.isGuideValidSixWay !== false && pt.guideAngle !== null
   );
 }
 
@@ -562,7 +555,7 @@ export function buildLiveGeometricConnections(
       for (const ptA of ptsA) {
         for (const ptB of ptsB) {
           if (!areConnectionGendersCompatible(ptA.gender, ptB.gender)) continue;
-          if (!areGuideAnglesOpposite(ptA.guideAngle, ptB.guideAngle)) continue;
+          if (!areGuideAnglesCompatible(ptA.guideAngle, ptB.guideAngle)) continue;
           if (Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y) > tolerancePx) continue;
           const key = makeEdgeKey(elAId, ptA.id, elBId, ptB.id);
           if (seenKeys.has(key)) continue;
@@ -634,7 +627,7 @@ export function buildEffectiveConnectionsForTopology(
       for (const ptA of ptsA) {
         for (const ptB of ptsB) {
           if (!areConnectionGendersCompatible(ptA.gender, ptB.gender)) continue;
-          if (!areGuideAnglesOpposite(ptA.guideAngle, ptB.guideAngle)) continue;
+          if (!areGuideAnglesCompatible(ptA.guideAngle, ptB.guideAngle)) continue;
           if (Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y) > tolerancePx) continue;
           const key = makeEdgeKey(elAId, ptA.id, elBId, ptB.id);
           if (seenKeys.has(key)) continue;
@@ -730,7 +723,7 @@ export function reconcileConnections(
         if (enforceSixWayGuides && !areElementGuidesAllValidSixWay(dstList)) continue;
         for (const dstPt of dstList) {
           if (!areConnectionGendersCompatible(srcPt.gender, dstPt.gender)) continue;
-          if (enforceSixWayGuides && !areGuideAnglesOpposite(srcPt.guideAngle, dstPt.guideAngle)) continue;
+          if (enforceSixWayGuides && !areGuideAnglesCompatible(srcPt.guideAngle, dstPt.guideAngle)) continue;
           const dist = Math.hypot(srcPt.x - dstPt.x, srcPt.y - dstPt.y);
           if (dist > tolerancePx) continue;
           const key = makeEdgeKey(srcId, srcPt.id, dstId, dstPt.id);
