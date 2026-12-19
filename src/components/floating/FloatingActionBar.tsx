@@ -2550,12 +2550,26 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       diameter: resolvedPipeSpec,
       pipeLabelLength: normalizedLen,
     });
+    const shouldPromoteNew =
+      singleEl.installStatus !== 'EXISTING' &&
+      Boolean(normalizedLen) &&
+      Boolean(
+        effectiveName &&
+          effectiveCategory &&
+          activePartCodePrefix &&
+          effectiveMeasureMode &&
+          resolvedPipeSpec.trim() &&
+          isValidPartCodeSuffix(effectivePartCodeSuffix)
+      );
     updateSelectedProps(
       {
         pipeLabelLength: normalizedLen,
         customText: recomposed,
         isLabelManuallyEdited: false,
         ...(normalizedLen && singleEl.showLabel === false ? { showLabel: true } : {}),
+        ...(shouldPromoteNew
+          ? { installStatus: 'NEW', strokeColor: '#dc2626', textColor: undefined }
+          : {}),
       },
       shouldRecord
     );
@@ -2572,10 +2586,22 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       diameter: resolvedPipeSpec,
       pipeLabelLength: normalizedLen,
     });
+    const shouldPromoteNew =
+      singleEl.installStatus !== 'EXISTING' &&
+      Boolean(normalizedLen) &&
+      Boolean(
+        effectiveName &&
+          effectiveCategory &&
+          activePartCodePrefix &&
+          effectiveMeasureMode &&
+          resolvedPipeSpec.trim() &&
+          isValidPartCodeSuffix(effectivePartCodeSuffix)
+      );
     if (
       normalizedLen === prevToken &&
       (singleEl.customText || '') === recomposed &&
-      !singleEl.isLabelManuallyEdited
+      !singleEl.isLabelManuallyEdited &&
+      (!shouldPromoteNew || singleEl.installStatus === 'NEW')
     ) {
       return;
     }
@@ -2585,6 +2611,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         customText: recomposed,
         isLabelManuallyEdited: false,
         ...(normalizedLen && singleEl.showLabel === false ? { showLabel: true } : {}),
+        ...(shouldPromoteNew
+          ? { installStatus: 'NEW', strokeColor: '#dc2626', textColor: undefined }
+          : {}),
       },
       false
     );
@@ -3593,11 +3622,15 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           )}
         </button>
 
-        {/* 6. 規格雙框下拉快選（Ø [主口徑] x [支口徑]） */}
+        {/* 6. 規格快速選擇：單選管線為（Ø [主口徑] - [M數] M），其餘為（Ø [主口徑] x [支口徑]） */}
         {materialState.hasMaterialAttrs && (
           <div
             className="flex items-center gap-0.5 px-1 h-[34px] rounded-lg border border-slate-200 bg-slate-50/80"
-            title="快速選擇規格（主口徑 × 支口徑）"
+            title={
+              !isMultiBatch && singleEl && isLeadPipeBlock
+                ? '快速選擇管徑與輸入管線標示長度（M 數，與文字屬性即時同步）'
+                : '快速選擇規格（主口徑 × 支口徑）'
+            }
           >
             <span className="text-[11px] font-mono font-bold text-slate-500 pl-0.5 select-none">
               Ø
@@ -3622,33 +3655,87 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 </option>
               ))}
             </select>
-            <span className="text-[10px] font-mono font-bold text-slate-400 select-none">x</span>
-            <select
-              disabled={allLocked}
-              aria-label="浮動列快速選擇規格-支口徑"
-              value={displayedSpecPart2}
-              onChange={(e) => handleFirstLayerSpecSelect(2, e.target.value)}
-              className="h-[26px] min-w-[42px] max-w-[56px] px-1 rounded border border-slate-300 bg-white text-[11px] font-mono font-semibold text-slate-800 text-center focus:outline-none focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
-            >
-              <option value="">無</option>
-              {displayedSpecPart2 &&
-                !(COMMON_SPEC_PRESETS as readonly string[]).includes(displayedSpecPart2) && (
-                  <option value={displayedSpecPart2}>{displayedSpecPart2}</option>
-                )}
-              {COMMON_SPEC_PRESETS.map((token) => (
-                <option
-                  key={`fl-p2-${token}`}
-                  value={token}
-                  disabled={isSpecQuickPickTokenDisabled(
-                    token,
-                    [displayedSpecPart1, displayedSpecPart2],
-                    2
-                  )}
+            {!isMultiBatch && singleEl && isLeadPipeBlock ? (
+              <>
+                <span className="text-[11px] font-mono font-bold text-slate-400 select-none">
+                  -
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  disabled={allLocked}
+                  value={pipeLabelLenDraft}
+                  placeholder="M數"
+                  onFocus={(e) => {
+                    pipeLabelLenFocusedRef.current = true;
+                    pipeLabelLenHistoryPushedRef.current = false;
+                    e.currentTarget.select();
+                  }}
+                  onBlur={() => {
+                    if (!pipeLabelLenFocusedRef.current) return;
+                    pipeLabelLenFocusedRef.current = false;
+                    commitPipeLabelLenDraft();
+                  }}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      pipeLabelLenFocusedRef.current = false;
+                      commitPipeLabelLenDraft();
+                      e.currentTarget.blur();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      pipeLabelLenFocusedRef.current = false;
+                      pipeLabelLenHistoryPushedRef.current = false;
+                      setPipeLabelLenDraft(getCurrentPipeLenToken());
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  onChange={(e) => handlePipeLabelLenChange(e.target.value)}
+                  aria-label="浮動列管線標示長度（M數）"
+                  className={`h-[26px] w-[46px] px-1 rounded border bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                    !normalizePipeLengthNumber(pipeLabelLenDraft)
+                      ? 'border-amber-400 text-slate-800'
+                      : 'border-slate-300 text-slate-800'
+                  }`}
+                />
+                <span className="text-[10px] font-mono font-bold text-blue-700 pr-0.5 select-none">
+                  M
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-[10px] font-mono font-bold text-slate-400 select-none">
+                  x
+                </span>
+                <select
+                  disabled={allLocked}
+                  aria-label="浮動列快速選擇規格-支口徑"
+                  value={displayedSpecPart2}
+                  onChange={(e) => handleFirstLayerSpecSelect(2, e.target.value)}
+                  className="h-[26px] min-w-[42px] max-w-[56px] px-1 rounded border border-slate-300 bg-white text-[11px] font-mono font-semibold text-slate-800 text-center focus:outline-none focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
                 >
-                  {token}
-                </option>
-              ))}
-            </select>
+                  <option value="">無</option>
+                  {displayedSpecPart2 &&
+                    !(COMMON_SPEC_PRESETS as readonly string[]).includes(displayedSpecPart2) && (
+                      <option value={displayedSpecPart2}>{displayedSpecPart2}</option>
+                    )}
+                  {COMMON_SPEC_PRESETS.map((token) => (
+                    <option
+                      key={`fl-p2-${token}`}
+                      value={token}
+                      disabled={isSpecQuickPickTokenDisabled(
+                        token,
+                        [displayedSpecPart1, displayedSpecPart2],
+                        2
+                      )}
+                    >
+                      {token}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
         )}
 
@@ -5218,7 +5305,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
                         <label className="text-[10px] font-semibold text-slate-600">
-                          規格 <span className="text-slate-400 font-normal">（主口徑 &gt; 支口徑，角度 45／90 除外）</span>
+                          規格
+                          {!(!isMultiBatch && singleEl && isLeadPipeBlock) && (
+                            <span className="text-slate-400 font-normal">
+                              （主口徑 &gt; 支口徑，角度 45／90 除外）
+                            </span>
+                          )}
                         </label>
                       </div>
                       <div
@@ -5282,66 +5374,74 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             <option value={SPEC_CUSTOM_OPTION_VALUE}>自訂…</option>
                           </select>
                         )}
-                        <span className="text-slate-400 font-mono font-bold shrink-0">x</span>
-                        {specCustomInputSegment === 2 ? (
-                          <input
-                            ref={specPart2Ref}
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="off"
-                            disabled={allLocked}
-                            aria-label="規格-支口徑（自訂）"
-                            value={displayedSpecPart2}
-                            placeholder="輸入支口徑"
-                            onFocus={(e) => handleSpecInputFocus(2, e)}
-                            onChange={(e) => handleSpecSegmentChange(2, e.target.value)}
-                            onKeyDown={(e) => handleSpecSegmentKeyDown(2, e)}
-                            className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
-                              !isDisplayedSpecOrderValid ? 'border-red-400' : 'border-blue-400'
-                            }`}
-                          />
-                        ) : (
-                          <select
-                            disabled={allLocked}
-                            aria-label="規格-支口徑（選填）"
-                            value={displayedSpecPart2}
-                            onChange={(e) => handleMaterialPanelSpecSelect(2, e.target.value)}
-                            className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
-                              !isDisplayedSpecOrderValid
-                                ? 'border-red-400 text-slate-800'
-                                : !displayedSpecPart2.trim()
-                                  ? 'border-slate-300 text-slate-500'
-                                  : 'border-slate-300 text-slate-800'
-                            }`}
-                          >
-                            <option value="">無</option>
-                            {displayedSpecPart2 &&
-                              !(COMMON_SPEC_PRESETS as readonly string[]).includes(
-                                displayedSpecPart2
-                              ) && (
-                                <option value={displayedSpecPart2}>{displayedSpecPart2}</option>
-                              )}
-                            {COMMON_SPEC_PRESETS.map((token) => (
-                              <option
-                                key={`mat-p2-${token}`}
-                                value={token}
-                                disabled={isSpecQuickPickTokenDisabled(
-                                  token,
-                                  [displayedSpecPart1, displayedSpecPart2],
-                                  2
-                                )}
+                        {!(!isMultiBatch && singleEl && isLeadPipeBlock) && (
+                          <>
+                            <span className="text-slate-400 font-mono font-bold shrink-0">x</span>
+                            {specCustomInputSegment === 2 ? (
+                              <input
+                                ref={specPart2Ref}
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                disabled={allLocked}
+                                aria-label="規格-支口徑（自訂）"
+                                value={displayedSpecPart2}
+                                placeholder="輸入支口徑"
+                                onFocus={(e) => handleSpecInputFocus(2, e)}
+                                onChange={(e) => handleSpecSegmentChange(2, e.target.value)}
+                                onKeyDown={(e) => handleSpecSegmentKeyDown(2, e)}
+                                className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                                  !isDisplayedSpecOrderValid ? 'border-red-400' : 'border-blue-400'
+                                }`}
+                              />
+                            ) : (
+                              <select
+                                disabled={allLocked}
+                                aria-label="規格-支口徑（選填）"
+                                value={displayedSpecPart2}
+                                onChange={(e) => handleMaterialPanelSpecSelect(2, e.target.value)}
+                                className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                                  !isDisplayedSpecOrderValid
+                                    ? 'border-red-400 text-slate-800'
+                                    : !displayedSpecPart2.trim()
+                                      ? 'border-slate-300 text-slate-500'
+                                      : 'border-slate-300 text-slate-800'
+                                }`}
                               >
-                                {token}
-                              </option>
-                            ))}
-                            <option value={SPEC_CUSTOM_OPTION_VALUE}>自訂…</option>
-                          </select>
+                                <option value="">無</option>
+                                {displayedSpecPart2 &&
+                                  !(COMMON_SPEC_PRESETS as readonly string[]).includes(
+                                    displayedSpecPart2
+                                  ) && (
+                                    <option value={displayedSpecPart2}>{displayedSpecPart2}</option>
+                                  )}
+                                {COMMON_SPEC_PRESETS.map((token) => (
+                                  <option
+                                    key={`mat-p2-${token}`}
+                                    value={token}
+                                    disabled={isSpecQuickPickTokenDisabled(
+                                      token,
+                                      [displayedSpecPart1, displayedSpecPart2],
+                                      2
+                                    )}
+                                  >
+                                    {token}
+                                  </option>
+                                ))}
+                                <option value={SPEC_CUSTOM_OPTION_VALUE}>自訂…</option>
+                              </select>
+                            )}
+                          </>
                         )}
                         {hasSpecValue && !allLocked && (
                           <button
                             type="button"
                             aria-label="清除規格"
-                            title="清除兩個規格框"
+                            title={
+                              !isMultiBatch && singleEl && isLeadPipeBlock
+                                ? '清除規格'
+                                : '清除兩個規格框'
+                            }
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={handleClearSpec}
                             className="w-6 h-6 rounded-lg border border-slate-200 bg-white flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 active:scale-90 transition shrink-0"
