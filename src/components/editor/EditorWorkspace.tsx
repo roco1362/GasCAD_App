@@ -21,6 +21,7 @@ import { countFrameManualOverrides } from '../../types/caseInfo';
 import type { Point } from '../../types/element';
 import type { ProjectStatus, SavedProject } from '../../types/project';
 import { createUniqueId } from '../../utils/id';
+import { learnSnapCorrectionIfEligible } from '../../utils/snapPreferenceLearning';
 import { FloatingActionBar } from '../floating/FloatingActionBar';
 import { RightLibraryPanel, type RightLibraryPanelHandle } from '../library/RightLibraryPanel';
 import { BomModal } from '../modals/BomModal';
@@ -395,6 +396,7 @@ export function EditorWorkspace() {
           libSt.customBlocks,
           libSt.blockMetadata
         );
+        learnSnapCorrectionIfEligible();
         return;
       }
 
@@ -533,6 +535,7 @@ export function EditorWorkspace() {
         customBlocks: libSt.customBlocks,
         blockMetadata: libSt.blockMetadata,
         extra: extraDefaults,
+        snapPreferenceCatalog: libSt.snapPreferenceCatalog,
       });
 
       const resolvedExtra = {
@@ -559,6 +562,15 @@ export function EditorWorkspace() {
             }
           : undefined
       );
+
+      if (placement.rule === 'C_SNAP_CHAIN' && placement.connection) {
+        st.setRecentSnapContext({
+          placedElId: created.id,
+          targetElId: placement.connection.targetElId,
+        });
+      } else {
+        st.setRecentSnapContext(null);
+      }
 
       if (
         placement.rule === 'C_SNAP_CHAIN' &&

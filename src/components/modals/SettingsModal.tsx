@@ -3,9 +3,11 @@ import { useEffect, useState } from 'react';
 import { ENDPOINT_SIZE_OPTIONS, SCALE_PRESETS } from '../../constants/canvas';
 import { SNAP_RADIUS_LIMITS } from '../../constants/deviceProfiles';
 import { getPxPerMeter, getScaleRatioText } from '../../engine/scale';
+import { countSnapPreferenceEntries } from '../../engine/snapPreferenceMemory';
 import { useCloudSyncStore } from '../../store/useCloudSyncStore';
 import { useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
+import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import { BrandLogo } from '../common/BrandLogo';
 import { FullBackupModal } from './FullBackupModal';
@@ -31,6 +33,9 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
   const setScale = useEditorStore((s) => s.setScale);
   const endpointSizeScale = useEditorStore((s) => s.endpointSizeScale);
   const setEndpointSizeScale = useEditorStore((s) => s.setEndpointSizeScale);
+  const snapPreferenceCatalog = useLibraryStore((s) => s.snapPreferenceCatalog);
+  const clearSnapPreferences = useLibraryStore((s) => s.clearSnapPreferences);
+  const snapMemoryStats = countSnapPreferenceEntries(snapPreferenceCatalog);
 
   const [cmDraft, setCmDraft] = useState(String(scaleCm));
   const [mDraft, setMDraft] = useState(String(scaleM));
@@ -299,6 +304,31 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
               );
             })}
           </div>
+        </div>
+
+        {/* 貼圖區吸附記憶學習（跨專案自動記憶手動更正後的對接姿態） */}
+        <div className="border-t border-slate-200 pt-3 mb-4">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-xs font-bold text-slate-700">🧠 貼圖區吸附記憶學習</span>
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+              已記憶 {snapMemoryStats.exactCount} 組對接
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 leading-relaxed mb-2">
+            貼圖區吸附後若手動切換出口、旋轉、翻轉或改接，系統會自動記住該慣用姿態（含同方向泛化），下次吸附優先套用。
+          </p>
+          <button
+            type="button"
+            disabled={snapMemoryStats.totalCount === 0}
+            onClick={() => {
+              clearSnapPreferences();
+              showToast('已清除所有貼圖區吸附記憶');
+            }}
+            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-[11px] font-semibold hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-slate-700 disabled:hover:border-slate-200 transition flex items-center justify-center gap-1"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>清除吸附記憶紀錄</span>
+          </button>
         </div>
 
         {/* 永久範本圖庫保存與備份 */}

@@ -25,6 +25,12 @@ import {
   saveLibraryToStorage,
   writeLibrarySyncToLocalStorage,
 } from '../services/storage/persistence';
+import {
+  mergeSnapPreferenceCatalogs,
+  sanitizeSnapPreferenceCatalog,
+  upsertSnapPreferenceMemory,
+  type SnapPreferenceObservation,
+} from '../engine/snapPreferenceMemory';
 import type {
   BlockAttributesConfig,
   BlockDef,
@@ -35,6 +41,7 @@ import type {
   LibraryCategoryId,
   LibraryDisplayEntry,
   LibraryStoragePayload,
+  SnapPreferenceCatalog,
   SpecSuffixCatalog,
 } from '../types/block';
 import type { CanvasElement } from '../types/element';
@@ -54,6 +61,7 @@ interface LibraryState {
   deletedBuiltinCategoryIds: string[];
   blockMetadata: Record<string, BlockAttributesConfig>;
   specSuffixCatalog: SpecSuffixCatalog;
+  snapPreferenceCatalog: SnapPreferenceCatalog;
 
   hydrate: () => Promise<void>;
   flushToStorage: () => void;
@@ -76,6 +84,8 @@ interface LibraryState {
   updateBlockGroupBaseAttributes: (groupId: string, attrs: GroupBaseMaterialAttributes) => boolean;
   renameBlockGroup: (groupId: string, rawName: string) => boolean;
   recordSpecSuffixMapping: (prefix: string, spec: string, suffix: string) => void;
+  recordSnapPreference: (obs: SnapPreferenceObservation) => void;
+  clearSnapPreferences: () => void;
   getBlockEffectiveDefaults: (defId: string) => Partial<CanvasElement>;
 
   // 圖塊群管理（合併、展開列調整順序、設為封面、移出、解散）
@@ -445,6 +455,7 @@ type PersistableLibrarySlice = Pick<
   | 'deletedBuiltinCategoryIds'
   | 'blockMetadata'
   | 'specSuffixCatalog'
+  | 'snapPreferenceCatalog'
 >;
 
 let dirtyBeforeHydrate = false;
@@ -467,6 +478,7 @@ function buildPayloadFromSlice(s: PersistableLibrarySlice, revision: number): Li
     deletedBuiltinCategoryIds: s.deletedBuiltinCategoryIds,
     blockMetadata: s.blockMetadata,
     specSuffixCatalog: s.specSuffixCatalog,
+    snapPreferenceCatalog: s.snapPreferenceCatalog,
   };
 }
 
@@ -514,6 +526,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   deletedBuiltinCategoryIds: initialDeletedBuiltinCats,
   blockMetadata: syncSeed?.blockMetadata || {},
   specSuffixCatalog: syncSeed?.specSuffixCatalog || {},
+  snapPreferenceCatalog: sanitizeSnapPreferenceCatalog(syncSeed?.snapPreferenceCatalog),
 
   hydrate: async () => {
     const data = await loadLibraryFromStorage();
@@ -531,6 +544,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       data.specSuffixCatalog && typeof data.specSuffixCatalog === 'object'
         ? data.specSuffixCatalog
         : {};
+    const storageSnapPrefs = sanitizeSnapPreferenceCatalog(data.snapPreferenceCatalog);
 
     const storageBlockIds = new Set(data.customBlocks.map((b) => b.id));
     const storageGroupIds = new Set((data.blockGroups || []).map((g) => g.id));
@@ -541,7 +555,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       (cur.customBlocks.some((b) => !storageBlockIds.has(b.id)) ||
         cur.blockGroups.some((g) => !storageGroupIds.has(g.id)) ||
         cur.customCategories.some((c) => !storageCatIds.has(c.id)) ||
-        Object.keys(cur.specSuffixCatalog || {}).length > 0);
+        Object.keys(cur.specSuffixCatalog || {}).length > 0 ||
+        Object.keys(cur.snapPreferenceCatalog || {}).length > 0);
 
     let nextCustomBlocks = data.customBlocks;
     let nextBlockGroups = data.blockGroups || [];
@@ -552,8 +567,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     let nextCategoryOrder = data.categoryOrder || {};
     let nextBlockMetadata = storageMetadata;
     let nextSpecSuffixCatalog = storageCatalog;
+    let nextSnapPreferenceCatalog = storageSnapPrefs;
 
-    // 若使用者在 hydrate 完成前就已建立新的圖塊／圖塊群／自訂分類／規格對照記憶，無損聯集合併（絕不遺失任何一邊）
+    // 若使用者在 hydrate 完成前就已建立新的圖塊／圖塊群／自訂分類／記憶庫，無損聯集合併（絕不遺失任何一邊）
     if (hasUnsavedInMemoryAdditions) {
       const seenBlockIds = new Set(cur.customBlocks.map((b) => b.id));
       nextCustomBlocks = [
@@ -576,6 +592,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       nextFavorites = Array.from(new Set([...cur.favorites, ...data.favorites]));
       nextBlockMetadata = { ...storageMetadata, ...cur.blockMetadata };
       nextSpecSuffixCatalog = mergeSpecSuffixCatalogs(cur.specSuffixCatalog, storageCatalog);
+      nextSnapPreferenceCatalog = mergeSnapPreferenceCatalogs(
+        cur.snapPreferenceCatalog,
+        storageSnapPrefs
+      );
     }
 
     const cleaned = cleanupGroupsAndOrders(
@@ -618,6 +638,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
       blockMetadata: nextBlockMetadata,
       specSuffixCatalog: nextSpecSuffixCatalog,
+      snapPreferenceCatalog: nextSnapPreferenceCatalog,
     });
 
     if (hasUnsavedInMemoryAdditions) {
@@ -649,6 +670,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       const nextDelCats = incoming.deletedBuiltinCategoryIds || [];
       const nextMeta = incoming.blockMetadata || {};
       const nextCatalog = incoming.specSuffixCatalog || {};
+      const nextSnapPrefs = sanitizeSnapPreferenceCatalog(incoming.snapPreferenceCatalog);
       const cleaned = cleanupGroupsAndOrders(
         incoming.blockGroups || [],
         incoming.categoryOrder || {},
@@ -680,6 +702,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         deletedBuiltinCategoryIds: nextDelCats,
         blockMetadata: nextMeta,
         specSuffixCatalog: nextCatalog,
+        snapPreferenceCatalog: nextSnapPrefs,
       });
     } catch {
       // ignore invalid external JSON
@@ -693,6 +716,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const nextDelCats = incoming.deletedBuiltinCategoryIds || [];
     const nextMeta = incoming.blockMetadata || {};
     const nextCatalog = incoming.specSuffixCatalog || {};
+    const nextSnapPrefs = sanitizeSnapPreferenceCatalog(incoming.snapPreferenceCatalog);
     const cleaned = cleanupGroupsAndOrders(
       incoming.blockGroups || [],
       incoming.categoryOrder || {},
@@ -726,6 +750,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinCategoryIds: nextDelCats,
       blockMetadata: nextMeta,
       specSuffixCatalog: nextCatalog,
+      snapPreferenceCatalog: nextSnapPrefs,
     });
     void saveLibraryToStorage(buildPayloadFromSlice(get(), finalRevision));
   },
@@ -1292,6 +1317,18 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     persistState({ ...get(), specSuffixCatalog: nextCatalog });
   },
 
+  recordSnapPreference: (obs) => {
+    const state = get();
+    const nextSnapPrefs = upsertSnapPreferenceMemory(state.snapPreferenceCatalog, obs);
+    set({ snapPreferenceCatalog: nextSnapPrefs });
+    persistState({ ...get(), snapPreferenceCatalog: nextSnapPrefs });
+  },
+
+  clearSnapPreferences: () => {
+    set({ snapPreferenceCatalog: {} });
+    persistState({ ...get(), snapPreferenceCatalog: {} });
+  },
+
   getBlockEffectiveDefaults: (defId) => {
     const state = get();
     const raw: BlockDef[] = [
@@ -1631,6 +1668,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinCategoryIds: s.deletedBuiltinCategoryIds,
       blockMetadata: s.blockMetadata,
       specSuffixCatalog: s.specSuffixCatalog,
+      snapPreferenceCatalog: s.snapPreferenceCatalog,
     };
   },
 
@@ -1698,6 +1736,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       ? mergeSpecSuffixCatalogs(s.specSuffixCatalog, incomingCatalog)
       : incomingCatalog;
 
+    const incomingSnapPrefs = sanitizeSnapPreferenceCatalog(data.snapPreferenceCatalog);
+    const nextSnapPreferenceCatalog = merge
+      ? mergeSnapPreferenceCatalogs(s.snapPreferenceCatalog, incomingSnapPrefs)
+      : incomingSnapPrefs;
+
     const cleaned = cleanupGroupsAndOrders(
       nextBlockGroups,
       nextCategoryOrder,
@@ -1726,6 +1769,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
       blockMetadata: nextBlockMetadata,
       specSuffixCatalog: nextSpecSuffixCatalog,
+      snapPreferenceCatalog: nextSnapPreferenceCatalog,
     });
     persistState({
       ...get(),
@@ -1740,6 +1784,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       deletedBuiltinCategoryIds: nextDeletedBuiltinCats,
       blockMetadata: nextBlockMetadata,
       specSuffixCatalog: nextSpecSuffixCatalog,
+      snapPreferenceCatalog: nextSnapPreferenceCatalog,
     });
   },
 }));

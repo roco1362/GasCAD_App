@@ -4,6 +4,7 @@ import { createInitialDemoProjects } from '../../data/demoProjects';
 import { migrateLibraryConnectionGenders } from '../../engine/connectionPolarity';
 import { migrateLibraryConnectionGuides } from '../../engine/connectionGuide';
 import { migrateLibraryPartCodes, PART_CODE_MIGRATION_VERSION } from '../../engine/materialCatalog';
+import { sanitizeSnapPreferenceCatalog } from '../../engine/snapPreferenceMemory';
 import type { LibraryStoragePayload } from '../../types/block';
 import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
 import { idbGet, idbSet } from './idb';
@@ -89,6 +90,7 @@ export function createDefaultLibraryPayload(): LibraryStoragePayload {
     activeCategory: 'FAVORITES',
     blockMetadata: {},
     specSuffixCatalog: {},
+    snapPreferenceCatalog: {},
   };
 }
 
@@ -126,6 +128,7 @@ export function normalizeLibraryPayload(raw: Partial<LibraryStoragePayload>): Li
       raw.specSuffixCatalog && typeof raw.specSuffixCatalog === 'object'
         ? raw.specSuffixCatalog
         : {},
+    snapPreferenceCatalog: sanitizeSnapPreferenceCatalog(raw.snapPreferenceCatalog),
   };
   const partMigrated = migrateLibraryPartCodes(base);
   const genderMigrated = migrateLibraryConnectionGenders(partMigrated, BUILTIN_BLOCK_DEFS).payload;
@@ -147,6 +150,7 @@ export function hasUserLibraryData(p: LibraryStoragePayload): boolean {
   if ((p.deletedBuiltinCategoryIds?.length || 0) > 0) return true;
   if (p.blockMetadata && Object.keys(p.blockMetadata).length > 0) return true;
   if (p.specSuffixCatalog && Object.keys(p.specSuffixCatalog).length > 0) return true;
+  if (p.snapPreferenceCatalog && Object.keys(p.snapPreferenceCatalog).length > 0) return true;
   if (Object.keys(p.categoryOrder || {}).length > 0) return true;
   return false;
 }
@@ -157,7 +161,8 @@ function scoreLibraryRichness(p: LibraryStoragePayload): number {
     (p.blockGroups?.length || 0) * 5 +
     (p.customCategories?.length || 0) * 3 +
     Object.keys(p.blockMetadata || {}).length * 2 +
-    Object.keys(p.specSuffixCatalog || {}).length * 2
+    Object.keys(p.specSuffixCatalog || {}).length * 2 +
+    Object.keys(p.snapPreferenceCatalog || {}).length
   );
 }
 
