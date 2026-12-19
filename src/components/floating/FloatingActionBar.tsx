@@ -100,7 +100,6 @@ import {
   parseSpecDiameterParts,
   resolveElementMaterialState,
   resolvePartCodeSuffixSegmentInput,
-  resolveSpecQuickPickApply,
   sanitizeSpecDiameterPartInput,
   splitPartCodeSuffixParts,
 } from '../../engine/materialCatalog';
@@ -268,7 +267,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [partCodeSuffixPart2Draft, setPartCodeSuffixPart2Draft] = useState('');
   const [specPart1Draft, setSpecPart1Draft] = useState('');
   const [specPart2Draft, setSpecPart2Draft] = useState('');
-  const [specActiveSegment, setSpecActiveSegment] = useState<1 | 2 | null>(null);
+  const [specCustomInputSegment, setSpecCustomInputSegment] = useState<1 | 2 | null>(null);
+  const SPEC_CUSTOM_OPTION_VALUE = '__CUSTOM__';
 
   const barRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
@@ -352,7 +352,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     specHistoryPushedOnFocusRef.current = false;
     specInitialValueRef.current = '';
     specInitialSuffixRef.current = '';
-    setSpecActiveSegment(null);
+    setSpecCustomInputSegment(null);
     setSecondaryBarOpen(false);
     isCommittingTransformRef.current = false;
     setScalePercentDraft('100');
@@ -1342,32 +1342,19 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     }
   };
 
-  const handleQuickPickSpecNumber = (token: string) => {
+  const handleMaterialPanelSpecSelect = (segment: 1 | 2, nextVal: string) => {
     if (allLocked) return;
-    const resolved = resolveSpecQuickPickApply(
-      token,
-      [displayedSpecPart1, displayedSpecPart2],
-      specActiveSegment
-    );
-    if (!resolved.valid) {
-      showToast('支口徑須小於主口徑（角度 45、90 除外）');
+    if (nextVal === SPEC_CUSTOM_OPTION_VALUE) {
+      setSpecCustomInputSegment(segment);
+      requestAnimationFrame(() => {
+        const targetInput = segment === 1 ? specPart1Ref.current : specPart2Ref.current;
+        targetInput?.focus();
+        targetInput?.select();
+      });
       return;
     }
-    setSpecPart1Draft(resolved.parts[0]);
-    setSpecPart2Draft(resolved.parts[1]);
-    if (resolved.targetSegment === 1 && !resolved.parts[1]) {
-      specFocusedRef.current = false;
-      specHistoryPushedOnFocusRef.current = false;
-      setSpecActiveSegment(null);
-      if (document.activeElement === specPart1Ref.current) {
-        specPart1Ref.current?.blur();
-      }
-    }
-    handleStage2SpecChange(resolved.composed, {
-      pushToHistory: true,
-      forceAutoFillSuffix: true,
-      recordMemory: false,
-    });
+    setSpecCustomInputSegment(null);
+    handleFirstLayerSpecSelect(segment, nextVal);
   };
 
   const handleFirstLayerSpecSelect = (segment: 1 | 2, nextToken: string) => {
@@ -1384,7 +1371,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     }
     specFocusedRef.current = false;
     specHistoryPushedOnFocusRef.current = false;
-    setSpecActiveSegment(null);
+    setSpecCustomInputSegment(null);
     setSpecPart1Draft(nextP1);
     setSpecPart2Draft(nextP2);
     const composed = composeSpecFromDiameterParts(nextP1, nextP2);
@@ -1399,7 +1386,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     if (allLocked) return;
     specFocusedRef.current = false;
     specHistoryPushedOnFocusRef.current = false;
-    setSpecActiveSegment(null);
+    setSpecCustomInputSegment(null);
     setSpecPart1Draft('');
     setSpecPart2Draft('');
     handleStage2SpecChange('', {
@@ -1421,7 +1408,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       setSpecPart1Draft(effectiveSpecPart1);
       setSpecPart2Draft(effectiveSpecPart2);
     }
-    setSpecActiveSegment(segment);
+    setSpecCustomInputSegment(segment);
     if (skipSpecSelectOnFocusRef.current) {
       skipSpecSelectOnFocusRef.current = false;
     } else {
@@ -1456,7 +1443,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const commitSpecDraft = (part1: string, part2: string) => {
     specFocusedRef.current = false;
     specHistoryPushedOnFocusRef.current = false;
-    setSpecActiveSegment(null);
+    setSpecCustomInputSegment(null);
     if (!isValidSpecDiameterOrder(part1, part2)) {
       showToast('支口徑須小於主口徑（角度 45、90 除外）');
       setSpecPart1Draft(effectiveSpecPart1);
@@ -1477,9 +1464,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   };
 
   const handleSpecGroupBlur = (e: ReactFocusEvent<HTMLDivElement>) => {
-    if (!specFocusedRef.current) return;
     const nextTarget = e.relatedTarget as Node | null;
     if (nextTarget && specGroupRef.current?.contains(nextTarget)) return;
+    if (!specFocusedRef.current) {
+      setSpecCustomInputSegment(null);
+      return;
+    }
     commitSpecDraft(specPart1Draft, specPart2Draft);
   };
 
@@ -1501,7 +1491,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       const [initP1, initP2] = parseSpecDiameterParts(initialVal);
       specFocusedRef.current = false;
       specHistoryPushedOnFocusRef.current = false;
-      setSpecActiveSegment(null);
+      setSpecCustomInputSegment(null);
       setSpecPart1Draft(initP1);
       setSpecPart2Draft(initP2);
       if (initialVal !== effectiveSpec || initialSuffix !== effectivePartCodeSuffix) {
@@ -1572,7 +1562,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const [p1, p2] = parseSpecDiameterParts(spec);
     specFocusedRef.current = false;
     specHistoryPushedOnFocusRef.current = false;
-    setSpecActiveSegment(null);
+    setSpecCustomInputSegment(null);
     setSpecPart1Draft(p1);
     setSpecPart2Draft(p2);
     handleStage2SpecChange(spec, {
@@ -1640,7 +1630,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       const [nextP1, nextP2] = parseSpecDiameterParts(nextSpec);
       specFocusedRef.current = false;
       specHistoryPushedOnFocusRef.current = false;
-      setSpecActiveSegment(null);
+      setSpecCustomInputSegment(null);
       setSpecPart1Draft(nextP1);
       setSpecPart2Draft(nextP2);
     }
@@ -5224,7 +5214,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                       ) : null}
                     </div>
 
-                    {/* 5. 規格（Ø [主口徑] x [支口徑] 雙框 + 17 顆數字快選 + 清除按鈕） */}
+                    {/* 5. 規格（Ø [主口徑下拉快選] x [支口徑下拉快選] + 自訂輸入 + 清除按鈕） */}
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
                         <label className="text-[10px] font-semibold text-slate-600">
@@ -5242,43 +5232,111 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                         >
                           Ø
                         </span>
-                        <input
-                          ref={specPart1Ref}
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="off"
-                          disabled={allLocked}
-                          aria-label="規格-主口徑"
-                          value={displayedSpecPart1}
-                          placeholder="主口徑"
-                          onFocus={(e) => handleSpecInputFocus(1, e)}
-                          onChange={(e) => handleSpecSegmentChange(1, e.target.value)}
-                          onKeyDown={(e) => handleSpecSegmentKeyDown(1, e)}
-                          className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
-                            !isDisplayedSpecOrderValid
-                              ? 'border-red-400'
-                              : !displayedSpecPart1.trim()
-                                ? 'border-amber-400'
-                                : 'border-slate-300'
-                          }`}
-                        />
+                        {specCustomInputSegment === 1 ? (
+                          <input
+                            ref={specPart1Ref}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            disabled={allLocked}
+                            aria-label="規格-主口徑（自訂）"
+                            value={displayedSpecPart1}
+                            placeholder="輸入主口徑"
+                            onFocus={(e) => handleSpecInputFocus(1, e)}
+                            onChange={(e) => handleSpecSegmentChange(1, e.target.value)}
+                            onKeyDown={(e) => handleSpecSegmentKeyDown(1, e)}
+                            className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                              !isDisplayedSpecOrderValid
+                                ? 'border-red-400'
+                                : !displayedSpecPart1.trim()
+                                  ? 'border-amber-400'
+                                  : 'border-blue-400'
+                            }`}
+                          />
+                        ) : (
+                          <select
+                            disabled={allLocked}
+                            aria-label="規格-主口徑"
+                            value={displayedSpecPart1}
+                            onChange={(e) => handleMaterialPanelSpecSelect(1, e.target.value)}
+                            className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                              !isDisplayedSpecOrderValid
+                                ? 'border-red-400 text-slate-800'
+                                : !displayedSpecPart1.trim()
+                                  ? 'border-amber-400 text-slate-500'
+                                  : 'border-slate-300 text-slate-800'
+                            }`}
+                          >
+                            <option value="">主口徑</option>
+                            {displayedSpecPart1 &&
+                              !(COMMON_SPEC_PRESETS as readonly string[]).includes(
+                                displayedSpecPart1
+                              ) && (
+                                <option value={displayedSpecPart1}>{displayedSpecPart1}</option>
+                              )}
+                            {COMMON_SPEC_PRESETS.map((token) => (
+                              <option key={`mat-p1-${token}`} value={token}>
+                                {token}
+                              </option>
+                            ))}
+                            <option value={SPEC_CUSTOM_OPTION_VALUE}>自訂…</option>
+                          </select>
+                        )}
                         <span className="text-slate-400 font-mono font-bold shrink-0">x</span>
-                        <input
-                          ref={specPart2Ref}
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="off"
-                          disabled={allLocked}
-                          aria-label="規格-支口徑（選填）"
-                          value={displayedSpecPart2}
-                          placeholder="選填"
-                          onFocus={(e) => handleSpecInputFocus(2, e)}
-                          onChange={(e) => handleSpecSegmentChange(2, e.target.value)}
-                          onKeyDown={(e) => handleSpecSegmentKeyDown(2, e)}
-                          className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
-                            !isDisplayedSpecOrderValid ? 'border-red-400' : 'border-slate-300'
-                          }`}
-                        />
+                        {specCustomInputSegment === 2 ? (
+                          <input
+                            ref={specPart2Ref}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            disabled={allLocked}
+                            aria-label="規格-支口徑（自訂）"
+                            value={displayedSpecPart2}
+                            placeholder="輸入支口徑"
+                            onFocus={(e) => handleSpecInputFocus(2, e)}
+                            onChange={(e) => handleSpecSegmentChange(2, e.target.value)}
+                            onKeyDown={(e) => handleSpecSegmentKeyDown(2, e)}
+                            className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                              !isDisplayedSpecOrderValid ? 'border-red-400' : 'border-blue-400'
+                            }`}
+                          />
+                        ) : (
+                          <select
+                            disabled={allLocked}
+                            aria-label="規格-支口徑（選填）"
+                            value={displayedSpecPart2}
+                            onChange={(e) => handleMaterialPanelSpecSelect(2, e.target.value)}
+                            className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-white text-xs font-mono font-semibold text-center focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 ${
+                              !isDisplayedSpecOrderValid
+                                ? 'border-red-400 text-slate-800'
+                                : !displayedSpecPart2.trim()
+                                  ? 'border-slate-300 text-slate-500'
+                                  : 'border-slate-300 text-slate-800'
+                            }`}
+                          >
+                            <option value="">無</option>
+                            {displayedSpecPart2 &&
+                              !(COMMON_SPEC_PRESETS as readonly string[]).includes(
+                                displayedSpecPart2
+                              ) && (
+                                <option value={displayedSpecPart2}>{displayedSpecPart2}</option>
+                              )}
+                            {COMMON_SPEC_PRESETS.map((token) => (
+                              <option
+                                key={`mat-p2-${token}`}
+                                value={token}
+                                disabled={isSpecQuickPickTokenDisabled(
+                                  token,
+                                  [displayedSpecPart1, displayedSpecPart2],
+                                  2
+                                )}
+                              >
+                                {token}
+                              </option>
+                            ))}
+                            <option value={SPEC_CUSTOM_OPTION_VALUE}>自訂…</option>
+                          </select>
+                        )}
                         {hasSpecValue && !allLocked && (
                           <button
                             type="button"
@@ -5297,41 +5355,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                           支口徑須小於主口徑（角度 45、90 除外）
                         </p>
                       )}
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {COMMON_SPEC_PRESETS.map((token) => {
-                          const isBlockedByOrder = isSpecQuickPickTokenDisabled(
-                            token,
-                            [displayedSpecPart1, displayedSpecPart2],
-                            specActiveSegment
-                          );
-                          const isBtnDimmed = allLocked || isBlockedByOrder;
-                          return (
-                            <button
-                              key={`spec-num-${token}`}
-                              type="button"
-                              disabled={allLocked}
-                              aria-disabled={isBtnDimmed}
-                              onMouseDown={(e) => {
-                                if (specFocusedRef.current) e.preventDefault();
-                              }}
-                              onClick={() => handleQuickPickSpecNumber(token)}
-                              data-tooltip={
-                                isBlockedByOrder
-                                  ? '支口徑須小於主口徑（角度 45、90 除外）'
-                                  : `填入規格數值 ${token}`
-                              }
-                              data-tooltip-pos="top"
-                              className={`px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold transition ${
-                                isBtnDimmed
-                                  ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
-                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:border-slate-300 active:scale-95 active:bg-blue-50 active:border-blue-400 active:text-blue-700'
-                              }`}
-                            >
-                              {token}
-                            </button>
-                          );
-                        })}
-                      </div>
                       {rememberedSpecQuickPicks.length > 0 && (
                         <div className="pt-1 border-t border-slate-200/70 space-y-1">
                           <div className="text-[9px] font-medium text-indigo-500">
