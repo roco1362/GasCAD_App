@@ -1,3 +1,4 @@
+import { DEFAULT_SCALE_CM, DEFAULT_SCALE_M } from '../constants/canvas';
 import { getDefById } from './blocks';
 import { isLineLikeElement } from '../engine/geometry';
 import { createDefaultOutputConfig } from '../engine/outputComposer';
@@ -116,8 +117,8 @@ export function createBlankProjectPayload(initialCaseInfo?: Partial<CaseBasicInf
     format: 'GISO_PROJECT',
     version: '4.0',
     canvasSize: 'INFINITE',
-    scaleCm: 1,
-    scaleM: 1,
+    scaleCm: DEFAULT_SCALE_CM,
+    scaleM: DEFAULT_SCALE_M,
     nextId: 1,
     nextGroupId: 1,
     elements: [],

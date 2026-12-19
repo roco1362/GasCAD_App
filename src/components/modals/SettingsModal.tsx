@@ -1,8 +1,14 @@
 import { Cloud, HardDrive, RotateCcw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { ENDPOINT_SIZE_OPTIONS, SCALE_PRESETS } from '../../constants/canvas';
+import { ENDPOINT_SIZE_OPTIONS, PX_PER_MM, SCALE_PRESETS } from '../../constants/canvas';
 import { SNAP_RADIUS_LIMITS } from '../../constants/deviceProfiles';
-import { getPxPerMeter, getScaleRatioText } from '../../engine/scale';
+import {
+  getPxPerMeter,
+  getScaleRatio,
+  getScaleRatioText,
+  scaleCtxToMmPair,
+  scaleMmPairToScaleCtx,
+} from '../../engine/scale';
 import { countSnapPreferenceEntries } from '../../engine/snapPreferenceMemory';
 import { useCloudSyncStore } from '../../store/useCloudSyncStore';
 import { useDeviceStore } from '../../store/useDeviceStore';
@@ -37,42 +43,55 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
   const clearSnapPreferences = useLibraryStore((s) => s.clearSnapPreferences);
   const snapMemoryStats = countSnapPreferenceEntries(snapPreferenceCatalog);
 
-  const [cmDraft, setCmDraft] = useState(String(scaleCm));
-  const [mDraft, setMDraft] = useState(String(scaleM));
+  const currentMmPair = scaleCtxToMmPair({ scaleCm, scaleM });
+  const [canvasMmDraft, setCanvasMmDraft] = useState(String(currentMmPair.canvasMm));
+  const [realMmDraft, setRealMmDraft] = useState(String(currentMmPair.realMm));
   const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setCmDraft(String(scaleCm));
-      setMDraft(String(scaleM));
+      const pair = scaleCtxToMmPair({ scaleCm, scaleM });
+      setCanvasMmDraft(String(pair.canvasMm));
+      setRealMmDraft(String(pair.realMm));
     }
   }, [open, scaleCm, scaleM]);
 
   if (!open && !backupModalOpen) return null;
 
-  const parsedCm = parseFloat(cmDraft);
-  const parsedM = parseFloat(mDraft);
-  const previewCtx = {
-    scaleCm: Math.max(0.05, Number.isFinite(parsedCm) && parsedCm > 0 ? parsedCm : scaleCm),
-    scaleM: Math.max(0.05, Number.isFinite(parsedM) && parsedM > 0 ? parsedM : scaleM),
-  };
+  const parsedCanvasMm = parseFloat(canvasMmDraft);
+  const parsedRealMm = parseFloat(realMmDraft);
+  const previewCanvasMm =
+    Number.isFinite(parsedCanvasMm) && parsedCanvasMm > 0
+      ? Math.max(0.01, parsedCanvasMm)
+      : currentMmPair.canvasMm;
+  const previewRealMm =
+    Number.isFinite(parsedRealMm) && parsedRealMm > 0
+      ? Math.max(0.01, parsedRealMm)
+      : currentMmPair.realMm;
+  const previewCtx = scaleMmPairToScaleCtx(previewCanvasMm, previewRealMm);
+  const previewRatio = getScaleRatio(previewCtx);
   const ratioText = getScaleRatioText(previewCtx);
   const pxPerM = getPxPerMeter(previewCtx);
   const deviceMode = deviceProfile.mode;
   const snapLimits = SNAP_RADIUS_LIMITS[deviceMode];
   const activeSnap = deviceProfile.snap;
 
-  const commitScaleDrafts = (nextCmRaw?: number, nextMRaw?: number) => {
-    const c = nextCmRaw ?? parseFloat(cmDraft);
-    const m = nextMRaw ?? parseFloat(mDraft);
-    const validCm = Number.isFinite(c) && c > 0 ? Math.max(0.05, Number(c.toFixed(3))) : scaleCm;
-    const validM = Number.isFinite(m) && m > 0 ? Math.max(0.05, Number(m.toFixed(3))) : scaleM;
-    setCmDraft(String(validCm));
-    setMDraft(String(validM));
-    if (Math.abs(validCm - scaleCm) > 1e-4 || Math.abs(validM - scaleM) > 1e-4) {
-      setScale(validCm, validM);
-      const nextRatio = getScaleRatioText({ scaleCm: validCm, scaleM: validM });
-      showToast(`已設定比例 ${nextRatio}（畫布 ${validCm} cm ＝ 實際 ${validM} m）`);
+  const commitScaleDrafts = (nextCanvasMmRaw?: number, nextRealMmRaw?: number) => {
+    const cMm = nextCanvasMmRaw ?? parseFloat(canvasMmDraft);
+    const rMm = nextRealMmRaw ?? parseFloat(realMmDraft);
+    const validCanvasMm =
+      Number.isFinite(cMm) && cMm > 0 ? Math.max(0.01, Number(cMm.toFixed(3))) : currentMmPair.canvasMm;
+    const validRealMm =
+      Number.isFinite(rMm) && rMm > 0 ? Math.max(0.01, Number(rMm.toFixed(3))) : currentMmPair.realMm;
+    setCanvasMmDraft(String(validCanvasMm));
+    setRealMmDraft(String(validRealMm));
+    const nextCtx = scaleMmPairToScaleCtx(validCanvasMm, validRealMm);
+    const curRatio = getScaleRatio({ scaleCm, scaleM });
+    const nextRatioNum = getScaleRatio(nextCtx);
+    if (Math.abs(nextRatioNum - curRatio) > 1e-4) {
+      setScale(nextCtx.scaleCm, nextCtx.scaleM);
+      const nextRatio = getScaleRatioText(nextCtx);
+      showToast(`已設定比例 ${nextRatio}（畫布 ${validCanvasMm} mm ＝ 實際 ${validRealMm} mm）`);
     }
   };
 
@@ -98,15 +117,14 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
 
         <div className="grid grid-cols-3 gap-1.5 mb-3">
           {SCALE_PRESETS.map((preset) => {
-            const active =
-              Math.abs(previewCtx.scaleCm - preset.cm) < 0.001 &&
-              Math.abs(previewCtx.scaleM - preset.m) < 0.001;
+            const presetRatio = preset.realMm / preset.canvasMm;
+            const active = Math.abs(previewRatio - presetRatio) < 0.01;
             return (
               <button
                 key={preset.label}
                 type="button"
                 onClick={() => {
-                  commitScaleDrafts(preset.cm, preset.m);
+                  commitScaleDrafts(preset.canvasMm, preset.realMm);
                 }}
                 className={`px-2 py-1.5 rounded-lg border text-xs transition ${
                   active
@@ -124,10 +142,10 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
           <span className="font-semibold text-slate-600">畫布</span>
           <input
             type="number"
-            step={0.1}
-            min={0.05}
-            value={cmDraft}
-            onChange={(e) => setCmDraft(e.target.value)}
+            step={1}
+            min={0.01}
+            value={canvasMmDraft}
+            onChange={(e) => setCanvasMmDraft(e.target.value)}
             onBlur={() => commitScaleDrafts()}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -136,19 +154,19 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
                 e.currentTarget.blur();
               } else if (e.key === 'Escape') {
                 e.preventDefault();
-                setCmDraft(String(scaleCm));
+                setCanvasMmDraft(String(currentMmPair.canvasMm));
                 e.currentTarget.blur();
               }
             }}
             className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-mono text-center"
           />
-          <span className="font-semibold text-slate-600">cm ＝ 實際</span>
+          <span className="font-semibold text-slate-600">mm ＝ 實際</span>
           <input
             type="number"
-            step={0.1}
-            min={0.05}
-            value={mDraft}
-            onChange={(e) => setMDraft(e.target.value)}
+            step={1}
+            min={0.01}
+            value={realMmDraft}
+            onChange={(e) => setRealMmDraft(e.target.value)}
             onBlur={() => commitScaleDrafts()}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -157,21 +175,31 @@ export function SettingsModal({ onExportLibrary, onImportLibrary }: SettingsModa
                 e.currentTarget.blur();
               } else if (e.key === 'Escape') {
                 e.preventDefault();
-                setMDraft(String(scaleM));
+                setRealMmDraft(String(currentMmPair.realMm));
                 e.currentTarget.blur();
               }
             }}
             className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white font-mono text-center"
           />
-          <span className="font-semibold text-slate-600">m</span>
+          <span className="font-semibold text-slate-600">mm</span>
         </div>
 
         <div className="text-[11px] text-slate-600 bg-blue-50/70 border border-blue-100 rounded-xl p-2.5 mb-4 leading-relaxed">
           工程圖比例：<strong className="text-blue-700 font-mono">{ratioText}</strong>
           <br />
-          實際 <strong>1.00 m</strong> 管線於畫布上繪製長度為{' '}
-          <strong className="font-mono">{(previewCtx.scaleCm / previewCtx.scaleM).toFixed(2)} cm</strong>（約{' '}
-          <span className="font-mono">{pxPerM.toFixed(1)} px</span>）
+          {previewRatio <= 10 ? (
+            <>
+              實際 <strong>1 mm</strong> 於畫布上繪製長度為{' '}
+              <strong className="font-mono">{(1 / previewRatio).toFixed(2)} mm</strong>（約{' '}
+              <span className="font-mono">{(PX_PER_MM / previewRatio).toFixed(2)} px</span>）
+            </>
+          ) : (
+            <>
+              實際 <strong>1.00 m</strong> 管線於畫布上繪製長度為{' '}
+              <strong className="font-mono">{(1000 / previewRatio).toFixed(1)} mm</strong>（約{' '}
+              <span className="font-mono">{pxPerM.toFixed(1)} px</span>）
+            </>
+          )}
         </div>
 
         {/* 雙端獨立磁吸靈敏度微調（僅調整目前自動偵測之裝置參數，與另一端完全獨立） */}
