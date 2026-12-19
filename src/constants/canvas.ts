@@ -85,20 +85,26 @@ export const WORKSPACE_MODE_MAP: Record<WorkspaceMode, WorkspaceModeMeta> = {
   PHOTOS: WORKSPACE_MODES[3],
 };
 
+/** 新建專案預設比例：工程圖比例 1:1（畫布 1 mm ＝ 實際 1 mm，即 100 cm ＝ 1 m） */
+export const DEFAULT_SCALE_CM = 100;
+export const DEFAULT_SCALE_M = 1;
+
 export interface ScalePreset {
   label: string;
   cm: number;
   m: number;
+  canvasMm: number;
+  realMm: number;
   isDefault?: boolean;
 }
 
 export const SCALE_PRESETS: ScalePreset[] = [
-  { label: '1:5', cm: 1, m: 0.05 },
-  { label: '1:10', cm: 10, m: 1 },
-  { label: '1:20', cm: 5, m: 1 },
-  { label: '1:50', cm: 2, m: 1 },
-  { label: '1:100 (預設)', cm: 1, m: 1, isDefault: true },
-  { label: '1:200', cm: 0.5, m: 1 },
+  { label: '1:1 (預設)', cm: 100, m: 1, canvasMm: 1, realMm: 1, isDefault: true },
+  { label: '1:5', cm: 20, m: 1, canvasMm: 1, realMm: 5 },
+  { label: '1:10', cm: 10, m: 1, canvasMm: 1, realMm: 10 },
+  { label: '1:20', cm: 5, m: 1, canvasMm: 1, realMm: 20 },
+  { label: '1:50', cm: 2, m: 1, canvasMm: 1, realMm: 50 },
+  { label: '1:100', cm: 1, m: 1, canvasMm: 1, realMm: 100 },
 ];
 
 export const DRAW_COLOR_SWATCHES = [

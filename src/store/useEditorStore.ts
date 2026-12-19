@@ -8,6 +8,8 @@ import {
   clampFillOpacity,
   clampFillSpacing,
   DEFAULT_ENDPOINT_SIZE_SCALE,
+  DEFAULT_SCALE_CM,
+  DEFAULT_SCALE_M,
   ELEMENT_COLOR_EXISTING,
   ELEMENT_COLOR_NEW,
   FACTORY_DRAW_DEFAULTS,
@@ -592,8 +594,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   projectStatus: 'PENDING',
   canvasSize: 'INFINITE',
   workspaceMode: 'DRAW',
-  scaleCm: 1,
-  scaleM: 1,
+  scaleCm: DEFAULT_SCALE_CM,
+  scaleM: DEFAULT_SCALE_M,
 
   panX: 520,
   panY: 420,
@@ -689,8 +691,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       canvasSize: p.canvasSize || 'INFINITE',
       workspaceMode: initialMode,
       lastLibraryCategory: p.lastLibraryCategory,
-      scaleCm: p.scaleCm || 1,
-      scaleM: p.scaleM || 1,
+      scaleCm: p.scaleCm || DEFAULT_SCALE_CM,
+      scaleM: p.scaleM || DEFAULT_SCALE_M,
       elements: activeElements,
       drawElements: clonedDraw,
       stampElements: clonedStamp,
@@ -1036,8 +1038,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setScale: (cm, m) =>
     set({
-      scaleCm: Math.max(0.05, Number(cm) || 1),
-      scaleM: Math.max(0.05, Number(m) || 1),
+      scaleCm: Math.max(0.0001, Number(cm) || DEFAULT_SCALE_CM),
+      scaleM: Math.max(0.0001, Number(m) || DEFAULT_SCALE_M),
     }),
 
   setPan: (panX, panY) => set({ panX, panY }),
