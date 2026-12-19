@@ -50,7 +50,7 @@ describe('textQuickEdit', () => {
       pipeLabelLength: '3.0',
       customText: '',
     });
-    expect(resolveInitialEditableText(pipeEl, getDefById('pe_pipe_iso'))).toBe('PE Ø25-3.0M');
+    expect(resolveInitialEditableText(pipeEl, getDefById('pe_pipe_iso'))).toBe('PE Ø25-3.0');
 
     const specLeaderEl = makeEl({ defId: 'spec_leader', customText: '' });
     expect(resolveInitialEditableText(specLeaderEl, getDefById('spec_leader'))).toBe('Ø100x25');
