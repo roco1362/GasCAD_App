@@ -1782,7 +1782,14 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       idSet.has(el.id) && !el.locked ? bakeElementGeometry(el, sc, cBlocks, bMeta) : el
     );
     st.replaceElements(baked);
-    st.reconcileElementConnections(affectedIds, cBlocks, bMeta);
+    const connRes = st.reconcileElementConnections(affectedIds, cBlocks, bMeta);
+    if (st.workspaceMode === 'STAMP' && pinch.baseSelectedIds.length === 1) {
+      const targetId = pinch.baseSelectedIds[0];
+      if (connRes.addedCount > 0) {
+        trackRecentSnapConnectionForElement(targetId);
+      }
+      learnSnapCorrectionIfEligible({ placedElId: targetId, force: true });
+    }
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -2669,6 +2676,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             customBlocks: cBlocks,
             blockMetadata: bMeta,
             baseConnections: pinch.baseConnections,
+            enforceSixWayGuides: st.workspaceMode === 'STAMP',
           });
           if (res.changed) {
             if (!pinch.historyPushed) {
@@ -4020,10 +4028,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         if (st.workspaceMode === 'STAMP' && movedIds.length === 1) {
           const movedId = movedIds[0];
           const curCtx = useEditorStore.getState().recentSnapContext;
-          if (curCtx && curCtx.placedElId === movedId) {
-            learnSnapCorrectionIfEligible({ placedElId: movedId });
-          } else if (connRes.addedCount > 0) {
+          if (connRes.addedCount > 0) {
             trackRecentSnapConnectionForElement(movedId);
+            learnSnapCorrectionIfEligible({ placedElId: movedId, force: true });
+          } else if (curCtx && curCtx.placedElId === movedId) {
+            learnSnapCorrectionIfEligible({ placedElId: movedId });
           }
         }
       } else {
@@ -4037,7 +4046,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     } else if (inter.mode === 'ROTATE_EL') {
       blankDoubleTapRef.current = null;
       if (inter.dragMoved) {
-        learnSnapCorrectionIfEligible();
+        const curSel = useEditorStore.getState().selectedIds;
+        if (st.workspaceMode === 'STAMP' && curSel.length === 1) {
+          const rotId = curSel[0];
+          const curCtx = useEditorStore.getState().recentSnapContext;
+          if (!curCtx || curCtx.placedElId !== rotId) {
+            trackRecentSnapConnectionForElement(rotId);
+          }
+          learnSnapCorrectionIfEligible({ placedElId: rotId, force: true });
+        } else {
+          learnSnapCorrectionIfEligible({ force: true });
+        }
       }
     }
 

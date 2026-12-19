@@ -396,7 +396,7 @@ export function EditorWorkspace() {
           libSt.customBlocks,
           libSt.blockMetadata
         );
-        learnSnapCorrectionIfEligible();
+        learnSnapCorrectionIfEligible({ force: true });
         return;
       }
 
