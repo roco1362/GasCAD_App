@@ -4,6 +4,7 @@ import type {
   BlockAttributesConfig,
   CustomBlockRecord,
   ScaleContext,
+  SnapPreferenceCatalog,
 } from '../types/block';
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { BlockConnectionEdge } from '../types/project';
@@ -19,6 +20,7 @@ import { areGuideAnglesCompatible } from './connectionGuide';
 import { areConnectionGendersCompatible } from './connectionPolarity';
 import { doElementPrimitivesIntersect } from './dragIntersections';
 import { getElementWorldBounds } from './geometry';
+import { findPreferredSnapMatch, matchesSnapPreferencePose } from './snapPreferenceMemory';
 
 export interface SafeViewportWorld {
   center: Point;
@@ -44,6 +46,8 @@ export interface BlockPlacementResult {
   connection?: BlockPlacementConnection;
   /** 當基準圖塊或新圖塊有多組合法公母對接點位時，依序收集所有候選落點供「切換出口」循環切換 */
   candidates?: BlockPlacementResult[];
+  /** 若本次落點命中貼圖區吸附記憶學習庫，標示命中的層級 */
+  matchedMemoryTier?: 'exact' | 'direction';
 }
 
 export interface ComputeBlockPlacementInput {
@@ -56,6 +60,8 @@ export interface ComputeBlockPlacementInput {
   customBlocks?: CustomBlockRecord[];
   blockMetadata?: Record<string, BlockAttributesConfig>;
   extra?: Partial<CanvasElement>;
+  /** 貼圖區吸附記憶學習庫（提供時，命中記憶的對接點與姿態排最高優先） */
+  snapPreferenceCatalog?: SnapPreferenceCatalog;
 }
 
 const RULE_A_SAFETY_PAD_PX = 5 * PX_PER_MM;
@@ -120,6 +126,7 @@ export function computeBlockPlacement({
   customBlocks = [],
   blockMetadata = {},
   extra = {},
+  snapPreferenceCatalog,
 }: ComputeBlockPlacementInput): BlockPlacementResult {
   const def = getDefById(defId, customBlocks);
   const isResizable = isBlockResizablePipe(def, blockMetadata);
@@ -294,13 +301,39 @@ export function computeBlockPlacement({
       }
 
       let fallbackCandidate: BlockPlacementResult | null = null;
-      const allPairResults: BlockPlacementResult[] = [];
+      const rankedPairResults: Array<{
+        result: BlockPlacementResult;
+        prefRank: number;
+        orderIndex: number;
+      }> = [];
 
       for (let tIdx = 0; tIdx < freeCps.length; tIdx += 1) {
         const targetCp = freeCps[tIdx];
         if (targetCp.isGuideValidSixWay === false || targetCp.guideAngle === null) {
           continue;
         }
+        const prefMatch = findPreferredSnapMatch(snapPreferenceCatalog, {
+          targetDefId: selEl.defId,
+          targetCpId: targetCp.id,
+          targetGuideAngle: targetCp.guideAngle ?? null,
+          sourceDefId: defId,
+        });
+
+        // 若命中記憶姿態且該姿態不在預設候選列中（例如含 flipY 或 135°/315°），動態加入確保必測
+        const activePoseCandidates: PoseSpec[] = [...poseCandidates];
+        if (prefMatch) {
+          const pe = prefMatch.entry;
+          const prefKey = `${pe.angle}|${Boolean(pe.flipX)}|${Boolean(pe.flipY)}`;
+          if (!seenPoseKeys.has(prefKey)) {
+            activePoseCandidates.unshift({
+              angle: pe.angle,
+              flipX: Boolean(pe.flipX),
+              flipY: Boolean(pe.flipY),
+              transformPenalty: 0,
+            });
+          }
+        }
+
         for (let sIdx = 0; sIdx < probeCps.length; sIdx += 1) {
           const sourceCp = probeCps[sIdx];
           if (!areConnectionGendersCompatible(targetCp.gender, sourceCp.gender)) {
@@ -309,8 +342,9 @@ export function computeBlockPlacement({
 
           let bestPairResult: BlockPlacementResult | null = null;
           let bestPairScore = Infinity;
+          let bestPairPrefRank = 2;
 
-          for (const pose of poseCandidates) {
+          for (const pose of activePoseCandidates) {
             const poseProbe: CanvasElement = {
               ...probe,
               angle: pose.angle,
@@ -329,6 +363,20 @@ export function computeBlockPlacement({
             const candY = Number((targetCp.y - matchedSource.y).toFixed(4));
             const candEl: CanvasElement = { ...poseProbe, x: candX, y: candY };
 
+            const isPrefHit = Boolean(
+              prefMatch &&
+                matchesSnapPreferencePose(
+                  {
+                    sourceCpId: sourceCp.id,
+                    angle: pose.angle,
+                    flipX: pose.flipX,
+                    flipY: pose.flipY,
+                  },
+                  prefMatch.entry
+                )
+            );
+            const prefRank = isPrefHit ? (prefMatch!.tier === 'exact' ? 0 : 1) : 2;
+
             const candidateResult: BlockPlacementResult = {
               rule: 'C_SNAP_CHAIN',
               x: candX,
@@ -336,6 +384,7 @@ export function computeBlockPlacement({
               ...(pose.angle !== baseAngle ? { angle: pose.angle } : {}),
               ...(pose.flipX !== baseFlipX ? { flipX: pose.flipX } : {}),
               ...(pose.flipY !== baseFlipY ? { flipY: pose.flipY } : {}),
+              ...(isPrefHit && prefMatch ? { matchedMemoryTier: prefMatch.tier } : {}),
               connection: {
                 targetElId: selEl.id,
                 targetCpId: targetCp.id,
@@ -382,20 +431,30 @@ export function computeBlockPlacement({
               }
             }
 
-            const score = pose.transformPenalty - minOutletClearance;
+            const prefBonus = prefRank === 0 ? -10000 : prefRank === 1 ? -5000 : 0;
+            const score = prefBonus + pose.transformPenalty - minOutletClearance;
             if (score < bestPairScore) {
               bestPairScore = score;
               bestPairResult = candidateResult;
+              bestPairPrefRank = prefRank;
             }
           }
 
           if (bestPairResult) {
-            allPairResults.push(bestPairResult);
+            rankedPairResults.push({
+              result: bestPairResult,
+              prefRank: bestPairPrefRank,
+              orderIndex: rankedPairResults.length,
+            });
           }
         }
       }
 
-      if (allPairResults.length > 0) {
+      if (rankedPairResults.length > 0) {
+        rankedPairResults.sort((a, b) =>
+          a.prefRank !== b.prefRank ? a.prefRank - b.prefRank : a.orderIndex - b.orderIndex
+        );
+        const allPairResults = rankedPairResults.map((item) => item.result);
         return {
           ...allPairResults[0],
           candidates: allPairResults,

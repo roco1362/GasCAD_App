@@ -286,6 +286,11 @@ export interface EditorState {
     candidates: BlockPlacementResult[];
     activeIndex: number;
   } | null;
+  /** 剛完成吸附的圖塊記憶學習追蹤上下文（供後續切換出口／旋轉／翻轉／改接啟動記憶學習） */
+  recentSnapContext: {
+    placedElId: string;
+    targetElId: string;
+  } | null;
   nextId: number;
   nextGroupId: number;
   floatDetailsOpen: boolean;
@@ -408,6 +413,7 @@ export interface EditorState {
   setSelectedIds: (ids: string[], expandGroups?: boolean) => void;
   setLastAnchoredBlockId: (id: string | null) => void;
   setLastSnapChainSession: (session: EditorState['lastSnapChainSession']) => void;
+  setRecentSnapContext: (ctx: EditorState['recentSnapContext']) => void;
   cycleLastSnapChainCandidate: (
     customBlocks?: CustomBlockRecord[],
     blockMetadata?: Record<string, BlockAttributesConfig>
@@ -631,6 +637,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   selectedIds: [],
   lastAnchoredBlockId: null,
   lastSnapChainSession: null,
+  recentSnapContext: null,
   nextId: 1,
   nextGroupId: 1,
   floatDetailsOpen: false,
@@ -1565,17 +1572,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       s.lastSnapChainSession &&
       finalIds.length === 1 &&
       finalIds[0] === s.lastSnapChainSession.placedElId;
+    const keepRecentSnap =
+      s.recentSnapContext &&
+      finalIds.length === 1 &&
+      finalIds[0] === s.recentSnapContext.placedElId;
     set({
       selectedIds: finalIds,
       transformPreview: null,
       ...(finalIds.length > 0 ? { lastAnchoredBlockId: finalIds[finalIds.length - 1] } : {}),
       ...(keepSession ? {} : { lastSnapChainSession: null }),
+      ...(keepRecentSnap ? {} : { recentSnapContext: null }),
     });
   },
 
   setLastAnchoredBlockId: (id) => set({ lastAnchoredBlockId: id }),
 
   setLastSnapChainSession: (session) => set({ lastSnapChainSession: session }),
+
+  setRecentSnapContext: (ctx) => set({ recentSnapContext: ctx }),
 
   cycleLastSnapChainCandidate: (customBlocks = [], blockMetadata = {}) => {
     const s = get();
@@ -1629,7 +1643,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   clearSelection: () => {
     get().commitWheelScaleSnapshot();
-    set({ selectedIds: [], floatDetailsOpen: false, transformPreview: null });
+    set({
+      selectedIds: [],
+      floatDetailsOpen: false,
+      transformPreview: null,
+      recentSnapContext: null,
+    });
   },
   setFloatDetailsOpen: (open) => set({ floatDetailsOpen: open }),
   toggleFloatDetails: () => set((s) => ({ floatDetailsOpen: !s.floatDetailsOpen })),

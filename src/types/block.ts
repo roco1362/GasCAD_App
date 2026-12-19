@@ -51,6 +51,25 @@ export interface SpecSuffixEntry {
 /** 規格 ↔ 物料編號-後6碼對照記憶庫（key 為正規化大寫前3碼，例：'A01'） */
 export type SpecSuffixCatalog = Record<string, SpecSuffixEntry[]>;
 
+/** 貼圖區吸附記憶學習項目（記錄吸附後手動更正的慣用對接點與姿態） */
+export interface SnapPreferenceEntry {
+  key: string;
+  scope: 'exact' | 'direction';
+  targetDefId?: string;
+  targetCpId?: string;
+  targetGuideAngle: GuideDirectionAngle | null;
+  sourceDefId: string;
+  sourceCpId: string;
+  angle: number;
+  flipX: boolean;
+  flipY: boolean;
+  useCount: number;
+  updatedAt: string;
+}
+
+/** 貼圖區吸附記憶學習庫（跨專案保存並隨 .gisolib 與雲端同步） */
+export type SnapPreferenceCatalog = Record<string, SnapPreferenceEntry>;
+
 /** 圖塊群／圖塊的 6 項物料屬性（名稱 / 前3碼 / 後6碼 / 分類 / 單位 / 規格） */
 export interface GroupBaseMaterialAttributes {
   name?: string;
@@ -217,6 +236,8 @@ export interface LibraryStoragePayload {
   categoryListOrder?: string[];
   /** 跨專案持久化「物料編號-前3碼」下「規格 ↔ 物料編號-後6碼」雙向記憶庫 */
   specSuffixCatalog?: SpecSuffixCatalog;
+  /** 跨專案持久化「貼圖區吸附記憶學習庫」（手動更正後的慣用對接點與姿態） */
+  snapPreferenceCatalog?: SnapPreferenceCatalog;
   /** 物料編號格式遷移版本（1 = 已遷移至前 3 碼 + 後 6 碼） */
   partCodeMigrationVersion?: number;
   /** 單調遞增版本號（每次實質異動 +1，防止舊快取或空白預設覆蓋已存圖塊與圖塊群） */

@@ -1,4 +1,5 @@
 import { mergeSpecSuffixCatalogs } from '../../engine/materialCatalog';
+import { mergeSnapPreferenceCatalogs } from '../../engine/snapPreferenceMemory';
 import type { LibraryStoragePayload } from '../../types/block';
 import type { ProjectFolder, SavedProject } from '../../types/project';
 import { idbDelete, idbGet, idbSet } from './idb';
@@ -183,6 +184,7 @@ function libraryContentFingerprint(p: LibraryStoragePayload): string {
     deletedBuiltinCategoryIds: p.deletedBuiltinCategoryIds || [],
     blockMetadata: p.blockMetadata || {},
     specSuffixCatalog: p.specSuffixCatalog || {},
+    snapPreferenceCatalog: p.snapPreferenceCatalog || {},
     partCodeMigrationVersion: p.partCodeMigrationVersion || 0,
   });
 }
@@ -231,6 +233,10 @@ function unionMergeLibraries(
     preferred.specSuffixCatalog,
     secondary.specSuffixCatalog
   );
+  const mergedSnapPrefs = mergeSnapPreferenceCatalogs(
+    preferred.snapPreferenceCatalog,
+    secondary.snapPreferenceCatalog
+  );
   const nextRev = Math.max(local.revision || 0, remote.revision || 0) + 1;
 
   return normalizeLibraryPayload({
@@ -245,6 +251,7 @@ function unionMergeLibraries(
     categoryListOrder: mergedCategoryListOrder,
     blockMetadata: mergedMetadata,
     specSuffixCatalog: mergedCatalog,
+    snapPreferenceCatalog: mergedSnapPrefs,
   });
 }
 

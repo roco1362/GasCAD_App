@@ -125,6 +125,10 @@ import type { CanvasElement, Point, SnapNode } from '../../types/element';
 import type { DraftShape } from '../../types/interaction';
 import type { BlockConnectionEdge } from '../../types/project';
 import { getActiveLibraryDragDefId } from '../library/LibraryBlockCard';
+import {
+  learnSnapCorrectionIfEligible,
+  trackRecentSnapConnectionForElement,
+} from '../../utils/snapPreferenceLearning';
 
 export interface CanvasViewportHandle {
   resetViewToFit: () => void;
@@ -1701,7 +1705,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     );
     const connRes = st.reconcileElementConnections([added.id], cBlocks, bMeta);
     if (connRes.addedCount > 0) {
+      trackRecentSnapConnectionForElement(added.id);
       showToast(`✓ 「${def.name}」已對接並建立 ${connRes.addedCount} 處接續關聯`);
+    } else {
+      st.setRecentSnapContext(null);
     }
     setActiveSnapNode(null);
     setNearbyNodes([]);
@@ -4008,7 +4015,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         );
       } else if (inter.dragMoved && inter.origPositions.size > 0) {
         blankDoubleTapRef.current = null;
-        st.reconcileElementConnections(Array.from(inter.origPositions.keys()), cBlocks, bMeta);
+        const movedIds = Array.from(inter.origPositions.keys());
+        const connRes = st.reconcileElementConnections(movedIds, cBlocks, bMeta);
+        if (st.workspaceMode === 'STAMP' && movedIds.length === 1) {
+          const movedId = movedIds[0];
+          const curCtx = useEditorStore.getState().recentSnapContext;
+          if (curCtx && curCtx.placedElId === movedId) {
+            learnSnapCorrectionIfEligible({ placedElId: movedId });
+          } else if (connRes.addedCount > 0) {
+            trackRecentSnapConnectionForElement(movedId);
+          }
+        }
       } else {
         blankDoubleTapRef.current = null;
       }
@@ -4019,6 +4036,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       st.reconcileElementConnections(affectedIds, cBlocks, bMeta);
     } else if (inter.mode === 'ROTATE_EL') {
       blankDoubleTapRef.current = null;
+      if (inter.dragMoved) {
+        learnSnapCorrectionIfEligible();
+      }
     }
 
     // B. 不規則套索框選結束（軌跡 < 8px 短按空白處則取消選取並支援雙擊置中 Zoom Extents）

@@ -122,6 +122,7 @@ import { useUiStore } from '../../store/useUiStore';
 import type { BlockMeasureMode } from '../../types/block';
 import type { Point } from '../../types/element';
 import type { DrawTool } from '../../types/interaction';
+import { learnSnapCorrectionIfEligible } from '../../utils/snapPreferenceLearning';
 
 const OTHER_COLOR_SWATCHES = ELEMENT_COLOR_PRESETS.filter((p) => p.role === 'OTHER');
 const BLOCK_FONT_SIZE_OPTIONS = [10, 12.5, 16, 20];
@@ -3433,10 +3434,13 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
             onClick={() => {
               const ok = cycleLastSnapChainCandidate(customBlocks, blockMetadata);
               if (ok) {
+                const learned = learnSnapCorrectionIfEligible({ silentToast: true });
                 const nextIdx =
                   (lastSnapChainSession.activeIndex + 1) % lastSnapChainSession.candidates.length;
                 showToast(
-                  `已換接下一個點位 (${nextIdx + 1}/${lastSnapChainSession.candidates.length})`
+                  learned
+                    ? `已換接下一個點位 (${nextIdx + 1}/${lastSnapChainSession.candidates.length})，已記憶此對接姿態`
+                    : `已換接下一個點位 (${nextIdx + 1}/${lastSnapChainSession.candidates.length})`
                 );
               }
             }}
@@ -3473,7 +3477,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         <button
           type="button"
           disabled={allLocked}
-          onClick={() => mirrorSelected('X', customBlocks, blockMetadata)}
+          onClick={() => {
+            mirrorSelected('X', customBlocks, blockMetadata);
+            learnSnapCorrectionIfEligible();
+          }}
           data-tooltip="水平翻轉（已接合時固定接合點）"
           data-tooltip-pos="top"
           aria-label="水平翻轉"
@@ -3490,7 +3497,10 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         <button
           type="button"
           disabled={allLocked}
-          onClick={() => mirrorSelected('Y', customBlocks, blockMetadata)}
+          onClick={() => {
+            mirrorSelected('Y', customBlocks, blockMetadata);
+            learnSnapCorrectionIfEligible();
+          }}
           data-tooltip="垂直翻轉（已接合時固定接合點）"
           data-tooltip-pos="top"
           aria-label="垂直翻轉"
