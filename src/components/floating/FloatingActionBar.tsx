@@ -2554,7 +2554,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       singleEl.installStatus !== 'EXISTING' &&
       Boolean(normalizedLen) &&
       Boolean(
-        effectiveName &&
+        effectiveBlockName &&
           effectiveCategory &&
           activePartCodePrefix &&
           effectiveMeasureMode &&
@@ -2590,7 +2590,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       singleEl.installStatus !== 'EXISTING' &&
       Boolean(normalizedLen) &&
       Boolean(
-        effectiveName &&
+        effectiveBlockName &&
           effectiveCategory &&
           activePartCodePrefix &&
           effectiveMeasureMode &&
