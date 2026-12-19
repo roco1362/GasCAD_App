@@ -5,6 +5,7 @@ import type { BlockConnectionEdge } from '../types/project';
 import {
   collectDownstreamElementsBFS,
   getElementConnectionWorldPoints,
+  resolveNearestSixWayAngleForElement,
   snapDragRotationAngle,
 } from './connectionTopology';
 import { clampElementScale } from './elementScale';
@@ -42,7 +43,9 @@ export function shortestAngleDeltaDeg(fromDeg: number, toDeg: number): number {
 /**
  * 貼圖區選取物件雙指「等比例縮放＋旋轉」純函式：
  * - 縮放：僅對開啟 `stretchUnlocked`（且非鎖定／非圖框）之選取物件生效，不限制顏色或 6 屬性；
- * - 旋轉：僅對未開啟 `rotationLocked`（且非鎖定）之選取物件生效，若 `triAxisLock` 開啟則依三向角度吸附（0/45/90/180/225/270，排除 315°）；
+ * - 旋轉：僅對未開啟 `rotationLocked`（且非鎖定）之選取物件生效；
+ *   - 若 `enforceSixWayGuides` 為 true（貼圖區）且物件具接續點，則自動吸附至所有導引線皆符合 6 向的最近合法角度（支援水平管轉至 315°/135° 對齊 45°/225° 斜軸）；
+ *   - 否則依 `triAxisLock` 套用三向角度吸附（0/45/90/180/225/270）；
  * - 以手勢起始時選取群組的幾何中心為共同縮放與旋轉基準點；
  * - 若提供 `baseConnections`，同步依各連接點之世界座標位移 `(Δx, Δy)` 平移所吸附的整串非迴路下游分支（保持下游尺寸與角度不變）。
  */
@@ -56,6 +59,7 @@ export function applyMultiTouchObjectTransform(params: {
   customBlocks?: CustomBlockRecord[];
   blockMetadata?: Record<string, BlockAttributesConfig>;
   baseConnections?: BlockConnectionEdge[];
+  enforceSixWayGuides?: boolean;
 }): MultiTouchObjectTransformResult {
   const {
     baseElements,
@@ -67,7 +71,25 @@ export function applyMultiTouchObjectTransform(params: {
     customBlocks = [],
     blockMetadata = {},
     baseConnections = [],
+    enforceSixWayGuides = false,
   } = params;
+
+  const resolveTargetAngle = (el: CanvasElement, rawAngleDeg: number): number => {
+    if (enforceSixWayGuides) {
+      const def = getDefById(el.defId, customBlocks);
+      const pts = getElementConnectionWorldPoints(el, def, scaleCtx, blockMetadata);
+      if (pts.length > 0) {
+        return resolveNearestSixWayAngleForElement(
+          el,
+          rawAngleDeg,
+          customBlocks,
+          blockMetadata,
+          scaleCtx
+        );
+      }
+    }
+    return snapDragRotationAngle(rawAngleDeg, triAxisLock);
+  };
 
   const selSet = new Set(selectedIds);
   const selectedTargets = baseElements.filter((el) => selSet.has(el.id) && !el.locked);
@@ -119,7 +141,7 @@ export function applyMultiTouchObjectTransform(params: {
   if (rotatableTargets.length > 0 && Number.isFinite(deltaAngleDeg)) {
     const leadRot = rotatableTargets[0];
     const rawTarget = (leadRot.angle || 0) + deltaAngleDeg;
-    const snappedTarget = snapDragRotationAngle(rawTarget, triAxisLock);
+    const snappedTarget = resolveTargetAngle(leadRot, rawTarget);
     leadFinalAngle = snappedTarget;
     appliedDeltaDeg = shortestAngleDeltaDeg(leadRot.angle || 0, snappedTarget);
   }
@@ -180,7 +202,7 @@ export function applyMultiTouchObjectTransform(params: {
     }
 
     if (canRotateEl) {
-      const nextAngle = snapDragRotationAngle((el.angle || 0) + appliedDeltaDeg, triAxisLock);
+      const nextAngle = resolveTargetAngle(el, (el.angle || 0) + appliedDeltaDeg);
       nextEl.angle = nextAngle;
       nextEl.labelAngle = getElementLabelPose(nextEl, getDefById(nextEl.defId, customBlocks)).angleDeg;
     }

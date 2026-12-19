@@ -13,7 +13,6 @@ import {
   buildLiveGeometricConnections,
   getElementConnectionWorldPoints,
   getInitialPipeLengthM,
-  ISOMETRIC_ANGLES,
   isBlockResizablePipe,
 } from './connectionTopology';
 import { areGuideAnglesCompatible } from './connectionGuide';
@@ -291,16 +290,21 @@ export function computeBlockPlacement({
         seenPoseKeys.add(key);
         poseCandidates.push({ angle, flipX, flipY, transformPenalty });
       };
-      for (const a of ISOMETRIC_ANGLES) {
+      const PLACEMENT_ROTATION_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315] as const;
+      for (const a of PLACEMENT_ROTATION_ANGLES) {
         pushPose(a, baseFlipX, baseFlipY, 100);
       }
       pushPose(baseAngle, !baseFlipX, baseFlipY, 200);
       pushPose(baseAngle, baseFlipX, !baseFlipY, 200);
-      for (const a of ISOMETRIC_ANGLES) {
+      for (const a of PLACEMENT_ROTATION_ANGLES) {
         pushPose(a, !baseFlipX, baseFlipY, 300);
+      }
+      for (const a of PLACEMENT_ROTATION_ANGLES) {
+        pushPose(a, baseFlipX, !baseFlipY, 300);
       }
 
       let fallbackCandidate: BlockPlacementResult | null = null;
+      let fallbackPrefRank = 3;
       const rankedPairResults: Array<{
         result: BlockPlacementResult;
         prefRank: number;
@@ -392,7 +396,10 @@ export function computeBlockPlacement({
                 snapPointWorld: { x: targetCp.x, y: targetCp.y },
               },
             };
-            if (!fallbackCandidate) fallbackCandidate = candidateResult;
+            if (!fallbackCandidate || prefRank < fallbackPrefRank) {
+              fallbackCandidate = candidateResult;
+              fallbackPrefRank = prefRank;
+            }
 
             // 以真實幾何線段／圓周交叉檢測判斷是否與畫布現有物件（含基準圖塊本身）碰撞，排除對接點 2.5px 接觸
             const collidesAny = elements.some((other) => {

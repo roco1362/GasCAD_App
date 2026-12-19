@@ -12,6 +12,8 @@ import { useUiStore } from '../store/useUiStore';
  */
 export function learnSnapCorrectionIfEligible(options?: {
   placedElId?: string;
+  preferredTargetElId?: string | null;
+  force?: boolean;
   silentToast?: boolean;
 }): SnapPreferenceObservation | null {
   const ed = useEditorStore.getState();
@@ -20,14 +22,22 @@ export function learnSnapCorrectionIfEligible(options?: {
   const ctx = ed.recentSnapContext;
   const targetPlacedId =
     options?.placedElId ?? (ed.selectedIds.length === 1 ? ed.selectedIds[0] : null);
-  if (!targetPlacedId || !ctx || ctx.placedElId !== targetPlacedId) {
+  const matchesRecentCtx = Boolean(ctx && targetPlacedId && ctx.placedElId === targetPlacedId);
+  if (!targetPlacedId || (!matchesRecentCtx && !options?.force)) {
     return null;
   }
+
+  const preferredTargetElId =
+    options?.preferredTargetElId !== undefined
+      ? options.preferredTargetElId
+      : matchesRecentCtx
+        ? ctx!.targetElId
+        : null;
 
   const lib = useLibraryStore.getState();
   const obs = extractSnapCorrectionObservation({
     placedElId: targetPlacedId,
-    preferredTargetElId: ctx.targetElId,
+    preferredTargetElId,
     elements: ed.elements,
     connections: ed.connections,
     customBlocks: lib.customBlocks,

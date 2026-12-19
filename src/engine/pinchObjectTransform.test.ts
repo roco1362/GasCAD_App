@@ -225,9 +225,43 @@ describe('pinchObjectTransform（貼圖區雙指物件縮放與旋轉）', () =>
     expect(newRight.scale).toBeUndefined();
   });
 
+  it('貼圖區啟用 enforceSixWayGuides 時，雙指旋轉水平管可正確吸附至 315°（對齊 45°/225° 斜軸）', () => {
+    const horizPipeBlock = {
+      id: 'custom_horiz_pipe',
+      name: '水平直管',
+      category: 'PE',
+      svgTemplate: '<line x1="-20" y1="0" x2="20" y2="0" stroke="#dc2626" stroke-width="2" />',
+      connectionPoints: [
+        { id: 'cp_1', x: -20, y: 0, gender: 'male' as const, guideAngle: 180 as const },
+        { id: 'cp_2', x: 20, y: 0, gender: 'male' as const, guideAngle: 0 as const },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const pipeEl = makeEl({ id: 'pipe_h', defId: 'custom_horiz_pipe', angle: 0, rotationLocked: false });
+    const res = applyMultiTouchObjectTransform({
+      baseElements: [pipeEl],
+      selectedIds: ['pipe_h'],
+      scaleFactor: 1,
+      deltaAngleDeg: -40,
+      triAxisLock: true,
+      scaleCtx: DEFAULT_SCALE,
+      customBlocks: [horizPipeBlock],
+      enforceSixWayGuides: true,
+    });
+    expect(res.rotated).toBe(true);
+    expect(res.elements[0].angle).toBe(315);
+    const pts = getElementConnectionWorldPoints(
+      res.elements[0],
+      getDefById('custom_horiz_pipe', [horizPipeBlock]),
+      DEFAULT_SCALE
+    );
+    expect(pts.map((p) => p.guideAngle).sort((a, b) => (a ?? -1) - (b ?? -1))).toEqual([45, 225]);
+  });
+
   it('角度工具函式正確計算雙指連線角與最短有號角差', () => {
     expect(getTwoFingerAngleDeg({ x: 0, y: 0 }, { x: 0, y: 100 })).toBe(90);
     expect(shortestAngleDeltaDeg(170, -170)).toBeCloseTo(20, 4);
     expect(shortestAngleDeltaDeg(-170, 170)).toBeCloseTo(-20, 4);
   });
 });
+

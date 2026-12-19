@@ -1935,6 +1935,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     isCommittingTransformRef.current = true;
     try {
       commitTransformPreview(customBlocks, blockMetadata);
+      learnSnapCorrectionIfEligible({ force: true });
       resetTransformDrafts();
     } finally {
       queueMicrotask(() => {
@@ -3479,7 +3480,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           disabled={allLocked}
           onClick={() => {
             mirrorSelected('X', customBlocks, blockMetadata);
-            learnSnapCorrectionIfEligible();
+            learnSnapCorrectionIfEligible({ force: true });
           }}
           data-tooltip="水平翻轉（已接合時固定接合點）"
           data-tooltip-pos="top"
@@ -3499,7 +3500,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           disabled={allLocked}
           onClick={() => {
             mirrorSelected('Y', customBlocks, blockMetadata);
-            learnSnapCorrectionIfEligible();
+            learnSnapCorrectionIfEligible({ force: true });
           }}
           data-tooltip="垂直翻轉（已接合時固定接合點）"
           data-tooltip-pos="top"

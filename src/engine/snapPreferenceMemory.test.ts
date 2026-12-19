@@ -275,4 +275,79 @@ describe('snapPreferenceMemory: 貼圖區吸附記憶學習功能', () => {
     });
     expect(hit?.entry.flipY).toBe(false);
   });
+
+  it('4. 45° 斜向接頭與水平直管：自動套用 315°/135° 對齊 6 向吸附，且手動拖曳吸附（無 recentSnapContext）仍可記憶並於第二次優先套用', () => {
+    // 垂直雙母接頭（局部 cp_1 上 90°、cp_2 下 270°），順時針轉 45° 後 cp_1 朝右上 45°、cp_2 朝左下 225°
+    const couplingF = makeCustomBlock(
+      'blk_coupling_f',
+      '雙母接頭',
+      [
+        { id: 'cp_1', x: 0, y: -10, gender: 'female', guideAngle: 90 },
+        { id: 'cp_2', x: 0, y: 10, gender: 'female', guideAngle: 270 },
+      ],
+      '<line x1="0" y1="-10" x2="0" y2="10" stroke="#dc2626" stroke-width="2" />'
+    );
+    const localBlocks = [...customBlocks, couplingF];
+    const s = Math.SQRT1_2;
+
+    // 第一個 45° 接頭 c1（底部 cp_2 已被佔用，只剩頂部 cp_1 朝右上 45°）
+    const c1 = makeEl('c1', 'blk_coupling_f', 0, 0, { angle: 45 });
+    const prevPipe = makeEl('p0', 'blk_pipe_m', -30 * s, 30 * s, { angle: 315 });
+
+    const autoSnap = computeBlockPlacement({
+      defId: 'blk_pipe_m',
+      elements: [prevPipe, c1],
+      connections: [],
+      selectedIds: ['c1'],
+      safeViewport: SAFE_VP,
+      scaleCtx: SCALE_CTX,
+      customBlocks: localBlocks,
+    });
+    expect(autoSnap.rule).toBe('C_SNAP_CHAIN');
+    expect([135, 315]).toContain(autoSnap.angle);
+    expect(autoSnap.connection?.targetCpId).toBe('cp_1');
+
+    // 模擬手動旋轉並拖曳對接至 c1（使用另一組同樣合法的 135° 姿態，且 recentSnapContext 為 null）
+    useLibraryStore.getState().clearSnapPreferences();
+    useLibraryStore.setState({ customBlocks: localBlocks });
+    const manualPipe = makeEl('p_manual', 'blk_pipe_m', 30 * s, -30 * s, { angle: 135 });
+    useEditorStore.setState({
+      workspaceMode: 'STAMP',
+      elements: [prevPipe, c1, manualPipe],
+      selectedIds: ['p_manual'],
+      connections: [
+        { id: 'c_man', fromElId: 'c1', fromCpId: 'cp_1', toElId: 'p_manual', toCpId: 'cp_2' },
+      ],
+      recentSnapContext: null,
+    });
+
+    const learned = learnSnapCorrectionIfEligible({
+      placedElId: 'p_manual',
+      force: true,
+      silentToast: true,
+    });
+    expect(learned).not.toBeNull();
+    expect(learned?.targetGuideAngle).toBe(45);
+    expect(learned?.angle).toBe(135);
+    expect(learned?.sourceCpId).toBe('cp_2');
+
+    // 第二個 45° 接頭 c2 上再次點擊水平管 → 自動吸附並命中剛記憶的 135° / cp_2 姿態
+    const c2 = makeEl('c2', 'blk_coupling_f', 200, 0, { angle: 45 });
+    const prevPipe2 = makeEl('p0_2', 'blk_pipe_m', 200 - 30 * s, 30 * s, { angle: 315 });
+    const secondSnap = computeBlockPlacement({
+      defId: 'blk_pipe_m',
+      elements: [prevPipe2, c2],
+      connections: [],
+      selectedIds: ['c2'],
+      safeViewport: SAFE_VP,
+      scaleCtx: SCALE_CTX,
+      customBlocks: localBlocks,
+      snapPreferenceCatalog: useLibraryStore.getState().snapPreferenceCatalog,
+    });
+    expect(secondSnap.rule).toBe('C_SNAP_CHAIN');
+    expect(secondSnap.matchedMemoryTier).toBe('exact');
+    expect(secondSnap.angle).toBe(135);
+    expect(secondSnap.connection?.sourceCpId).toBe('cp_2');
+  });
 });
+
