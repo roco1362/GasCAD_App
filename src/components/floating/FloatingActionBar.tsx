@@ -72,7 +72,6 @@ import {
   extractPipeLengthTokenFromLabel,
   formatBlockAutoLabelText,
   formatPipeLabelPrefix,
-  formatPipeLabelText,
   getDrawCurveMetrics,
   getDrawLineMetrics,
   getElementLabelColor,
@@ -2556,18 +2555,16 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       pipeLabelLenHistoryPushedRef.current = true;
     }
     const normalizedLen = normalizePipeLengthNumber(raw);
-    const shouldSyncLabel = workspaceMode !== 'STAMP' || !singleEl.isLabelManuallyEdited;
-    const recomposed = shouldSyncLabel
-      ? formatBlockAutoLabelText({
-          category: resolvedAutoCategoryLabel,
-          diameter: resolvedPipeSpec,
-          pipeLabelLength: normalizedLen,
-        })
-      : undefined;
+    const recomposed = formatBlockAutoLabelText({
+      category: resolvedAutoCategoryLabel,
+      diameter: resolvedPipeSpec,
+      pipeLabelLength: normalizedLen,
+    });
     updateSelectedProps(
       {
         pipeLabelLength: normalizedLen,
-        ...(recomposed !== undefined ? { customText: recomposed } : {}),
+        customText: recomposed,
+        isLabelManuallyEdited: false,
         ...(normalizedLen && singleEl.showLabel === false ? { showLabel: true } : {}),
       },
       shouldRecord
@@ -2580,24 +2577,23 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const normalizedLen = normalizePipeLengthNumber(pipeLabelLenDraft);
     setPipeLabelLenDraft(normalizedLen);
     const prevToken = getCurrentPipeLenToken();
-    const shouldSyncLabel = workspaceMode !== 'STAMP' || !singleEl.isLabelManuallyEdited;
-    const recomposed = shouldSyncLabel
-      ? formatBlockAutoLabelText({
-          category: resolvedAutoCategoryLabel,
-          diameter: resolvedPipeSpec,
-          pipeLabelLength: normalizedLen,
-        })
-      : undefined;
+    const recomposed = formatBlockAutoLabelText({
+      category: resolvedAutoCategoryLabel,
+      diameter: resolvedPipeSpec,
+      pipeLabelLength: normalizedLen,
+    });
     if (
       normalizedLen === prevToken &&
-      (recomposed === undefined || (singleEl.customText || '') === recomposed)
+      (singleEl.customText || '') === recomposed &&
+      !singleEl.isLabelManuallyEdited
     ) {
       return;
     }
     updateSelectedProps(
       {
         pipeLabelLength: normalizedLen,
-        ...(recomposed !== undefined ? { customText: recomposed } : {}),
+        customText: recomposed,
+        isLabelManuallyEdited: false,
         ...(normalizedLen && singleEl.showLabel === false ? { showLabel: true } : {}),
       },
       false
@@ -5640,38 +5636,70 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               {/* ==================== 第三頁：文字屬性 ==================== */}
               {stampAttrTab === 'text' && (
                 <div className="space-y-2">
-                  {/* 管線標示長度（BOM 計量依據，僅單選管線顯示） */}
-                  {!isMultiBatch && singleEl && isLeadPipeBlock && (
+                  {/* 單選管線：整併「管線標示長度（BOM 計量依據）」與「顯示／平行」控制為單一卡片，消除重複文字 */}
+                  {!isMultiBatch && singleEl && isLeadPipeBlock ? (
                     <div className="rounded-xl bg-blue-50/60 border border-blue-200/80 p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-1.5">
                         <span className="text-[10px] font-bold text-blue-800">
                           管線標示長度（BOM 計量依據）
                         </span>
-                        {normalizePipeLengthNumber(pipeLabelLenDraft) ? (
-                          <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-mono font-bold text-blue-700 truncate max-w-[140px]">
-                            {formatPipeLabelText(
-                              resolvedPipeMaterial,
-                              resolvedPipeSpec,
-                              pipeLabelLenDraft.trim()
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => toggleSelectedLabelVisibility()}
+                            className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border flex items-center justify-center gap-1 shrink-0 transition disabled:opacity-35 ${
+                              batchLabelSummary.allVisible
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70'
+                                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {batchLabelSummary.allVisible ? (
+                              <>
+                                <Eye className="w-3 h-3" /> 顯示
+                              </>
+                            ) : (
+                              <>
+                                <EyeOff className="w-3 h-3" /> 隱藏
+                              </>
                             )}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-amber-700 font-semibold">未填（BOM 計 0M）</span>
-                        )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={allLocked}
+                            onClick={handleToggleLabelOrientation}
+                            data-tooltip={
+                              batchLabelSummary.allHorizontal
+                                ? '目前為水平文字（點擊切換回沿線平行）'
+                                : '目前為沿線平行（點擊切換為水平 0°）'
+                            }
+                            data-tooltip-pos="top"
+                            className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border shrink-0 transition disabled:opacity-35 ${
+                              batchLabelSummary.allHorizontal
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-300 hover:bg-indigo-100/80'
+                                : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100/80'
+                            }`}
+                          >
+                            {batchLabelSummary.allHorizontal ? '水平' : '平行'}
+                          </button>
+                        </div>
                       </div>
                       <div className="flex items-center gap-1">
-                        <span
-                          className="px-2 py-1 rounded-lg border border-blue-200/90 bg-white text-xs font-mono font-bold text-slate-700 shrink-0"
-                          title="由圖塊既有屬性自動抓取之材質與尺寸前綴"
-                        >
-                          {pipeLabelPrefix ? `${pipeLabelPrefix}-` : 'Ø-'}
-                        </span>
+                        {pipeLabelPrefix && (
+                          <span
+                            className="px-2 py-1 rounded-lg border border-blue-200/90 bg-white text-xs font-mono font-bold text-slate-700 shrink-0"
+                            title="由圖塊既有屬性自動抓取之分類與口徑前綴"
+                          >
+                            {`${pipeLabelPrefix}-`}
+                          </span>
+                        )}
                         <input
                           type="text"
                           inputMode="decimal"
                           disabled={allLocked}
                           value={pipeLabelLenDraft}
-                          placeholder="例：3.0"
+                          placeholder="未填（BOM 0M）"
                           onFocus={(e) => {
                             pipeLabelLenFocusedRef.current = true;
                             pipeLabelLenHistoryPushedRef.current = false;
@@ -5709,70 +5737,52 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                         </p>
                       )}
                     </div>
-                  )}
-
-                  {/* 文字內容（單選）＋ 顯示／隱藏 ＋ 平行／水平切換（單選與多選皆可用） */}
-                  <div className="bg-slate-50/85 rounded-xl p-2.5 border border-slate-200/80 space-y-1.5">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="text-[10px] font-semibold text-slate-500">
-                        {!isMultiBatch && singleEl ? '標註文字與方向' : '批次標註顯示與方向'}
-                      </span>
-                      {!isMultiBatch &&
-                        singleEl &&
-                        workspaceMode === 'STAMP' &&
-                        singleEl.isLabelManuallyEdited && (
-                          <button
-                            type="button"
-                            disabled={allLocked}
-                            onClick={() => {
-                              customTextFocusedRef.current = false;
+                  ) : (
+                    /* 非管線單選或多選批次：保留標註文字內容 ＋ 顯示／隱藏 ＋ 平行／水平切換 */
+                    <div className="bg-slate-50/85 rounded-xl p-2.5 border border-slate-200/80 space-y-1.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[10px] font-semibold text-slate-500">
+                          {!isMultiBatch && singleEl ? '標註文字與方向' : '批次標註顯示與方向'}
+                        </span>
+                        {!isMultiBatch &&
+                          singleEl &&
+                          workspaceMode === 'STAMP' &&
+                          singleEl.isLabelManuallyEdited && (
+                            <button
+                              type="button"
+                              disabled={allLocked}
+                              onClick={() => {
+                                customTextFocusedRef.current = false;
+                                customTextHistoryPushedRef.current = false;
+                                setCustomTextDraft(autoComposedLabelForLead);
+                                updateSelectedProps(
+                                  {
+                                    customText: autoComposedLabelForLead,
+                                    isLabelManuallyEdited: false,
+                                  },
+                                  true
+                                );
+                              }}
+                              className="text-[10px] font-semibold text-blue-600 hover:text-blue-700 transition"
+                              title="恢復自動組合預設標註文字"
+                            >
+                              恢復自動
+                            </button>
+                          )}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {!isMultiBatch && singleEl && (
+                          <input
+                            type="text"
+                            value={customTextDraft}
+                            placeholder="自動 / 自訂"
+                            onFocus={(e) => {
+                              customTextFocusedRef.current = true;
                               customTextHistoryPushedRef.current = false;
-                              setCustomTextDraft(autoComposedLabelForLead);
-                              updateSelectedProps(
-                                {
-                                  customText: autoComposedLabelForLead,
-                                  isLabelManuallyEdited: false,
-                                },
-                                true
-                              );
+                              e.currentTarget.select();
                             }}
-                            className="text-[10px] font-semibold text-blue-600 hover:text-blue-700 transition"
-                            title="恢復自動組合預設標註文字"
-                          >
-                            恢復自動
-                          </button>
-                        )}
-                    </div>
-                    <div className="flex items-center gap-1">
-                      {!isMultiBatch && singleEl && (
-                        <input
-                          type="text"
-                          value={customTextDraft}
-                          placeholder={isLeadPipeBlock ? '例：PE Ø100-3.0M' : '自動 / 自訂'}
-                          onFocus={(e) => {
-                            customTextFocusedRef.current = true;
-                            customTextHistoryPushedRef.current = false;
-                            e.currentTarget.select();
-                          }}
-                          onBlur={() => {
-                            if (!customTextFocusedRef.current) return;
-                            customTextFocusedRef.current = false;
-                            customTextHistoryPushedRef.current = false;
-                            if (workspaceMode === 'STAMP' && customTextDraft.trim() === '') {
-                              setCustomTextDraft(autoComposedLabelForLead);
-                              updateSelectedProps(
-                                {
-                                  customText: autoComposedLabelForLead,
-                                  isLabelManuallyEdited: false,
-                                },
-                                false
-                              );
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            e.stopPropagation();
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
+                            onBlur={() => {
+                              if (!customTextFocusedRef.current) return;
                               customTextFocusedRef.current = false;
                               customTextHistoryPushedRef.current = false;
                               if (workspaceMode === 'STAMP' && customTextDraft.trim() === '') {
@@ -5785,121 +5795,123 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                                   false
                                 );
                               }
-                              e.currentTarget.blur();
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault();
-                              customTextFocusedRef.current = false;
-                              customTextHistoryPushedRef.current = false;
-                              setCustomTextDraft(
-                                singleEl.customText ||
-                                  (workspaceMode === 'STAMP' ? autoComposedLabelForLead : '')
-                              );
-                              e.currentTarget.blur();
-                            }
-                          }}
-                          onChange={(e) => {
-                            const nextVal = e.target.value;
-                            setCustomTextDraft(nextVal);
-                            if (allLocked) return;
-                            const shouldRecord = !customTextHistoryPushedRef.current;
-                            if (shouldRecord) {
-                              customTextHistoryPushedRef.current = true;
-                            }
-                            const trimmed = nextVal.trim();
-                            if (trimmed === '') {
-                              updateSelectedProps(
-                                {
-                                  customText: '',
-                                  isLabelManuallyEdited: false,
-                                },
-                                shouldRecord
-                              );
-                              return;
-                            }
-                            const isManual =
-                              workspaceMode === 'STAMP'
-                                ? trimmed !== autoComposedLabelForLead
-                                : true;
-                            if (isLeadPipeBlock) {
-                              const extracted = extractPipeLengthTokenFromLabel(nextVal);
-                              if (extracted !== null) {
-                                setPipeLabelLenDraft(extracted);
+                            }}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                customTextFocusedRef.current = false;
+                                customTextHistoryPushedRef.current = false;
+                                if (workspaceMode === 'STAMP' && customTextDraft.trim() === '') {
+                                  setCustomTextDraft(autoComposedLabelForLead);
+                                  updateSelectedProps(
+                                    {
+                                      customText: autoComposedLabelForLead,
+                                      isLabelManuallyEdited: false,
+                                    },
+                                    false
+                                  );
+                                }
+                                e.currentTarget.blur();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                customTextFocusedRef.current = false;
+                                customTextHistoryPushedRef.current = false;
+                                setCustomTextDraft(
+                                  singleEl.customText ||
+                                    (workspaceMode === 'STAMP' ? autoComposedLabelForLead : '')
+                                );
+                                e.currentTarget.blur();
                               }
+                            }}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setCustomTextDraft(nextVal);
+                              if (allLocked) return;
+                              const shouldRecord = !customTextHistoryPushedRef.current;
+                              if (shouldRecord) {
+                                customTextHistoryPushedRef.current = true;
+                              }
+                              const trimmed = nextVal.trim();
+                              if (trimmed === '') {
+                                updateSelectedProps(
+                                  {
+                                    customText: '',
+                                    isLabelManuallyEdited: false,
+                                  },
+                                  shouldRecord
+                                );
+                                return;
+                              }
+                              const isManual =
+                                workspaceMode === 'STAMP'
+                                  ? trimmed !== autoComposedLabelForLead
+                                  : true;
                               updateSelectedProps(
                                 {
                                   customText: nextVal,
                                   isLabelManuallyEdited: isManual,
-                                  ...(extracted !== null ? { pipeLabelLength: extracted } : {}),
                                   ...(singleEl.showLabel === false ? { showLabel: true } : {}),
                                 },
                                 shouldRecord
                               );
+                            }}
+                            className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-blue-500"
+                          />
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={allLocked}
+                          onClick={() => {
+                            if (!isMultiBatch && singleEl) {
+                              toggleSelectedLabelVisibility();
                             } else {
-                              updateSelectedProps(
-                                {
-                                  customText: nextVal,
-                                  isLabelManuallyEdited: isManual,
-                                  ...(singleEl.showLabel === false ? { showLabel: true } : {}),
-                                },
-                                shouldRecord
-                              );
+                              updateSelectedProps({ showLabel: !batchLabelSummary.allVisible }, true);
                             }
                           }}
-                          className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-blue-500"
-                        />
-                      )}
+                          className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border flex items-center justify-center gap-1 shrink-0 transition disabled:opacity-35 ${
+                            isMultiBatch ? 'flex-1' : ''
+                          } ${
+                            batchLabelSummary.allVisible
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70'
+                              : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {batchLabelSummary.allVisible ? (
+                            <>
+                              <Eye className="w-3 h-3" /> 顯示
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="w-3 h-3" /> 隱藏
+                            </>
+                          )}
+                        </button>
 
-                      <button
-                        type="button"
-                        disabled={allLocked}
-                        onClick={() => {
-                          if (!isMultiBatch && singleEl) {
-                            toggleSelectedLabelVisibility();
-                          } else {
-                            updateSelectedProps({ showLabel: !batchLabelSummary.allVisible }, true);
+                        <button
+                          type="button"
+                          disabled={allLocked}
+                          onClick={handleToggleLabelOrientation}
+                          data-tooltip={
+                            batchLabelSummary.allHorizontal
+                              ? '目前為水平文字（點擊切換回沿線平行）'
+                              : '目前為沿線平行（點擊切換為水平 0°）'
                           }
-                        }}
-                        className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border flex items-center justify-center gap-1 shrink-0 transition disabled:opacity-35 ${
-                          isMultiBatch ? 'flex-1' : ''
-                        } ${
-                          batchLabelSummary.allVisible
-                            ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70'
-                            : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
-                        }`}
-                      >
-                        {batchLabelSummary.allVisible ? (
-                          <>
-                            <Eye className="w-3 h-3" /> 顯示
-                          </>
-                        ) : (
-                          <>
-                            <EyeOff className="w-3 h-3" /> 隱藏
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={allLocked}
-                        onClick={handleToggleLabelOrientation}
-                        data-tooltip={
-                          batchLabelSummary.allHorizontal
-                            ? '目前為水平文字（點擊切換回沿線平行）'
-                            : '目前為沿線平行（點擊切換為水平 0°）'
-                        }
-                        data-tooltip-pos="top"
-                        className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border shrink-0 transition disabled:opacity-35 ${
-                          isMultiBatch ? 'flex-1' : ''
-                        } ${
-                          batchLabelSummary.allHorizontal
-                            ? 'bg-indigo-50 text-indigo-700 border-indigo-300 hover:bg-indigo-100/80'
-                            : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100/80'
-                        }`}
-                      >
-                        {batchLabelSummary.allHorizontal ? '水平' : '平行'}
-                      </button>
+                          data-tooltip-pos="top"
+                          className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border shrink-0 transition disabled:opacity-35 ${
+                            isMultiBatch ? 'flex-1' : ''
+                          } ${
+                            batchLabelSummary.allHorizontal
+                              ? 'bg-indigo-50 text-indigo-700 border-indigo-300 hover:bg-indigo-100/80'
+                              : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100/80'
+                          }`}
+                        >
+                          {batchLabelSummary.allHorizontal ? '水平' : '平行'}
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* 文字大小（字級）快捷 + 自訂數值 */}
                   <div className="bg-slate-50/85 rounded-xl p-2.5 border border-slate-200/80 space-y-1.5">
