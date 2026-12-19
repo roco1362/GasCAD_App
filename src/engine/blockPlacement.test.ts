@@ -310,22 +310,25 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
       customBlocks: cBlocks,
     });
     expect(p2.rule).toBe('C_SNAP_CHAIN');
+    expect(p2.connection?.targetCpId).toBe('cp_out');
     const el2 = makeEl('el_2', pipe.id, p2.x, p2.y, {
       angle: p2.angle ?? 0,
       flipX: Boolean(p2.flipX),
       flipY: Boolean(p2.flipY),
     });
     const el2Def = getDefById(pipe.id, cBlocks);
-    const el2InGeomWorld = localToWorld(el2, -16, 2);
     const el2CpsWorld = getElementConnectionWorldPoints(el2, el2Def, scaleCtx, {});
     const el1CpsWorld = getElementConnectionWorldPoints(el1, el1Def, scaleCtx, {});
+    const matchedEl2Cp = el2CpsWorld.find((cp) => cp.id === p2.connection?.sourceCpId);
+    expect(matchedEl2Cp).toBeDefined();
+    const el2MatchedGeomWorld = localToWorld(el2, matchedEl2Cp!.localX, matchedEl2Cp!.localY);
 
     expect(el1CpsWorld[1].x).toBeCloseTo(el1OutWorld.x, 3);
     expect(el1CpsWorld[1].y).toBeCloseTo(el1OutWorld.y, 3);
-    expect(el2InGeomWorld.x).toBeCloseTo(el1OutWorld.x, 3);
-    expect(el2InGeomWorld.y).toBeCloseTo(el1OutWorld.y, 3);
-    expect(el2CpsWorld[0].x).toBeCloseTo(el1OutWorld.x, 3);
-    expect(el2CpsWorld[0].y).toBeCloseTo(el1OutWorld.y, 3);
+    expect(el2MatchedGeomWorld.x).toBeCloseTo(el1OutWorld.x, 3);
+    expect(el2MatchedGeomWorld.y).toBeCloseTo(el1OutWorld.y, 3);
+    expect(matchedEl2Cp!.x).toBeCloseTo(el1OutWorld.x, 3);
+    expect(matchedEl2Cp!.y).toBeCloseTo(el1OutWorld.y, 3);
   });
 
   it('貼圖區既有圖塊在更新 blockMetadata 接續點後，自動採用最新接續點世界座標（不被舊 snapPoints 快照造成錯位）', () => {
