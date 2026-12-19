@@ -610,10 +610,10 @@ export interface AutoBlockLabelInput {
 
 /**
  * 依統一公式組合貼圖區圖塊「標註文字與方向」預設字串：
- * `[分類] + Ø[主口徑] + x[支口徑] + -[管線標示長度]M`
+ * `[分類] + Ø[主口徑] + x[支口徑] + -[管線標示長度]`（不附加尾碼 M）
  * - 空值、「無」、或長度為 0 時自動省略該段與前後綴符號
- * - 長度已含 M/m 時防呆去重，避免出現 MM
- * - 前三欄皆空但有長度時，去掉開頭連字號直接回傳 `3.0M`
+ * - 長度若含 M/m 時自動去除，避免畫布標註顯示 M
+ * - 前三欄皆空但有長度時，去掉開頭連字號直接回傳 `3.0`
  */
 export function formatBlockAutoLabelText(input: AutoBlockLabelInput): string {
   const rawCat = (input.category || '').trim();
@@ -638,8 +638,8 @@ export function formatBlockAutoLabelText(input: AutoBlockLabelInput): string {
 
   const lenNum = normalizePipeLengthNumber(input.pipeLabelLength);
   if (!lenNum) return prefix;
-  if (!prefix) return `${lenNum}M`;
-  return `${prefix}-${lenNum}M`;
+  if (!prefix) return lenNum;
+  return `${prefix}-${lenNum}`;
 }
 
 /** 組合線型圖塊標示前綴：`[分類/材質] + [半形空格] + Ø + [主口徑](x[支口徑])`（例：`PE Ø100`、`PE Ø100x50`） */
@@ -656,8 +656,8 @@ export function formatPipeLabelPrefix(
 
 /**
  * 嚴格依格式組合線型圖塊標示文字：
- * `[分類/材質] + [半形空格] + Ø[主口徑](x[支口徑]) + -[長度]M`
- * 範例：`PE Ø100x50-3.0M`、`PE Ø100-3.0M`、`PE Ø100`、`3.0M`
+ * `[分類/材質] + [半形空格] + Ø[主口徑](x[支口徑]) + -[長度]`（不顯示 M）
+ * 範例：`PE Ø100x50-3.0`、`PE Ø100-3.0`、`PE Ø100`、`3.0`
  */
 export function formatPipeLabelText(
   material: string | undefined | null,
@@ -671,7 +671,7 @@ export function formatPipeLabelText(
   });
 }
 
-/** 從線型圖塊標示文字中抓取連字號 `-` 後方或純長度 `3.0M` 的原始長度字串（保留小數點如 '3.0'） */
+/** 從線型圖塊標示文字中抓取連字號 `-` 後方或純長度（`3.0` / `3.0M`）的原始長度字串（保留小數點如 '3.0'） */
 export function extractPipeLengthTokenFromLabel(labelText: string | undefined | null): string | null {
   if (!labelText || typeof labelText !== 'string') return null;
   const trimmed = labelText.trim();
@@ -684,13 +684,13 @@ export function extractPipeLengthTokenFromLabel(labelText: string | undefined | 
     const num = Number(m[1]);
     return Number.isFinite(num) && num > 0 ? m[1] : null;
   }
-  const pureLen = /^(\d+(?:\.\d+)?)\s*(?:[mM]|公尺)$/.exec(trimmed);
+  const pureLen = /^(\d+(?:\.\d+)?)\s*(?:[mM]|公尺)?$/.exec(trimmed);
   if (!pureLen) return null;
   const num = Number(pureLen[1]);
   return Number.isFinite(num) && num > 0 ? pureLen[1] : null;
 }
 
-/** 從線型圖塊標示文字中解析連字號 `-` 後方或純長度 `3.0M` 的長度數值（公尺）；無效則回傳 null */
+/** 從線型圖塊標示文字中解析連字號 `-` 後方或純長度（`3.0` / `3.0M`）的長度數值（公尺）；無效則回傳 null */
 export function parsePipeLengthFromLabel(labelText: string | undefined | null): number | null {
   const token = extractPipeLengthTokenFromLabel(labelText);
   if (!token) return null;
@@ -763,10 +763,24 @@ export function getElementLabelText(
     return '';
   }
 
-  if (el.customText && el.customText.trim() !== '') {
-    return el.customText.trim();
+  const isPipeLike =
+    el.measureMode === 'METER' ||
+    options.blockMetadata?.[def.id]?.measureMode === 'METER' ||
+    Boolean(def.isResizablePipe || def.isScalablePipe) ||
+    Boolean(el.pipeLabelLength && el.pipeLabelLength.trim() !== '');
+
+  const rawCustom = el.customText?.trim() || '';
+  if (rawCustom !== '') {
+    // 舊專案未手動覆寫的管線若先前已存成尾碼含 M（如 PE Ø25-0.35M），顯示時自動省略尾碼 M
+    if (isPipeLike && !el.isLabelManuallyEdited && /[mM]$/.test(rawCustom)) {
+      const stripped = rawCustom.replace(/(\d+(?:\.\d+)?)\s*[mM]$/, '$1');
+      if (stripped !== rawCustom) {
+        return stripped;
+      }
+    }
+    return rawCustom;
   }
-  if (el.measureMode === 'METER' || def.isResizablePipe || def.isScalablePipe) {
+  if (isPipeLike) {
     const category =
       resolveBlockAutoLabelCategory(el, def, options) ||
       resolvePipeMaterialCode(el, def, options);
