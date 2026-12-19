@@ -2327,7 +2327,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const def = getDefById(targetEl.defId, cBlocks);
         const isResizable = isBlockResizablePipe(def, bMeta);
         const canRotate = !targetEl.rotationLocked;
-        const canStretch = Boolean(targetEl.stretchUnlocked) || isResizable;
+        // 第28項：伸縮鎖鎖定時不可拉伸；可伸縮管段也須解鎖才可改長度，鎖定時拖端點只旋轉。
+        const canStretch = Boolean(targetEl.stretchUnlocked) && isResizable;
         if (canRotate || canStretch) {
           const side: 1 | 2 = pipeHandle.getAttribute('data-pipe-resize-side') === '1' ? 1 : 2;
           inter.resizeElId = targetEl.id;
@@ -3622,7 +3623,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const el = st.elements.find((item) => item.id === inter.resizeElId);
       if (!el) return;
       const def = getDefById(el.defId, cBlocks);
-      if (!isBlockResizablePipe(def, bMeta)) return;
+      if (!isBlockResizablePipe(def, bMeta) || !el.stretchUnlocked) return;
 
       const worldCps = getElementConnectionWorldPoints(el, def, sc, bMeta);
       if (worldCps.length < 2) return;
