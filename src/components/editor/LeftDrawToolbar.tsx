@@ -104,17 +104,48 @@ export function LeftDrawToolbar() {
 
   const drawToolbarOpen = useUiStore((s) => s.drawToolbarOpen);
   const drawToolbarPinned = useUiStore((s) => s.drawToolbarPinned);
+  const libraryPanelOpen = useUiStore((s) => s.libraryPanelOpen);
   const setDrawToolbarOpen = useUiStore((s) => s.setDrawToolbarOpen);
   const toggleDrawToolbarPinned = useUiStore((s) => s.toggleDrawToolbarPinned);
   const showToast = useUiStore((s) => s.showToast);
   const enableEdgeHoverExpand = useDeviceStore((s) => s.profile.layout.enableEdgeHoverExpand);
   const useSafeAreaBottom = useDeviceStore((s) => s.profile.layout.useSafeAreaBottom);
+  const isMobileDock = useDeviceStore(
+    (s) => s.profile.layout.libraryPlacement === 'bottom-dock'
+  );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [polyQuickOpen, setPolyQuickOpen] = useState(false);
+  const [mobileDockHeightPx, setMobileDockHeightPx] = useState(0);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const edgeSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const asideRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!isMobileDock || !libraryPanelOpen) {
+      setMobileDockHeightPx(0);
+      return;
+    }
+    const measure = () => {
+      const dockEl = document.getElementById('mobile-library-dock');
+      const h = dockEl ? Math.ceil(dockEl.getBoundingClientRect().height) : 116;
+      setMobileDockHeightPx(h > 0 ? h : 116);
+    };
+    measure();
+    const rafId = requestAnimationFrame(measure);
+    const dockEl = document.getElementById('mobile-library-dock');
+    let ro: ResizeObserver | null = null;
+    if (dockEl && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(dockEl);
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [isMobileDock, libraryPanelOpen]);
 
   const clearLeaveTimer = () => {
     if (leaveTimerRef.current) {
@@ -223,7 +254,8 @@ export function LeftDrawToolbar() {
               setDrawToolbarOpen(true);
             }
           }}
-          className="no-print absolute top-0 bottom-0 left-0 w-4 z-20 flex items-center justify-start cursor-pointer group touch-pan-y"
+          style={{ bottom: mobileDockHeightPx }}
+          className="no-print absolute top-0 left-0 w-4 z-20 flex items-center justify-start cursor-pointer group touch-pan-y"
         >
           {/* 極細半透明視覺邊條，絕不遮擋畫布 */}
           <div className="w-[7px] h-28 rounded-r-full bg-slate-800/18 group-hover:bg-blue-600/45 backdrop-blur-xs border-y border-r border-white/50 shadow-xs flex flex-col items-center justify-center gap-1.5 transition-all duration-150 group-hover:w-[9px]">
@@ -236,7 +268,7 @@ export function LeftDrawToolbar() {
         </div>
       )}
 
-      {/* 展開狀態：左側浮動覆蓋式繪圖欄（支援自動隱藏與一鍵釘選常駐） */}
+      {/* 展開狀態：左側浮動覆蓋式繪圖欄（支援自動隱藏與一鍵釘選常駐；手機版自動避開底部圖塊列） */}
       <aside
         ref={asideRef}
         id="left-draw-toolbar"
@@ -247,8 +279,9 @@ export function LeftDrawToolbar() {
         onTouchStart={(e) => e.stopPropagation()}
         onTouchMove={(e) => e.stopPropagation()}
         onTouchEnd={(e) => e.stopPropagation()}
-        className={`absolute top-0 bottom-0 left-0 w-11 bg-white/96 backdrop-blur-md border-r border-slate-200/90 shadow-lg shadow-slate-900/10 flex flex-col items-center py-1.5 gap-1 overflow-y-auto no-scrollbar z-20 no-print transition-transform duration-200 ease-out ${
-          useSafeAreaBottom ? 'safe-area-bottom' : ''
+        style={{ bottom: mobileDockHeightPx }}
+        className={`absolute top-0 left-0 w-11 bg-white/96 backdrop-blur-md border-r border-slate-200/90 shadow-lg shadow-slate-900/10 flex flex-col items-center pt-1.5 pb-3 gap-1 overflow-y-auto overscroll-contain touch-pan-y no-scrollbar z-20 no-print transition-transform duration-200 ease-out ${
+          useSafeAreaBottom && mobileDockHeightPx === 0 ? 'safe-area-bottom' : ''
         } ${
           drawToolbarOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-full pointer-events-none'
         }`}
@@ -500,7 +533,11 @@ export function LeftDrawToolbar() {
       </div>
     )}
 
-    <DrawDefaultsPanel open={settingsOpen && drawToolbarOpen} onClose={() => setSettingsOpen(false)} />
+    <DrawDefaultsPanel
+      open={settingsOpen && drawToolbarOpen}
+      onClose={() => setSettingsOpen(false)}
+      bottomInsetPx={mobileDockHeightPx}
+    />
     </>
   );
 }

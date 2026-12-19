@@ -30,6 +30,7 @@ const TEXT_COLOR_SWATCHES = [
 interface DrawDefaultsPanelProps {
   open: boolean;
   onClose: () => void;
+  bottomInsetPx?: number;
 }
 
 /**
@@ -38,7 +39,11 @@ interface DrawDefaultsPanelProps {
  * - 涵蓋線條與形狀、文字標註、繪圖輔助 3 大分區與一鍵恢復原廠預設
  * - 所有變更自動記憶於 localStorage，新繪製物件立即生效且不影響既有圖面
  */
-export function DrawDefaultsPanel({ open, onClose }: DrawDefaultsPanelProps) {
+export function DrawDefaultsPanel({
+  open,
+  onClose,
+  bottomInsetPx = 0,
+}: DrawDefaultsPanelProps) {
   const drawColor = useEditorStore((s) => s.drawColor);
   const strokeWidth = useEditorStore((s) => s.strokeWidth);
   const strokeDash = useEditorStore((s) => s.strokeDash);
@@ -88,7 +93,8 @@ export function DrawDefaultsPanel({ open, onClose }: DrawDefaultsPanelProps) {
       onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="no-print absolute top-2 left-12 right-2 sm:right-auto sm:w-[336px] max-h-[calc(100%-16px)] z-30 flex flex-col overflow-hidden bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 text-xs"
+      style={{ maxHeight: `calc(100% - ${bottomInsetPx + 16}px)` }}
+      className="no-print absolute top-2 left-12 right-2 sm:right-auto sm:w-[336px] z-30 flex flex-col overflow-hidden bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 text-xs"
     >
       {/* 標題列 */}
       <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 bg-slate-50/95 border-b border-slate-200/80">
