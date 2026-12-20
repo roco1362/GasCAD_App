@@ -16,6 +16,9 @@ export type DrawTool =
 
 export type MarqueeMode = 'WINDOW' | 'CROSSING';
 
+/** 選取工具於空白處拖曳時的選取模式：RECT=雙向矩形框選，LASSO=不規則套索 */
+export type SelectDragMode = 'RECT' | 'LASSO';
+
 export type DraftShape =
   | { type: 'LINE'; x1: number; y1: number; x2: number; y2: number }
   | {

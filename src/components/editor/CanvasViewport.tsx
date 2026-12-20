@@ -62,7 +62,12 @@ import {
   updateLeaderTextFromPointer,
 } from '../../engine/labelLayout';
 import { computeCutIntersections } from '../../engine/lineCutter';
-import { selectElementsByLasso } from '../../engine/marquee';
+import {
+  buildMarqueeRect,
+  selectElementsByLasso,
+  selectElementsByMarquee,
+  type MarqueeRect,
+} from '../../engine/marquee';
 import { resolveElementMaterialState } from '../../engine/materialCatalog';
 import {
   createMultiFingerTapState,
@@ -398,6 +403,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const [lassoPoints, setLassoPoints] = useState<Point[] | null>(null);
   const lassoPointsRef = useRef<Point[]>([]);
   const lassoTotalScreenDistRef = useRef(0);
+  const [marqueeRect, setMarqueeRect] = useState<MarqueeRect | null>(null);
+  const marqueeRectRef = useRef<MarqueeRect | null>(null);
   const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
   const [hudText, setHudText] = useState<string | null>(null);
   const [inlineTextEdit, setInlineTextEdit] = useState<InlineTextEditState | null>(null);
@@ -673,6 +680,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.resizeElId = null;
     setLassoPoints(null);
     lassoPointsRef.current = [];
+    setMarqueeRect(null);
+    marqueeRectRef.current = null;
     if (useUiStore.getState().isCanvasDraggingElement) {
       useUiStore.getState().setCanvasDraggingElement(false);
     }
@@ -1864,6 +1873,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         lassoPointsRef.current = [];
         lassoTotalScreenDistRef.current = 0;
         setLassoPoints(null);
+        marqueeRectRef.current = null;
+        setMarqueeRect(null);
         setDraftShape(null);
     setPolyDrawHud(null);
     setMeasureDraft(null);
@@ -2598,7 +2609,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // F. 未按 Shift 且於空白畫布區域按下左鍵：啟動不規則套索框選（Freehand Lasso Selection）
+    // F. 未按 Shift 且於空白畫布區域按下左鍵：依 selectMode 啟動矩形雙向框選或自由套索選取
     // 注意：不在 pointerdown 提前 clearSelection()，避免雙指 Undo / 三指 Redo 第一指落下時誤清選取狀態
     e.preventDefault();
     inter.mode = 'MARQUEE';
@@ -2609,6 +2620,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     lassoPointsRef.current = [worldPt];
     lassoTotalScreenDistRef.current = 0;
     setLassoPoints(null);
+    marqueeRectRef.current = null;
+    setMarqueeRect(null);
     svg.setPointerCapture(e.pointerId);
   };
 
@@ -3025,7 +3038,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 3. 不規則套索框選（按住 Shift 期間完全禁用框選）
+    // 3. 框選（RECT 雙向矩形）或不規則套索（LASSO）（按住 Shift 期間完全禁用框選）
     if (inter.mode === 'MARQUEE') {
       e.preventDefault();
       if (e.shiftKey || isShiftDownRef.current) {
@@ -3033,7 +3046,27 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         lassoPointsRef.current = [];
         lassoTotalScreenDistRef.current = 0;
         setLassoPoints(null);
+        marqueeRectRef.current = null;
+        setMarqueeRect(null);
         setHudText(null);
+        return;
+      }
+      const straightScreenDist = Math.hypot(
+        e.clientX - inter.startClient.x,
+        e.clientY - inter.startClient.y
+      );
+      if (st.selectMode === 'RECT') {
+        if (straightScreenDist >= 8) {
+          inter.dragMoved = true;
+          const rect = buildMarqueeRect(inter.startWorld, worldPt);
+          marqueeRectRef.current = rect;
+          setMarqueeRect(rect);
+          setHudText(
+            rect.mode === 'WINDOW'
+              ? '藍框窗選（左→右：完全包覆才選取）'
+              : '綠框交錯（右→左：碰到即選取）'
+          );
+        }
         return;
       }
       const pts = lassoPointsRef.current;
@@ -3043,10 +3076,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         pts.push(worldPt);
         lassoTotalScreenDistRef.current += segScreenDist;
       }
-      const straightScreenDist = Math.hypot(
-        e.clientX - inter.startClient.x,
-        e.clientY - inter.startClient.y
-      );
       if (lassoTotalScreenDistRef.current >= 8 || straightScreenDist >= 8) {
         inter.dragMoved = true;
         setLassoPoints([...pts, worldPt]);
@@ -4086,10 +4115,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // B. 不規則套索框選結束（軌跡 < 8px 短按空白處則取消選取並支援雙擊置中 Zoom Extents）
+    // B. 框選（矩形雙向框選）或不規則套索框選結束（位移 < 8px 短按空白處則取消選取並支援雙擊置中 Zoom Extents）
     if (inter.mode === 'MARQUEE') {
+      const rect = marqueeRectRef.current;
       const pts = lassoPointsRef.current;
-      if (inter.dragMoved && pts.length >= 3) {
+      if (rect && inter.dragMoved) {
+        blankDoubleTapRef.current = null;
+        const hits = selectElementsByMarquee(st.elements, rect, sc, cBlocks);
+        if (e.shiftKey) {
+          st.setSelectedIds(Array.from(new Set([...st.selectedIds, ...hits])), true);
+        } else {
+          st.setSelectedIds(hits, true);
+        }
+      } else if (!rect && inter.dragMoved && pts.length >= 3) {
         blankDoubleTapRef.current = null;
         const hits = selectElementsByLasso(st.elements, pts, sc, cBlocks, bMeta);
         if (e.shiftKey) {
@@ -4106,6 +4144,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       lassoPointsRef.current = [];
       lassoTotalScreenDistRef.current = 0;
       setLassoPoints(null);
+      marqueeRectRef.current = null;
+      setMarqueeRect(null);
     }
 
     // C. 完成繪製直線（獨立物件）
@@ -4389,6 +4429,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     lassoPointsRef.current = [];
     lassoTotalScreenDistRef.current = 0;
     setLassoPoints(null);
+    marqueeRectRef.current = null;
+    setMarqueeRect(null);
     setDraftShape(null);
     setPolyDrawHud(null);
     setMeasureDraft(null);
@@ -4459,6 +4501,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     lassoPointsRef.current = [];
     lassoTotalScreenDistRef.current = 0;
     setLassoPoints(null);
+    marqueeRectRef.current = null;
+    setMarqueeRect(null);
     setDraftShape(null);
     setPolyDrawHud(null);
     setMeasureDraft(null);
@@ -5766,6 +5810,29 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       strokeWidth={1 * inv}
                     />
                   </g>
+                );
+              })()}
+
+            {/* 矩形雙向框選（左→右：藍框實線完全包覆；右→左：綠框虛線碰到即選） */}
+            {marqueeRect &&
+              (() => {
+                const inv = 1 / Math.max(0.15, zoom);
+                const w = Math.max(0.5, marqueeRect.maxX - marqueeRect.minX);
+                const h = Math.max(0.5, marqueeRect.maxY - marqueeRect.minY);
+                const isWindow = marqueeRect.mode === 'WINDOW';
+                return (
+                  <rect
+                    x={marqueeRect.minX}
+                    y={marqueeRect.minY}
+                    width={w}
+                    height={h}
+                    fill={isWindow ? 'rgba(37, 99, 235, 0.12)' : 'rgba(22, 163, 74, 0.12)'}
+                    stroke={isWindow ? '#2563eb' : '#16a34a'}
+                    strokeWidth={1.6 * inv}
+                    strokeDasharray={isWindow ? undefined : `${6 * inv} ${4 * inv}`}
+                    className="no-print pointer-events-none"
+                    pointerEvents="none"
+                  />
                 );
               })()}
 

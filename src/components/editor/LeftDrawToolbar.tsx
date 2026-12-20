@@ -4,7 +4,6 @@ import {
   Eraser,
   Hand,
   Minus,
-  MousePointer2,
   PaintBucket,
   Pencil,
   Pin,
@@ -17,8 +16,57 @@ import { DRAW_COLOR_SWATCHES } from '../../constants/canvas';
 import { useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
-import type { DrawTool } from '../../types/interaction';
+import type { DrawTool, SelectDragMode } from '../../types/interaction';
 import { DrawDefaultsPanel } from './DrawDefaultsPanel';
+
+function MarqueeRectIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M5 7a2 2 0 0 1 2-2" />
+      <path d="M17 5a2 2 0 0 1 2 2" />
+      <path d="M19 17a2 2 0 0 1-2 2" />
+      <path d="M7 19a2 2 0 0 1-2-2" />
+      <path d="M10.5 5h3" />
+      <path d="M10.5 19h3" />
+      <path d="M5 10.5v3" />
+      <path d="M19 10.5v3" />
+    </svg>
+  );
+}
+
+function LassoIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <ellipse cx="12.5" cy="10.5" rx="7.5" ry="5.5" />
+      <circle cx="7.5" cy="15.2" r="1.8" />
+      <path d="M7.5 17c0 1.8 1.2 2.8 2.4 3.5" />
+    </svg>
+  );
+}
+
+function renderSelectModeIcon(mode: SelectDragMode, className?: string) {
+  return mode === 'LASSO' ? (
+    <LassoIcon className={className} />
+  ) : (
+    <MarqueeRectIcon className={className} />
+  );
+}
 
 function CurveToolIcon({ className }: { className?: string }) {
   return (
@@ -74,7 +122,7 @@ function PolygonToolIcon({ className }: { className?: string }) {
 }
 
 const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ className?: string }> }> = [
-  { id: 'SELECT', tooltip: '選取 / 移動 / 雙向框選 (V)', icon: MousePointer2 },
+  { id: 'SELECT', tooltip: '選取 / 移動 / 框選・套索 (V)', icon: MarqueeRectIcon },
   { id: 'PAN', tooltip: '抓手平移畫布 (H)', icon: Hand },
   { id: 'LINE', tooltip: '三向直線 (L)', icon: Minus },
   { id: 'CURVE', tooltip: '繪製曲線 (A)', icon: CurveToolIcon },
@@ -89,11 +137,13 @@ const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ classN
 export function LeftDrawToolbar() {
   const {
     activeTool,
+    selectMode,
     strokeDash,
     strokeWidth,
     drawColor,
     defaultPolygonSides,
     setActiveTool,
+    setSelectMode,
     toggleStrokeDash,
     cycleStrokeWidth,
     setDrawColor,
@@ -113,6 +163,7 @@ export function LeftDrawToolbar() {
   );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectQuickOpen, setSelectQuickOpen] = useState(false);
   const [polyQuickOpen, setPolyQuickOpen] = useState(false);
   const [mobileDockHeightPx, setMobileDockHeightPx] = useState(0);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -155,11 +206,15 @@ export function LeftDrawToolbar() {
   useEffect(() => {
     if (!drawToolbarOpen) {
       setSettingsOpen(false);
+      setSelectQuickOpen(false);
       setPolyQuickOpen(false);
     }
   }, [drawToolbarOpen]);
 
   useEffect(() => {
+    if (activeTool !== 'SELECT') {
+      setSelectQuickOpen(false);
+    }
     if (activeTool !== 'POLYGON') {
       setPolyQuickOpen(false);
     }
@@ -169,14 +224,16 @@ export function LeftDrawToolbar() {
     return () => clearLeaveTimer();
   }, []);
 
-  // 自動隱藏模式下：當使用者在畫布開始繪圖或點擊空白處時自動平滑收合
+  // 點擊畫布時自動關閉浮動子選單（自動隱藏模式下亦同步收合工具欄）
   useEffect(() => {
-    if (drawToolbarPinned || !drawToolbarOpen || settingsOpen) return;
+    if (!drawToolbarOpen && !selectQuickOpen && !polyQuickOpen) return;
     const canvasEl = document.getElementById('canvas-container');
     if (!canvasEl) return;
     const onCanvasInteract = () => {
+      setSelectQuickOpen(false);
+      setPolyQuickOpen(false);
       const ui = useUiStore.getState();
-      if (!ui.drawToolbarPinned && ui.drawToolbarOpen) {
+      if (!ui.drawToolbarPinned && ui.drawToolbarOpen && !settingsOpen) {
         ui.setDrawToolbarOpen(false);
       }
     };
@@ -184,7 +241,7 @@ export function LeftDrawToolbar() {
     return () => {
       canvasEl.removeEventListener('pointerdown', onCanvasInteract);
     };
-  }, [drawToolbarPinned, drawToolbarOpen, settingsOpen]);
+  }, [drawToolbarPinned, drawToolbarOpen, settingsOpen, selectQuickOpen, polyQuickOpen]);
 
   const activeToolMeta = TOOLS.find((t) => t.id === activeTool) || TOOLS[0];
 
@@ -331,11 +388,25 @@ export function LeftDrawToolbar() {
         {TOOLS.map((tool) => {
           const Icon = tool.icon;
           const active = activeTool === tool.id;
+          const tooltipText =
+            tool.id === 'SELECT'
+              ? selectMode === 'RECT'
+                ? '選取 · 框選（左→右完全包覆 / 右→左碰到即選）(V)'
+                : '選取 · 套索（不規則自由圈選）(V)'
+              : tool.tooltip;
           return (
             <button
               key={tool.id}
               type="button"
               onClick={() => {
+                if (tool.id === 'SELECT') {
+                  const wasSelect = activeTool === 'SELECT';
+                  setActiveTool('SELECT');
+                  setPolyQuickOpen(false);
+                  setSelectQuickOpen((prev) => (wasSelect ? !prev : true));
+                  return;
+                }
+                setSelectQuickOpen(false);
                 setActiveTool(tool.id);
                 if (tool.id === 'POLYGON') {
                   setPolyQuickOpen(true);
@@ -346,20 +417,30 @@ export function LeftDrawToolbar() {
                   }
                 }
               }}
-              data-tooltip={tool.tooltip}
+              data-tooltip={tooltipText}
               data-tooltip-pos="right"
-              aria-label={tool.tooltip}
+              aria-label={tooltipText}
               aria-pressed={active}
-              className={`w-8 h-8 rounded-xl flex items-center justify-center transition shrink-0 ${
+              className={`relative w-8 h-8 rounded-xl flex items-center justify-center transition shrink-0 ${
                 active
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              {tool.id === 'POLYGON' ? (
+              {tool.id === 'SELECT' ? (
+                renderSelectModeIcon(selectMode, 'w-4 h-4')
+              ) : tool.id === 'POLYGON' ? (
                 renderPolygonShapeIcon(defaultPolygonSides, 'w-4 h-4')
               ) : (
                 <Icon className="w-4 h-4" />
+              )}
+              {tool.id === 'SELECT' && (
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute right-[3px] bottom-[3px] w-0 h-0 border-l-[5px] border-l-transparent border-b-[5px] ${
+                    active ? 'border-b-white/85' : 'border-b-slate-400'
+                  }`}
+                />
               )}
             </button>
           );
@@ -449,6 +530,63 @@ export function LeftDrawToolbar() {
         <Settings className="w-4 h-4" />
       </button>
     </aside>
+
+    {selectQuickOpen && drawToolbarOpen && activeTool === 'SELECT' && (
+      <div
+        id="select-mode-quick-picker"
+        onMouseEnter={handleMouseEnterEdgeOrBar}
+        onMouseLeave={handleMouseLeaveBar}
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+        className={`no-print absolute left-12 z-30 flex items-center gap-1 bg-white/96 backdrop-blur-md border border-slate-200 rounded-full shadow-xl shadow-slate-900/15 px-1.5 py-1 ${
+          drawToolbarPinned ? 'top-[42px]' : 'top-[66px]'
+        }`}
+      >
+        {(
+          [
+            {
+              id: 'RECT' as const,
+              label: '框選',
+              title: '矩形雙向框選（左→右完全包覆 / 右→左碰到即選）',
+            },
+            {
+              id: 'LASSO' as const,
+              label: '套索',
+              title: '不規則自由套索圈選',
+            },
+          ] as const
+        ).map((item) => {
+          const itemActive = selectMode === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              title={item.title}
+              aria-label={item.label}
+              aria-pressed={itemActive}
+              onClick={() => {
+                setSelectMode(item.id);
+                setActiveTool('SELECT');
+                setSelectQuickOpen(false);
+                if (!drawToolbarPinned && !settingsOpen) {
+                  setDrawToolbarOpen(false);
+                }
+              }}
+              className={`h-8 px-3 rounded-full flex items-center gap-1.5 text-xs font-semibold transition whitespace-nowrap ${
+                itemActive
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {renderSelectModeIcon(item.id, 'w-4 h-4 shrink-0')}
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    )}
 
     {polyQuickOpen && drawToolbarOpen && activeTool === 'POLYGON' && (
       <div

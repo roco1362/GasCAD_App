@@ -83,7 +83,7 @@ import {
   type CaseBasicInfo,
 } from '../types/caseInfo';
 import type { CanvasElement, FillPatternType, FrameData, Point } from '../types/element';
-import type { DrawTool, GridStyle } from '../types/interaction';
+import type { DrawTool, GridStyle, SelectDragMode } from '../types/interaction';
 import type {
   BlockConnectionEdge,
   CanvasSizeKey,
@@ -249,6 +249,7 @@ export interface EditorState {
 
   // 左側繪圖工具與樣式（支援本機持久化繪圖預設設定）
   activeTool: DrawTool;
+  selectMode: SelectDragMode;
   drawColor: string;
   strokeWidth: number;
   strokeDash: boolean;
@@ -369,6 +370,7 @@ export interface EditorState {
 
   // 繪圖工具與預設設定控制
   setActiveTool: (tool: DrawTool) => void;
+  setSelectMode: (mode: SelectDragMode) => void;
   setDrawColor: (hex: string) => void;
   setStrokeWidth: (width: number) => void;
   cycleStrokeWidth: () => void;
@@ -611,6 +613,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   endpointSizeScale: loadEndpointSizeScale(),
 
   activeTool: 'SELECT',
+  selectMode: 'RECT',
   drawColor: initialDrawDefaults.drawColor,
   strokeWidth: initialDrawDefaults.strokeWidth,
   strokeDash: initialDrawDefaults.strokeDash,
@@ -1195,6 +1198,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           : {}),
       };
     }),
+  setSelectMode: (mode) => set({ selectMode: mode }),
   setDrawColor: (hex) =>
     set((s) => {
       const merged = normalizeDrawDefaults(extractDrawDefaults(s, { drawColor: hex }));
