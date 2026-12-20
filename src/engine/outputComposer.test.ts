@@ -620,7 +620,7 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
           scaleCm: 1,
           scaleM: 2,
         }).text
-      ).toBe('1cm = 2m');
+      ).toBe('1 : 200');
 
       useEditorStore.getState().selectOutputTemplate('tbl_custom_a', latestBlocks);
       const restoredCfg = useEditorStore.getState().outputConfig;
