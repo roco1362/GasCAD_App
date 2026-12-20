@@ -1,9 +1,14 @@
 import { create } from 'zustand';
 import {
+  CloudSyncRateLimitError,
+  DEFAULT_RATE_LIMIT_COOLDOWN_SEC,
+  MAX_PRIMARY_RATE_LIMIT_WAIT_SEC,
+  MAX_RATE_LIMIT_COOLDOWN_SEC,
   clearCloudSyncConfig,
   createSyncGist,
   fetchSyncGistSnapshot,
   findExistingSyncGist,
+  formatCooldownDuration,
   loadCloudSyncConfig,
   loadCloudSyncConfigAsync,
   mergeLibraryForCloud,
@@ -19,11 +24,20 @@ import { useProjectStore } from './useProjectStore';
 
 export type CloudSyncStatus = 'disconnected' | 'idle' | 'syncing' | 'synced' | 'error';
 
+export const LIBRARY_AUTO_SYNC_DEBOUNCE_MS = 5_000;
+export const PROJECTS_AUTO_SYNC_DEBOUNCE_MS = 6_000;
+export const MIN_REMOTE_WRITE_INTERVAL_MS = 10_000;
+const CLOUD_SYNC_COOLDOWN_KEY = 'giso_cloud_sync_cooldown_v1';
+
 interface CloudSyncState {
   config: CloudSyncConfig | null;
   status: CloudSyncStatus;
   lastSyncedAt: string | null;
   lastError: string | null;
+  /** GitHub 限流冷卻截止時間戳（epoch ms），null 表示未冷卻 */
+  rateLimitedUntil: number | null;
+  /** 是否有已延後的本機變更排隊等待下次自動上傳 */
+  hasPendingAutoSync: boolean;
 
   hydrateConfig: () => Promise<void>;
   connectWithToken: (
@@ -41,23 +55,117 @@ interface CloudSyncState {
 let inFlightSync: Promise<{ ok: boolean; message: string }> | null = null;
 let pendingResyncAfterFlight = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let cooldownRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let lastRemoteWriteAt = 0;
+let consecutiveRateLimits = 0;
 let suppressAutoPush = false;
 let subscribersInitialized = false;
+
+function loadSavedCooldownUntil(): number | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(CLOUD_SYNC_COOLDOWN_KEY);
+    if (!raw) return null;
+    const ts = Number(raw);
+    const now = Date.now();
+    if (Number.isFinite(ts) && ts > now && ts <= now + MAX_PRIMARY_RATE_LIMIT_WAIT_SEC * 1000) {
+      return ts;
+    }
+    localStorage.removeItem(CLOUD_SYNC_COOLDOWN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function saveCooldownUntil(untilMs: number | null): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (untilMs && untilMs > Date.now()) {
+      localStorage.setItem(CLOUD_SYNC_COOLDOWN_KEY, String(untilMs));
+    } else {
+      localStorage.removeItem(CLOUD_SYNC_COOLDOWN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearCooldownRetryTimer(): void {
+  if (cooldownRetryTimer) {
+    clearTimeout(cooldownRetryTimer);
+    cooldownRetryTimer = null;
+  }
+}
+
+function clearDebounceTimer(): void {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+}
+
+function buildCooldownMessage(seconds: number, isPrimaryQuota: boolean): string {
+  const waitText = formatCooldownDuration(seconds);
+  if (isPrimaryQuota) {
+    return `GitHub 每小時 API 配額已達上限（限流保護），將於 ${waitText} 後自動補傳（本機資料已安全保存）`;
+  }
+  return `GitHub 寫入頻率過高（限流保護），將於 ${waitText} 後自動補傳（本機資料已安全保存）`;
+}
+
+function armCooldownAutoRetry(untilMs: number): void {
+  clearCooldownRetryTimer();
+  const delayMs = Math.max(250, untilMs - Date.now() + 250);
+  cooldownRetryTimer = setTimeout(() => {
+    cooldownRetryTimer = null;
+    saveCooldownUntil(null);
+    const state = useCloudSyncStore.getState();
+    if (!state.config) {
+      useCloudSyncStore.setState({ rateLimitedUntil: null });
+      return;
+    }
+    useCloudSyncStore.setState({ rateLimitedUntil: null });
+    void useCloudSyncStore.getState().syncNow('auto');
+  }, delayMs);
+}
+
+function enterRateLimitCooldown(
+  err: CloudSyncRateLimitError,
+  hasConfig: boolean
+): { untilMs: number; message: string } {
+  consecutiveRateLimits += 1;
+  const cooldownSec =
+    err.retryAfterSeconds !== null
+      ? err.retryAfterSeconds
+      : Math.min(
+          MAX_RATE_LIMIT_COOLDOWN_SEC,
+          DEFAULT_RATE_LIMIT_COOLDOWN_SEC * Math.pow(2, consecutiveRateLimits - 1)
+        );
+  const untilMs = Date.now() + cooldownSec * 1000;
+  const message = buildCooldownMessage(cooldownSec, err.isPrimaryQuota);
+
+  clearDebounceTimer();
+  if (hasConfig) {
+    saveCooldownUntil(untilMs);
+    armCooldownAutoRetry(untilMs);
+  }
+  return { untilMs, message };
+}
 
 function initAutoPushSubscribers() {
   if (subscribersInitialized) return;
   subscribersInitialized = true;
 
-  // 監聽圖塊庫實質資料異動（revision 遞增）：建立圖塊、圖塊群、改屬性、改分類皆自動排程同步至雲端
+  // 監聽圖塊庫實質資料異動（revision 遞增）：建立圖塊、圖塊群、改屬性、改分類皆合併防抖後自動同步
   useLibraryStore.subscribe((state, prevState) => {
     if (suppressAutoPush) return;
     if (!useCloudSyncStore.getState().config) return;
     if (state.revision !== prevState.revision && state.revision > 0) {
-      useCloudSyncStore.getState().scheduleAutoSync(1500);
+      useCloudSyncStore.getState().scheduleAutoSync(LIBRARY_AUTO_SYNC_DEBOUNCE_MS);
     }
   });
 
-  // 監聽案件與資料夾異動：若啟用案件同步則自動排程上傳至雲端
+  // 監聽案件與資料夾異動：若啟用案件同步則合併防抖後自動上傳至雲端
   useProjectStore.subscribe((state, prevState) => {
     if (suppressAutoPush) return;
     const cfg = useCloudSyncStore.getState().config;
@@ -68,32 +176,49 @@ function initAutoPushSubscribers() {
       state.folders !== prevState.folders ||
       state.galleryNote !== prevState.galleryNote
     ) {
-      useCloudSyncStore.getState().scheduleAutoSync(3000);
+      useCloudSyncStore.getState().scheduleAutoSync(PROJECTS_AUTO_SYNC_DEBOUNCE_MS);
     }
   });
 }
 
 const initialConfig = loadCloudSyncConfig();
+const initialCooldownUntil = loadSavedCooldownUntil();
 
 export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
   config: initialConfig,
-  status: initialConfig ? 'idle' : 'disconnected',
+  status: initialConfig ? (initialCooldownUntil ? 'error' : 'idle') : 'disconnected',
   lastSyncedAt: initialConfig?.lastSyncedAt || null,
-  lastError: null,
+  lastError:
+    initialConfig && initialCooldownUntil
+      ? buildCooldownMessage(Math.ceil((initialCooldownUntil - Date.now()) / 1000), false)
+      : null,
+  rateLimitedUntil: initialConfig ? initialCooldownUntil : null,
+  hasPendingAutoSync: Boolean(initialConfig && initialCooldownUntil),
 
   hydrateConfig: async () => {
+    const savedCooldown = loadSavedCooldownUntil();
     if (get().config) {
       initAutoPushSubscribers();
+      if (savedCooldown) {
+        armCooldownAutoRetry(savedCooldown);
+      }
       return;
     }
     const restored = await loadCloudSyncConfigAsync();
     if (restored && !get().config) {
       initAutoPushSubscribers();
+      if (savedCooldown) {
+        armCooldownAutoRetry(savedCooldown);
+      }
       set({
         config: restored,
-        status: 'idle',
+        status: savedCooldown ? 'error' : 'idle',
         lastSyncedAt: restored.lastSyncedAt || null,
-        lastError: null,
+        lastError: savedCooldown
+          ? buildCooldownMessage(Math.ceil((savedCooldown - Date.now()) / 1000), false)
+          : null,
+        rateLimitedUntil: savedCooldown,
+        hasPendingAutoSync: Boolean(savedCooldown),
       });
     }
   },
@@ -130,6 +255,7 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           updatedAt: new Date().toISOString(),
         };
         gistId = await createSyncGist(token, nextLib, localProjects);
+        lastRemoteWriteAt = Date.now();
         suppressAutoPush = true;
         try {
           useLibraryStore.getState().applyCloudSnapshot(nextLib);
@@ -177,11 +303,16 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
             libMerge.merged,
             projMerge ? projMerge.merged : null
           );
+          lastRemoteWriteAt = Date.now();
           if (uploadRes.projectsSkippedReason) {
             warningMessage = uploadRes.projectsSkippedReason;
           }
         }
       }
+
+      consecutiveRateLimits = 0;
+      clearCooldownRetryTimer();
+      saveCooldownUntil(null);
 
       const syncedAt = new Date().toISOString();
       const nextConfig: CloudSyncConfig = {
@@ -198,6 +329,8 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
         status: warningMessage ? 'error' : 'synced',
         lastSyncedAt: syncedAt,
         lastError: warningMessage,
+        rateLimitedUntil: null,
+        hasPendingAutoSync: false,
       });
 
       return {
@@ -207,6 +340,17 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           : `已連線 GitHub (${user.login}) 並完成雲端同步`,
       };
     } catch (err) {
+      if (err instanceof CloudSyncRateLimitError) {
+        const hasCfg = Boolean(get().config);
+        const { untilMs, message } = enterRateLimitCooldown(err, hasCfg);
+        set({
+          status: hasCfg ? 'error' : 'disconnected',
+          lastError: message,
+          rateLimitedUntil: hasCfg ? untilMs : null,
+          hasPendingAutoSync: hasCfg,
+        });
+        return { ok: false, message };
+      }
       const message = err instanceof Error ? err.message : '雲端連線失敗，請檢查網路與金鑰';
       set((s) => ({
         status: s.config ? 'error' : 'disconnected',
@@ -217,16 +361,20 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
   },
 
   disconnect: () => {
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
+    clearDebounceTimer();
+    clearCooldownRetryTimer();
+    pendingResyncAfterFlight = false;
+    lastRemoteWriteAt = 0;
+    consecutiveRateLimits = 0;
+    saveCooldownUntil(null);
     clearCloudSyncConfig();
     set({
       config: null,
       status: 'disconnected',
       lastSyncedAt: null,
       lastError: null,
+      rateLimitedUntil: null,
+      hasPendingAutoSync: false,
     });
   },
 
@@ -241,14 +389,32 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
     }
   },
 
-  scheduleAutoSync: (delayMs = 1500) => {
+  scheduleAutoSync: (delayMs = LIBRARY_AUTO_SYNC_DEBOUNCE_MS) => {
     initAutoPushSubscribers();
     if (!get().config) return;
-    if (debounceTimer) clearTimeout(debounceTimer);
+
+    set({ hasPendingAutoSync: true });
+
+    const until = get().rateLimitedUntil;
+    if (until && until > Date.now()) {
+      // 冷卻期間暫停一切背景推播，僅確保冷卻結束後會自動補傳一次
+      clearDebounceTimer();
+      armCooldownAutoRetry(until);
+      return;
+    }
+
+    const sinceLastWrite = lastRemoteWriteAt > 0 ? Date.now() - lastRemoteWriteAt : Infinity;
+    const minWriteRemaining =
+      sinceLastWrite < MIN_REMOTE_WRITE_INTERVAL_MS
+        ? MIN_REMOTE_WRITE_INTERVAL_MS - sinceLastWrite + 100
+        : 0;
+    const effectiveDelay = Math.max(delayMs, minWriteRemaining);
+
+    clearDebounceTimer();
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
       void get().syncNow('auto');
-    }, delayMs);
+    }, effectiveDelay);
   },
 
   syncNow: async (reason = 'manual') => {
@@ -258,9 +424,29 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
       return { ok: false, message: '尚未設定雲端同步' };
     }
 
+    // 限流冷卻期間全面停火（包含背景輪詢、切回前景與手動重試），避免延長 GitHub 限流視窗
+    const activeCooldownUntil = get().rateLimitedUntil;
+    if (activeCooldownUntil && activeCooldownUntil > Date.now()) {
+      const remainSec = Math.max(1, Math.ceil((activeCooldownUntil - Date.now()) / 1000));
+      armCooldownAutoRetry(activeCooldownUntil);
+      const waitMsg = `GitHub 限流冷卻中，將於 ${formatCooldownDuration(remainSec)} 後自動補傳（本機資料已安全保存）`;
+      if (reason === 'auto') {
+        set({ hasPendingAutoSync: true, lastError: waitMsg });
+      }
+      return { ok: false, message: waitMsg };
+    }
+    if (activeCooldownUntil && activeCooldownUntil <= Date.now()) {
+      saveCooldownUntil(null);
+      set({ rateLimitedUntil: null });
+    }
+
     if (inFlightSync) {
       pendingResyncAfterFlight = true;
       return inFlightSync;
+    }
+
+    if (reason === 'manual') {
+      clearDebounceTimer();
     }
 
     set({ status: 'syncing', lastError: null });
@@ -278,6 +464,7 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           : null;
 
         let warningMessage: string | null = null;
+        let deferredRemoteWriteMs = 0;
 
         if (!gistId) {
           const nextLib = {
@@ -286,6 +473,7 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
             updatedAt: new Date().toISOString(),
           };
           gistId = await createSyncGist(cfg.token, nextLib, localProjects);
+          lastRemoteWriteAt = Date.now();
         } else {
           let remote = await fetchSyncGistSnapshot(cfg.token, gistId);
           if (!remote) {
@@ -300,6 +488,7 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           if (!remote) {
             // 確認原 Gist 已被手動刪除，重新建立私有 Gist 保護本機資料
             gistId = await createSyncGist(cfg.token, localLib, localProjects);
+            lastRemoteWriteAt = Date.now();
           } else {
             const libMerge = mergeLibraryForCloud(localLib, remote.library, {
               unionInitial: false,
@@ -322,45 +511,65 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
             }
 
             if (libMerge.needsRemoteUpdate || projMerge?.needsRemoteUpdate) {
-              try {
-                const uploadRes = await updateSyncGist(
-                  cfg.token,
-                  gistId,
-                  libMerge.merged,
-                  projMerge ? projMerge.merged : null
-                );
-                if (uploadRes.projectsSkippedReason) {
-                  warningMessage = uploadRes.projectsSkippedReason;
-                }
-              } catch (err) {
-                const msg = err instanceof Error ? err.message : '';
-                if (!msg.includes('409')) throw err;
-                // 若遇 409 寫入衝突，重新抓取遠端最新資料並以最新本地圖塊庫重試一次
-                const freshRemote = await fetchSyncGistSnapshot(cfg.token, gistId);
-                const latestLib = useLibraryStore.getState().exportPayload();
-                const latestProj = cfg.syncProjects
-                  ? useProjectStore.getState().exportCloudProjectsPayload()
-                  : null;
-                const retryLibMerge = mergeLibraryForCloud(latestLib, freshRemote?.library || null, {
-                  unionInitial: false,
-                });
-                const retryProjMerge =
-                  cfg.syncProjects && latestProj
-                    ? mergeProjectsForCloud(latestProj, freshRemote?.projects || null)
+              const sinceLastWrite =
+                lastRemoteWriteAt > 0 ? Date.now() - lastRemoteWriteAt : Infinity;
+              const shouldThrottleAutoWrite =
+                reason !== 'manual' &&
+                reason !== 'connect' &&
+                sinceLastWrite < MIN_REMOTE_WRITE_INTERVAL_MS;
+
+              if (shouldThrottleAutoWrite) {
+                // 距離上次寫入未達最小間隔（10 秒）：自動合併延後至間隔期滿再一次上傳
+                deferredRemoteWriteMs = Math.max(500, MIN_REMOTE_WRITE_INTERVAL_MS - sinceLastWrite);
+              } else {
+                try {
+                  const uploadRes = await updateSyncGist(
+                    cfg.token,
+                    gistId,
+                    libMerge.merged,
+                    projMerge ? projMerge.merged : null
+                  );
+                  lastRemoteWriteAt = Date.now();
+                  if (uploadRes.projectsSkippedReason) {
+                    warningMessage = uploadRes.projectsSkippedReason;
+                  }
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : '';
+                  if (!msg.includes('409')) throw err;
+                  // 若遇 409 寫入衝突，重新抓取遠端最新資料並以最新本地圖塊庫重試一次
+                  const freshRemote = await fetchSyncGistSnapshot(cfg.token, gistId);
+                  const latestLib = useLibraryStore.getState().exportPayload();
+                  const latestProj = cfg.syncProjects
+                    ? useProjectStore.getState().exportCloudProjectsPayload()
                     : null;
-                const retryRes = await updateSyncGist(
-                  cfg.token,
-                  gistId,
-                  retryLibMerge.merged,
-                  retryProjMerge ? retryProjMerge.merged : null
-                );
-                if (retryRes.projectsSkippedReason) {
-                  warningMessage = retryRes.projectsSkippedReason;
+                  const retryLibMerge = mergeLibraryForCloud(
+                    latestLib,
+                    freshRemote?.library || null,
+                    { unionInitial: false }
+                  );
+                  const retryProjMerge =
+                    cfg.syncProjects && latestProj
+                      ? mergeProjectsForCloud(latestProj, freshRemote?.projects || null)
+                      : null;
+                  const retryRes = await updateSyncGist(
+                    cfg.token,
+                    gistId,
+                    retryLibMerge.merged,
+                    retryProjMerge ? retryProjMerge.merged : null
+                  );
+                  lastRemoteWriteAt = Date.now();
+                  if (retryRes.projectsSkippedReason) {
+                    warningMessage = retryRes.projectsSkippedReason;
+                  }
                 }
               }
             }
           }
         }
+
+        consecutiveRateLimits = 0;
+        clearCooldownRetryTimer();
+        saveCooldownUntil(null);
 
         const syncedAt = new Date().toISOString();
         const latestCfg = get().config;
@@ -376,7 +585,13 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
             status: warningMessage ? 'error' : 'synced',
             lastSyncedAt: syncedAt,
             lastError: warningMessage,
+            rateLimitedUntil: null,
+            hasPendingAutoSync: deferredRemoteWriteMs > 0,
           });
+        }
+
+        if (deferredRemoteWriteMs > 0) {
+          get().scheduleAutoSync(deferredRemoteWriteMs);
         }
 
         const customCount = useLibraryStore.getState().customBlocks.length;
@@ -384,11 +599,23 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
           ok: true,
           message: warningMessage
             ? '圖塊庫已同步完成（案件檔過大暫未上傳，點擊雲端狀態查看詳情）'
-            : reason === 'manual'
-              ? `同步成功，已更新 ${customCount} 個自訂圖塊`
-              : '雲端同步完成',
+            : deferredRemoteWriteMs > 0
+              ? '已合併近期變更，數秒後自動上傳雲端'
+              : reason === 'manual'
+                ? `同步成功，已更新 ${customCount} 個自訂圖塊`
+                : '雲端同步完成',
         };
       } catch (err) {
+        if (err instanceof CloudSyncRateLimitError) {
+          const { untilMs, message } = enterRateLimitCooldown(err, Boolean(get().config));
+          set({
+            status: 'error',
+            lastError: message,
+            rateLimitedUntil: untilMs,
+            hasPendingAutoSync: true,
+          });
+          return { ok: false, message };
+        }
         const message = err instanceof Error ? err.message : '雲端同步失敗';
         set({
           status: 'error',
@@ -399,7 +626,7 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
         inFlightSync = null;
         if (pendingResyncAfterFlight && get().config) {
           pendingResyncAfterFlight = false;
-          get().scheduleAutoSync(1500);
+          get().scheduleAutoSync(LIBRARY_AUTO_SYNC_DEBOUNCE_MS);
         }
       }
     };
@@ -409,8 +636,11 @@ export const useCloudSyncStore = create<CloudSyncState>((set, get) => ({
   },
 }));
 
-// 若啟動時已儲存雲端設定，立刻啟用自動推送訂閱
+// 若啟動時已儲存雲端設定，立刻啟用自動推送訂閱；若尚在冷卻中則掛起冷卻自動補傳排程
 if (initialConfig) {
   initAutoPushSubscribers();
+  if (initialCooldownUntil) {
+    armCooldownAutoRetry(initialCooldownUntil);
+  }
 }
 

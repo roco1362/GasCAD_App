@@ -6,13 +6,16 @@ import { useProjectStore } from '../../store/useProjectStore';
 import type { LibraryStoragePayload } from '../../types/block';
 import type { ProjectFolder, SavedProject } from '../../types/project';
 import {
+  CloudSyncRateLimitError,
   GIST_LIB_FILENAME,
   GIST_PROJECTS_FILENAME,
   GIST_SYNC_DESCRIPTION,
   encodePairingCode,
+  formatCooldownDuration,
   isFineGrainedGitHubToken,
   mergeLibraryForCloud,
   mergeProjectsForCloud,
+  parseRateLimitWaitInfo,
   parseTokenOrPairingInput,
   setCloudSyncRetryDelaysForTest,
   updateSyncGist,
@@ -391,33 +394,215 @@ describe('GitHub 私有 Gist 跨裝置雲端同步 (mergeLibraryForCloud / merge
     await expect(verifyGitHubToken('github_pat_11ABC')).rejects.toThrow('Classic Token');
   });
 
-  it('PATCH 遭遇 GitHub 403 次要限流時會自動退避重試成功；持續限流則回報限流訊息而非誤報金鑰過期', async () => {
+  it('PATCH 遇極短 Retry-After 會原地退避重試；遇次要限流則立即中止連撞並回報 CloudSyncRateLimitError', async () => {
     setCloudSyncRetryDelaysForTest([0, 0]);
     const lib = makeLibrary({ revision: 2 });
 
-    // 情境 1：第一次 403 Secondary rate limit → 自動重試後第二次 200 成功
-    let patchCalls = 0;
+    // 情境 1：第一次 429 帶極短 Retry-After (<= 5s) → 原地重試後第二次 200 成功
+    let shortRetryCalls = 0;
     globalThis.fetch = vi.fn(async () => {
-      patchCalls += 1;
-      if (patchCalls === 1) {
-        return new Response(
-          JSON.stringify({ message: 'You have exceeded a secondary rate limit' }),
-          { status: 403 }
-        );
+      shortRetryCalls += 1;
+      if (shortRetryCalls === 1) {
+        return new Response(JSON.stringify({ message: 'Too many requests' }), {
+          status: 429,
+          headers: { 'Retry-After': '2' },
+        });
       }
       return new Response(JSON.stringify({ id: 'gist_1' }), { status: 200 });
     }) as unknown as typeof fetch;
 
     const okRes = await updateSyncGist('ghp_ok', 'gist_1', lib, null);
     expect(okRes.projectsSkippedReason).toBeUndefined();
-    expect(patchCalls).toBe(2);
+    expect(shortRetryCalls).toBe(2);
 
-    // 情境 2：持續 403 Rate Limit → 明確提示「限流保護」而非誤報「金鑰權限不足或已過期」
-    globalThis.fetch = vi.fn(async () =>
-      new Response(JSON.stringify({ message: 'API rate limit exceeded' }), { status: 403 })
-    ) as unknown as typeof fetch;
+    // 情境 2：403 Secondary rate limit（Retry-After: 75）→ 不再連撞 API，立即拋出 CloudSyncRateLimitError
+    let secondaryCalls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      secondaryCalls += 1;
+      return new Response(
+        JSON.stringify({ message: 'You have exceeded a secondary rate limit' }),
+        { status: 403, headers: { 'Retry-After': '75' } }
+      );
+    }) as unknown as typeof fetch;
 
-    await expect(updateSyncGist('ghp_ok', 'gist_1', lib, null)).rejects.toThrow('限流保護');
+    let caughtErr: unknown = null;
+    try {
+      await updateSyncGist('ghp_ok', 'gist_1', lib, null);
+    } catch (err) {
+      caughtErr = err;
+    }
+    expect(secondaryCalls).toBe(1);
+    expect(caughtErr).toBeInstanceOf(CloudSyncRateLimitError);
+    expect((caughtErr as CloudSyncRateLimitError).retryAfterSeconds).toBe(75);
+    expect((caughtErr as Error).message).toContain('限流保護');
+
+    // 情境 3：parseRateLimitWaitInfo 正確解析 X-RateLimit-Reset 與冷卻時間格式化
+    const nowMs = Date.parse('2026-12-20T08:00:00.000Z');
+    const resetEpochSec = Math.floor(nowMs / 1000) + 125;
+    const primaryRes = new Response('{}', {
+      status: 403,
+      headers: {
+        'X-RateLimit-Remaining': '0',
+        'X-RateLimit-Reset': String(resetEpochSec),
+      },
+    });
+    expect(parseRateLimitWaitInfo(primaryRes, nowMs)).toEqual({
+      seconds: 125,
+      isPrimaryQuota: true,
+    });
+    expect(formatCooldownDuration(45)).toBe('45 秒');
+    expect(formatCooldownDuration(120)).toBe('2 分鐘');
+    expect(formatCooldownDuration(125)).toBe('2 分 5 秒');
+  });
+
+  it('store 遇 GitHub 限流後會進入冷卻停火，期間封鎖重複請求並在冷卻期滿自動補傳成功', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-20T08:00:00.000Z'));
+      const remoteLib = makeLibrary({ revision: 1 });
+      useLibraryStore.setState({ loaded: true, revision: 2 });
+
+      useCloudSyncStore.setState({
+        config: {
+          provider: 'github_gist',
+          token: 'ghp_cooldown_test',
+          gistId: 'gist_cooldown_1',
+          ownerLogin: 'tester',
+          syncProjects: false,
+        },
+        status: 'idle',
+        lastError: null,
+        rateLimitedUntil: null,
+        hasPendingAutoSync: false,
+      });
+
+      let getCalls = 0;
+      let patchCalls = 0;
+      globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method || 'GET';
+        if (method === 'GET') {
+          getCalls += 1;
+          return new Response(
+            JSON.stringify({
+              id: 'gist_cooldown_1',
+              updated_at: '2026-12-20T08:00:00.000Z',
+              files: {
+                [GIST_LIB_FILENAME]: { content: JSON.stringify(remoteLib) },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        patchCalls += 1;
+        if (patchCalls === 1) {
+          return new Response(
+            JSON.stringify({ message: 'You have exceeded a secondary rate limit' }),
+            { status: 403, headers: { 'Retry-After': '45' } }
+          );
+        }
+        return new Response(JSON.stringify({ id: 'gist_cooldown_1' }), { status: 200 });
+      }) as unknown as typeof fetch;
+
+      // 1. 第一次寫入遇 403 Secondary rate limit (45s) → 進入冷卻
+      const r1 = await useCloudSyncStore.getState().syncNow('manual');
+      expect(r1.ok).toBe(false);
+      expect(r1.message).toContain('45 秒');
+      expect(patchCalls).toBe(1);
+      expect(useCloudSyncStore.getState().rateLimitedUntil).not.toBeNull();
+      expect(useCloudSyncStore.getState().hasPendingAutoSync).toBe(true);
+
+      // 2. 冷卻期間（10 秒後）：背景輪詢、前景與手動點擊皆不送出任何 API 請求
+      await vi.advanceTimersByTimeAsync(10_000);
+      const callsBeforeCooldownCheck = getCalls + patchCalls;
+      const rAuto = await useCloudSyncStore.getState().syncNow('auto');
+      const rFg = await useCloudSyncStore.getState().syncNow('foreground');
+      const rManual = await useCloudSyncStore.getState().syncNow('manual');
+      expect(rAuto.ok).toBe(false);
+      expect(rFg.ok).toBe(false);
+      expect(rManual.ok).toBe(false);
+      expect(getCalls + patchCalls).toBe(callsBeforeCooldownCheck);
+
+      // 3. 冷卻期滿後自動補傳一次並恢復 synced
+      await vi.advanceTimersByTimeAsync(36_000);
+      expect(patchCalls).toBe(2);
+      expect(useCloudSyncStore.getState().status).toBe('synced');
+      expect(useCloudSyncStore.getState().rateLimitedUntil).toBeNull();
+      expect(useCloudSyncStore.getState().hasPendingAutoSync).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('兩次自動寫入間隔小於 10 秒時會自動節流合併延後，手動同步仍可立即上傳', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-20T09:00:00.000Z'));
+      let remoteRev = 1;
+      useLibraryStore.setState({ loaded: true, revision: 2 });
+
+      useCloudSyncStore.setState({
+        config: {
+          provider: 'github_gist',
+          token: 'ghp_throttle_test',
+          gistId: 'gist_throttle_1',
+          ownerLogin: 'tester',
+          syncProjects: false,
+        },
+        status: 'idle',
+        lastError: null,
+        rateLimitedUntil: null,
+        hasPendingAutoSync: false,
+      });
+
+      let patchCalls = 0;
+      globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method || 'GET';
+        if (method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              id: 'gist_throttle_1',
+              updated_at: '2026-12-20T09:00:00.000Z',
+              files: {
+                [GIST_LIB_FILENAME]: {
+                  content: JSON.stringify(makeLibrary({ revision: remoteRev })),
+                },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        patchCalls += 1;
+        remoteRev = useLibraryStore.getState().revision;
+        return new Response(JSON.stringify({ id: 'gist_throttle_1' }), { status: 200 });
+      }) as unknown as typeof fetch;
+
+      // 第一次上傳成功（記錄 lastRemoteWriteAt）
+      const first = await useCloudSyncStore.getState().syncNow('auto');
+      expect(first.ok).toBe(true);
+      expect(patchCalls).toBe(1);
+
+      // 2 秒後又有本機變更並觸發 auto 同步 → 受 10 秒最小寫入間隔節流，先排隊延後不立刻 PATCH
+      await vi.advanceTimersByTimeAsync(2_000);
+      useLibraryStore.setState({ revision: 3 });
+      const throttled = await useCloudSyncStore.getState().syncNow('auto');
+      expect(throttled.ok).toBe(true);
+      expect(patchCalls).toBe(1);
+      expect(useCloudSyncStore.getState().hasPendingAutoSync).toBe(true);
+
+      // 再推進 9 秒（累計滿 10 秒）→ 自動補傳合併執行第 2 次 PATCH
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(patchCalls).toBe(2);
+      expect(useCloudSyncStore.getState().hasPendingAutoSync).toBe(false);
+
+      // 2 秒後若使用者手動點擊「立即雙向同步」，不受 10 秒自動節流限制可立刻上傳
+      await vi.advanceTimersByTimeAsync(2_000);
+      useLibraryStore.setState({ revision: 4 });
+      const manual = await useCloudSyncStore.getState().syncNow('manual');
+      expect(manual.ok).toBe(true);
+      expect(patchCalls).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('案件檔過大導致 422 拒收時，自動降級僅上傳圖塊庫以確保圖塊同步不中斷', async () => {

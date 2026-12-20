@@ -449,7 +449,33 @@ export function mergeProjectsForCloud(
 
 const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
 const DEFAULT_RETRY_DELAYS_MS = [1200, 2600];
+export const DEFAULT_RATE_LIMIT_COOLDOWN_SEC = 60;
+export const MAX_RATE_LIMIT_COOLDOWN_SEC = 300;
+export const MAX_PRIMARY_RATE_LIMIT_WAIT_SEC = 3600;
+const SHORT_INFLIGHT_RATE_LIMIT_MAX_SEC = 5;
 let retryDelayOverrideMs: number[] | null = null;
+
+/** GitHub API 限流錯誤（夾帶解析後的冷卻秒數，供 store 進入冷卻倒數與自動補傳） */
+export class CloudSyncRateLimitError extends Error {
+  /** GitHub 標頭明確指示的等待秒數；若未回傳標頭則為 null，由 store 採指數退避 */
+  readonly retryAfterSeconds: number | null;
+  readonly isPrimaryQuota: boolean;
+
+  constructor(message: string, retryAfterSeconds: number | null, isPrimaryQuota = false) {
+    super(message);
+    this.name = 'CloudSyncRateLimitError';
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.isPrimaryQuota = isPrimaryQuota;
+  }
+}
+
+export function formatCooldownDuration(seconds: number): string {
+  const safeSec = Math.max(1, Math.ceil(seconds));
+  if (safeSec < 60) return `${safeSec} 秒`;
+  const mins = Math.floor(safeSec / 60);
+  const rem = safeSec % 60;
+  return rem > 0 ? `${mins} 分 ${rem} 秒` : `${mins} 分鐘`;
+}
 
 /** 供自動化測試調整重試等待時間，正式環境維持預設退避時間 */
 export function setCloudSyncRetryDelaysForTest(delaysMs: number[] | null): void {
@@ -523,17 +549,75 @@ function isExplicitPermissionError(ghMessage: string): boolean {
   );
 }
 
+/** 解析 GitHub Retry-After（秒數或 HTTP Date）與 X-RateLimit-Reset 標頭 */
+export function parseRateLimitWaitInfo(
+  res: Response,
+  nowMs = Date.now()
+): { seconds: number | null; isPrimaryQuota: boolean } {
+  const retryAfterRaw = res.headers?.get('Retry-After')?.trim();
+  const isPrimaryQuota = res.headers?.get('X-RateLimit-Remaining') === '0';
+
+  if (retryAfterRaw) {
+    const asNumber = Number(retryAfterRaw);
+    if (Number.isFinite(asNumber) && asNumber > 0) {
+      return {
+        seconds: Math.min(MAX_PRIMARY_RATE_LIMIT_WAIT_SEC, Math.max(1, Math.ceil(asNumber))),
+        isPrimaryQuota,
+      };
+    }
+    const asDateMs = Date.parse(retryAfterRaw);
+    if (!Number.isNaN(asDateMs)) {
+      const deltaSec = Math.ceil((asDateMs - nowMs) / 1000);
+      if (deltaSec > 0) {
+        return {
+          seconds: Math.min(MAX_PRIMARY_RATE_LIMIT_WAIT_SEC, Math.max(1, deltaSec)),
+          isPrimaryQuota,
+        };
+      }
+    }
+  }
+
+  if (isPrimaryQuota) {
+    const resetRaw = res.headers?.get('X-RateLimit-Reset')?.trim();
+    if (resetRaw) {
+      const resetEpochSec = Number(resetRaw);
+      if (Number.isFinite(resetEpochSec) && resetEpochSec > 0) {
+        const deltaSec = Math.ceil(resetEpochSec - nowMs / 1000);
+        if (deltaSec > 0) {
+          return {
+            seconds: Math.min(MAX_PRIMARY_RATE_LIMIT_WAIT_SEC, Math.max(5, deltaSec)),
+            isPrimaryQuota: true,
+          };
+        }
+      }
+    }
+    return { seconds: DEFAULT_RATE_LIMIT_COOLDOWN_SEC, isPrimaryQuota: true };
+  }
+
+  return { seconds: null, isPrimaryQuota: false };
+}
+
+function buildRateLimitError(actionLabel: string, res: Response): CloudSyncRateLimitError {
+  const { seconds, isPrimaryQuota } = parseRateLimitWaitInfo(res);
+  const waitHint = formatCooldownDuration(seconds ?? DEFAULT_RATE_LIMIT_COOLDOWN_SEC);
+  const reasonLabel = isPrimaryQuota
+    ? 'GitHub 每小時 API 配額已達上限（限流保護）'
+    : `GitHub ${actionLabel}頻率過高（短時間限流保護）`;
+  return new CloudSyncRateLimitError(
+    `${reasonLabel}，將於 ${waitHint} 後自動補傳`,
+    seconds,
+    isPrimaryQuota
+  );
+}
+
 function resolveRetryDelayMs(res: Response, attempt: number): number {
   const override = retryDelayOverrideMs;
   if (override) {
     return override[Math.min(attempt, override.length - 1)] ?? 0;
   }
-  const retryAfterRaw = res.headers?.get('Retry-After');
-  if (retryAfterRaw) {
-    const sec = Number(retryAfterRaw);
-    if (Number.isFinite(sec) && sec > 0) {
-      return Math.min(6000, Math.max(800, Math.round(sec * 1000)));
-    }
+  const { seconds } = parseRateLimitWaitInfo(res);
+  if (seconds !== null) {
+    return Math.min(SHORT_INFLIGHT_RATE_LIMIT_MAX_SEC * 1000, Math.max(800, seconds * 1000));
   }
   return DEFAULT_RETRY_DELAYS_MS[Math.min(attempt, DEFAULT_RETRY_DELAYS_MS.length - 1)] ?? 2600;
 }
@@ -572,7 +656,7 @@ export async function verifyGitHubToken(token: string): Promise<{ login: string 
   if (res.status === 403 || res.status === 429) {
     const ghMsg = await readGitHubErrorMessage(res);
     if (isRateLimitError(res, ghMsg)) {
-      throw new Error('GitHub 連線請求過於頻繁（限流保護），請等幾秒後再試一次');
+      throw buildRateLimitError('連線', res);
     }
     throw new Error(
       `GitHub 金鑰驗證被拒：${ghMsg || '請確認使用 Classic Token 並勾選 gist 權限'}`
@@ -617,7 +701,7 @@ export async function findExistingSyncGist(token: string): Promise<string | null
     if (res.status === 403 || res.status === 429) {
       const ghMsg = await readGitHubErrorMessage(res);
       if (isRateLimitError(res, ghMsg)) {
-        throw new Error('GitHub 查詢頻率過高（限流保護），請等幾秒後再試一次');
+        throw buildRateLimitError('查詢', res);
       }
       throw new Error(
         `金鑰缺少 gist 權限，請確認產生 Classic Token 時已勾選「gist」${ghMsg ? `（${ghMsg}）` : ''}`
@@ -665,7 +749,7 @@ export async function fetchSyncGistSnapshot(
   if (res.status === 403 || res.status === 429) {
     const ghMsg = await readGitHubErrorMessage(res);
     if (isRateLimitError(res, ghMsg)) {
-      throw new Error('GitHub 讀取頻率過高（限流保護），請等幾秒後再試一次');
+      throw buildRateLimitError('讀取', res);
     }
     throw new Error(`GitHub 讀取權限不足或已失效${ghMsg ? `（${ghMsg}）` : ''}`);
   }
@@ -748,11 +832,24 @@ async function sendGistWriteWithRetry(
     const rateLimited = isRateLimitError(res, ghMsg);
     const transientServer =
       res.status === 409 || res.status === 502 || res.status === 503 || res.status === 504;
-    // PATCH 階段若收到非明確權限錯誤的 403（常見於 GitHub 次要限流未帶標頭），自動退避重試一次
+    // 只有當 GitHub 明確指示極短冷卻（<= 5 秒）才在當次請求內原地重試；
+    // 一般次要限流（通常需等 60 秒以上）或主配額耗盡，不可連撞 API，改交由 store 進入冷卻倒數與自動補傳
+    const waitInfo = rateLimited ? parseRateLimitWaitInfo(res) : null;
+    const shortRateLimitRetry =
+      rateLimited &&
+      waitInfo !== null &&
+      waitInfo.seconds !== null &&
+      waitInfo.seconds <= SHORT_INFLIGHT_RATE_LIMIT_MAX_SEC &&
+      attempt === 0;
+    // PATCH 階段若收到非限流且非明確權限錯誤的 403，僅容錯重試一次
     const ambiguousPatch403 =
-      method === 'PATCH' && res.status === 403 && !isExplicitPermissionError(ghMsg) && attempt === 0;
+      method === 'PATCH' &&
+      res.status === 403 &&
+      !rateLimited &&
+      !isExplicitPermissionError(ghMsg) &&
+      attempt === 0;
 
-    if ((rateLimited || transientServer || ambiguousPatch403) && attempt < MAX_RETRIES) {
+    if ((shortRateLimitRetry || transientServer || ambiguousPatch403) && attempt < MAX_RETRIES) {
       await sleep(resolveRetryDelayMs(res, attempt));
       continue;
     }
@@ -790,7 +887,7 @@ export async function createSyncGist(
   }
   if (res.status === 403 || res.status === 429) {
     if (isRateLimitError(res, ghMsg)) {
-      throw new Error('GitHub 寫入頻率過高（短時間限流保護），請等幾秒後再按一次同步');
+      throw buildRateLimitError('寫入', res);
     }
     throw new Error(
       `建立雲端資料庫失敗：請確認金鑰為 Classic Token 且已勾選「gist」權限${ghMsg ? `（${ghMsg}）` : ''}`
@@ -859,7 +956,7 @@ export async function updateSyncGist(
   }
   if (res.status === 403 || res.status === 429) {
     if (isRateLimitError(res, ghMsg)) {
-      throw new Error('GitHub 寫入頻率過高（短時間限流保護），請等幾秒後再按一次同步');
+      throw buildRateLimitError('寫入', res);
     }
     throw new Error(
       `Token 無寫入權限或遭拒絕 (HTTP ${res.status}${ghMsg ? `：${ghMsg}` : ''})`
