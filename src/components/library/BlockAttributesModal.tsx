@@ -24,7 +24,12 @@ interface BlockAttributesModalProps {
   onSaved?: (message: string) => void;
 }
 
-export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttributesModalProps) {
+interface BlockBasicAttributesFormProps {
+  target: BlockAttributesModalTarget;
+  onSaved?: (message: string) => void;
+}
+
+export function BlockBasicAttributesForm({ target, onSaved }: BlockBasicAttributesFormProps) {
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockGroups = useLibraryStore((s) => s.blockGroups);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
@@ -45,7 +50,6 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
   );
 
   const ownerGroup = useMemo(() => {
-    if (!target) return null;
     if (target.kind === 'group') {
       return blockGroups.find((g) => g.id === target.groupId) || null;
     }
@@ -53,7 +57,6 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
   }, [target, blockGroups]);
 
   const resolvedBlock = useMemo(() => {
-    if (!target) return null;
     if (target.kind === 'block') {
       const base = getDefById(target.defId, customBlocks);
       if (!base) return null;
@@ -76,8 +79,6 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
   const storedPrefixRef = useRef('');
 
   useEffect(() => {
-    if (!target) return;
-
     if (target.kind === 'group') {
       if (!ownerGroup) return;
 
@@ -150,7 +151,6 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
     }
   }, [target, ownerGroup, resolvedBlock, blockGroups, blockMetadata, categoryOptions]);
 
-  if (!target) return null;
   if (target.kind === 'group' && !ownerGroup) return null;
   if (target.kind === 'block' && !resolvedBlock) return null;
 
@@ -212,41 +212,13 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
   };
 
   return (
-    <div
-      className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {isGroupTarget ? (
-              <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
-            ) : (
-              <SlidersHorizontal className="w-4 h-4 text-blue-600 shrink-0" />
-            )}
-            <h3 className="text-sm font-bold text-slate-800 truncate">
-              {isGroupTarget ? '編輯圖塊群屬性' : '編輯圖塊屬性'}
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="關閉"
-            className="text-slate-400 hover:text-slate-700 p-0.5 rounded-lg hover:bg-slate-200/60 transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
+    <div className="space-y-3 text-xs">
+      {/* 群組繼承說明 */}
+      {isGroupTarget && ownerGroup && (
+        <div className="rounded-xl bg-indigo-50/90 border border-indigo-200/80 px-3 py-2 text-[11px] text-indigo-800 leading-relaxed">
+          群內全部 <strong className="font-mono">{ownerGroup.memberIds.length}</strong> 個圖塊將即時同步套用以下 4 項基礎屬性（變更即自動回存，個別圖塊日後仍可獨立微調）。
         </div>
-
-        <div className="p-4 space-y-3 text-xs max-h-[82vh] overflow-y-auto">
-          {/* 群組繼承說明 */}
-          {isGroupTarget && ownerGroup && (
-            <div className="rounded-xl bg-indigo-50/90 border border-indigo-200/80 px-3 py-2 text-[11px] text-indigo-800 leading-relaxed">
-              群內全部 <strong className="font-mono">{ownerGroup.memberIds.length}</strong> 個圖塊將即時同步套用以下 4 項基礎屬性（變更即自動回存，個別圖塊日後仍可獨立微調）。
-            </div>
-          )}
+      )}
           {!isGroupTarget && ownerGroup && (
             <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-1.5 text-[11px] text-slate-600 flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
@@ -398,6 +370,45 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
               4 項基礎屬性皆可自由填寫或留白；於貼圖區補齊規格與後 6 碼、完整集齊全部 6 項屬性時，系統自動判定為「<strong className="text-slate-700">新設零件</strong>」並計入材料表，其餘一律視為「<strong className="text-slate-700">既設</strong>」。
             </p>
           </div>
+    </div>
+  );
+}
+
+export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttributesModalProps) {
+  if (!target) return null;
+  const isGroupTarget = target.kind === 'group';
+
+  return (
+    <div
+      className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {isGroupTarget ? (
+              <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
+            ) : (
+              <SlidersHorizontal className="w-4 h-4 text-blue-600 shrink-0" />
+            )}
+            <h3 className="text-sm font-bold text-slate-800 truncate">
+              {isGroupTarget ? '編輯圖塊群屬性' : '編輯圖塊屬性'}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="關閉"
+            className="text-slate-400 hover:text-slate-700 p-0.5 rounded-lg hover:bg-slate-200/60 transition"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 max-h-[82vh] overflow-y-auto">
+          <BlockBasicAttributesForm target={target} onSaved={onSaved} />
         </div>
       </div>
     </div>
