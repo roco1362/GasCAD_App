@@ -1,8 +1,76 @@
-import { PX_PER_CM } from '../constants/canvas';
+import { PX_PER_CM, type DimensionUnit } from '../constants/canvas';
 import type { ScaleContext } from '../types/block';
 import type { CanvasElement } from '../types/element';
 
 const MIN_SCALE_UNIT = 0.0001;
+
+/** 管段最小實體長度（公尺）：1mm = 0.001m */
+export const MIN_PIPE_LENGTH_M = 0.001;
+/** 管段最大實體長度（公尺） */
+export const MAX_PIPE_LENGTH_M = 500;
+
+/** 依顯示單位回傳最小長度數值（統一對應實體 1mm） */
+export function getMinLengthForUnit(unit: DimensionUnit): number {
+  if (unit === 'mm') return 1;
+  if (unit === 'cm') return 0.1;
+  return MIN_PIPE_LENGTH_M;
+}
+
+/** 依顯示單位回傳輸入框 step 步進值（統一對應最小單位 1mm） */
+export function getStepForUnit(unit: DimensionUnit): number {
+  if (unit === 'mm') return 1;
+  if (unit === 'cm') return 0.1;
+  return 0.001;
+}
+
+/** 依顯示單位回傳統一單位標籤（mm / cm / M） */
+export function getDimensionUnitLabel(unit: DimensionUnit): string {
+  if (unit === 'mm') return 'mm';
+  if (unit === 'cm') return 'cm';
+  return 'M';
+}
+
+/** 公尺 → 指定顯示單位數值 */
+export function metersToUnitValue(meters: number, unit: DimensionUnit): number {
+  const safeM = Number.isFinite(meters) ? meters : 0;
+  if (unit === 'mm') return safeM * 1000;
+  if (unit === 'cm') return safeM * 100;
+  return safeM;
+}
+
+/** 指定顯示單位數值 → 公尺 */
+export function unitValueToMeters(value: number, unit: DimensionUnit): number {
+  const safe = Number.isFinite(value) ? value : 0;
+  if (unit === 'mm') return safe / 1000;
+  if (unit === 'cm') return safe / 100;
+  return safe;
+}
+
+/** 公尺 → 指定顯示單位格式化字串（最小精度 1mm） */
+export function formatMetersInUnit(meters: number, unit: DimensionUnit): string {
+  const safeM = Math.max(0, Number.isFinite(meters) ? meters : 0);
+  if (unit === 'mm') return String(Math.round(safeM * 1000));
+  if (unit === 'cm') return (Math.round(safeM * 1000) / 10).toFixed(1);
+  const roundedM = Math.round(safeM * 1000) / 1000;
+  // 若第三位小數（mm）非 0 顯示 3 位，否則顯示 2 位（例：0.005、0.05、1.20）
+  return Math.abs(roundedM * 100 - Math.round(roundedM * 100)) > 1e-6
+    ? roundedM.toFixed(3)
+    : roundedM.toFixed(2);
+}
+
+/** 公尺 → 完整數值＋單位字串（例：50 mm / 5.0 cm / 0.05 M） */
+export function formatMetersWithUnit(meters: number, unit: DimensionUnit): string {
+  return `${formatMetersInUnit(meters, unit)} ${getDimensionUnitLabel(unit)}`;
+}
+
+/** 將畫布 px 依比例尺與顯示單位格式化（最小精度 1mm） */
+export function formatPxInUnit(
+  px: number,
+  unit: DimensionUnit,
+  scaleCtx: ScaleContext
+): string {
+  return formatMetersInUnit(pxToMeters(px, scaleCtx), unit);
+}
 
 export function escXml(str: unknown): string {
   return String(str ?? '')
@@ -93,6 +161,6 @@ export function getPipeHalfPx(
 ): number {
   if (isThumb) return 32;
   if (el?.omitDraw) return 64;
-  const lenM = Math.max(0.05, Number(el?.lengthM) || 1.0);
+  const lenM = Math.max(MIN_PIPE_LENGTH_M, Number(el?.lengthM) || 1.0);
   return (lenM * getPxPerMeter(scaleCtx)) / 2;
 }

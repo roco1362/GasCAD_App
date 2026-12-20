@@ -2,7 +2,7 @@ import { PX_PER_MM, type DimensionUnit } from '../constants/canvas';
 import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
 import { getElementWorldBounds, getUnionBounds } from './geometry';
-import { pxToMeters } from './scale';
+import { formatMetersWithUnit, pxToMeters } from './scale';
 
 export type OrthoLockAxis = 'X' | 'Y';
 
@@ -125,14 +125,7 @@ export function formatOrthoDistance(
   unit: DimensionUnit = 'm'
 ): string {
   const safePx = Number.isFinite(distancePx) ? Math.abs(distancePx) : 0;
-  const meters = pxToMeters(safePx, scaleCtx);
-  if (unit === 'cm') {
-    return `${(meters * 100).toFixed(1)} cm`;
-  }
-  if (unit === 'mm') {
-    return `${Math.round(meters * 1000)} mm`;
-  }
-  return `${meters.toFixed(2)} m`;
+  return formatMetersWithUnit(pxToMeters(safePx, scaleCtx), unit);
 }
 
 /**

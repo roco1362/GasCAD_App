@@ -7,6 +7,7 @@ import {
   FILL_PATTERN_OPTIONS,
   FILL_SPACING_PRESETS,
   PX_PER_CM,
+  PX_PER_MM,
   resolveTextFontFamily,
   TEXT_DEFAULT_COLOR,
 } from '../../constants/canvas';
@@ -95,7 +96,7 @@ import {
   getPolygonShapeLabel,
   getPolygonSideLengthPx,
 } from '../../engine/polygon';
-import { escXml, pxToMeters } from '../../engine/scale';
+import { escXml, formatMetersWithUnit, MIN_PIPE_LENGTH_M, pxToMeters } from '../../engine/scale';
 import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
 import { getToolCursor } from '../../engine/toolCursors';
 import {
@@ -3707,12 +3708,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       const targetPt = snapRes.snap ? { x: snapRes.snap.x, y: snapRes.snap.y } : worldPt;
       const rawProj = (targetPt.x - fixedPt.x) * ux + (targetPt.y - fixedPt.y) * uy;
       const stepPx = 0.5 * PX_PER_CM;
+      const minStepPx = Math.min(stepPx, PX_PER_MM);
       const clampedPx = snapRes.snap
-        ? Math.max(stepPx, rawProj)
-        : Math.max(stepPx, Math.round(rawProj / stepPx) * stepPx);
+        ? Math.max(minStepPx, rawProj)
+        : rawProj < stepPx
+          ? Math.max(minStepPx, Math.round(rawProj / PX_PER_MM) * PX_PER_MM)
+          : Math.round(rawProj / stepPx) * stepPx;
       const newLenM = Math.max(
-        0.05,
-        Number(pxToMeters(clampedPx, sc).toFixed(snapRes.snap ? 4 : 2))
+        MIN_PIPE_LENGTH_M,
+        Number(pxToMeters(clampedPx, sc).toFixed(snapRes.snap ? 4 : 3))
       );
 
       if (!inter.historyPushed) {
@@ -3742,10 +3746,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
 
       inter.pipeMovedDownstreamIds = res.movedDownstreamIds;
+      const lenLabel = formatMetersWithUnit(newLenM, st.defaultDimUnit);
       setHudText(
         res.movedDownstreamIds.length > 0
-          ? `管長 ${newLenM.toFixed(2)} m（連動推移 ${res.movedDownstreamIds.length} 件）`
-          : `管長 ${newLenM.toFixed(2)} m`
+          ? `管長 ${lenLabel}（連動推移 ${res.movedDownstreamIds.length} 件）`
+          : `管長 ${lenLabel}`
       );
       return;
     }

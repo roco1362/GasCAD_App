@@ -10,7 +10,7 @@ import type {
 import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { ProjectPayload } from '../types/project';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
-import { getPipeHalfPx, metersToPx, pxToMeters } from './scale';
+import { getPipeHalfPx, metersToPx, MIN_PIPE_LENGTH_M, pxToMeters } from './scale';
 
 /** 取得單一物件之等比例縮放倍率（預設 1，安全夾限 0.1～10.0） */
 export function getElementScale(el: Pick<CanvasElement, 'scale'> | null | undefined): number {
@@ -232,7 +232,7 @@ export function getElementWorldBounds(
       const ny = ux;
       const midX = (cpA.x + cpB.x) / 2;
       const midY = (cpA.y + cpB.y) / 2;
-      const halfTarget = Math.max(6, metersToPx(Math.max(0.05, Number(el.lengthM) || 1), scaleCtx)) / 2;
+      const halfTarget = Math.max(6, metersToPx(Math.max(MIN_PIPE_LENGTH_M, Number(el.lengthM) || 1), scaleCtx)) / 2;
       const halfThick = def.customBounds ? Math.max(10, Math.min(def.customBounds.width, def.customBounds.height) / 2) : 10;
       const ax = midX - ux * halfTarget;
       const ay = midY - uy * halfTarget;

@@ -111,7 +111,19 @@ import {
   MAX_POLYGON_SIDES,
   MIN_POLYGON_SIDES,
 } from '../../engine/polygon';
-import { getPxPerMeter, metersToPx, pxToMeters } from '../../engine/scale';
+import {
+  formatMetersInUnit,
+  formatMetersWithUnit,
+  getDimensionUnitLabel,
+  getMinLengthForUnit,
+  getStepForUnit,
+  MAX_PIPE_LENGTH_M,
+  metersToPx,
+  metersToUnitValue,
+  MIN_PIPE_LENGTH_M,
+  pxToMeters,
+  unitValueToMeters,
+} from '../../engine/scale';
 import { worldToContainerPoint } from '../../engine/viewport';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -197,6 +209,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const showToast = useUiStore((s) => s.showToast);
   const isCanvasDraggingElement = useUiStore((s) => s.isCanvasDraggingElement);
   const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
+  const setDefaultDimUnit = useEditorStore((s) => s.setDefaultDimUnit);
   const defaultStrokeDashArray = useEditorStore((s) => s.strokeDashArray);
 
   const [dodgeSide, setDodgeSide] = useState<FloatingBarSide | null>(null);
@@ -412,15 +425,11 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   }, [singlePolygonEl]);
 
   const formatLineLengthValue = (px: number, unit: 'm' | 'cm' | 'mm'): string => {
-    if (unit === 'cm') return (px / PX_PER_CM).toFixed(2);
-    if (unit === 'mm') return ((px / PX_PER_CM) * 10).toFixed(1);
-    return pxToMeters(px, { scaleCm, scaleM }).toFixed(2);
+    return formatMetersInUnit(pxToMeters(px, { scaleCm, scaleM }), unit);
   };
 
   const lineLengthValueToPx = (val: number, unit: 'm' | 'cm' | 'mm'): number => {
-    if (unit === 'cm') return val * PX_PER_CM;
-    if (unit === 'mm') return (val / 10) * PX_PER_CM;
-    return metersToPx(val, { scaleCm, scaleM });
+    return metersToPx(unitValueToMeters(val, unit), { scaleCm, scaleM });
   };
 
   const getPolygonSideDisplayValue = (
@@ -471,7 +480,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     }
     if (leadElementForLength) {
       if (!pipeLenFocusedRef.current) {
-        setPipeLenDraft(Number(leadElementForLength.lengthM || 1).toFixed(2));
+        setPipeLenDraft(formatMetersInUnit(leadElementForLength.lengthM || 1, lineUnit));
       }
       if (!blockFontSizeFocusedRef.current) {
         setBlockFontSizeDraft(String(leadElementForLength.fontSize ?? 12.5));
@@ -1774,9 +1783,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     }
   };
 
-  const pxPerM = getPxPerMeter({ scaleCm, scaleM });
-  const singleLenCm = ((leadEl.lengthM || 1) * pxPerM) / PX_PER_CM;
-
   const hasStrokeDrawShape = selectedElements.some((el) => {
     if (el.defId === 'draw_text' || el.defId === 'draw_fill_region') return false;
     const def = getDefById(el.defId, customBlocks);
@@ -2085,7 +2091,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     rectWFocusedRef.current = false;
     rectHFocusedRef.current = false;
     circleRFocusedRef.current = false;
+    pipeLenFocusedRef.current = false;
     setLineUnit(nextUnit);
+    setDefaultDimUnit(nextUnit);
+    if (leadElementForLength) {
+      setPipeLenDraft(formatMetersInUnit(leadElementForLength.lengthM || 1, nextUnit));
+    }
     if (drawLineMetrics) {
       setLineLengthDraft(formatLineLengthValue(drawLineMetrics.lengthPx, nextUnit));
     }
@@ -2399,23 +2410,28 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const commitPipeLenDraft = () => {
     if (!singleResizablePipeInfo || allLocked) return;
     const val = parseFloat(pipeLenDraft);
+    const currentM = singleResizablePipeInfo.el.lengthM || 1;
     if (!Number.isFinite(val) || val <= 0) {
-      setPipeLenDraft(Number(singleResizablePipeInfo.el.lengthM || 1).toFixed(2));
+      setPipeLenDraft(formatMetersInUnit(currentM, lineUnit));
       return;
     }
-    const clamped = Math.min(500, Math.max(0.05, Number(val.toFixed(2))));
-    setPipeLenDraft(clamped.toFixed(2));
-    if (Math.abs(clamped - (singleResizablePipeInfo.el.lengthM || 1)) < 0.005) return;
+    const rawM = unitValueToMeters(val, lineUnit);
+    const clampedM = Math.min(
+      MAX_PIPE_LENGTH_M,
+      Math.max(MIN_PIPE_LENGTH_M, Math.round(rawM * 1000) / 1000)
+    );
+    setPipeLenDraft(formatMetersInUnit(clampedM, lineUnit));
+    if (Math.abs(clampedM - currentM) < 0.0005) return;
     const res = resizePipeElementWithTopology(
       singleResizablePipeInfo.el.id,
-      clamped,
+      clampedM,
       { recordHistory: true },
       customBlocks,
       blockMetadata
     );
     if (!res.ok && res.reason === 'CLOSED_LOOP') {
       showToast('偵測到封閉迴路，無法自動推移下游管線，請先拆開迴路其中一個接點');
-      setPipeLenDraft(Number(singleResizablePipeInfo.el.lengthM || 1).toFixed(2));
+      setPipeLenDraft(formatMetersInUnit(currentM, lineUnit));
     }
   };
 
@@ -3100,7 +3116,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         {canQuickEditPipeLength && singleResizablePipeInfo && (
           <div className="flex items-center gap-1 shrink-0">
             <div
-              data-tooltip={`變更管長 (M) — 固定 ${singleResizablePipeInfo.fixedEndIndex === 0 ? 'A 端' : 'B 端'}、連動推移下游`}
+              data-tooltip={`變更管長 (${getDimensionUnitLabel(lineUnit)}) — 固定 ${singleResizablePipeInfo.fixedEndIndex === 0 ? 'A 端' : 'B 端'}、連動推移下游（最小 1mm）`}
               data-tooltip-pos="top"
               className={`flex items-center h-[34px] rounded-lg border px-1 gap-0.5 shrink-0 transition ${
                 allLocked
@@ -3111,9 +3127,9 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               <input
                 type="number"
                 inputMode="decimal"
-                step={0.1}
-                min={0.05}
-                max={500}
+                step={getStepForUnit(lineUnit)}
+                min={getMinLengthForUnit(lineUnit)}
+                max={metersToUnitValue(MAX_PIPE_LENGTH_M, lineUnit)}
                 disabled={allLocked}
                 value={pipeLenDraft}
                 onFocus={(e) => {
@@ -3135,15 +3151,25 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
                     pipeLenFocusedRef.current = false;
-                    setPipeLenDraft(Number(leadEl.lengthM || 1).toFixed(2));
+                    setPipeLenDraft(formatMetersInUnit(leadEl.lengthM || 1, lineUnit));
                     e.currentTarget.blur();
                   }
                 }}
                 onChange={(e) => handlePipeLenChange(e.target.value)}
-                aria-label="變更管長（公尺）"
+                aria-label={`變更管長（${getDimensionUnitLabel(lineUnit)}）`}
                 className="w-[46px] bg-transparent text-xs font-mono font-semibold text-slate-800 text-right focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               />
-              <span className="px-1 text-[10px] font-mono font-bold text-blue-600">M</span>
+              <button
+                type="button"
+                disabled={allLocked}
+                onClick={cycleLineUnit}
+                data-tooltip="點擊切換預設單位（mm / cm / M）"
+                data-tooltip-pos="top"
+                aria-label={`目前單位 ${getDimensionUnitLabel(lineUnit)}，點擊切換單位`}
+                className="px-1 py-0.5 rounded text-[10px] font-mono font-bold text-blue-600 hover:bg-blue-100/80 disabled:opacity-40 transition"
+              >
+                {getDimensionUnitLabel(lineUnit)}
+              </button>
             </div>
             {singleResizablePipeInfo.canToggleAnchor && (
               <button
@@ -5389,48 +5415,79 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                     </div>
                   )}
 
-                  {/* 管長(M)（僅單選可伸縮管段顯示，不含固定 A/B 與位移旋轉控制） */}
-                  {!isMultiBatch && singleResizablePipeInfo && (
-                    <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/85 px-2.5 py-2 rounded-xl border border-slate-200/80">
-                      <span className="text-[11px] font-semibold text-slate-600">管長(M)</span>
-                      <input
-                        type="number"
-                        step={0.05}
-                        min={0.05}
-                        max={500}
-                        disabled={allLocked}
-                        value={pipeLenDraft}
-                        onFocus={(e) => {
-                          pipeLenFocusedRef.current = true;
-                          e.currentTarget.select();
-                        }}
-                        onBlur={() => {
-                          if (!pipeLenFocusedRef.current) return;
-                          pipeLenFocusedRef.current = false;
-                          commitPipeLenDraft();
-                        }}
-                        onKeyDown={(e) => {
-                          e.stopPropagation();
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            pipeLenFocusedRef.current = false;
-                            commitPipeLenDraft();
-                            e.currentTarget.blur();
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault();
-                            pipeLenFocusedRef.current = false;
-                            setPipeLenDraft(Number(singleResizablePipeInfo.el.lengthM || 1).toFixed(2));
-                            e.currentTarget.blur();
-                          }
-                        }}
-                        onChange={(e) => handlePipeLenChange(e.target.value)}
-                        className="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center"
-                      />
-                      <span className="text-[10.5px] font-mono text-blue-700 font-semibold">
-                        {`${singleLenCm.toFixed(1)}cm`}
-                      </span>
-                    </div>
-                  )}
+                  {/* 管長（跟隨預設單位 mm / cm / M，最小 1mm） */}
+                  {!isMultiBatch && singleResizablePipeInfo && (() => {
+                    const curM = singleResizablePipeInfo.el.lengthM || 1;
+                    const unitLabel = getDimensionUnitLabel(lineUnit);
+                    const altReadout =
+                      lineUnit === 'mm'
+                        ? `= ${formatMetersWithUnit(curM, 'cm')} · ${formatMetersWithUnit(curM, 'm')}`
+                        : lineUnit === 'cm'
+                          ? `= ${formatMetersWithUnit(curM, 'mm')} · ${formatMetersWithUnit(curM, 'm')}`
+                          : `= ${formatMetersWithUnit(curM, 'cm')} · ${formatMetersWithUnit(curM, 'mm')}`;
+                    return (
+                      <div className="space-y-1.5 bg-slate-50/85 px-2.5 py-2 rounded-xl border border-slate-200/80">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-slate-600">
+                            管長({unitLabel})
+                          </span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step={getStepForUnit(lineUnit)}
+                            min={getMinLengthForUnit(lineUnit)}
+                            max={metersToUnitValue(MAX_PIPE_LENGTH_M, lineUnit)}
+                            disabled={allLocked}
+                            value={pipeLenDraft}
+                            onFocus={(e) => {
+                              pipeLenFocusedRef.current = true;
+                              e.currentTarget.select();
+                            }}
+                            onBlur={() => {
+                              if (!pipeLenFocusedRef.current) return;
+                              pipeLenFocusedRef.current = false;
+                              commitPipeLenDraft();
+                            }}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                pipeLenFocusedRef.current = false;
+                                commitPipeLenDraft();
+                                e.currentTarget.blur();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                pipeLenFocusedRef.current = false;
+                                setPipeLenDraft(formatMetersInUnit(curM, lineUnit));
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            onChange={(e) => handlePipeLenChange(e.target.value)}
+                            aria-label={`管長（${unitLabel}）`}
+                            className="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center"
+                          />
+                          <div className="flex items-center rounded-md border border-slate-200 bg-white p-0.5 ml-auto">
+                            {(['m', 'cm', 'mm'] as const).map((u) => (
+                              <button
+                                key={u}
+                                type="button"
+                                disabled={allLocked}
+                                onClick={() => selectLineUnit(u)}
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold transition ${
+                                  lineUnit === u
+                                    ? 'bg-blue-600 text-white'
+                                    : 'text-slate-500 hover:bg-slate-100'
+                                }`}
+                              >
+                                {getDimensionUnitLabel(u)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500">{altReadout}</div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
