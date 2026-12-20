@@ -6,8 +6,10 @@ import {
   RotateCcw,
   RotateCw,
   Save,
+  SlidersHorizontal,
   Tag,
   Trash2,
+  Type,
   X,
   ZoomIn,
   ZoomOut,
@@ -23,7 +25,11 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
-import { BlockBasicAttributesForm } from './BlockAttributesModal';
+import {
+  BlockBasicAttributesForm,
+  BlockObjectAttributesForm,
+  BlockTextAttributesForm,
+} from './BlockAttributesModal';
 import {
   extractBlockEditorGeometryPoints,
   type BlockGeometrySnapPoint,
@@ -163,7 +169,7 @@ export function BlockConnectionEditorModal({
     return extractBlockEditorGeometryPoints(resolvedBlock, { scaleCm: 1, scaleM: 1 });
   }, [resolvedBlock]);
 
-  const [activeTab, setActiveTab] = useState<'attributes' | 'connections'>('attributes');
+  const [activeTab, setActiveTab] = useState<'attributes' | 'object' | 'text' | 'connections'>('attributes');
   const [blockNameInput, setBlockNameInput] = useState('');
   const [blockCategoryInput, setBlockCategoryInput] = useState<Exclude<LibraryCategoryId, 'FAVORITES'>>('PE');
 
@@ -1124,33 +1130,59 @@ export function BlockConnectionEditorModal({
           </button>
         </div>
 
-        {/* 雙分頁標籤列（基本屬性放第一頁） */}
+        {/* 四分頁標籤列（基本屬性 / 物件屬性 / 文字屬性 / 吸附設定） */}
         <div className="px-4 py-2 border-b border-slate-200 bg-white shrink-0">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80">
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80">
             <button
               type="button"
               onClick={() => setActiveTab('attributes')}
               aria-selected={activeTab === 'attributes'}
-              className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+              className={`py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
                 activeTab === 'attributes'
                   ? 'bg-white text-blue-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-800'
               }`}
             >
-              <Tag className="w-3.5 h-3.5" />
+              <Tag className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
               <span>基本屬性</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('object')}
+              aria-selected={activeTab === 'object'}
+              className={`py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                activeTab === 'object'
+                  ? 'bg-white text-indigo-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
+              <span>物件屬性</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('text')}
+              aria-selected={activeTab === 'text'}
+              className={`py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                activeTab === 'text'
+                  ? 'bg-white text-amber-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              <Type className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
+              <span>文字屬性</span>
             </button>
             <button
               type="button"
               onClick={handleSelectConnectionsTab}
               aria-selected={activeTab === 'connections'}
-              className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+              className={`py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
                 activeTab === 'connections'
                   ? 'bg-white text-emerald-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-800'
               }`}
             >
-              <Crosshair className="w-3.5 h-3.5" />
+              <Crosshair className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
               <span>吸附設定</span>
             </button>
           </div>
@@ -1162,6 +1194,14 @@ export function BlockConnectionEditorModal({
               target={{ kind: 'block', defId: resolvedBlock.id }}
               onSaved={onSaved}
             />
+          </div>
+        ) : activeTab === 'object' ? (
+          <div className="p-4 overflow-y-auto flex-1">
+            <BlockObjectAttributesForm defId={resolvedBlock.id} onSaved={onSaved} />
+          </div>
+        ) : activeTab === 'text' ? (
+          <div className="p-4 overflow-y-auto flex-1">
+            <BlockTextAttributesForm defId={resolvedBlock.id} onSaved={onSaved} />
           </div>
         ) : (
         <>

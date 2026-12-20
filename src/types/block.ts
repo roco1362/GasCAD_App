@@ -107,6 +107,22 @@ export interface BlockAttributesConfig {
   isResizablePipe?: boolean;
   /** 圖塊預設旋轉角度（度，覆寫 BlockDef.defaultAngle） */
   defaultAngle?: number;
+  /** 圖塊預設線粗（px） */
+  defaultStrokeWidth?: number;
+  /** 圖塊預設管長（M，僅可伸縮管段使用） */
+  defaultLengthM?: number;
+  /** 圖塊預設標註文字 */
+  defaultText?: string;
+  /** 圖塊置入時是否預設顯示標註文字 */
+  defaultShowLabel?: boolean;
+  /** 圖塊預設標註方向（沿線平行 / 水平） */
+  defaultLabelOrientation?: 'parallel' | 'horizontal';
+  /** 圖塊預設文字大小（px） */
+  defaultFontSize?: number;
+  /** 圖塊預設字體 ID */
+  defaultFontFamily?: string;
+  /** 圖塊預設文字粗細 */
+  defaultFontWeight?: number;
 }
 
 export interface BlockDef {
@@ -132,8 +148,14 @@ export interface BlockDef {
   measureMode?: BlockMeasureMode;
   defaultLengthM?: number;
   defaultAngle?: number;
+  defaultStrokeWidth?: number;
   defaultOmit?: boolean;
   defaultText?: string;
+  defaultShowLabel?: boolean;
+  defaultLabelOrientation?: 'parallel' | 'horizontal';
+  defaultFontSize?: number;
+  defaultFontFamily?: string;
+  defaultFontWeight?: number;
   /** @deprecated 舊版內建端點定義，畫布吸附改採自製 connectionPoints */
   ports?: Point[];
   /** 自製接續點清單（相對於圖塊本地座標系） */

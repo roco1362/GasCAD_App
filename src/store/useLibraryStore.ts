@@ -200,6 +200,22 @@ export function resolveEffectiveBlockDef(
     material: meta?.material !== undefined ? meta.material : base.material,
     defaultColor: resolvedDefaultColor,
     defaultAngle: meta?.defaultAngle !== undefined ? meta.defaultAngle : base.defaultAngle,
+    defaultStrokeWidth:
+      meta?.defaultStrokeWidth !== undefined ? meta.defaultStrokeWidth : base.defaultStrokeWidth,
+    defaultLengthM: meta?.defaultLengthM !== undefined ? meta.defaultLengthM : base.defaultLengthM,
+    defaultText: meta?.defaultText !== undefined ? meta.defaultText : base.defaultText,
+    defaultShowLabel:
+      meta?.defaultShowLabel !== undefined ? meta.defaultShowLabel : base.defaultShowLabel,
+    defaultLabelOrientation:
+      meta?.defaultLabelOrientation !== undefined
+        ? meta.defaultLabelOrientation
+        : base.defaultLabelOrientation,
+    defaultFontSize:
+      meta?.defaultFontSize !== undefined ? meta.defaultFontSize : base.defaultFontSize,
+    defaultFontFamily:
+      meta?.defaultFontFamily !== undefined ? meta.defaultFontFamily : base.defaultFontFamily,
+    defaultFontWeight:
+      meta?.defaultFontWeight !== undefined ? meta.defaultFontWeight : base.defaultFontWeight,
     measureMode: resolvedMeasureMode,
     connectionPoints: resolvedConnectionPoints,
     isResizablePipe: resolvedIsResizablePipe,

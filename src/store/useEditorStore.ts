@@ -1762,9 +1762,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const def = getDefById(defId, customBlocks);
     const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
     const isResizable = isBlockResizablePipe(def, blockMetadata);
+    const metaDefaults = blockMetadata[defId];
     const defaultLenM = isResizable
-      ? getInitialPipeLengthM(def, scaleCtx, blockMetadata)
-      : def?.defaultLengthM || 1.0;
+      ? metaDefaults?.defaultLengthM !== undefined
+        ? metaDefaults.defaultLengthM
+        : getInitialPipeLengthM(def, scaleCtx, blockMetadata)
+      : metaDefaults?.defaultLengthM ?? def?.defaultLengthM ?? 1.0;
     const resolvedLengthM = extra.lengthM !== undefined ? extra.lengthM : defaultLenM;
     const isDrawMode = s.workspaceMode === 'DRAW';
     const resolvedCps = getEffectiveConnectionPoints(def, blockMetadata);
@@ -1785,6 +1788,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const id = `el_${s.nextId}`;
     const rawAngle = extra.angle !== undefined ? extra.angle : def?.defaultAngle || 0;
+    const resolvedDefaultText =
+      metaDefaults?.defaultText !== undefined ? metaDefaults.defaultText : def?.defaultText || '';
+    const resolvedShowLabel =
+      extra.showLabel !== undefined
+        ? extra.showLabel
+        : defId === 'draw_text'
+          ? true
+          : metaDefaults?.defaultShowLabel ?? def?.defaultShowLabel ?? false;
+    const resolvedLabelOrientation =
+      extra.labelOrientation !== undefined
+        ? extra.labelOrientation
+        : metaDefaults?.defaultLabelOrientation ?? def?.defaultLabelOrientation;
     const el: CanvasElement = {
       id,
       defId,
@@ -1803,14 +1818,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         ? def?.isDrawShape || defId === 'draw_text'
           ? extra.customText !== undefined
             ? extra.customText
-            : def?.defaultText || ''
-          : def?.defaultText || ''
+            : resolvedDefaultText
+          : resolvedDefaultText
         : extra.customText !== undefined
           ? extra.customText
-          : def?.defaultText || '',
+          : resolvedDefaultText,
       isLabelManuallyEdited: Boolean(extra.isLabelManuallyEdited),
-      // 圖塊區貼上圖塊後文字屬性預設隱藏（僅獨立文字工具 draw_text 預設顯示）
-      showLabel: extra.showLabel !== undefined ? extra.showLabel : defId === 'draw_text',
+      // 圖塊區貼上圖塊後依圖塊預設顯示設定（預設隱藏，僅獨立文字工具 draw_text 預設顯示）
+      showLabel: resolvedShowLabel,
+      ...(resolvedLabelOrientation ? { labelOrientation: resolvedLabelOrientation } : {}),
       labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
       pipeLabelLength: isDrawMode ? undefined : extra.pipeLabelLength,
       x1: extra.x1,
@@ -1824,13 +1840,28 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       r: extra.r,
       sides: extra.sides,
       points: extra.points,
-      strokeColor: extra.strokeColor,
-      strokeWidth: extra.strokeWidth,
+      strokeColor:
+        extra.strokeColor !== undefined
+          ? extra.strokeColor
+          : metaDefaults?.defaultColor ?? def?.defaultColor,
+      strokeWidth:
+        extra.strokeWidth !== undefined
+          ? extra.strokeWidth
+          : metaDefaults?.defaultStrokeWidth ?? def?.defaultStrokeWidth,
       strokeDash: extra.strokeDash,
       strokeDashArray: extra.strokeDashArray,
-      fontSize: extra.fontSize,
-      fontFamily: extra.fontFamily,
-      fontWeight: extra.fontWeight,
+      fontSize:
+        extra.fontSize !== undefined
+          ? extra.fontSize
+          : metaDefaults?.defaultFontSize ?? def?.defaultFontSize,
+      fontFamily:
+        extra.fontFamily !== undefined
+          ? extra.fontFamily
+          : metaDefaults?.defaultFontFamily ?? def?.defaultFontFamily,
+      fontWeight:
+        extra.fontWeight !== undefined
+          ? extra.fontWeight
+          : metaDefaults?.defaultFontWeight ?? def?.defaultFontWeight,
       fillContours: extra.fillContours,
       fillPattern: extra.fillPattern,
       fillSpacing: extra.fillSpacing,
