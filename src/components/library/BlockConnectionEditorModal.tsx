@@ -6,6 +6,7 @@ import {
   RotateCcw,
   RotateCw,
   Save,
+  Tag,
   Trash2,
   X,
   ZoomIn,
@@ -22,6 +23,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
+import { BlockBasicAttributesForm } from './BlockAttributesModal';
 import {
   extractBlockEditorGeometryPoints,
   type BlockGeometrySnapPoint,
@@ -161,8 +163,26 @@ export function BlockConnectionEditorModal({
     return extractBlockEditorGeometryPoints(resolvedBlock, { scaleCm: 1, scaleM: 1 });
   }, [resolvedBlock]);
 
+  const [activeTab, setActiveTab] = useState<'attributes' | 'connections'>('attributes');
   const [blockNameInput, setBlockNameInput] = useState('');
   const [blockCategoryInput, setBlockCategoryInput] = useState<Exclude<LibraryCategoryId, 'FAVORITES'>>('PE');
+
+  useEffect(() => {
+    if (defId) {
+      setActiveTab('attributes');
+    }
+  }, [defId]);
+
+  const handleSelectConnectionsTab = () => {
+    if (resolvedBlock) {
+      setBlockNameInput(resolvedBlock.name || '');
+      const cat = resolvedBlock.category;
+      if (cat && cat !== '_DRAW_' && cat !== 'FAVORITES') {
+        setBlockCategoryInput(cat as Exclude<LibraryCategoryId, 'FAVORITES'>);
+      }
+    }
+    setActiveTab('connections');
+  };
   const [points, setPoints] = useState<ConnectionPoint[]>([]);
   const [isResizablePipe, setIsResizablePipe] = useState(false);
   const [blockAngle, setBlockAngle] = useState(0);
@@ -1104,6 +1124,47 @@ export function BlockConnectionEditorModal({
           </button>
         </div>
 
+        {/* 雙分頁標籤列（基本屬性放第一頁） */}
+        <div className="px-4 py-2 border-b border-slate-200 bg-white shrink-0">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setActiveTab('attributes')}
+              aria-selected={activeTab === 'attributes'}
+              className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                activeTab === 'attributes'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5" />
+              <span>基本屬性</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSelectConnectionsTab}
+              aria-selected={activeTab === 'connections'}
+              className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                activeTab === 'connections'
+                  ? 'bg-white text-emerald-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              <span>吸附設定</span>
+            </button>
+          </div>
+        </div>
+
+        {activeTab === 'attributes' ? (
+          <div className="p-4 overflow-y-auto flex-1">
+            <BlockBasicAttributesForm
+              target={{ kind: 'block', defId: resolvedBlock.id }}
+              onSaved={onSaved}
+            />
+          </div>
+        ) : (
+        <>
         {/* 名稱與分類快速編輯列 */}
         <div className="px-4 py-2 border-b border-slate-200 bg-slate-50/60 flex flex-wrap items-center gap-2 text-xs">
           <label className="flex items-center gap-1.5 flex-1 min-w-[160px]">
@@ -2258,6 +2319,8 @@ export function BlockConnectionEditorModal({
             </button>
           </div>
         </div>
+        </>
+        )}
       </div>
     </div>
   );
