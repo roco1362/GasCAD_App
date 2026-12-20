@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { useEditorStore } from '../store/useEditorStore';
 import type { CanvasElement } from '../types/element';
 import { buildMarqueeRect, selectElementsByLasso, selectElementsByMarquee } from './marquee';
 
@@ -66,5 +67,17 @@ describe('AutoCAD 雙向框選', () => {
     ];
     const hits = selectElementsByLasso([targetA, targetB, bypassLine], concaveLasso, scaleCtx);
     expect(hits).toEqual(['target_a', 'target_b']);
+  });
+
+  it('useEditorStore 選取子模式預設為框選 (RECT)，並可在框選與套索 (LASSO) 間切換且切換工具時保留記憶', () => {
+    expect(useEditorStore.getState().selectMode).toBe('RECT');
+    useEditorStore.getState().setSelectMode('LASSO');
+    expect(useEditorStore.getState().selectMode).toBe('LASSO');
+    // 切換繪圖工具後自動切回 SELECT 時，仍保留上次選擇的套索模式
+    useEditorStore.getState().setActiveTool('LINE');
+    useEditorStore.getState().setActiveTool('SELECT');
+    expect(useEditorStore.getState().selectMode).toBe('LASSO');
+    useEditorStore.getState().setSelectMode('RECT');
+    expect(useEditorStore.getState().selectMode).toBe('RECT');
   });
 });
