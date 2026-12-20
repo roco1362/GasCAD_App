@@ -501,14 +501,52 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       setRowDropIndex(null);
     }, [libraryPanelOpen]);
 
-    /** 判定拖曳懸停在右側清單時：卡片上下 24% 為排序插入，中間 52% 為重疊合併成圖塊群 */
+    /** 判定拖曳懸停在圖塊清單時：電腦版直列依 Y 軸、手機底部 Dock 橫列依 X 軸（兩側 24% 為排序插入，中間 52% 為重疊合併成圖塊群） */
     const computeListDropIntent = (
+      clientX: number,
       clientY: number,
       drag: { entryId: string; defId: string; sourceGroupId?: string } | null
     ): { mode: 'merge'; targetEntryId: string } | { mode: 'reorder'; index: number } => {
       const list = listRef.current;
       if (!list) return { mode: 'reorder', index: visibleEntries.length };
       const cards = Array.from(list.querySelectorAll<HTMLElement>('[data-lib-card-id]'));
+
+      if (isMobileDock) {
+        for (let i = 0; i < cards.length; i++) {
+          const cardEl = cards[i];
+          const cr = cardEl.getBoundingClientRect();
+          if (clientX < cr.left) {
+            return { mode: 'reorder', index: i };
+          }
+          if (clientX <= cr.right) {
+            // 常用區不設圖塊群：一律只做左右排序／讓位插入
+            if (!allowBlockGroups) {
+              return { mode: 'reorder', index: clientX < cr.left + cr.width / 2 ? i : i + 1 };
+            }
+
+            const cardId = cardEl.getAttribute('data-lib-card-id') || '';
+            const relX = (clientX - cr.left) / Math.max(cr.width, 1);
+
+            if (relX < 0.24) {
+              return { mode: 'reorder', index: i };
+            }
+            if (relX > 0.76) {
+              return { mode: 'reorder', index: i + 1 };
+            }
+
+            // 中央 52% 熱區：排除拖到自身或拖回原本所屬同一個圖塊群
+            const isSelf =
+              drag &&
+              (cardId === drag.entryId ||
+                (drag.sourceGroupId && cardId === drag.sourceGroupId));
+            if (!isSelf && cardId) {
+              return { mode: 'merge', targetEntryId: cardId };
+            }
+            return { mode: 'reorder', index: i };
+          }
+        }
+        return { mode: 'reorder', index: cards.length };
+      }
 
       for (let i = 0; i < cards.length; i++) {
         const cardEl = cards[i];
@@ -564,14 +602,14 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
         }
       }
 
-      // 2. 否則檢查是否在右側圖塊欄範圍內：中央重疊直接併成群、上下縫隙插入獨立圖塊
+      // 2. 否則檢查是否在圖塊欄範圍內：中央重疊直接併成群、兩側縫隙插入獨立圖塊
       const panel = panelRef.current;
       if (!panel) return null;
       const rect = panel.getBoundingClientRect();
       if (clientX < rect.left - 8 || clientX > rect.right + 8 || clientY < rect.top || clientY > rect.bottom) {
         return null;
       }
-      const intent = computeListDropIntent(clientY, null);
+      const intent = computeListDropIntent(clientX, clientY, null);
       if (intent.mode === 'merge') {
         return { mode: 'merge', targetEntryId: intent.targetEntryId };
       }
@@ -624,7 +662,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
 
-      const intent = computeListDropIntent(e.clientY, draggingState);
+      const intent = computeListDropIntent(e.clientX, e.clientY, draggingState);
       if (intent.mode === 'merge') {
         setMergeTargetEntryId(intent.targetEntryId);
         setReorderDropIndex(null);
@@ -662,7 +700,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       e.preventDefault();
       e.stopPropagation();
 
-      const intent = computeListDropIntent(e.clientY, draggingState);
+      const intent = computeListDropIntent(e.clientX, e.clientY, draggingState);
       setDraggingState(null);
       setReorderDropIndex(null);
       setMergeTargetEntryId(null);
@@ -852,14 +890,16 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     const isGroup = entry.kind === 'group';
                     const isDraggedBlock = mobileBlockDrag?.entryId === entry.entryId;
                     const showInsertBefore =
-                      mobileBlockDrag?.mode === 'reorder' &&
-                      mobileBlockDrag.insertIndex === idx &&
-                      mobileBlockDrag.entryId !== entry.entryId;
+                      (mobileBlockDrag?.mode === 'reorder' &&
+                        mobileBlockDrag.insertIndex === idx &&
+                        mobileBlockDrag.entryId !== entry.entryId) ||
+                      canvasDropIndex === idx;
                     const showInsertAfterLast =
-                      mobileBlockDrag?.mode === 'reorder' &&
                       idx === visibleEntries.length - 1 &&
-                      mobileBlockDrag.insertIndex === visibleEntries.length &&
-                      mobileBlockDrag.entryId !== entry.entryId;
+                      ((mobileBlockDrag?.mode === 'reorder' &&
+                        mobileBlockDrag.insertIndex === visibleEntries.length &&
+                        mobileBlockDrag.entryId !== entry.entryId) ||
+                        canvasDropIndex === visibleEntries.length);
                     return (
                       <Fragment key={entry.entryId}>
                         {showInsertBefore && (
