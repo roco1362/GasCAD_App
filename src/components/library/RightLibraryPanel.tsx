@@ -9,13 +9,11 @@ import {
   GripVertical,
   Layers,
   LogOut,
-  PanelLeftOpen,
   Plus,
   RefreshCw,
   SlidersHorizontal,
   Star,
   Trash2,
-  Ungroup,
   Upload,
 } from 'lucide-react';
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
@@ -121,7 +119,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const deleteBlock = useLibraryStore((s) => s.deleteBlock);
     const mergeIntoGroup = useLibraryStore((s) => s.mergeIntoGroup);
     const removeBlockFromGroup = useLibraryStore((s) => s.removeBlockFromGroup);
-    const dissolveGroup = useLibraryStore((s) => s.dissolveGroup);
     const reorderGroupMember = useLibraryStore((s) => s.reorderGroupMember);
     const setGroupCoverBlock = useLibraryStore((s) => s.setGroupCoverBlock);
     const getVisibleEntries = useLibraryStore((s) => s.getVisibleEntries);
@@ -1639,72 +1636,13 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 <button
                   type="button"
                   onClick={() => {
-                    openExpandedRowForGroup(contextMenu.groupId, contextMenu.cardTop);
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-2.5 py-1.5 text-left text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5 font-medium"
-                >
-                  <PanelLeftOpen className="w-3.5 h-3.5 shrink-0" />
-                  <span>展開列圖塊（全部 {contextMenu.count} 個）</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
                     setAttrModalTarget({ kind: 'group', groupId: contextMenu.groupId });
                     setContextMenu(null);
                   }}
                   className="w-full px-2.5 py-1.5 text-left text-blue-700 hover:bg-blue-50 flex items-center gap-1.5 font-medium"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                  <span>編輯圖塊群屬性</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConnectionEditorDefId(contextMenu.coverDefId);
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-2.5 py-1.5 text-left text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5 font-medium"
-                >
-                  <Crosshair className="w-3.5 h-3.5 shrink-0" />
-                  <span>設定封面圖塊接續點</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAttrModalTarget({ kind: 'block', defId: contextMenu.coverDefId });
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-2.5 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 font-medium"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-slate-500" />
-                  <span>微調封面圖塊屬性</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    dissolveGroup(contextMenu.groupId);
-                    setExpandedGroup(null);
-                    showToast('已解散此圖塊群');
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-2.5 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 font-medium"
-                >
-                  <Ungroup className="w-3.5 h-3.5 shrink-0" />
-                  <span>解散此圖塊群</span>
-                </button>
-                <div className="my-1 border-t border-slate-100" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    deleteBlock(contextMenu.coverDefId);
-                    showToast(`已刪除圖塊「${contextMenu.coverName}」`);
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-2.5 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 font-medium"
-                >
-                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>刪除封面圖塊</span>
+                  <span>圖塊群屬性</span>
                 </button>
               </>
             )}
