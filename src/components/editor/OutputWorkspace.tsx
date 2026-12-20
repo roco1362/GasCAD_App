@@ -46,6 +46,7 @@ import {
   computeMapPhotoDrawSize,
   computeOutputArtworkPinch,
   computeOutputArtworkWheelZoom,
+  computeOutputViewWheelZoom,
   getAvailableOutputTemplates,
   getMapInsetMaskClipRect,
   getMapInsetMaskSizeCm,
@@ -156,6 +157,10 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   // 預覽視窗縮放與平移狀態（獨立於貼圖作品與地圖相片偏移）
   const [viewZoom, setViewZoom] = useState(0.62);
   const [viewPan, setViewPan] = useState({ x: 0, y: 0 });
+  const viewZoomRef = useRef(viewZoom);
+  viewZoomRef.current = viewZoom;
+  const viewPanRef = useRef(viewPan);
+  viewPanRef.current = viewPan;
 
   useEffect(() => {
     setOutputViewZoom(viewZoom);
@@ -365,8 +370,10 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     if (rect.width <= 0 || rect.height <= 0) return;
     const zx = (rect.width - 72) / paper.width;
     const zy = (rect.height - 96) / paper.height;
-    const nextZoom = Math.min(1.25, Math.max(0.22, Math.min(zx, zy)));
-    setViewZoom(Number(nextZoom.toFixed(3)));
+    const nextZoom = Number(Math.min(1.25, Math.max(0.22, Math.min(zx, zy))).toFixed(3));
+    viewZoomRef.current = nextZoom;
+    viewPanRef.current = { x: 0, y: 0 };
+    setViewZoom(nextZoom);
     setViewPan({ x: 0, y: 0 });
   }, [paper.width, paper.height]);
 
@@ -381,7 +388,18 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     () => ({
       fitPaperToPreview,
       zoomByStep: (factor: number) => {
-        setViewZoom((z) => Number(Math.min(2.4, Math.max(0.18, z * factor)).toFixed(3)));
+        const nextView = computeOutputViewWheelZoom(
+          viewZoomRef.current,
+          viewPanRef.current.x,
+          viewPanRef.current.y,
+          0,
+          0,
+          factor
+        );
+        viewZoomRef.current = nextView.viewZoom;
+        viewPanRef.current = { x: nextView.viewPanX, y: nextView.viewPanY };
+        setViewZoom(nextView.viewZoom);
+        setViewPan({ x: nextView.viewPanX, y: nextView.viewPanY });
       },
       openMapFilePicker: () => {
         mapFileInputRef.current?.click();
@@ -436,7 +454,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   const mapClipRectRef = useRef(mapClipRect);
   mapClipRectRef.current = mapClipRect;
 
-  // 滑鼠滾輪與 iOS 系統手勢阻擋（地圖小遮罩／主遮罩啟用時縮放對應畫布，否則縮放預覽紙張）
+  // 滑鼠滾輪與 iOS 系統手勢阻擋（地圖小遮罩／主遮罩啟用時縮放對應畫布，否則以滑鼠游標為中心縮放預覽紙張）
   useEffect(() => {
     const container = previewContainerRef.current;
     if (!container) return;
@@ -523,7 +541,21 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
         );
         useEditorStore.getState().updateOutputConfig(next);
       } else {
-        setViewZoom((z) => Number(Math.min(2.4, Math.max(0.18, z * factor)).toFixed(3)));
+        const containerRect = container.getBoundingClientRect();
+        const pivotRelX = e.clientX - (containerRect.left + containerRect.width / 2);
+        const pivotRelY = e.clientY - (containerRect.top + containerRect.height / 2);
+        const nextView = computeOutputViewWheelZoom(
+          viewZoomRef.current,
+          viewPanRef.current.x,
+          viewPanRef.current.y,
+          pivotRelX,
+          pivotRelY,
+          factor
+        );
+        viewZoomRef.current = nextView.viewZoom;
+        viewPanRef.current = { x: nextView.viewPanX, y: nextView.viewPanY };
+        setViewZoom(nextView.viewZoom);
+        setViewPan({ x: nextView.viewPanX, y: nextView.viewPanY });
       }
     };
     const preventNativeGesture = (e: Event) => e.preventDefault();
