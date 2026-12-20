@@ -561,10 +561,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         st.pushHistory();
         st.updateElementById(target.id, { customText: trimmed, showLabel: true });
       }
+      if (target && st.activeTool === 'TEXT') {
+        st.setSelectedIds([target.id], false);
+        st.setFloatDetailsOpen(false);
+        st.setActiveTool('SELECT');
+      }
       return;
     }
 
-    // 新建文字：有輸入內容才落地（預設黑色、不自動選取、不展開進階抽屜），維持停留在文字工具待點擊下一句
+    // 新建文字：有輸入內容才落地，自動選取該文字、維持抽屜關閉並切回選取工具
     if (trimmed !== '') {
       st.createAndAddElement(
         'draw_text',
@@ -580,9 +585,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           showLabel: true,
         },
         true,
-        false
+        true
       );
       st.setFloatDetailsOpen(false);
+      st.setActiveTool('SELECT');
     }
   };
 
@@ -3953,6 +3959,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (!res.ok) {
         showToast('找不到封閉區域，請確認線條已圍成封閉輪廓');
       } else {
+        if (res.elementId) {
+          st.setSelectedIds([res.elementId], false);
+          st.setFloatDetailsOpen(false);
+          st.setActiveTool('SELECT');
+        }
         const patLabel = getFillPatternLabel(st.defaultFillPattern);
         showToast(
           res.action === 'updated'
@@ -4088,7 +4099,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       setLassoPoints(null);
     }
 
-    // C. 完成繪製三向直線（獨立物件）
+    // C. 完成繪製直線（獨立物件）
     if (inter.mode === 'DRAW_LINE') {
       const dist =
         draftShape?.type === 'LINE'
@@ -4108,6 +4119,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeDash: st.strokeDash,
           strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
+        st.setActiveTool('SELECT');
       }
     }
 
@@ -4160,6 +4172,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
       });
       inter.curveStage2Pressed = false;
+      st.setActiveTool('SELECT');
     }
 
     // D. 完成手繪線條
@@ -4184,6 +4197,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeDash: st.strokeDash,
           strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
+        st.setActiveTool('SELECT');
       }
     }
 
@@ -4207,6 +4221,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               strokeDash: st.strokeDash,
               strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
             });
+            st.setActiveTool('SELECT');
           }
         } else if (
           resolvedSides === 4 &&
@@ -4224,6 +4239,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               strokeDash: st.strokeDash,
               strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
             });
+            st.setActiveTool('SELECT');
           }
         } else if (draftShape.r >= 6) {
           st.createAndAddElement('draw_polygon', draftShape.cx, draftShape.cy, cBlocks, {
@@ -4234,6 +4250,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             strokeDash: st.strokeDash,
             strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
           });
+          st.setActiveTool('SELECT');
         }
       }
     }
@@ -4257,6 +4274,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
           }
         );
+        st.setActiveTool('SELECT');
       }
     }
 
@@ -4274,6 +4292,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           strokeDash: st.strokeDash,
           strokeDashArray: st.strokeDash ? st.strokeDashArray : undefined,
         });
+        st.setActiveTool('SELECT');
       }
     }
 
