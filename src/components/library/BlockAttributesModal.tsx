@@ -1,5 +1,12 @@
-import { Layers, SlidersHorizontal, Tag, X } from 'lucide-react';
+import { Eye, EyeOff, Layers, SlidersHorizontal, Tag, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ELEMENT_COLOR_PRESETS,
+  resolveTextFontFamily,
+  STROKE_WIDTH_OPTIONS,
+  TEXT_FONT_OPTIONS,
+  TEXT_FONT_WEIGHT_OPTIONS,
+} from '../../constants/canvas';
 import { getDefById } from '../../data/blocks';
 import {
   isValidPartCodePrefix,
@@ -8,11 +15,25 @@ import {
   splitLegacyPartCode,
 } from '../../engine/materialCatalog';
 import {
+  formatMetersInUnit,
+  formatMetersWithUnit,
+  getDimensionUnitLabel,
+  getMinLengthForUnit,
+  getStepForUnit,
+  MAX_PIPE_LENGTH_M,
+  metersToUnitValue,
+  MIN_PIPE_LENGTH_M,
+  unitValueToMeters,
+} from '../../engine/scale';
+import { useEditorStore } from '../../store/useEditorStore';
+import {
   getOrderedLibraryCategories,
   resolveEffectiveBlockDef,
   useLibraryStore,
 } from '../../store/useLibraryStore';
 import type { BlockMeasureMode, LibraryCategoryId } from '../../types/block';
+
+const BLOCK_FONT_SIZE_OPTIONS = [10, 12.5, 16, 20];
 
 export type BlockAttributesModalTarget =
   | { kind: 'block'; defId: string }
@@ -370,6 +391,548 @@ export function BlockBasicAttributesForm({ target, onSaved }: BlockBasicAttribut
               4 項基礎屬性皆可自由填寫或留白；於貼圖區補齊規格與後 6 碼、完整集齊全部 6 項屬性時，系統自動判定為「<strong className="text-slate-700">新設零件</strong>」並計入材料表，其餘一律視為「<strong className="text-slate-700">既設</strong>」。
             </p>
           </div>
+    </div>
+  );
+}
+
+export function BlockObjectAttributesForm({
+  defId,
+  onSaved,
+}: {
+  defId: string;
+  onSaved?: (message: string) => void;
+}) {
+  const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const blockGroups = useLibraryStore((s) => s.blockGroups);
+  const blockMetadata = useLibraryStore((s) => s.blockMetadata);
+  const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
+  const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
+  const setDefaultDimUnit = useEditorStore((s) => s.setDefaultDimUnit);
+
+  const resolvedBlock = useMemo(() => {
+    const base = getDefById(defId, customBlocks);
+    if (!base) return null;
+    return resolveEffectiveBlockDef(base, blockMetadata, blockGroups);
+  }, [defId, customBlocks, blockMetadata, blockGroups]);
+
+  const meta = blockMetadata[defId];
+  const activeStrokeWidth = meta?.defaultStrokeWidth ?? resolvedBlock?.defaultStrokeWidth;
+  const activeColor = meta?.defaultColor ?? resolvedBlock?.defaultColor;
+  const isPipe = Boolean(resolvedBlock?.isResizablePipe || resolvedBlock?.isScalablePipe);
+  const activeLengthM = meta?.defaultLengthM ?? resolvedBlock?.defaultLengthM ?? 1;
+
+  const [strokeDraft, setStrokeDraft] = useState('');
+  const [lengthDraft, setLengthDraft] = useState('');
+  const strokeFocusedRef = useRef(false);
+  const lengthFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!strokeFocusedRef.current) {
+      setStrokeDraft(activeStrokeWidth !== undefined ? String(activeStrokeWidth) : '');
+    }
+  }, [activeStrokeWidth, defId]);
+
+  useEffect(() => {
+    if (!lengthFocusedRef.current) {
+      setLengthDraft(formatMetersInUnit(activeLengthM, defaultDimUnit));
+    }
+  }, [activeLengthM, defaultDimUnit, defId]);
+
+  if (!resolvedBlock) return null;
+
+  const commitStrokeDraft = () => {
+    const raw = strokeDraft.trim();
+    if (!raw) {
+      if (activeStrokeWidth !== undefined) {
+        updateBlockMetadata(defId, { defaultStrokeWidth: undefined });
+        onSaved?.('已還原預設線粗');
+      }
+      return;
+    }
+    const val = parseFloat(raw);
+    if (!Number.isFinite(val) || val <= 0) {
+      setStrokeDraft(activeStrokeWidth !== undefined ? String(activeStrokeWidth) : '');
+      return;
+    }
+    const clamped = Math.min(20, Math.max(0.1, Number(val.toFixed(1))));
+    setStrokeDraft(String(clamped));
+    if (activeStrokeWidth === undefined || Math.abs(clamped - activeStrokeWidth) >= 0.05) {
+      updateBlockMetadata(defId, { defaultStrokeWidth: clamped });
+      onSaved?.(`已儲存預設線粗 ${clamped.toFixed(1)} px`);
+    }
+  };
+
+  const commitLengthDraft = () => {
+    const val = parseFloat(lengthDraft);
+    if (!Number.isFinite(val) || val <= 0) {
+      setLengthDraft(formatMetersInUnit(activeLengthM, defaultDimUnit));
+      return;
+    }
+    const rawM = unitValueToMeters(val, defaultDimUnit);
+    const clampedM = Math.min(
+      MAX_PIPE_LENGTH_M,
+      Math.max(MIN_PIPE_LENGTH_M, Math.round(rawM * 1000) / 1000)
+    );
+    setLengthDraft(formatMetersInUnit(clampedM, defaultDimUnit));
+    if (Math.abs(clampedM - activeLengthM) >= 0.0005) {
+      updateBlockMetadata(defId, { defaultLengthM: clampedM });
+      onSaved?.(`已儲存預設管長 ${formatMetersWithUnit(clampedM, defaultDimUnit)}`);
+    }
+  };
+
+  const unitLabel = getDimensionUnitLabel(defaultDimUnit);
+  const altReadout =
+    defaultDimUnit === 'mm'
+      ? `= ${formatMetersWithUnit(activeLengthM, 'cm')} · ${formatMetersWithUnit(activeLengthM, 'm')}`
+      : defaultDimUnit === 'cm'
+        ? `= ${formatMetersWithUnit(activeLengthM, 'mm')} · ${formatMetersWithUnit(activeLengthM, 'm')}`
+        : `= ${formatMetersWithUnit(activeLengthM, 'cm')} · ${formatMetersWithUnit(activeLengthM, 'mm')}`;
+
+  return (
+    <div className="space-y-2.5 text-xs">
+      {/* 線粗（線寬） */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+        <div className="text-[11px] font-bold text-slate-700">預設線粗（px）</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {STROKE_WIDTH_OPTIONS.map((wOpt) => {
+            const active =
+              activeStrokeWidth !== undefined && Math.abs(activeStrokeWidth - wOpt) < 0.05;
+            return (
+              <button
+                key={wOpt}
+                type="button"
+                onClick={() => {
+                  strokeFocusedRef.current = false;
+                  updateBlockMetadata(defId, { defaultStrokeWidth: wOpt });
+                  setStrokeDraft(String(wOpt));
+                  onSaved?.(`已儲存預設線粗 ${wOpt.toFixed(1)} px`);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition ${
+                  active
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {wOpt.toFixed(1)}
+              </button>
+            );
+          })}
+          <input
+            type="number"
+            inputMode="decimal"
+            step={0.1}
+            min={0.1}
+            value={strokeDraft}
+            placeholder="預設"
+            onFocus={(e) => {
+              strokeFocusedRef.current = true;
+              e.currentTarget.select();
+            }}
+            onBlur={() => {
+              strokeFocusedRef.current = false;
+              commitStrokeDraft();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                strokeFocusedRef.current = false;
+                commitStrokeDraft();
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                strokeFocusedRef.current = false;
+                setStrokeDraft(activeStrokeWidth !== undefined ? String(activeStrokeWidth) : '');
+                e.currentTarget.blur();
+              }
+            }}
+            onChange={(e) => setStrokeDraft(e.target.value)}
+            aria-label="預設線粗數值"
+            className="w-14 px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500"
+          />
+          {activeStrokeWidth !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                strokeFocusedRef.current = false;
+                updateBlockMetadata(defId, { defaultStrokeWidth: undefined });
+                setStrokeDraft('');
+                onSaved?.('已還原圖塊原始線粗');
+              }}
+              className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[10.5px] text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+            >
+              還原
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 預設線條顏色 */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold text-slate-700">預設線條顏色</span>
+          {activeColor && (
+            <button
+              type="button"
+              onClick={() => {
+                updateBlockMetadata(defId, { defaultColor: undefined });
+                onSaved?.('已還原圖塊原始顏色');
+              }}
+              className="text-[10.5px] text-slate-500 hover:text-slate-700"
+            >
+              還原原色
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {ELEMENT_COLOR_PRESETS.map((sw) => {
+            const active = activeColor?.toLowerCase() === sw.hex.toLowerCase();
+            return (
+              <button
+                key={sw.hex}
+                type="button"
+                onClick={() => {
+                  updateBlockMetadata(defId, { defaultColor: sw.hex });
+                  onSaved?.(`已儲存預設顏色`);
+                }}
+                title={sw.title}
+                aria-label={sw.title}
+                style={{ backgroundColor: sw.hex }}
+                className={`w-6 h-6 rounded-full transition ${
+                  active
+                    ? 'ring-2 ring-offset-2 ring-slate-800 scale-105'
+                    : 'border border-black/10 opacity-90 hover:opacity-100 hover:scale-105'
+                }`}
+              />
+            );
+          })}
+          <input
+            type="color"
+            value={activeColor || '#dc2626'}
+            onChange={(e) => updateBlockMetadata(defId, { defaultColor: e.target.value })}
+            aria-label="自訂預設顏色"
+            className="w-6 h-6 rounded-full border border-slate-300 cursor-pointer overflow-hidden p-0 bg-transparent"
+          />
+        </div>
+      </div>
+
+      {/* 預設管長（僅可伸縮管段顯示） */}
+      {isPipe && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-slate-700">預設管長({unitLabel})</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              step={getStepForUnit(defaultDimUnit)}
+              min={getMinLengthForUnit(defaultDimUnit)}
+              max={metersToUnitValue(MAX_PIPE_LENGTH_M, defaultDimUnit)}
+              value={lengthDraft}
+              onFocus={(e) => {
+                lengthFocusedRef.current = true;
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                lengthFocusedRef.current = false;
+                commitLengthDraft();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  lengthFocusedRef.current = false;
+                  commitLengthDraft();
+                  e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  lengthFocusedRef.current = false;
+                  setLengthDraft(formatMetersInUnit(activeLengthM, defaultDimUnit));
+                  e.currentTarget.blur();
+                }
+              }}
+              onChange={(e) => setLengthDraft(e.target.value)}
+              aria-label={`預設管長（${unitLabel}）`}
+              className="w-20 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono text-center focus:outline-none focus:border-blue-500"
+            />
+            <div className="flex items-center rounded-lg border border-slate-200 bg-white p-0.5 ml-auto">
+              {(['m', 'cm', 'mm'] as const).map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  onClick={() => setDefaultDimUnit(u)}
+                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold transition ${
+                    defaultDimUnit === u
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-500 hover:bg-slate-100'
+                  }`}
+                >
+                  {getDimensionUnitLabel(u)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="text-[10.5px] font-mono text-slate-500">{altReadout}</div>
+        </div>
+      )}
+
+      <p className="text-[10.5px] text-slate-500 px-1 leading-relaxed">
+        以上設定為置入畫布時的預設外觀，變更後即時自動回存（不影響畫布上已放置的舊物件）。
+      </p>
+    </div>
+  );
+}
+
+export function BlockTextAttributesForm({
+  defId,
+  onSaved,
+}: {
+  defId: string;
+  onSaved?: (message: string) => void;
+}) {
+  const customBlocks = useLibraryStore((s) => s.customBlocks);
+  const blockGroups = useLibraryStore((s) => s.blockGroups);
+  const blockMetadata = useLibraryStore((s) => s.blockMetadata);
+  const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
+
+  const resolvedBlock = useMemo(() => {
+    const base = getDefById(defId, customBlocks);
+    if (!base) return null;
+    return resolveEffectiveBlockDef(base, blockMetadata, blockGroups);
+  }, [defId, customBlocks, blockMetadata, blockGroups]);
+
+  const meta = blockMetadata[defId];
+  const activeText = meta?.defaultText ?? resolvedBlock?.defaultText ?? '';
+  const activeShowLabel = meta?.defaultShowLabel ?? resolvedBlock?.defaultShowLabel ?? false;
+  const activeOrientation =
+    meta?.defaultLabelOrientation ?? resolvedBlock?.defaultLabelOrientation ?? 'parallel';
+  const activeFontSize = meta?.defaultFontSize ?? resolvedBlock?.defaultFontSize ?? 12.5;
+  const activeFontFamily = meta?.defaultFontFamily ?? resolvedBlock?.defaultFontFamily ?? 'sans';
+  const activeFontWeight = meta?.defaultFontWeight ?? resolvedBlock?.defaultFontWeight ?? 600;
+
+  const [textDraft, setTextDraft] = useState('');
+  const [fontSizeDraft, setFontSizeDraft] = useState('');
+  const textFocusedRef = useRef(false);
+  const fontSizeFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!textFocusedRef.current) {
+      setTextDraft(activeText);
+    }
+  }, [activeText, defId]);
+
+  useEffect(() => {
+    if (!fontSizeFocusedRef.current) {
+      setFontSizeDraft(String(activeFontSize));
+    }
+  }, [activeFontSize, defId]);
+
+  if (!resolvedBlock) return null;
+
+  const commitTextDraft = () => {
+    const trimmed = textDraft.trim();
+    if (trimmed === activeText) return;
+    updateBlockMetadata(defId, { defaultText: trimmed || undefined });
+    onSaved?.(trimmed ? `已儲存預設標註「${trimmed}」` : '已清除預設標註（改回自動組合）');
+  };
+
+  const commitFontSizeDraft = () => {
+    const val = parseFloat(fontSizeDraft);
+    if (!Number.isFinite(val) || val <= 0) {
+      setFontSizeDraft(String(activeFontSize));
+      return;
+    }
+    const clamped = Math.min(72, Math.max(6, Number(val.toFixed(1))));
+    setFontSizeDraft(String(clamped));
+    if (Math.abs(clamped - activeFontSize) >= 0.05) {
+      updateBlockMetadata(defId, { defaultFontSize: clamped });
+      onSaved?.(`已儲存預設字級 ${clamped} px`);
+    }
+  };
+
+  return (
+    <div className="space-y-2.5 text-xs">
+      {/* 預設標註文字、顯示／隱藏與方向 */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+        <div className="text-[11px] font-bold text-slate-700">預設標註文字與方向</div>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={textDraft}
+            placeholder="留白則自動依屬性組合"
+            onFocus={(e) => {
+              textFocusedRef.current = true;
+              e.currentTarget.select();
+            }}
+            onBlur={() => {
+              textFocusedRef.current = false;
+              commitTextDraft();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                textFocusedRef.current = false;
+                commitTextDraft();
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                textFocusedRef.current = false;
+                setTextDraft(activeText);
+                e.currentTarget.blur();
+              }
+            }}
+            onChange={(e) => setTextDraft(e.target.value)}
+            aria-label="預設標註文字"
+            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-blue-500"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const next = !activeShowLabel;
+              updateBlockMetadata(defId, { defaultShowLabel: next });
+              onSaved?.(next ? '置入時預設顯示標註' : '置入時預設隱藏標註');
+            }}
+            className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1 shrink-0 transition ${
+              activeShowLabel
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70'
+                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {activeShowLabel ? (
+              <>
+                <Eye className="w-3.5 h-3.5" /> 顯示
+              </>
+            ) : (
+              <>
+                <EyeOff className="w-3.5 h-3.5" /> 隱藏
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next: 'parallel' | 'horizontal' =
+                activeOrientation === 'horizontal' ? 'parallel' : 'horizontal';
+              updateBlockMetadata(defId, { defaultLabelOrientation: next });
+              onSaved?.(next === 'horizontal' ? '預設水平標註' : '預設沿線平行');
+            }}
+            className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border shrink-0 transition ${
+              activeOrientation === 'horizontal'
+                ? 'bg-indigo-50 text-indigo-700 border-indigo-300 hover:bg-indigo-100/80'
+                : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100/80'
+            }`}
+          >
+            {activeOrientation === 'horizontal' ? '水平' : '平行'}
+          </button>
+        </div>
+      </div>
+
+      {/* 字級 */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+        <div className="text-[11px] font-bold text-slate-700">預設字級（px）</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {BLOCK_FONT_SIZE_OPTIONS.map((fsOpt) => {
+            const active = Math.abs(activeFontSize - fsOpt) < 0.05;
+            return (
+              <button
+                key={fsOpt}
+                type="button"
+                onClick={() => {
+                  fontSizeFocusedRef.current = false;
+                  updateBlockMetadata(defId, { defaultFontSize: fsOpt });
+                  setFontSizeDraft(String(fsOpt));
+                  onSaved?.(`已儲存預設字級 ${fsOpt} px`);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition ${
+                  active
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {fsOpt}
+              </button>
+            );
+          })}
+          <input
+            type="number"
+            inputMode="decimal"
+            step={0.5}
+            min={6}
+            max={72}
+            value={fontSizeDraft}
+            onFocus={(e) => {
+              fontSizeFocusedRef.current = true;
+              e.currentTarget.select();
+            }}
+            onBlur={() => {
+              fontSizeFocusedRef.current = false;
+              commitFontSizeDraft();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                fontSizeFocusedRef.current = false;
+                commitFontSizeDraft();
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                fontSizeFocusedRef.current = false;
+                setFontSizeDraft(String(activeFontSize));
+                e.currentTarget.blur();
+              }
+            }}
+            onChange={(e) => setFontSizeDraft(e.target.value)}
+            aria-label="預設字級數值"
+            className="w-14 px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-mono font-semibold text-center focus:outline-none focus:border-blue-500"
+          />
+        </div>
+      </div>
+
+      {/* 字體與粗細 */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+        <div className="text-[11px] font-bold text-slate-700">預設字體與粗細</div>
+        <div className="grid grid-cols-5 gap-2 items-center">
+          <select
+            value={activeFontFamily}
+            onChange={(e) => {
+              updateBlockMetadata(defId, { defaultFontFamily: e.target.value });
+              onSaved?.('已儲存預設字體');
+            }}
+            style={{ fontFamily: resolveTextFontFamily(activeFontFamily) }}
+            className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+          >
+            {TEXT_FONT_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <div className="col-span-2 grid grid-cols-2 gap-1">
+            {TEXT_FONT_WEIGHT_OPTIONS.map((opt) => {
+              const active = activeFontWeight === opt.weight;
+              return (
+                <button
+                  key={opt.weight}
+                  type="button"
+                  onClick={() => {
+                    updateBlockMetadata(defId, { defaultFontWeight: opt.weight });
+                    onSaved?.(`已儲存預設粗細：${opt.label}`);
+                  }}
+                  style={{ fontWeight: opt.weight }}
+                  className={`py-1.5 rounded-lg text-[11px] border transition ${
+                    active
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <p className="text-[10.5px] text-slate-500 px-1 leading-relaxed">
+        以上設定為置入畫布時的預設文字標註樣式，變更後即時自動回存（不影響畫布上已放置的舊物件）。
+      </p>
     </div>
   );
 }
