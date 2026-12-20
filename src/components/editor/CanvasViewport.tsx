@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ELEMENT_COLOR_PRESETS,
+  ELEMENT_COLOR_NEW,
   ERASER_MAX_SIZE,
   ERASER_MIN_SIZE,
   ERASER_SIZE_PRESETS,
@@ -62,6 +63,7 @@ import {
 } from '../../engine/labelLayout';
 import { computeCutIntersections } from '../../engine/lineCutter';
 import { selectElementsByLasso } from '../../engine/marquee';
+import { resolveElementMaterialState } from '../../engine/materialCatalog';
 import {
   createMultiFingerTapState,
   disqualifyMultiFingerTap,
@@ -4935,7 +4937,20 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               const isSelected = selectedIds.includes(el.id);
               const isHovered = hoveredElId === el.id && !isSelected;
               const isInlineEditing = inlineTextEdit?.elId === el.id;
-              const svgMarkup = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
+              const isStampCompleteNewPart =
+                workspaceMode === 'STAMP' &&
+                !def.isFrame &&
+                !def.isDrawShape &&
+                resolveElementMaterialState(el, def, {
+                  customBlocks,
+                  blockMetadata,
+                  blockGroups,
+                  customCategories,
+                }).isCompletePart;
+              const renderEl = isStampCompleteNewPart
+                ? { ...el, strokeColor: ELEMENT_COLOR_NEW }
+                : el;
+              const svgMarkup = getBlockSvgContent(def, renderEl, false, scaleCtx, blockMetadata);
               const labelText =
                 el.showLabel === true
                   ? getElementLabelText(el, def, scaleCtx, {
@@ -4944,7 +4959,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       customCategories,
                     })
                   : '';
-              const labelColor = labelText ? getElementLabelColor(el) : '#dc2626';
+              const labelColor = labelText ? getElementLabelColor(el) : ELEMENT_COLOR_NEW;
               const isNonLinearLeader = Boolean(
                 labelText && isNonLinearLeaderElement(el, def, blockMetadata)
               );
