@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileText,
   ImagePlus,
   LayoutGrid,
   MapPin,
