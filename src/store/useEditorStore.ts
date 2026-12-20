@@ -1862,6 +1862,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         extra.fontWeight !== undefined
           ? extra.fontWeight
           : metaDefaults?.defaultFontWeight ?? def?.defaultFontWeight,
+      labelColor:
+        extra.labelColor !== undefined
+          ? extra.labelColor
+          : metaDefaults?.defaultLabelColor ?? def?.defaultLabelColor,
       fillContours: extra.fillContours,
       fillPattern: extra.fillPattern,
       fillSpacing: extra.fillSpacing,

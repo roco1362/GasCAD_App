@@ -216,6 +216,8 @@ export function resolveEffectiveBlockDef(
       meta?.defaultFontFamily !== undefined ? meta.defaultFontFamily : base.defaultFontFamily,
     defaultFontWeight:
       meta?.defaultFontWeight !== undefined ? meta.defaultFontWeight : base.defaultFontWeight,
+    defaultLabelColor:
+      meta?.defaultLabelColor !== undefined ? meta.defaultLabelColor : base.defaultLabelColor,
     measureMode: resolvedMeasureMode,
     connectionPoints: resolvedConnectionPoints,
     isResizablePipe: resolvedIsResizablePipe,

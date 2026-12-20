@@ -706,6 +706,7 @@ export function BlockTextAttributesForm({
   const activeFontSize = meta?.defaultFontSize ?? resolvedBlock?.defaultFontSize ?? 12.5;
   const activeFontFamily = meta?.defaultFontFamily ?? resolvedBlock?.defaultFontFamily ?? 'sans';
   const activeFontWeight = meta?.defaultFontWeight ?? resolvedBlock?.defaultFontWeight ?? 600;
+  const activeLabelColor = meta?.defaultLabelColor ?? resolvedBlock?.defaultLabelColor;
 
   const [textDraft, setTextDraft] = useState('');
   const [fontSizeDraft, setFontSizeDraft] = useState('');
@@ -896,7 +897,7 @@ export function BlockTextAttributesForm({
               onSaved?.('已儲存預設字體');
             }}
             style={{ fontFamily: resolveTextFontFamily(activeFontFamily) }}
-            className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+            className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
           >
             {TEXT_FONT_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -904,7 +905,7 @@ export function BlockTextAttributesForm({
               </option>
             ))}
           </select>
-          <div className="col-span-2 grid grid-cols-2 gap-1">
+          <div className="col-span-3 grid grid-cols-3 gap-1">
             {TEXT_FONT_WEIGHT_OPTIONS.map((opt) => {
               const active = activeFontWeight === opt.weight;
               return (
@@ -916,7 +917,7 @@ export function BlockTextAttributesForm({
                     onSaved?.(`已儲存預設粗細：${opt.label}`);
                   }}
                   style={{ fontWeight: opt.weight }}
-                  className={`py-1.5 rounded-lg text-[11px] border transition ${
+                  className={`py-1.5 rounded-lg text-[11px] border transition whitespace-nowrap ${
                     active
                       ? 'bg-blue-600 text-white border-blue-600'
                       : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -928,6 +929,58 @@ export function BlockTextAttributesForm({
             })}
           </div>
         </div>
+      </div>
+
+      {/* 預設文字顏色（獨立於線條顏色，未指定時自動跟隨線色） */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold text-slate-700">預設文字顏色</span>
+          {activeLabelColor && (
+            <button
+              type="button"
+              onClick={() => {
+                updateBlockMetadata(defId, { defaultLabelColor: undefined });
+                onSaved?.('預設文字顏色已改回跟隨線條顏色');
+              }}
+              className="text-[10.5px] text-slate-500 hover:text-slate-700"
+            >
+              跟隨線條顏色
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {ELEMENT_COLOR_PRESETS.map((sw) => {
+            const active = activeLabelColor?.toLowerCase() === sw.hex.toLowerCase();
+            return (
+              <button
+                key={`lbl-${sw.hex}`}
+                type="button"
+                onClick={() => {
+                  updateBlockMetadata(defId, { defaultLabelColor: sw.hex });
+                  onSaved?.('已儲存預設文字顏色');
+                }}
+                title={`文字顏色：${sw.title}`}
+                aria-label={`預設文字顏色：${sw.title}`}
+                style={{ backgroundColor: sw.hex }}
+                className={`w-6 h-6 rounded-full transition ${
+                  active
+                    ? 'ring-2 ring-offset-2 ring-slate-800 scale-105'
+                    : 'border border-black/10 opacity-90 hover:opacity-100 hover:scale-105'
+                }`}
+              />
+            );
+          })}
+          <input
+            type="color"
+            value={activeLabelColor || meta?.defaultColor || resolvedBlock?.defaultColor || '#1e293b'}
+            onChange={(e) => updateBlockMetadata(defId, { defaultLabelColor: e.target.value })}
+            aria-label="自訂預設文字顏色"
+            className="w-6 h-6 rounded-full border border-slate-300 cursor-pointer overflow-hidden p-0 bg-transparent"
+          />
+        </div>
+        {!activeLabelColor && (
+          <div className="text-[10px] text-slate-400">未指定（自動跟隨圖塊線條顏色）</div>
+        )}
       </div>
 
       <p className="text-[10.5px] text-slate-500 px-1 leading-relaxed">
