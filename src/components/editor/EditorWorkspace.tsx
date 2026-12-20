@@ -403,6 +403,7 @@ export function EditorWorkspace() {
       if (st.workspaceMode === 'DRAW') {
         const keyMap: Record<string, Parameters<typeof st.setActiveTool>[0]> = {
           v: 'SELECT',
+          m: 'MARQUEE',
           h: 'PAN',
           l: 'LINE',
           a: 'CURVE',

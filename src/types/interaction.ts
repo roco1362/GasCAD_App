@@ -2,6 +2,7 @@ import type { Point } from './element';
 
 export type DrawTool =
   | 'SELECT'
+  | 'MARQUEE'
   | 'PAN'
   | 'LINE'
   | 'CURVE'

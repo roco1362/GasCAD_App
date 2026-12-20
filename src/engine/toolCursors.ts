@@ -116,6 +116,8 @@ export function getToolCursor(tool: DrawTool, isPanning = false): string {
   switch (tool) {
     case 'SELECT':
       return 'default';
+    case 'MARQUEE':
+      return 'crosshair';
     case 'PAN':
       return 'grab';
     case 'LINE':
