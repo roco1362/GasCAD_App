@@ -89,13 +89,11 @@ const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ classN
 export function LeftDrawToolbar() {
   const {
     activeTool,
-    triAxisLock,
     strokeDash,
     strokeWidth,
     drawColor,
     defaultPolygonSides,
     setActiveTool,
-    toggleTriAxisLock,
     toggleStrokeDash,
     cycleStrokeWidth,
     setDrawColor,
@@ -368,35 +366,6 @@ export function LeftDrawToolbar() {
         })}
 
       <div className="w-6 h-px bg-slate-200 my-1" />
-
-      {/* 三向角度鎖定 / 自由角度（純圖標） */}
-      <button
-        type="button"
-        onClick={toggleTriAxisLock}
-        data-tooltip={triAxisLock ? '三向角度鎖定（─ │ ╱）' : '自由角度繪製'}
-        data-tooltip-pos="right"
-        aria-label={triAxisLock ? '三向角度鎖定' : '自由角度繪製'}
-        aria-pressed={triAxisLock}
-        className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
-          triAxisLock
-            ? 'border-blue-200 bg-blue-50 text-blue-600'
-            : 'border-transparent text-slate-500 hover:bg-slate-100'
-        }`}
-      >
-        {triAxisLock ? (
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <line x1="4" y1="12" x2="20" y2="12" />
-            <line x1="12" y1="4" x2="12" y2="20" />
-            <line x1="6" y1="18" x2="18" y2="6" />
-          </svg>
-        ) : (
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <circle cx="12" cy="12" r="8" strokeDasharray="3 3" />
-            <line x1="12" y1="12" x2="18" y2="7" />
-            <circle cx="12" cy="12" r="1.5" fill="currentColor" />
-          </svg>
-        )}
-      </button>
 
       {/* 實線 / 虛線（純圖標） */}
       <button

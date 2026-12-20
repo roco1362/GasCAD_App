@@ -53,7 +53,6 @@ export function DrawDefaultsPanel({
   const defaultTextSize = useEditorStore((s) => s.defaultTextSize);
   const defaultTextFont = useEditorStore((s) => s.defaultTextFont);
   const defaultTextWeight = useEditorStore((s) => s.defaultTextWeight);
-  const triAxisLock = useEditorStore((s) => s.triAxisLock);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
   const eraserSize = useEditorStore((s) => s.eraserSize);
   const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
@@ -67,7 +66,6 @@ export function DrawDefaultsPanel({
   const setDefaultTextSize = useEditorStore((s) => s.setDefaultTextSize);
   const setDefaultTextFont = useEditorStore((s) => s.setDefaultTextFont);
   const setDefaultTextWeight = useEditorStore((s) => s.setDefaultTextWeight);
-  const toggleTriAxisLock = useEditorStore((s) => s.toggleTriAxisLock);
   const toggleSnap = useEditorStore((s) => s.toggleSnap);
   const setEraserSize = useEditorStore((s) => s.setEraserSize);
   const setDefaultDimUnit = useEditorStore((s) => s.setDefaultDimUnit);
@@ -539,23 +537,6 @@ export function DrawDefaultsPanel({
         {/* 分區三：繪圖輔助與工具偏好 */}
         <section className="space-y-2 bg-slate-50/75 rounded-xl p-2.5 border border-slate-200/75">
           <div className="text-[11px] font-bold text-slate-700">三、繪圖輔助與工具偏好</div>
-
-          {/* 10. 三向角度鎖定 */}
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] text-slate-600">預設三向角度鎖定（─ │ ╱）</span>
-            <button
-              type="button"
-              onClick={toggleTriAxisLock}
-              aria-pressed={triAxisLock}
-              className={`px-2.5 py-0.5 rounded-md text-[10px] font-semibold border transition ${
-                triAxisLock
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              {triAxisLock ? '開啟' : '關閉'}
-            </button>
-          </div>
 
           {/* 11. 端點磁性吸附 */}
           <div className="flex items-center justify-between gap-2">

@@ -59,7 +59,6 @@ import {
   getColorRoleMeta,
   getUniformHexFromColors,
 } from '../../engine/elementColor';
-import { areSelectedElementsScalableNonRed } from '../../engine/elementScale';
 import {
   chooseFloatingBarPlacement,
   chooseFloatingDrawerPlacement,
@@ -186,13 +185,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const setSelectedExcludeFromBom = useEditorStore((s) => s.setSelectedExcludeFromBom);
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
   const toggleSelectedLabelVisibility = useEditorStore((s) => s.toggleSelectedLabelVisibility);
-  const scaleSelectedElements = useEditorStore((s) => s.scaleSelectedElements);
-  const transformPreview = useEditorStore((s) => s.transformPreview);
-  const setTransformPreview = useEditorStore((s) => s.setTransformPreview);
-  const clearTransformPreview = useEditorStore((s) => s.clearTransformPreview);
   const lastSnapChainSession = useEditorStore((s) => s.lastSnapChainSession);
   const cycleLastSnapChainCandidate = useEditorStore((s) => s.cycleLastSnapChainCandidate);
-  const commitTransformPreview = useEditorStore((s) => s.commitTransformPreview);
 
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
@@ -205,10 +199,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
   const defaultStrokeDashArray = useEditorStore((s) => s.strokeDashArray);
 
-  const [dxCmDraft, setDxCmDraft] = useState('0');
-  const [dyCmDraft, setDyCmDraft] = useState('0');
-  const [rotateDegDraft, setRotateDegDraft] = useState('0');
-  const [scalePercentDraft, setScalePercentDraft] = useState('100');
   const [dodgeSide, setDodgeSide] = useState<FloatingBarSide | null>(null);
   const [isHoldingDraw, setIsHoldingDraw] = useState(false);
   const [drawerSize, setDrawerSize] = useState<{ width: number; height: number }>({
@@ -287,7 +277,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const holdingDrawRef = useRef(false);
   const colorPickerPushedRef = useRef(false);
   const labelColorPickerPushedRef = useRef(false);
-  const isCommittingTransformRef = useRef(false);
   const lineLengthFocusedRef = useRef(false);
   const lineAngleFocusedRef = useRef(false);
   const curveChordFocusedRef = useRef(false);
@@ -354,11 +343,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     specInitialSuffixRef.current = '';
     setSpecCustomInputSegment(null);
     setSecondaryBarOpen(false);
-    isCommittingTransformRef.current = false;
-    setScalePercentDraft('100');
-    setDxCmDraft('0');
-    setDyCmDraft('0');
-    setRotateDegDraft('0');
     setManualDrawerPos(null);
     setIsDraggingDrawer(false);
     drawerDragRef.current = null;
@@ -633,31 +617,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
       hasRestorableOverride,
     };
   }, [selectedElements, scaleCm, scaleM, customBlocks]);
-
-  const canScaleNonRed = useMemo(
-    () =>
-      areSelectedElementsScalableNonRed(
-        selectedElements,
-        { scaleCm, scaleM },
-        customBlocks,
-        workspaceMode === 'DRAW'
-      ),
-    [selectedElements, scaleCm, scaleM, customBlocks, workspaceMode]
-  );
-
-  const leadScalePercent = useMemo(() => {
-    if (selectedElements.length === 0) return 100;
-    return Math.round(getElementScale(selectedElements[0]) * 100);
-  }, [selectedElements]);
-
-  useEffect(() => {
-    if (!transformPreview) {
-      setScalePercentDraft('100');
-      setDxCmDraft('0');
-      setDyCmDraft('0');
-      setRotateDegDraft('0');
-    }
-  }, [transformPreview, selectedKey]);
 
   const selectionBox = useMemo<ScreenBox | null>(() => {
     if (selectedElements.length === 0) return null;
@@ -1891,210 +1850,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     if (toastText) showToast(toastText);
   };
 
-  const updatePreviewFromDrafts = (
-    nextScaleStr: string,
-    nextDxStr: string,
-    nextDyStr: string,
-    nextRotStr: string
-  ) => {
-    const sc = parseFloat(nextScaleStr);
-    const dx = parseFloat(nextDxStr);
-    const dy = parseFloat(nextDyStr);
-    const rot = parseFloat(nextRotStr);
-    setTransformPreview({
-      scalePercent:
-        canScaleNonRed && Number.isFinite(sc) && sc > 0 && Math.abs(sc - 100) >= 0.01
-          ? sc
-          : undefined,
-      dxPx: Number.isFinite(dx) && Math.abs(dx) >= 0.001 ? dx * PX_PER_CM : undefined,
-      dyPx: Number.isFinite(dy) && Math.abs(dy) >= 0.001 ? dy * PX_PER_CM : undefined,
-      rotateDeg: Number.isFinite(rot) && Math.abs(rot) >= 0.01 ? rot : undefined,
-    });
-  };
-
-  const resetTransformDrafts = () => {
-    setScalePercentDraft('100');
-    setDxCmDraft('0');
-    setDyCmDraft('0');
-    setRotateDegDraft('0');
-  };
-
-  const executeCommitTransform = () => {
-    if (isCommittingTransformRef.current) return;
-    isCommittingTransformRef.current = true;
-    try {
-      commitTransformPreview(customBlocks, blockMetadata);
-      learnSnapCorrectionIfEligible({ force: true });
-      resetTransformDrafts();
-    } finally {
-      queueMicrotask(() => {
-        isCommittingTransformRef.current = false;
-      });
-    }
-  };
-
-  const cancelTransformPreview = () => {
-    isCommittingTransformRef.current = true;
-    try {
-      clearTransformPreview();
-      resetTransformDrafts();
-    } finally {
-      queueMicrotask(() => {
-        isCommittingTransformRef.current = false;
-      });
-    }
-  };
-
-  const renderTransformControls = () => {
-    if (allLocked || singleDef?.isFrame) return null;
-    const showResetScale =
-      canScaleNonRed &&
-      (leadScalePercent !== 100 ||
-        (transformPreview?.scalePercent !== undefined &&
-          Math.abs(transformPreview.scalePercent - 100) >= 0.01));
-
-    return (
-      <div className="space-y-1.5 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
-        {/* 位移(cm) ΔX / ΔY + 旋轉(°) */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] text-slate-500">位移(cm) ΔX</span>
-          <input
-            type="number"
-            step={0.5}
-            value={dxCmDraft}
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => {
-              const v = e.target.value;
-              setDxCmDraft(v);
-              updatePreviewFromDrafts(scalePercentDraft, v, dyCmDraft, rotateDegDraft);
-            }}
-            onBlur={executeCommitTransform}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                executeCommitTransform();
-                e.currentTarget.blur();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelTransformPreview();
-                e.currentTarget.blur();
-              }
-            }}
-            aria-label="水平位移 ΔX (cm)"
-            className="w-12 px-1 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center focus:outline-none focus:border-blue-500"
-          />
-          <span className="text-[10px] text-slate-500">ΔY</span>
-          <input
-            type="number"
-            step={0.5}
-            value={dyCmDraft}
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => {
-              const v = e.target.value;
-              setDyCmDraft(v);
-              updatePreviewFromDrafts(scalePercentDraft, dxCmDraft, v, rotateDegDraft);
-            }}
-            onBlur={executeCommitTransform}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                executeCommitTransform();
-                e.currentTarget.blur();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelTransformPreview();
-                e.currentTarget.blur();
-              }
-            }}
-            aria-label="垂直位移 ΔY (cm)"
-            className="w-12 px-1 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center focus:outline-none focus:border-blue-500"
-          />
-          <span className="text-[10px] text-slate-500 ml-auto">旋轉(°)</span>
-          <input
-            type="number"
-            step={5}
-            value={rotateDegDraft}
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => {
-              const v = e.target.value;
-              setRotateDegDraft(v);
-              updatePreviewFromDrafts(scalePercentDraft, dxCmDraft, dyCmDraft, v);
-            }}
-            onBlur={executeCommitTransform}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                executeCommitTransform();
-                e.currentTarget.blur();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelTransformPreview();
-                e.currentTarget.blur();
-              }
-            }}
-            aria-label="旋轉角度 (°)"
-            className="w-12 px-1 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center focus:outline-none focus:border-blue-500"
-          />
-        </div>
-
-        {/* 等比例縮放(%)（僅非紅・新設物件顯示） */}
-        {canScaleNonRed && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70">
-            <span className="text-[10px] font-semibold text-slate-600">縮放(%)</span>
-            <input
-              type="number"
-              min={10}
-              max={1000}
-              step={5}
-              value={scalePercentDraft}
-              onFocus={(e) => e.currentTarget.select()}
-              onChange={(e) => {
-                const v = e.target.value;
-                setScalePercentDraft(v);
-                updatePreviewFromDrafts(v, dxCmDraft, dyCmDraft, rotateDegDraft);
-              }}
-              onBlur={executeCommitTransform}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  executeCommitTransform();
-                  e.currentTarget.blur();
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  cancelTransformPreview();
-                  e.currentTarget.blur();
-                }
-              }}
-              className="w-16 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-mono text-center focus:outline-none focus:border-blue-500"
-              title="等比例縮放百分比（10%～1000%）"
-            />
-            <span className="text-[10px] text-slate-400">Enter / 失焦確定 · Esc 取消</span>
-            {showResetScale && (
-              <button
-                type="button"
-                onClick={() => {
-                  setScalePercentDraft('100');
-                  updatePreviewFromDrafts('100', dxCmDraft, dyCmDraft, rotateDegDraft);
-                  if (leadScalePercent !== 100) {
-                    scaleSelectedElements('percent', 100, customBlocks, blockMetadata, true);
-                  }
-                }}
-                className="ml-auto px-1.5 py-0.5 rounded-lg border border-slate-300 bg-white text-slate-600 text-[10px] font-medium hover:bg-slate-100"
-                title="重設為 100%"
-              >
-                100%
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  };
-
   const renderColorControls = (compact = false) => {
     const activeHex = selectionColorSummary.uniformHex?.toLowerCase() || '';
     const isRedActive = selectionColorSummary.role === 'NEW';
@@ -2861,59 +2616,61 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
           <Trash2 className="w-5 h-5" />
         </button>
 
-        {/* 三向角度鎖定開關（與左側繪圖工具列同步，繪圖區與貼圖區皆可即時切換） */}
-        <button
-          type="button"
-          onClick={() => {
-            toggleTriAxisLock();
-            showToast(
+        {/* 三向角度鎖定開關（僅貼圖區使用，繪圖區不使用三向鎖定） */}
+        {workspaceMode === 'STAMP' && (
+          <button
+            type="button"
+            onClick={() => {
+              toggleTriAxisLock();
+              showToast(
+                triAxisLock
+                  ? '已關閉三向角度鎖定（旋轉改為自由 ±15°）'
+                  : '已開啟三向角度鎖定（0° / 45° / 90° / 180° / 225° / 270° 循環）'
+              );
+            }}
+            data-tooltip={
               triAxisLock
-                ? '已關閉三向角度鎖定（旋轉改為自由 ±15°）'
-                : '已開啟三向角度鎖定（0° / 45° / 90° / 180° / 225° / 270° 循環）'
-            );
-          }}
-          data-tooltip={
-            triAxisLock
-              ? '三向角度鎖定：已開啟（─ │ ╱ 循環，點擊改為自由 ±15°）'
-              : '三向角度鎖定：已關閉（自由 ±15°，點擊恢復三向鎖定）'
-          }
-          data-tooltip-pos="top"
-          aria-label={triAxisLock ? '三向角度鎖定已開啟' : '三向角度鎖定已關閉'}
-          aria-pressed={triAxisLock}
-          className={`w-[34px] h-[34px] rounded-lg border flex items-center justify-center transition shrink-0 ${
-            triAxisLock
-              ? 'border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100'
-              : 'border-transparent text-slate-500 hover:bg-slate-100'
-          }`}
-        >
-          {triAxisLock ? (
-            <svg
-              className="w-[18px] h-[18px]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-            >
-              <line x1="4" y1="12" x2="20" y2="12" />
-              <line x1="12" y1="4" x2="12" y2="20" />
-              <line x1="6" y1="18" x2="18" y2="6" />
-            </svg>
-          ) : (
-            <svg
-              className="w-[18px] h-[18px]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-            >
-              <circle cx="12" cy="12" r="8" strokeDasharray="3 3" />
-              <line x1="12" y1="12" x2="18" y2="7" />
-              <circle cx="12" cy="12" r="1.5" fill="currentColor" />
-            </svg>
-          )}
-        </button>
+                ? '三向角度鎖定：已開啟（─ │ ╱ 循環，點擊改為自由 ±15°）'
+                : '三向角度鎖定：已關閉（自由 ±15°，點擊恢復三向鎖定）'
+            }
+            data-tooltip-pos="top"
+            aria-label={triAxisLock ? '三向角度鎖定已開啟' : '三向角度鎖定已關閉'}
+            aria-pressed={triAxisLock}
+            className={`w-[34px] h-[34px] rounded-lg border flex items-center justify-center transition shrink-0 ${
+              triAxisLock
+                ? 'border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100'
+                : 'border-transparent text-slate-500 hover:bg-slate-100'
+            }`}
+          >
+            {triAxisLock ? (
+              <svg
+                className="w-[18px] h-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+              >
+                <line x1="4" y1="12" x2="20" y2="12" />
+                <line x1="12" y1="4" x2="12" y2="20" />
+                <line x1="6" y1="18" x2="18" y2="6" />
+              </svg>
+            ) : (
+              <svg
+                className="w-[18px] h-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+              >
+                <circle cx="12" cy="12" r="8" strokeDasharray="3 3" />
+                <line x1="12" y1="12" x2="18" y2="7" />
+                <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+              </svg>
+            )}
+          </button>
+        )}
 
         <div className="w-px h-5 bg-slate-200 mx-0.5 shrink-0" />
 
@@ -5109,85 +4866,6 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 </div>
               )}
 
-              {/* 標註文字 */}
-              {singleEl && (
-                <div className="flex items-center gap-1 bg-slate-50/80 px-2 py-1.5 rounded-xl border border-slate-200/80">
-                  <span className="text-[11px] text-slate-500 shrink-0">文字</span>
-                  <input
-                    type="text"
-                    value={customTextDraft}
-                    placeholder="自動 / 自訂"
-                    onFocus={(e) => {
-                      customTextFocusedRef.current = true;
-                      e.currentTarget.select();
-                    }}
-                    onBlur={() => {
-                      if (!customTextFocusedRef.current) return;
-                      customTextFocusedRef.current = false;
-                      const prev = singleEl.customText || '';
-                      if (customTextDraft !== prev) {
-                        updateSelectedProps(
-                          {
-                            customText: customTextDraft,
-                            ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                              ? { showLabel: true }
-                              : {}),
-                          },
-                          true
-                        );
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        customTextFocusedRef.current = false;
-                        const prev = singleEl.customText || '';
-                        if (customTextDraft !== prev) {
-                          updateSelectedProps(
-                            {
-                              customText: customTextDraft,
-                              ...(customTextDraft.trim() !== '' && singleEl.showLabel === false
-                                ? { showLabel: true }
-                                : {}),
-                            },
-                            true
-                          );
-                        }
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        customTextFocusedRef.current = false;
-                        setCustomTextDraft(singleEl.customText || '');
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    onChange={(e) => setCustomTextDraft(e.target.value)}
-                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={toggleSelectedLabelVisibility}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border flex items-center gap-0.5 shrink-0 ${
-                      singleEl.showLabel === true
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                        : 'border-slate-300 bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    {singleEl.showLabel === true ? (
-                      <>
-                        <Eye className="w-3 h-3" /> 顯示
-                      </>
-                    ) : (
-                      <>
-                        <EyeOff className="w-3 h-3" /> 隱藏
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
-
-              {renderTransformControls()}
             </div>
           ) : (
             /* ==================== 貼圖區：三分頁進階屬性面板（物料屬性 / 物件屬性 / 文字屬性） ==================== */
