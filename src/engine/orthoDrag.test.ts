@@ -54,21 +54,21 @@ describe('鍵盤 1mm 定點微動與滑鼠 Shift 正交拖曳鎖定', () => {
     });
   });
 
-  it('依專案比例尺與預設單位（m / cm / mm）精準格式化正交移動距離標籤', () => {
-    // 預設比例尺 1:100（1cm = 1m）→ 移動 2cm 圖面距離 = 2.00 m
+  it('依專案比例尺與預設單位（M / cm / mm）精準格式化正交移動距離標籤', () => {
+    // 預設比例尺 1:100（1cm = 1m）→ 移動 2cm 圖面距離 = 2.00 M
     const scale100 = { scaleCm: 1, scaleM: 1 };
-    expect(formatOrthoDistance(2 * PX_PER_CM, scale100, 'm')).toBe('2.00 m');
+    expect(formatOrthoDistance(2 * PX_PER_CM, scale100, 'm')).toBe('2.00 M');
     expect(formatOrthoDistance(2 * PX_PER_CM, scale100, 'cm')).toBe('200.0 cm');
     expect(formatOrthoDistance(2 * PX_PER_CM, scale100, 'mm')).toBe('2000 mm');
 
-    // 比例尺 1:50（2cm = 1m）→ 移動 2cm 圖面距離 = 1.00 m
+    // 比例尺 1:50（2cm = 1m）→ 移動 2cm 圖面距離 = 1.00 M
     const scale50 = { scaleCm: 2, scaleM: 1 };
-    expect(formatOrthoDragBadgeText('X', 2 * PX_PER_CM, scale50, 'm')).toBe('↔ 1.00 m');
+    expect(formatOrthoDragBadgeText('X', 2 * PX_PER_CM, scale50, 'm')).toBe('↔ 1.00 M');
     expect(formatOrthoDragBadgeText('Y', 1 * PX_PER_CM, scale50, 'cm')).toBe('↕ 50.0 cm');
 
-    // 比例尺 1:200（0.5cm = 1m）→ 移動 1cm 圖面距離 = 2.00 m
+    // 比例尺 1:200（0.5cm = 1m）→ 移動 1cm 圖面距離 = 2.00 M
     const scale200 = { scaleCm: 0.5, scaleM: 1 };
-    expect(formatOrthoDragBadgeText('Y', 1 * PX_PER_CM, scale200, 'm')).toBe('↕ 2.00 m');
+    expect(formatOrthoDragBadgeText('Y', 1 * PX_PER_CM, scale200, 'm')).toBe('↕ 2.00 M');
   });
 
   it('能精準計算單選與多選物件外框包圍盒（Bounding Box）的幾何中心點', () => {
