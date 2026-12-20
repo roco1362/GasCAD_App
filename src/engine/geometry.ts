@@ -232,7 +232,7 @@ export function getElementWorldBounds(
       const ny = ux;
       const midX = (cpA.x + cpB.x) / 2;
       const midY = (cpA.y + cpB.y) / 2;
-      const halfTarget = Math.max(6, metersToPx(Math.max(MIN_PIPE_LENGTH_M, Number(el.lengthM) || 1), scaleCtx)) / 2;
+      const halfTarget = Math.max(1, metersToPx(Math.max(MIN_PIPE_LENGTH_M, Number(el.lengthM) || 1), scaleCtx)) / 2;
       const halfThick = def.customBounds ? Math.max(10, Math.min(def.customBounds.width, def.customBounds.height) / 2) : 10;
       const ax = midX - ux * halfTarget;
       const ay = midY - uy * halfTarget;

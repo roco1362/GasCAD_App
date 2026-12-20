@@ -17,7 +17,7 @@ import {
   getPolygonElementDimensions,
   getPolygonLocalVertices,
 } from './polygon';
-import { pxToMeters } from './scale';
+import { MAX_PIPE_LENGTH_M, MIN_PIPE_LENGTH_M, pxToMeters } from './scale';
 
 function round2(n: number): number {
   return Number(n.toFixed(2));
@@ -382,8 +382,8 @@ function bakeElementGeometryInner(
   // 可伸縮管段圖塊：將等比例縮放倍率烘焙進 lengthM 並重置 scale = 1
   if (isBlockResizablePipe(def, blockMetadata) && (hasScale || el.scale !== undefined)) {
     const nextLenM = Math.max(
-      0.05,
-      Math.min(500, round2((el.lengthM || 1) * elScale))
+      MIN_PIPE_LENGTH_M,
+      Math.min(MAX_PIPE_LENGTH_M, Math.round((el.lengthM || 1) * elScale * 1000) / 1000)
     );
     const next: CanvasElement = {
       ...el,
