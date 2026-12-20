@@ -53,9 +53,12 @@ import { applyAndBakeTransform, bakeElementGeometry } from '../engine/transformB
 import { cutElementsAtPoint, cutElementsWithLine } from '../engine/lineCutter';
 import {
   BUILTIN_OUTPUT_TEMPLATES,
+  cloneDynamicFields,
+  cloneMaskRect,
   computeAutoFitArtworkTransform,
   createDefaultOutputConfig,
   DEFAULT_FRAME_DATA,
+  normalizeOutputPaperSize,
   resolveProjectLayers,
 } from '../engine/outputComposer';
 import { findEnclosedRegionAtPoint, isSameFillRegionGeometry } from '../engine/regionFiller';
@@ -89,6 +92,7 @@ import type { DrawTool, GridStyle, SelectDragMode } from '../types/interaction';
 import type {
   BlockConnectionEdge,
   CanvasSizeKey,
+  OutputDynamicFieldDef,
   OutputTableConfig,
   ProjectPayload,
   ProjectPhotoItem,
@@ -329,6 +333,10 @@ export interface EditorState {
   updateOutputConfig: (patch: Partial<OutputTableConfig>) => void;
   selectOutputTemplate: (templateId: string, customBlocks?: CustomBlockRecord[]) => void;
   updateOutputFrameField: (field: keyof FrameData, value: string) => void;
+  setOutputDynamicFieldValue: (fieldId: string, value: string) => void;
+  clearOutputDynamicFieldValue: (fieldId: string) => void;
+  upsertOutputDynamicField: (field: OutputDynamicFieldDef) => void;
+  deleteOutputDynamicField: (fieldId: string) => void;
   /** 將出圖表欄位全部還原同步為目前案件基本資料，並清除手動覆寫標記 */
   syncOutputFrameFromCaseInfo: () => void;
   resetOutputArtworkTransform: () => void;
@@ -973,18 +981,30 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => {
       const builtin = BUILTIN_OUTPUT_TEMPLATES.find((t) => t.id === templateId);
       const custom = customBlocks.find((cb) => cb.id === templateId);
+      const savedLayout = custom?.outputLayout;
       let nextPaper = s.outputConfig.paperSize;
-      if (builtin) {
+      if (savedLayout?.paperSize) {
+        nextPaper = normalizeOutputPaperSize(savedLayout.paperSize);
+      } else if (builtin) {
         nextPaper = builtin.defaultPaperSize;
-      } else if (custom?.customBounds) {
-        nextPaper =
-          custom.customBounds.width > custom.customBounds.height * 1.15 ? 'A3_LANDSCAPE' : 'A4';
       }
       return {
         outputConfig: {
           ...s.outputConfig,
           templateId,
           paperSize: nextPaper,
+          tableScale: savedLayout?.tableScale ?? 1,
+          tableOffsetX: savedLayout?.tableOffsetX ?? 0,
+          tableOffsetY: savedLayout?.tableOffsetY ?? 0,
+          mainMaskRect: cloneMaskRect(savedLayout?.mainMask) ?? null,
+          mapMaskRect: cloneMaskRect(savedLayout?.mapMask) ?? null,
+          showMapMask:
+            savedLayout?.showMapMask !== undefined
+              ? savedLayout.showMapMask
+              : s.outputConfig.showMapMask ?? true,
+          dynamicFields: savedLayout?.dynamicFields
+            ? cloneDynamicFields(savedLayout.dynamicFields)
+            : [],
         },
       };
     }),
@@ -1004,6 +1024,82 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         },
       },
     })),
+
+  setOutputDynamicFieldValue: (fieldId, value) =>
+    set((s) => {
+      const tplKey = s.outputConfig.templateId || '__blank__';
+      const prevMap = s.outputConfig.dynamicValuesByTemplate || {};
+      return {
+        outputConfig: {
+          ...s.outputConfig,
+          dynamicValuesByTemplate: {
+            ...prevMap,
+            [tplKey]: {
+              ...(prevMap[tplKey] || {}),
+              [fieldId]: value,
+            },
+          },
+        },
+      };
+    }),
+
+  clearOutputDynamicFieldValue: (fieldId) =>
+    set((s) => {
+      const tplKey = s.outputConfig.templateId || '__blank__';
+      const prevMap = s.outputConfig.dynamicValuesByTemplate || {};
+      const prevTpl = prevMap[tplKey];
+      if (!prevTpl || !Object.prototype.hasOwnProperty.call(prevTpl, fieldId)) return s;
+      const nextTpl = { ...prevTpl };
+      delete nextTpl[fieldId];
+      return {
+        outputConfig: {
+          ...s.outputConfig,
+          dynamicValuesByTemplate: {
+            ...prevMap,
+            [tplKey]: nextTpl,
+          },
+        },
+      };
+    }),
+
+  upsertOutputDynamicField: (field) =>
+    set((s) => {
+      const curList = Array.isArray(s.outputConfig.dynamicFields)
+        ? s.outputConfig.dynamicFields
+        : [];
+      const exists = curList.some((item) => item.id === field.id);
+      const nextList = exists
+        ? curList.map((item) => (item.id === field.id ? { ...field } : item))
+        : [...curList, { ...field }];
+      return {
+        outputConfig: {
+          ...s.outputConfig,
+          dynamicFields: nextList,
+        },
+      };
+    }),
+
+  deleteOutputDynamicField: (fieldId) =>
+    set((s) => {
+      const curList = Array.isArray(s.outputConfig.dynamicFields)
+        ? s.outputConfig.dynamicFields
+        : [];
+      const tplKey = s.outputConfig.templateId || '__blank__';
+      const prevMap = s.outputConfig.dynamicValuesByTemplate || {};
+      let nextValMap = prevMap;
+      if (prevMap[tplKey] && Object.prototype.hasOwnProperty.call(prevMap[tplKey], fieldId)) {
+        const nextTpl = { ...prevMap[tplKey] };
+        delete nextTpl[fieldId];
+        nextValMap = { ...prevMap, [tplKey]: nextTpl };
+      }
+      return {
+        outputConfig: {
+          ...s.outputConfig,
+          dynamicFields: curList.filter((item) => item.id !== fieldId),
+          dynamicValuesByTemplate: nextValMap,
+        },
+      };
+    }),
 
   syncOutputFrameFromCaseInfo: () =>
     set((s) => ({

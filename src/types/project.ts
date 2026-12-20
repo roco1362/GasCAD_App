@@ -1,6 +1,6 @@
 import type { LibraryCategoryId } from './block';
 import type { CaseBasicInfo, FrameManualOverrides } from './caseInfo';
-import type { CanvasElement, FrameData } from './element';
+import type { CanvasElement, FrameData, TextAlignMode } from './element';
 
 export type CanvasSizeKey = 'A4' | 'A3' | 'INFINITE';
 
@@ -32,7 +32,65 @@ export interface ProjectPhotoItem {
   note?: string;
 }
 
-export type OutputPaperSize = 'A4' | 'A3_LANDSCAPE';
+export type OutputPaperSize = 'A4' | 'A4_LANDSCAPE' | 'A3' | 'A3_LANDSCAPE';
+
+/** 出圖紙張座標系（中心為 0,0）下的可調矩形遮罩範圍 (px) */
+export interface OutputMaskRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 動態文字框選填自動帶入來源（未綁定時為自由填寫欄位） */
+export type OutputDynamicFieldBinding =
+  | 'none'
+  | 'projectTitle'
+  | 'jobNo'
+  | 'address'
+  | 'date'
+  | 'zone'
+  | 'permitNo'
+  | 'dispatchNo'
+  | 'contractor'
+  | 'scale'
+  | 'note';
+
+/** 表格專屬動態文字輸入框定義（放置於表格任意安排好的位置，點擊即可即時改字） */
+export interface OutputDynamicFieldDef {
+  id: string;
+  /** 欄位名稱（例：工程名稱、日期、案號） */
+  label: string;
+  /** 紙張座標系（中心為 0,0）左上角 X / Y 與寬高 (px) */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fontSize: number;
+  fontFamily?: string;
+  fontWeight?: number;
+  color?: string;
+  textAlign?: TextAlignMode;
+  defaultValue?: string;
+  /** 選填：自動帶入案件基本資料或比例尺（使用者仍可於畫布點選覆寫本案文字） */
+  binding?: OutputDynamicFieldBinding;
+}
+
+/** 儲存於「圖表」圖塊範本上的可重用出圖版型配置（每張表格皆有各自的大小遮罩與動態輸入框） */
+export interface OutputTableLayoutConfig {
+  paperSize?: OutputPaperSize;
+  /** 表格在紙張上的相對縮放倍率（1 = 自動等比鋪滿安全邊距） */
+  tableScale?: number;
+  tableOffsetX?: number;
+  tableOffsetY?: number;
+  /** 大遮罩（貼圖區作品視窗） */
+  mainMask?: OutputMaskRect;
+  /** 小遮罩（位置略圖相片視窗） */
+  showMapMask?: boolean;
+  mapMask?: OutputMaskRect;
+  /** 此表格專屬的動態文字輸入框定義清單 */
+  dynamicFields?: OutputDynamicFieldDef[];
+}
 
 export interface OutputMapPhotoConfig {
   /** 已匯入的地圖相片 Data URL（僅限 PNG / JPEG） */
@@ -75,9 +133,9 @@ export interface OutputMapAnnotationPin {
 }
 
 export interface OutputTableConfig {
-  /** 選用的表格遮罩 ID（內建表格 ID 或自訂圖塊 ID） */
+  /** 選用的表格圖塊 ID（圖塊庫「圖表」分類之自訂圖塊 ID；舊專案相容保留舊值） */
   templateId: string;
-  /** 出圖紙張規格 */
+  /** 出圖紙張規格（A4 直／A4 橫／A3 直／A3 橫） */
   paperSize: OutputPaperSize;
   /** 貼圖區作品在表格遮罩內的水平偏移 (px) */
   artworkOffsetX: number;
@@ -87,20 +145,32 @@ export interface OutputTableConfig {
   artworkScale: number;
   /** 貼圖區作品在表格遮罩內的旋轉角度 (deg) */
   artworkAngle: number;
-  /** 表格表頭／工程資訊欄位 */
+  /** 表格本體在紙張上的相對縮放倍率（預設 1 = 自動適配紙張）與微調偏移 (px) */
+  tableScale?: number;
+  tableOffsetX?: number;
+  tableOffsetY?: number;
+  /** 可自由拖拉調整大小與位置的大遮罩矩形（貼圖區作品視窗） */
+  mainMaskRect?: OutputMaskRect | null;
+  /** 可自由拖拉調整大小與位置的小遮罩矩形（位置略圖相片視窗） */
+  mapMaskRect?: OutputMaskRect | null;
+  /** 目前表格使用中的動態文字輸入框定義（載入自表格範本並可於版型模式增修與回存） */
+  dynamicFields?: OutputDynamicFieldDef[];
+  /** 本專案各表格已填寫之動態文字值：dynamicValuesByTemplate[templateId][fieldId] = 文字 */
+  dynamicValuesByTemplate?: Record<string, Record<string, string>>;
+  /** 表格表頭／工程資訊欄位（同步自案件基本資料，亦供動態文字框自動帶入） */
   frameData: FrameData;
   /** 出圖表各欄位是否曾手動覆寫（true 時修改案件基本資料將保留此欄手動字樣） */
   frameManualOverrides?: FrameManualOverrides;
-  /** 自訂表格遮罩內縮邊距 (px)，用於裁切遮罩貼圖區作品避免壓到標題欄 */
+  /** 自訂表格遮罩內縮邊距 (px)，保留供舊專案相容降級 */
   maskInsetTop?: number;
   maskInsetRight?: number;
   maskInsetBottom?: number;
   maskInsetLeft?: number;
   /** 出圖區編輯時是否半透明顯示遮罩外的貼圖區作品以利對位 */
   showOverflowGhost?: boolean;
-  /** 是否顯示左上角地圖相片小遮罩（預設 true，隱藏時仍保留已匯入相片） */
+  /** 是否顯示位置略圖小遮罩（預設 true，隱藏時仍保留已匯入相片） */
   showMapMask?: boolean;
-  /** 左上角地圖相片小遮罩資料（A4：10×10cm、A3：15×15cm） */
+  /** 位置略圖小遮罩資料 */
   mapPhoto?: OutputMapPhotoConfig | null;
   /** 位置略圖遮罩 360° 連動指北針旋轉角度（度，0 = 正北朝上，順時針為正） */
   mapCompassAngle?: number;

@@ -1,24 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { PX_PER_CM } from '../constants/canvas';
+import { OUTPUT_PAPER_SIZES, PX_PER_CM } from '../constants/canvas';
 import { createDemoProjectPayload } from '../data/demoProjects';
 import { useEditorStore } from '../store/useEditorStore';
+import { useLibraryStore } from '../store/useLibraryStore';
 import type { CustomBlockRecord } from '../types/block';
 import type { CanvasElement } from '../types/element';
 import type { ProjectPayload, SavedProject } from '../types/project';
 import { isAllowedMapImageFile } from '../utils/mapImageImport';
 import {
   buildOutputCompositionSvg,
+  buildTableLayoutSnapshotFromConfig,
   clientToPaperPoint,
   computeAutoFitArtworkTransform,
   computeOutputArtworkPinch,
   computeOutputArtworkWheelZoom,
   computeOutputViewWheelZoom,
+  computeResizedMaskRect,
+  createDefaultDynamicField,
   createDefaultOutputConfig,
   getAvailableOutputTemplates,
   getMapInsetMaskClipRect,
   getMapInsetMaskSizeCm,
   getTableMaskClipRect,
   isPointInClipRect,
+  normalizeOutputPaperSize,
+  resolveDynamicFieldDisplayValue,
   resolveOutputPinchTarget,
   resolveProjectLayers,
 } from './outputComposer';
@@ -82,7 +88,7 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(layers.outputConfig.frameData.note).toBe('測試備註');
   });
 
-  it('出圖區支援內建表格遮罩與繪圖區自訂表格遮罩，且裁切視窗獨立計算', () => {
+  it('出圖區表格清單僅列出圖塊庫「圖表」分類自訂表格（不顯示內建表格），且仍相容舊案內建表格遮罩計算', () => {
     const customTable: CustomBlockRecord = {
       id: 'custom_tbl_1',
       name: '自訂A4施工表',
@@ -91,12 +97,25 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
       customBounds: { width: 400, height: 560 },
       createdAt: '2026-12-01T00:00:00Z',
     };
+    const otherBlock: CustomBlockRecord = {
+      id: 'custom_part_1',
+      name: '一般自訂零件',
+      category: 'USER_CUSTOM',
+      svgTemplate: '<g><circle cx="0" cy="0" r="20" /></g>',
+      createdAt: '2026-12-01T00:00:00Z',
+    };
 
-    const templates = getAvailableOutputTemplates([customTable]);
-    expect(templates.some((t) => t.id === 'frame_sinchung_std')).toBe(true);
-    expect(templates.some((t) => t.id === 'frame_sinchung_bom')).toBe(true);
-    expect(templates.some((t) => t.id === 'custom_tbl_1')).toBe(true);
+    const templates = getAvailableOutputTemplates([customTable, otherBlock]);
+    expect(templates).toHaveLength(1);
+    expect(templates[0].id).toBe('custom_tbl_1');
+    expect(templates.some((t) => t.id === 'frame_sinchung_std')).toBe(false);
+    expect(templates.some((t) => t.id === 'frame_sinchung_bom')).toBe(false);
 
+    // 勾選顯示全部自訂圖塊時才包含非圖表分類
+    const allCustomTemplates = getAvailableOutputTemplates([customTable, otherBlock], true);
+    expect(allCustomTemplates.map((t) => t.id)).toEqual(['custom_tbl_1', 'custom_part_1']);
+
+    // 舊專案若仍引用內建表格 ID，遮罩計算仍向後相容
     const stdClip = getTableMaskClipRect(
       createDefaultOutputConfig({ templateId: 'frame_sinchung_std', paperSize: 'A4' })
     );
@@ -402,5 +421,226 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     };
     const hiddenComposed = buildOutputCompositionSvg(hiddenPayload, [], { clipId: 'test_map_hide' });
     expect(hiddenComposed.svg).not.toContain('id="output-map-inset"');
+  });
+
+  it('支援四種紙張規格（A4直/橫、A3直/橫）與對應小遮罩尺寸、@page 規則', () => {
+    expect(normalizeOutputPaperSize('A4')).toBe('A4');
+    expect(normalizeOutputPaperSize('A4_LANDSCAPE')).toBe('A4_LANDSCAPE');
+    expect(normalizeOutputPaperSize('A3')).toBe('A3');
+    expect(normalizeOutputPaperSize('A3_LANDSCAPE')).toBe('A3_LANDSCAPE');
+    expect(normalizeOutputPaperSize('UNKNOWN')).toBe('A4');
+
+    expect(OUTPUT_PAPER_SIZES.A4.mmWidth).toBe(210);
+    expect(OUTPUT_PAPER_SIZES.A4.mmHeight).toBe(297);
+    expect(OUTPUT_PAPER_SIZES.A4.pageCssRule).toBe('A4 portrait');
+
+    expect(OUTPUT_PAPER_SIZES.A4_LANDSCAPE.mmWidth).toBe(297);
+    expect(OUTPUT_PAPER_SIZES.A4_LANDSCAPE.mmHeight).toBe(210);
+    expect(OUTPUT_PAPER_SIZES.A4_LANDSCAPE.pageCssRule).toBe('A4 landscape');
+
+    expect(OUTPUT_PAPER_SIZES.A3.mmWidth).toBe(297);
+    expect(OUTPUT_PAPER_SIZES.A3.mmHeight).toBe(420);
+    expect(OUTPUT_PAPER_SIZES.A3.pageCssRule).toBe('A3 portrait');
+
+    expect(OUTPUT_PAPER_SIZES.A3_LANDSCAPE.mmWidth).toBe(420);
+    expect(OUTPUT_PAPER_SIZES.A3_LANDSCAPE.mmHeight).toBe(297);
+    expect(OUTPUT_PAPER_SIZES.A3_LANDSCAPE.pageCssRule).toBe('A3 landscape');
+
+    expect(getMapInsetMaskSizeCm('A4')).toBe(10);
+    expect(getMapInsetMaskSizeCm('A4_LANDSCAPE')).toBe(10);
+    expect(getMapInsetMaskSizeCm('A3')).toBe(15);
+    expect(getMapInsetMaskSizeCm('A3_LANDSCAPE')).toBe(15);
+  });
+
+  it('大小遮罩與動態欄位支援拖移與 8 向縮放，且限制在紙張範圍與最小尺寸內', () => {
+    const paper = OUTPUT_PAPER_SIZES.A4_LANDSCAPE;
+    const orig = { x: -200, y: -150, width: 400, height: 300 };
+
+    // 整體平移並限制不可超出紙張右邊界
+    const moved = computeResizedMaskRect(orig, 'move', 9999, 20, paper, 60, 40);
+    expect(moved.x + moved.width).toBeLessThanOrEqual(paper.width / 2);
+    expect(moved.width).toBe(400);
+    expect(moved.y).toBe(-130);
+
+    // 東南角拉大與縮小至最小尺寸
+    const expanded = computeResizedMaskRect(orig, 'se', 50, 40, paper, 60, 40);
+    expect(expanded.width).toBe(450);
+    expect(expanded.height).toBe(340);
+
+    const shrunk = computeResizedMaskRect(orig, 'se', -500, -500, paper, 60, 40);
+    expect(shrunk.width).toBe(60);
+    expect(shrunk.height).toBe(40);
+
+    // 西北角拉動不超出最小尺寸，且右／下邊界保持固定
+    const nwResized = computeResizedMaskRect(orig, 'nw', 80, 60, paper, 60, 40);
+    expect(nwResized.x).toBe(-120);
+    expect(nwResized.y).toBe(-90);
+    expect(nwResized.x + nwResized.width).toBe(orig.x + orig.width);
+    expect(nwResized.y + nwResized.height).toBe(orig.y + orig.height);
+  });
+
+  it('每張圖表皆可保存專屬版型（紙張、大小遮罩、動態欄位），切換表格各自保留輸入資料並正確輸出至 SVG', () => {
+    const tableA: CustomBlockRecord = {
+      id: 'tbl_custom_a',
+      name: '施工峻工表A',
+      category: 'FRAME_BLOCK',
+      svgTemplate: '<g><rect x="-300" y="-420" width="600" height="840" fill="none" stroke="#0f172a" /></g>',
+      customBounds: { width: 600, height: 840 },
+      createdAt: '2026-12-20T00:00:00Z',
+    };
+    const tableB: CustomBlockRecord = {
+      id: 'tbl_custom_b',
+      name: '變更設計表B',
+      category: 'FRAME_BLOCK',
+      svgTemplate: '<g><rect x="-420" y="-280" width="840" height="560" fill="none" stroke="#0f172a" /></g>',
+      customBounds: { width: 840, height: 560 },
+      createdAt: '2026-12-20T00:00:00Z',
+    };
+
+    const prevCustomBlocks = useLibraryStore.getState().customBlocks;
+    useLibraryStore.setState({ customBlocks: [tableA, tableB] });
+
+    try {
+      const proj: SavedProject = {
+        id: 'proj_dyn_output_test',
+        name: '動態出圖測試',
+        status: 'PENDING',
+        updatedAt: '2026-12-20T00:00:00Z',
+        payload: {
+          format: 'GISO_PROJECT',
+          version: '4.0',
+          canvasSize: 'INFINITE',
+          scaleCm: 1,
+          scaleM: 2,
+          nextId: 1,
+          nextGroupId: 1,
+          elements: [],
+          workspaceMode: 'OUTPUT',
+          drawElements: [],
+          stampElements: [],
+          outputConfig: createDefaultOutputConfig({
+            frameData: {
+              zone: '711區',
+              date: '115.12.20',
+              permitNo: 'U151001',
+              dispatchNo: 'D301002',
+              jobNo: '工-100',
+              address: '台中市北屯區松竹路99號',
+              contractor: '測試承包商',
+              note: '',
+            },
+          }),
+        },
+      };
+
+      useEditorStore.getState().loadProject(proj, [tableA, tableB], 'OUTPUT');
+      useEditorStore.getState().selectOutputTemplate('tbl_custom_a', [tableA, tableB]);
+
+      // 為表格 A 配置 A3 直式、自訂大/小遮罩與兩個動態輸入框（一自由文字、一綁定工程地址）
+      const fieldFree = {
+        ...createDefaultDynamicField(0, OUTPUT_PAPER_SIZES.A3),
+        id: 'dyn_a_free',
+        label: '備註欄',
+        x: -220,
+        y: 300,
+        width: 240,
+        height: 40,
+        binding: 'none' as const,
+      };
+      const fieldAddr = {
+        ...createDefaultDynamicField(1, OUTPUT_PAPER_SIZES.A3),
+        id: 'dyn_a_addr',
+        label: '工程地址',
+        x: 40,
+        y: 300,
+        width: 260,
+        height: 40,
+        binding: 'address' as const,
+      };
+
+      useEditorStore.getState().updateOutputConfig({
+        paperSize: 'A3',
+        mainMaskRect: { x: -450, y: -620, width: 900, height: 860 },
+        mapMaskRect: { x: -420, y: -590, width: 320, height: 280 },
+        showMapMask: true,
+        tableScale: 1.05,
+        tableOffsetX: 10,
+        tableOffsetY: -6,
+      });
+      useEditorStore.getState().upsertOutputDynamicField(fieldFree);
+      useEditorStore.getState().upsertOutputDynamicField(fieldAddr);
+
+      // 儲存表格 A 的版型至圖塊庫
+      const snapA = buildTableLayoutSnapshotFromConfig(
+        useEditorStore.getState().outputConfig,
+        useLibraryStore.getState().customBlocks
+      );
+      expect(useLibraryStore.getState().updateCustomBlockOutputLayout('tbl_custom_a', snapA)).toBe(true);
+
+      // 在表格 A 填寫自由文字，且驗證綁定欄位自動帶出地址、覆寫與還原
+      useEditorStore.getState().setOutputDynamicFieldValue('dyn_a_free', '本案採明挖施工');
+      const autoAddr = resolveDynamicFieldDisplayValue(
+        fieldAddr,
+        useEditorStore.getState().outputConfig,
+        { scaleCm: 1, scaleM: 2 }
+      );
+      expect(autoAddr.text).toBe('台中市北屯區松竹路99號');
+      expect(autoAddr.isManual).toBe(false);
+
+      useEditorStore.getState().setOutputDynamicFieldValue('dyn_a_addr', '臨時改寫地址');
+      const overriddenAddr = resolveDynamicFieldDisplayValue(
+        fieldAddr,
+        useEditorStore.getState().outputConfig,
+        { scaleCm: 1, scaleM: 2 }
+      );
+      expect(overriddenAddr.text).toBe('臨時改寫地址');
+      expect(overriddenAddr.isManual).toBe(true);
+
+      useEditorStore.getState().clearOutputDynamicFieldValue('dyn_a_addr');
+      expect(
+        resolveDynamicFieldDisplayValue(fieldAddr, useEditorStore.getState().outputConfig, {
+          scaleCm: 1,
+          scaleM: 2,
+        }).text
+      ).toBe('台中市北屯區松竹路99號');
+
+      // 切換至表格 B 填寫專屬動態欄位，再切回表格 A，驗證版型與各自填入資料皆完整保留
+      const latestBlocks = useLibraryStore.getState().customBlocks;
+      useEditorStore.getState().selectOutputTemplate('tbl_custom_b', latestBlocks);
+      useEditorStore.getState().updateOutputConfig({ paperSize: 'A4_LANDSCAPE' });
+      const fieldB = {
+        ...createDefaultDynamicField(0, OUTPUT_PAPER_SIZES.A4_LANDSCAPE),
+        id: 'dyn_b_scale',
+        label: '比例尺',
+        binding: 'scale' as const,
+      };
+      useEditorStore.getState().upsertOutputDynamicField(fieldB);
+      expect(
+        resolveDynamicFieldDisplayValue(fieldB, useEditorStore.getState().outputConfig, {
+          scaleCm: 1,
+          scaleM: 2,
+        }).text
+      ).toBe('1cm = 2m');
+
+      useEditorStore.getState().selectOutputTemplate('tbl_custom_a', latestBlocks);
+      const restoredCfg = useEditorStore.getState().outputConfig;
+      expect(restoredCfg.paperSize).toBe('A3');
+      expect(restoredCfg.mainMaskRect).toEqual({ x: -450, y: -620, width: 900, height: 860 });
+      expect(restoredCfg.mapMaskRect).toEqual({ x: -420, y: -590, width: 320, height: 280 });
+      expect(restoredCfg.dynamicFields?.map((f) => f.id)).toEqual(['dyn_a_free', 'dyn_a_addr']);
+      expect(restoredCfg.dynamicValuesByTemplate?.tbl_custom_a?.dyn_a_free).toBe('本案採明挖施工');
+
+      // 驗證完整 SVG 輸出包含自訂大小遮罩裁切與動態文字內容
+      const composed = buildOutputCompositionSvg(useEditorStore.getState().buildPayload(), latestBlocks, {
+        clipId: 'test_dyn_clip',
+      });
+      expect(composed.svg).toContain('id="output-dynamic-fields"');
+      expect(composed.svg).toContain('本案採明挖施工');
+      expect(composed.svg).toContain('台中市北屯區松竹路99號');
+      expect(composed.svg).toContain('x="-450" y="-620" width="900" height="860"');
+      expect(composed.svg).toContain('x="-420" y="-590" width="320" height="280"');
+    } finally {
+      useLibraryStore.setState({ customBlocks: prevCustomBlocks });
+    }
   });
 });

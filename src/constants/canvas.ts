@@ -54,6 +54,24 @@ export const OUTPUT_PAPER_SIZES: Record<OutputPaperSize, OutputPaperSpec> = {
     mmHeight: 297,
     pageCssRule: 'A4 portrait',
   },
+  A4_LANDSCAPE: {
+    label: 'A4 橫式 (297×210mm)',
+    shortLabel: 'A4 橫式',
+    width: Math.round(29.7 * PX_PER_CM),
+    height: Math.round(21.0 * PX_PER_CM),
+    mmWidth: 297,
+    mmHeight: 210,
+    pageCssRule: 'A4 landscape',
+  },
+  A3: {
+    label: 'A3 直式 (297×420mm)',
+    shortLabel: 'A3 直式',
+    width: Math.round(29.7 * PX_PER_CM),
+    height: Math.round(42.0 * PX_PER_CM),
+    mmWidth: 297,
+    mmHeight: 420,
+    pageCssRule: 'A3 portrait',
+  },
   A3_LANDSCAPE: {
     label: 'A3 橫式 (420×297mm)',
     shortLabel: 'A3 橫式',
@@ -74,7 +92,7 @@ export interface WorkspaceModeMeta {
 export const WORKSPACE_MODES: WorkspaceModeMeta[] = [
   { id: 'DRAW', label: '繪圖區', desc: '純幾何製圖與實尺寸繪製' },
   { id: 'STAMP', label: '貼圖區', desc: '圖塊編號接續與補齊後 2 屬性' },
-  { id: 'OUTPUT', label: '出圖區', desc: 'A4直式／A3橫式圖框、略圖遮罩與標題欄' },
+  { id: 'OUTPUT', label: '出圖區', desc: 'A4/A3 直橫紙張、圖表選用、動態文字框與可調大小遮罩' },
   { id: 'PHOTOS', label: '相片存留區', desc: '縮圖捏放縮放與右下角橫式加字拍照' },
 ];
 
