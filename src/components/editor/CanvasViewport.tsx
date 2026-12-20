@@ -1929,7 +1929,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
 
     // 偵測畫布文字長按（500ms 且移動 < 8px）：涵蓋獨立文字與管線／引線／圖塊群上的標註文字
     clearTextLongPress();
-    if (st.activeTool === 'SELECT' || st.activeTool === 'TEXT') {
+    if ((st.activeTool === 'SELECT' || st.activeTool === 'TEXT') && !(e.ctrlKey || e.metaKey)) {
       const textHitNode = target?.closest?.('[data-text-edit-el-id], [data-text-edit-hit]');
       const textElId =
         textHitNode?.getAttribute('data-text-edit-el-id') ||
@@ -2507,6 +2507,31 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const selectedEls = st.elements.filter((el) => st.selectedIds.includes(el.id));
     const elNode = target?.closest?.('[data-el-id]');
     const hitElId = elNode ? elNode.getAttribute('data-el-id') : null;
+
+    // C-Ctrl. 滑鼠按住 Ctrl（Mac 為 Cmd）+ 左鍵：逐一加選或再次點擊取消選取（支援穿透多選熱區並保護點擊空白不誤清既有選取）
+    const ctrlMultiSelect = (e.ctrlKey || e.metaKey) && e.pointerType !== 'touch';
+    if (ctrlMultiSelect) {
+      e.preventDefault();
+      let ctrlHitId = hitElId;
+      if (!ctrlHitId && typeof document !== 'undefined' && typeof document.elementsFromPoint === 'function') {
+        const stack = document.elementsFromPoint(e.clientX, e.clientY);
+        for (const node of stack) {
+          const match = (node as HTMLElement | SVGElement).closest?.('[data-el-id]');
+          const foundId = match?.getAttribute('data-el-id');
+          if (foundId) {
+            ctrlHitId = foundId;
+            break;
+          }
+        }
+      }
+      if (ctrlHitId) {
+        blankDoubleTapRef.current = null;
+        st.toggleSelectElement(ctrlHitId);
+        st.setFloatDetailsOpen(false);
+      }
+      return;
+    }
+
     const hitSelectedDom = Boolean(hitElId && st.selectedIds.includes(hitElId));
     const groupZone = target?.closest?.('[data-group-drag-zone]');
     const hitSelectedArea =
@@ -4157,7 +4182,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         didSelectDrag = true;
         blankDoubleTapRef.current = null;
         const hits = selectElementsByMarquee(st.elements, rect, sc, cBlocks);
-        if (e.shiftKey) {
+        if (e.shiftKey || e.ctrlKey || e.metaKey) {
           st.setSelectedIds(Array.from(new Set([...st.selectedIds, ...hits])), true);
         } else {
           st.setSelectedIds(hits, true);
@@ -4166,7 +4191,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         didSelectDrag = true;
         blankDoubleTapRef.current = null;
         const hits = selectElementsByLasso(st.elements, pts, sc, cBlocks, bMeta);
-        if (e.shiftKey) {
+        if (e.shiftKey || e.ctrlKey || e.metaKey) {
           st.setSelectedIds(Array.from(new Set([...st.selectedIds, ...hits])), true);
         } else {
           st.setSelectedIds(hits, true);
@@ -4802,7 +4827,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         onMouseDown={(e) => {
-          if (e.button === 1 || (e.button === 0 && e.shiftKey)) e.preventDefault();
+          if (e.button === 1 || (e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey))) {
+            e.preventDefault();
+          }
         }}
         onAuxClick={(e) => {
           if (e.button === 1) e.preventDefault();

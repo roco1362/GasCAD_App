@@ -83,4 +83,35 @@ describe('AutoCAD 雙向框選', () => {
     useEditorStore.getState().setSelectMode('RECT');
     expect(useEditorStore.getState().selectMode).toBe('RECT');
   });
+
+  it('toggleSelectElement 支援 Ctrl/Cmd 逐一加選、再次點擊取消選取，以及群組整體切換', () => {
+    const a = makeLine('el_a', 0, 0, 20, 0);
+    const b = makeLine('el_b', 0, 30, 20, 30);
+    const g1: CanvasElement = { ...makeLine('el_g1', 50, 0, 70, 0), groupId: 'grp_1' };
+    const g2: CanvasElement = { ...makeLine('el_g2', 50, 20, 70, 20), groupId: 'grp_1' };
+    useEditorStore.setState({
+      elements: [a, b, g1, g2],
+      selectedIds: ['el_a'],
+    });
+
+    // 加選獨立物件 b
+    expect(useEditorStore.getState().toggleSelectElement('el_b')).toBe('added');
+    expect(useEditorStore.getState().selectedIds).toEqual(['el_a', 'el_b']);
+
+    // 加選群組內任一成員 → 整組同時加入
+    expect(useEditorStore.getState().toggleSelectElement('el_g1')).toBe('added');
+    expect(useEditorStore.getState().selectedIds).toEqual(['el_a', 'el_b', 'el_g1', 'el_g2']);
+
+    // 再次點擊群組內另一成員 → 整組一起取消，其餘物件保留選取
+    expect(useEditorStore.getState().toggleSelectElement('el_g2')).toBe('removed');
+    expect(useEditorStore.getState().selectedIds).toEqual(['el_a', 'el_b']);
+
+    // 再次點擊獨立物件 a → 僅取消 a
+    expect(useEditorStore.getState().toggleSelectElement('el_a')).toBe('removed');
+    expect(useEditorStore.getState().selectedIds).toEqual(['el_b']);
+
+    // 不存在的 ID 不影響現有選取
+    expect(useEditorStore.getState().toggleSelectElement('missing_id')).toBeNull();
+    expect(useEditorStore.getState().selectedIds).toEqual(['el_b']);
+  });
 });
