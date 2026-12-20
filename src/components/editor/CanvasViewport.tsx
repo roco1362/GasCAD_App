@@ -2186,6 +2186,27 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
+    // 框選／套索專用工具（MARQUEE）：無論起點在空白處或壓到既有線條／填色區上，皆直接拉出框選或套索
+    if (st.activeTool === 'MARQUEE') {
+      e.preventDefault();
+      inter.mode = 'MARQUEE';
+      inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.startWorld = worldPt;
+      inter.dragMoved = false;
+      inter.startedFromEmptySpace = false;
+      lassoPointsRef.current = [worldPt];
+      lassoTotalScreenDistRef.current = 0;
+      setLassoPoints(null);
+      marqueeRectRef.current = null;
+      setMarqueeRect(null);
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     // 0-Shift. 選取工具下按住 Shift 鍵並按下滑鼠左鍵：
     // - 狀態 A（selectedIds.length === 0）：進入「點拉臨時測量工具」（三層級吸附、無痕清除）
     // - 狀態 B（selectedIds.length > 0）：無條件直接進入正交拖曳移動（DRAG_EL / DRAG_GROUP）
@@ -2609,7 +2630,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // F. 未按 Shift 且於空白畫布區域按下左鍵：依 selectMode 啟動矩形雙向框選或自由套索選取
+    // F. 未按 Shift 且於空白畫布區域按下左鍵：
+    // - 繪圖區 SELECT（箭頭）工具僅負責點選／移動物件，不在空白處拉出選框（框選／套索改由專用 MARQUEE 鍵負責）
+    // - 貼圖區（無左側繪圖欄）維持空白處拖曳即可依 selectMode 框選或套索
+    if (st.workspaceMode === 'DRAW') {
+      if (st.selectedIds.length > 0) {
+        st.clearSelection();
+      }
+      registerBlankDoubleTap(e);
+      return;
+    }
     // 注意：不在 pointerdown 提前 clearSelection()，避免雙指 Undo / 三指 Redo 第一指落下時誤清選取狀態
     e.preventDefault();
     inter.mode = 'MARQUEE';
@@ -3038,10 +3068,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 3. 框選（RECT 雙向矩形）或不規則套索（LASSO）（按住 Shift 期間完全禁用框選）
+    // 3. 框選（RECT 雙向矩形）或不規則套索（LASSO）
     if (inter.mode === 'MARQUEE') {
       e.preventDefault();
-      if (e.shiftKey || isShiftDownRef.current) {
+      if (st.activeTool !== 'MARQUEE' && (e.shiftKey || isShiftDownRef.current)) {
         inter.mode = null;
         lassoPointsRef.current = [];
         lassoTotalScreenDistRef.current = 0;
@@ -4119,7 +4149,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     if (inter.mode === 'MARQUEE') {
       const rect = marqueeRectRef.current;
       const pts = lassoPointsRef.current;
+      let didSelectDrag = false;
       if (rect && inter.dragMoved) {
+        didSelectDrag = true;
         blankDoubleTapRef.current = null;
         const hits = selectElementsByMarquee(st.elements, rect, sc, cBlocks);
         if (e.shiftKey) {
@@ -4128,6 +4160,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           st.setSelectedIds(hits, true);
         }
       } else if (!rect && inter.dragMoved && pts.length >= 3) {
+        didSelectDrag = true;
         blankDoubleTapRef.current = null;
         const hits = selectElementsByLasso(st.elements, pts, sc, cBlocks, bMeta);
         if (e.shiftKey) {
@@ -4140,6 +4173,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         if (!inter.dragMoved) {
           registerBlankDoubleTap(e);
         }
+      }
+      if (didSelectDrag && st.workspaceMode === 'DRAW' && st.activeTool === 'MARQUEE') {
+        st.setActiveTool('SELECT');
       }
       lassoPointsRef.current = [];
       lassoTotalScreenDistRef.current = 0;

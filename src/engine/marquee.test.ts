@@ -70,7 +70,10 @@ describe('AutoCAD 雙向框選', () => {
   });
 
   it('useEditorStore 選取子模式預設為框選 (RECT)，並可在框選與套索 (LASSO) 間切換且切換工具時保留記憶', () => {
+    useEditorStore.setState({ workspaceMode: 'DRAW', activeTool: 'SELECT', selectMode: 'RECT' });
     expect(useEditorStore.getState().selectMode).toBe('RECT');
+    useEditorStore.getState().setActiveTool('MARQUEE');
+    expect(useEditorStore.getState().activeTool).toBe('MARQUEE');
     useEditorStore.getState().setSelectMode('LASSO');
     expect(useEditorStore.getState().selectMode).toBe('LASSO');
     // 切換繪圖工具後自動切回 SELECT 時，仍保留上次選擇的套索模式

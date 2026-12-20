@@ -4,6 +4,7 @@ import {
   Eraser,
   Hand,
   Minus,
+  MousePointer2,
   PaintBucket,
   Pencil,
   Pin,
@@ -122,7 +123,8 @@ function PolygonToolIcon({ className }: { className?: string }) {
 }
 
 const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ className?: string }> }> = [
-  { id: 'SELECT', tooltip: '選取 / 移動 / 框選・套索 (V)', icon: MarqueeRectIcon },
+  { id: 'SELECT', tooltip: '選取 / 移動 (V)', icon: MousePointer2 },
+  { id: 'MARQUEE', tooltip: '框選 / 套索 (M)', icon: MarqueeRectIcon },
   { id: 'PAN', tooltip: '抓手平移畫布 (H)', icon: Hand },
   { id: 'LINE', tooltip: '三向直線 (L)', icon: Minus },
   { id: 'CURVE', tooltip: '繪製曲線 (A)', icon: CurveToolIcon },
@@ -212,7 +214,7 @@ export function LeftDrawToolbar() {
   }, [drawToolbarOpen]);
 
   useEffect(() => {
-    if (activeTool !== 'SELECT') {
+    if (activeTool !== 'MARQUEE') {
       setSelectQuickOpen(false);
     }
     if (activeTool !== 'POLYGON') {
@@ -389,21 +391,21 @@ export function LeftDrawToolbar() {
           const Icon = tool.icon;
           const active = activeTool === tool.id;
           const tooltipText =
-            tool.id === 'SELECT'
+            tool.id === 'MARQUEE'
               ? selectMode === 'RECT'
-                ? '選取 · 框選（左→右完全包覆 / 右→左碰到即選）(V)'
-                : '選取 · 套索（不規則自由圈選）(V)'
+                ? '框選（左→右完全包覆 / 右→左碰到即選）(M)'
+                : '套索（不規則自由圈選）(M)'
               : tool.tooltip;
           return (
             <button
               key={tool.id}
               type="button"
               onClick={() => {
-                if (tool.id === 'SELECT') {
-                  const wasSelect = activeTool === 'SELECT';
-                  setActiveTool('SELECT');
+                if (tool.id === 'MARQUEE') {
+                  const wasMarquee = activeTool === 'MARQUEE';
+                  setActiveTool('MARQUEE');
                   setPolyQuickOpen(false);
-                  setSelectQuickOpen((prev) => (wasSelect ? !prev : true));
+                  setSelectQuickOpen((prev) => (wasMarquee ? !prev : true));
                   return;
                 }
                 setSelectQuickOpen(false);
@@ -427,14 +429,14 @@ export function LeftDrawToolbar() {
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              {tool.id === 'SELECT' ? (
+              {tool.id === 'MARQUEE' ? (
                 renderSelectModeIcon(selectMode, 'w-4 h-4')
               ) : tool.id === 'POLYGON' ? (
                 renderPolygonShapeIcon(defaultPolygonSides, 'w-4 h-4')
               ) : (
                 <Icon className="w-4 h-4" />
               )}
-              {tool.id === 'SELECT' && (
+              {tool.id === 'MARQUEE' && (
                 <span
                   aria-hidden="true"
                   className={`pointer-events-none absolute right-[3px] bottom-[3px] w-0 h-0 border-l-[5px] border-l-transparent border-b-[5px] ${
@@ -531,7 +533,7 @@ export function LeftDrawToolbar() {
       </button>
     </aside>
 
-    {selectQuickOpen && drawToolbarOpen && activeTool === 'SELECT' && (
+    {selectQuickOpen && drawToolbarOpen && activeTool === 'MARQUEE' && (
       <div
         id="select-mode-quick-picker"
         onMouseEnter={handleMouseEnterEdgeOrBar}
@@ -541,7 +543,7 @@ export function LeftDrawToolbar() {
         onClick={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
         className={`no-print absolute left-12 z-30 flex items-center gap-1 bg-white/96 backdrop-blur-md border border-slate-200 rounded-full shadow-xl shadow-slate-900/15 px-1.5 py-1 ${
-          drawToolbarPinned ? 'top-[42px]' : 'top-[66px]'
+          drawToolbarPinned ? 'top-[78px]' : 'top-[102px]'
         }`}
       >
         {(
@@ -568,7 +570,7 @@ export function LeftDrawToolbar() {
               aria-pressed={itemActive}
               onClick={() => {
                 setSelectMode(item.id);
-                setActiveTool('SELECT');
+                setActiveTool('MARQUEE');
                 setSelectQuickOpen(false);
                 if (!drawToolbarPinned && !settingsOpen) {
                   setDrawToolbarOpen(false);
@@ -595,7 +597,9 @@ export function LeftDrawToolbar() {
         onPointerUp={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
-        className="no-print absolute top-[210px] left-12 z-30 flex items-center gap-1 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 p-1.5"
+        className={`no-print absolute left-12 z-30 flex items-center gap-1 bg-white/98 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 p-1.5 ${
+          drawToolbarPinned ? 'top-[246px]' : 'top-[270px]'
+        }`}
       >
         {[
           {
