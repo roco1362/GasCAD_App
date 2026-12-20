@@ -9,6 +9,8 @@ export type PipeMaterial = 'PE' | 'BPE' | 'GIP' | 'VI' | 'CIP' | 'PVC' | '';
 
 export type FillPatternType = 'solid' | 'diagonal' | 'crosshatch';
 
+export type TextAlignMode = 'left' | 'center' | 'right';
+
 export interface FrameData {
   zone: string;
   date: string;
@@ -84,6 +86,8 @@ export interface CanvasElement {
   fontSize?: number;
   fontFamily?: string;
   fontWeight?: number;
+  /** 獨立文字物件（draw_text）段落對齊方式：left（靠左）/ center（置中，預設）/ right（靠右） */
+  textAlign?: TextAlignMode;
 
   // 封閉區域填色面（draw_fill_region）幾何與填充樣式
   /** 封閉區域輪廓頂點列（相對物件中心 el.x, el.y 的局部座標；第 0 筆為外輪廓，其餘為內洞，搭配 evenodd 裁切） */

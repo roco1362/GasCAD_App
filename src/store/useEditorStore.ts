@@ -59,7 +59,9 @@ import {
   resolveProjectLayers,
 } from '../engine/outputComposer';
 import { findEnclosedRegionAtPoint, isSameFillRegionGeometry } from '../engine/regionFiller';
+import { computeElementAlignmentOffsets, type ObjectAlignAction } from '../engine/alignment';
 import { pxToMeters } from '../engine/scale';
+import { applyAnchoredTextPatch } from '../engine/textMetrics';
 import { eraseElementsWithCapsule } from '../engine/vectorEraser';
 import {
   computeZoomAtPoint,
@@ -463,6 +465,11 @@ export interface EditorState {
   updateSelectedFrameField: (field: keyof FrameData, value: string) => void;
   toggleSelectedLabelVisibility: () => void;
   alignSelectedLabelToBlock: () => void;
+  alignSelectedElements: (
+    action: ObjectAlignAction,
+    customBlocks?: CustomBlockRecord[],
+    blockMetadata?: Record<string, BlockAttributesConfig>
+  ) => number;
   toggleLockSelected: () => boolean;
   toggleRotationLockSelected: () => boolean;
   toggleStretchUnlockSelected: () => boolean;
@@ -1866,6 +1873,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         extra.fontWeight !== undefined
           ? extra.fontWeight
           : metaDefaults?.defaultFontWeight ?? def?.defaultFontWeight,
+      ...(extra.textAlign !== undefined ? { textAlign: extra.textAlign } : {}),
       labelColor:
         extra.labelColor !== undefined
           ? extra.labelColor
@@ -1974,7 +1982,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   updateElementById: (id, patch) =>
     set((s) => ({
-      elements: s.elements.map((el) => (el.id === id ? { ...el, ...patch } : el)),
+      elements: s.elements.map((el) => (el.id === id ? applyAnchoredTextPatch(el, patch) : el)),
     })),
 
   updateSelectedProp: (key, value) => {
@@ -1982,7 +1990,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (s.selectedIds.length !== 1) return;
     const id = s.selectedIds[0];
     set({
-      elements: s.elements.map((el) => (el.id === id ? { ...el, [key]: value } : el)),
+      elements: s.elements.map((el) =>
+        el.id === id ? applyAnchoredTextPatch(el, { [key]: value } as Partial<CanvasElement>) : el
+      ),
       renderVersion: s.renderVersion + 1,
     });
   },
@@ -2001,7 +2011,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: s.elements.map((el) => {
         if (!selSet.has(el.id) || el.locked) return el;
         if (getDefById(el.defId)?.isFrame) return el;
-        return { ...el, ...patch };
+        return applyAnchoredTextPatch(el, patch);
       }),
       renderVersion: s.renderVersion + 1,
     });
@@ -2172,6 +2182,53 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({
       elements: s.elements.map((el) => (el.id === id ? { ...el, labelAngle: el.angle || 0 } : el)),
     });
+  },
+
+  alignSelectedElements: (action, customBlocks = [], blockMetadata = {}) => {
+    const s = get();
+    if (s.selectedIds.length < 2) return 0;
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const offsets = computeElementAlignmentOffsets(
+      s.elements,
+      s.selectedIds,
+      action,
+      scaleCtx,
+      customBlocks,
+      blockMetadata
+    );
+    if (offsets.size === 0) return 0;
+
+    s.pushHistory();
+    const nextElements = s.elements.map((el) => {
+      const delta = offsets.get(el.id);
+      if (!delta) return el;
+      return {
+        ...el,
+        x: Math.round((el.x + delta.dx) * 1000) / 1000,
+        y: Math.round((el.y + delta.dy) * 1000) / 1000,
+      };
+    });
+
+    const movedIds = new Set(offsets.keys());
+    const nextConnections =
+      s.workspaceMode === 'STAMP' && s.connections.length > 0
+        ? reconcileConnections(
+            nextElements,
+            s.connections,
+            customBlocks,
+            blockMetadata,
+            scaleCtx,
+            movedIds
+          ).connections
+        : s.connections;
+
+    set({
+      elements: nextElements,
+      connections: nextConnections,
+      lastSnapChainSession: null,
+      renderVersion: s.renderVersion + 1,
+    });
+    return offsets.size;
   },
 
   toggleLockSelected: () => {

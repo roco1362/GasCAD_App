@@ -124,14 +124,130 @@ import {
   pxToMeters,
   unitValueToMeters,
 } from '../../engine/scale';
+import { countAlignableUnits, type ObjectAlignAction } from '../../engine/alignment';
+import { normalizeTextAlign } from '../../engine/textMetrics';
 import { worldToContainerPoint } from '../../engine/viewport';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { BlockMeasureMode } from '../../types/block';
-import type { Point } from '../../types/element';
+import type { Point, TextAlignMode } from '../../types/element';
 import type { DrawTool } from '../../types/interaction';
 import { learnSnapCorrectionIfEligible } from '../../utils/snapPreferenceLearning';
+
+const OBJECT_ALIGN_LABELS: Record<ObjectAlignAction, string> = {
+  left: '靠左對齊',
+  centerX: '水平置中對齊',
+  right: '靠右對齊',
+  top: '靠上對齊',
+  centerY: '垂直置中對齊',
+  bottom: '靠下對齊',
+  distributeH: '水平均分',
+  distributeV: '垂直均分',
+};
+
+const TEXT_ALIGN_OPTIONS: Array<{ id: TextAlignMode; label: string }> = [
+  { id: 'left', label: '靠左' },
+  { id: 'center', label: '置中' },
+  { id: 'right', label: '靠右' },
+];
+
+function AlignActionIcon({ action, className = 'w-4 h-4' }: { action: ObjectAlignAction; className?: string }) {
+  switch (action) {
+    case 'left':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="4" y1="3" x2="4" y2="21" />
+          <rect x="8" y="5.5" width="12" height="4.5" rx="1" />
+          <rect x="8" y="14" width="8" height="4.5" rx="1" />
+        </svg>
+      );
+    case 'centerX':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="12" y1="3" x2="12" y2="21" />
+          <rect x="5" y="5.5" width="14" height="4.5" rx="1" fill="white" />
+          <rect x="7.5" y="14" width="9" height="4.5" rx="1" fill="white" />
+        </svg>
+      );
+    case 'right':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="20" y1="3" x2="20" y2="21" />
+          <rect x="4" y="5.5" width="12" height="4.5" rx="1" />
+          <rect x="8" y="14" width="8" height="4.5" rx="1" />
+        </svg>
+      );
+    case 'top':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="3" y1="4" x2="21" y2="4" />
+          <rect x="5.5" y="8" width="4.5" height="12" rx="1" />
+          <rect x="14" y="8" width="4.5" height="8" rx="1" />
+        </svg>
+      );
+    case 'centerY':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="3" y1="12" x2="21" y2="12" />
+          <rect x="5.5" y="5" width="4.5" height="14" rx="1" fill="white" />
+          <rect x="14" y="7.5" width="4.5" height="9" rx="1" fill="white" />
+        </svg>
+      );
+    case 'bottom':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="3" y1="20" x2="21" y2="20" />
+          <rect x="5.5" y="4" width="4.5" height="12" rx="1" />
+          <rect x="14" y="8" width="4.5" height="8" rx="1" />
+        </svg>
+      );
+    case 'distributeH':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="4" y1="4" x2="4" y2="20" />
+          <line x1="20" y1="4" x2="20" y2="20" />
+          <rect x="9.5" y="6.5" width="5" height="11" rx="1" />
+        </svg>
+      );
+    case 'distributeV':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="4" y1="4" x2="20" y2="4" />
+          <line x1="4" y1="20" x2="20" y2="20" />
+          <rect x="6.5" y="9.5" width="11" height="5" rx="1" />
+        </svg>
+      );
+  }
+}
+
+function TextAlignIcon({ mode, className = 'w-3.5 h-3.5' }: { mode: TextAlignMode; className?: string }) {
+  if (mode === 'left') {
+    return (
+      <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+        <line x1="4" y1="6" x2="20" y2="6" />
+        <line x1="4" y1="12" x2="14" y2="12" />
+        <line x1="4" y1="18" x2="18" y2="18" />
+      </svg>
+    );
+  }
+  if (mode === 'right') {
+    return (
+      <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+        <line x1="4" y1="6" x2="20" y2="6" />
+        <line x1="10" y1="12" x2="20" y2="12" />
+        <line x1="6" y1="18" x2="20" y2="18" />
+      </svg>
+    );
+  }
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+      <line x1="4" y1="6" x2="20" y2="6" />
+      <line x1="7" y1="12" x2="17" y2="12" />
+      <line x1="5" y1="18" x2="19" y2="18" />
+    </svg>
+  );
+}
 
 const OTHER_COLOR_SWATCHES = ELEMENT_COLOR_PRESETS.filter((p) => p.role === 'OTHER');
 const BLOCK_FONT_SIZE_OPTIONS = [10, 12.5, 16, 20];
@@ -197,6 +313,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const setSelectedExcludeFromBom = useEditorStore((s) => s.setSelectedExcludeFromBom);
   const updateSelectedFrameField = useEditorStore((s) => s.updateSelectedFrameField);
   const toggleSelectedLabelVisibility = useEditorStore((s) => s.toggleSelectedLabelVisibility);
+  const alignSelectedElements = useEditorStore((s) => s.alignSelectedElements);
   const lastSnapChainSession = useEditorStore((s) => s.lastSnapChainSession);
   const cycleLastSnapChainCandidate = useEditorStore((s) => s.cycleLastSnapChainCandidate);
 
@@ -222,6 +339,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
   const [stampAttrTab, setStampAttrTab] = useState<'material' | 'object' | 'text'>('material');
   const [secondaryBarOpen, setSecondaryBarOpen] = useState(false);
+  const [alignMenuOpen, setAlignMenuOpen] = useState(false);
   const [measuredBarSize, setMeasuredBarSize] = useState<{ width: number; height: number }>({
     width: 240,
     height: 46,
@@ -242,7 +360,7 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [secondaryBarOpen, selectedIds.length, lastSnapChainSession]);
+  }, [secondaryBarOpen, alignMenuOpen, selectedIds.length, lastSnapChainSession]);
 
   useEffect(() => {
     setLineUnit(defaultDimUnit);
@@ -356,11 +474,18 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     specInitialSuffixRef.current = '';
     setSpecCustomInputSegment(null);
     setSecondaryBarOpen(false);
+    setAlignMenuOpen(false);
     setManualDrawerPos(null);
     setIsDraggingDrawer(false);
     drawerDragRef.current = null;
     drawerPreferredSideRef.current = null;
   }, [selectedKey, workspaceMode]);
+
+  useEffect(() => {
+    if (!secondaryBarOpen) {
+      setAlignMenuOpen(false);
+    }
+  }, [secondaryBarOpen]);
 
   useEffect(() => {
     if (!floatDetailsOpen) {
@@ -1793,6 +1918,52 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
     );
   });
   const isSingleDrawText = singleEl?.defId === 'draw_text';
+  const selectedDrawTexts = selectedElements.filter((el) => el.defId === 'draw_text');
+  const hasDrawTextSelected = selectedDrawTexts.length > 0;
+  const allDrawText = selectedElements.length > 0 && selectedDrawTexts.length === selectedElements.length;
+  const leadDrawTextEl = selectedDrawTexts[0] ?? null;
+  const uniformTextAlign: TextAlignMode | null = (() => {
+    if (selectedDrawTexts.length === 0) return null;
+    const first = normalizeTextAlign(selectedDrawTexts[0].textAlign);
+    return selectedDrawTexts.every((el) => normalizeTextAlign(el.textAlign) === first)
+      ? first
+      : null;
+  })();
+  const alignableUnitCount = countAlignableUnits(elements, selectedIds, customBlocks);
+  const canAlignMulti = alignableUnitCount >= 2;
+  const canDistributeMulti = alignableUnitCount >= 3;
+  const showAlignControl = canAlignMulti || hasDrawTextSelected;
+
+  const handleAlignObjects = (action: ObjectAlignAction) => {
+    if (!canAlignMulti) return;
+    if ((action === 'distributeH' || action === 'distributeV') && !canDistributeMulti) {
+      showToast('等距均分需選取 3 個以上未鎖定物件');
+      return;
+    }
+    const moved = alignSelectedElements(action, customBlocks, blockMetadata);
+    if (moved > 0) {
+      showToast(`已執行${OBJECT_ALIGN_LABELS[action]}`);
+    } else {
+      showToast('選取物件已對齊');
+    }
+  };
+
+  const handleApplyTextAlign = (nextAlign: TextAlignMode) => {
+    if (allLocked) return;
+    const editableTexts = selectedDrawTexts.filter((el) => !el.locked);
+    if (editableTexts.length === 0) return;
+    if (editableTexts.length === selectedElements.length) {
+      updateSelectedProps({ textAlign: nextAlign }, true);
+    } else {
+      pushHistory();
+      for (const el of editableTexts) {
+        updateElementById(el.id, { textAlign: nextAlign });
+      }
+    }
+    const label = nextAlign === 'left' ? '靠左' : nextAlign === 'right' ? '靠右' : '置中';
+    showToast(`文字已設為${label}對齊`);
+  };
+
   const hasFillRegion = selectedElements.some((el) => el.defId === 'draw_fill_region');
   const allFillRegions =
     selectedElements.length > 0 && selectedElements.every((el) => el.defId === 'draw_fill_region');
@@ -2533,7 +2704,107 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         }}
         onPointerDown={(e) => e.stopPropagation()}
       >
-      {/* 第二層（次要操作列）：收納群組、鎖定、刪除、三向鎖定、快速尺寸與屬性面板入口 */}
+      {/* 對齊展開小面板（點擊第二層「對齊」鍵展開：多選 6 向對齊＋等距均分 ／ 文字靠左・置中・靠右） */}
+      {secondaryBarOpen && alignMenuOpen && showAlignControl && (
+        <div
+          id="floating-align-popover"
+          className="flex flex-col items-stretch bg-white/98 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xl shadow-slate-900/12 px-2 py-1.5 gap-1.5 max-w-[95vw]"
+        >
+          {canAlignMulti && (
+            <div className="flex flex-wrap items-center justify-center gap-0.5">
+              {(['left', 'centerX', 'right'] as ObjectAlignAction[]).map((action) => (
+                <button
+                  key={action}
+                  type="button"
+                  disabled={allLocked}
+                  onClick={() => handleAlignObjects(action)}
+                  data-tooltip={OBJECT_ALIGN_LABELS[action]}
+                  data-tooltip-pos="top"
+                  aria-label={OBJECT_ALIGN_LABELS[action]}
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-700 hover:bg-blue-50 hover:text-blue-700 active:scale-95 disabled:opacity-35 transition"
+                >
+                  <AlignActionIcon action={action} className="w-[18px] h-[18px]" />
+                </button>
+              ))}
+              <div className="w-px h-4 bg-slate-200 mx-0.5 shrink-0" />
+              {(['top', 'centerY', 'bottom'] as ObjectAlignAction[]).map((action) => (
+                <button
+                  key={action}
+                  type="button"
+                  disabled={allLocked}
+                  onClick={() => handleAlignObjects(action)}
+                  data-tooltip={OBJECT_ALIGN_LABELS[action]}
+                  data-tooltip-pos="top"
+                  aria-label={OBJECT_ALIGN_LABELS[action]}
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-700 hover:bg-blue-50 hover:text-blue-700 active:scale-95 disabled:opacity-35 transition"
+                >
+                  <AlignActionIcon action={action} className="w-[18px] h-[18px]" />
+                </button>
+              ))}
+              <div className="w-px h-4 bg-slate-200 mx-0.5 shrink-0" />
+              {(['distributeH', 'distributeV'] as ObjectAlignAction[]).map((action) => (
+                <button
+                  key={action}
+                  type="button"
+                  disabled={allLocked || !canDistributeMulti}
+                  onClick={() => handleAlignObjects(action)}
+                  data-tooltip={
+                    canDistributeMulti
+                      ? OBJECT_ALIGN_LABELS[action]
+                      : `${OBJECT_ALIGN_LABELS[action]}（需選取 3 個以上物件）`
+                  }
+                  data-tooltip-pos="top"
+                  aria-label={OBJECT_ALIGN_LABELS[action]}
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 active:scale-95 disabled:opacity-30 transition"
+                >
+                  <AlignActionIcon action={action} className="w-[18px] h-[18px]" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {canAlignMulti && hasDrawTextSelected && (
+            <div className="h-px bg-slate-200/80 w-full" />
+          )}
+
+          {hasDrawTextSelected && (
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className="text-[10.5px] font-semibold text-slate-500 shrink-0">文字對齊</span>
+              <div
+                role="group"
+                aria-label="文字段落對齊"
+                className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50/90 p-0.5 gap-0.5"
+              >
+                {TEXT_ALIGN_OPTIONS.map((opt) => {
+                  const active = uniformTextAlign === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={allLocked}
+                      onClick={() => handleApplyTextAlign(opt.id)}
+                      data-tooltip={`文字${opt.label}對齊`}
+                      data-tooltip-pos="top"
+                      aria-label={`文字${opt.label}對齊`}
+                      aria-pressed={active}
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 transition disabled:opacity-35 ${
+                        active
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                      }`}
+                    >
+                      <TextAlignIcon mode={opt.id} className="w-3.5 h-3.5" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 第二層（次要操作列）：收納群組、鎖定、刪除、對齊、三向鎖定、快速尺寸與屬性面板入口 */}
       {secondaryBarOpen && (
       <div className="flex flex-wrap items-center justify-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-lg px-1.5 py-1 gap-1 max-w-[95vw] [&>*]:shrink-0">
         {/* 多選或自訂圖塊時自動顯示：鎖定群組 / 解除群組（拆解自訂圖塊） */}
@@ -2631,6 +2902,42 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
         >
           <Trash2 className="w-5 h-5" />
         </button>
+
+        {/* 對齊展開鍵（多選 ≥2 物件可 6 向對齊／均分；選取文字可切換靠左／置中／靠右） */}
+        {showAlignControl && (
+          <button
+            type="button"
+            disabled={allLocked}
+            onClick={() => setAlignMenuOpen((prev) => !prev)}
+            data-tooltip={
+              canAlignMulti && hasDrawTextSelected
+                ? '對齊與文字對齊（靠左／置中／靠右／上下／均分）'
+                : canAlignMulti
+                  ? '物件對齊與均分（6 向對齊／水平垂直均分）'
+                  : '文字對齊（靠左／置中／靠右）'
+            }
+            data-tooltip-pos="top"
+            aria-label="對齊功能"
+            aria-expanded={alignMenuOpen}
+            className={`relative w-[34px] h-[34px] rounded-lg flex items-center justify-center transition disabled:opacity-35 ${
+              alignMenuOpen
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            {canAlignMulti ? (
+              <AlignActionIcon action="left" className="w-[19px] h-[19px]" />
+            ) : (
+              <TextAlignIcon mode={uniformTextAlign ?? 'center'} className="w-[18px] h-[18px]" />
+            )}
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute right-[3px] bottom-[3px] w-0 h-0 border-l-[4px] border-l-transparent border-b-[4px] ${
+                alignMenuOpen ? 'border-b-white/85' : 'border-b-slate-400'
+              }`}
+            />
+          </button>
+        )}
 
         {/* 三向角度鎖定開關（僅貼圖區使用，繪圖區不使用三向鎖定） */}
         {workspaceMode === 'STAMP' && (
@@ -4812,18 +5119,18 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                 </div>
               )}
 
-              {/* 獨立文字物件：字型、粗細與字級 */}
-              {isSingleDrawText && singleEl && (
+              {/* 獨立文字物件：字型、粗細、字級與文字對齊（支援單選與多選純文字批次套用） */}
+              {allDrawText && leadDrawTextEl && (
                 <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/80 space-y-1.5">
                   <div className="flex items-center gap-1.5">
                     <span className="text-[10px] font-semibold text-slate-500 shrink-0">字型</span>
                     <select
                       disabled={allLocked}
-                      value={singleEl.fontFamily || 'sans'}
+                      value={leadDrawTextEl.fontFamily || 'sans'}
                       onChange={(e) =>
                         updateSelectedProps({ fontFamily: e.target.value }, true)
                       }
-                      style={{ fontFamily: resolveTextFontFamily(singleEl.fontFamily) }}
+                      style={{ fontFamily: resolveTextFontFamily(leadDrawTextEl.fontFamily) }}
                       aria-label="文字字型"
                       className="flex-1 min-w-0 px-1.5 py-1 rounded-md border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:border-blue-500 disabled:opacity-45"
                     >
@@ -4836,46 +5143,52 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-semibold text-slate-500 shrink-0">字級</span>
-                    <input
-                      type="number"
-                      min={8}
-                      max={72}
-                      step={1}
-                      disabled={allLocked}
-                      value={textSizeDraft}
-                      onFocus={(e) => {
-                        textSizeFocusedRef.current = true;
-                        e.currentTarget.select();
-                      }}
-                      onBlur={() => {
-                        if (!textSizeFocusedRef.current) return;
-                        textSizeFocusedRef.current = false;
-                        commitTextSizeDraft();
-                      }}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          textSizeFocusedRef.current = false;
-                          commitTextSizeDraft();
-                          e.currentTarget.blur();
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault();
-                          textSizeFocusedRef.current = false;
-                          setTextSizeDraft(String(singleEl.fontSize || 14));
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      onChange={(e) => handleTextSizeChange(e.target.value)}
-                      aria-label="文字字級"
-                      className="w-14 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
-                    />
-                    <span className="text-[10px] text-slate-400">px</span>
+                    {isSingleDrawText && singleEl ? (
+                      <>
+                        <span className="text-[10px] font-semibold text-slate-500 shrink-0">字級</span>
+                        <input
+                          type="number"
+                          min={8}
+                          max={72}
+                          step={1}
+                          disabled={allLocked}
+                          value={textSizeDraft}
+                          onFocus={(e) => {
+                            textSizeFocusedRef.current = true;
+                            e.currentTarget.select();
+                          }}
+                          onBlur={() => {
+                            if (!textSizeFocusedRef.current) return;
+                            textSizeFocusedRef.current = false;
+                            commitTextSizeDraft();
+                          }}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              textSizeFocusedRef.current = false;
+                              commitTextSizeDraft();
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              textSizeFocusedRef.current = false;
+                              setTextSizeDraft(String(singleEl.fontSize || 14));
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          onChange={(e) => handleTextSizeChange(e.target.value)}
+                          aria-label="文字字級"
+                          className="w-14 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-xs font-mono text-center focus:outline-none focus:border-blue-500 disabled:opacity-45"
+                        />
+                        <span className="text-[10px] text-slate-400">px</span>
+                      </>
+                    ) : (
+                      <span className="text-[10px] font-semibold text-slate-500 shrink-0">字重</span>
+                    )}
 
                     <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 ml-auto shrink-0 gap-0.5">
                       {TEXT_FONT_WEIGHT_OPTIONS.map((opt) => {
-                        const active = (singleEl.fontWeight || 600) === opt.weight;
+                        const active = (leadDrawTextEl.fontWeight || 600) === opt.weight;
                         return (
                           <button
                             key={opt.weight}
@@ -4890,6 +5203,37 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                             }`}
                           >
                             {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-semibold text-slate-500 shrink-0">對齊</span>
+                    <div
+                      role="group"
+                      aria-label="文字對齊"
+                      className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 ml-auto shrink-0 gap-0.5"
+                    >
+                      {TEXT_ALIGN_OPTIONS.map((opt) => {
+                        const active = uniformTextAlign === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={allLocked}
+                            onClick={() => handleApplyTextAlign(opt.id)}
+                            aria-label={`文字${opt.label}對齊`}
+                            aria-pressed={active}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 transition disabled:opacity-35 ${
+                              active
+                                ? 'bg-blue-600 text-white'
+                                : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            <TextAlignIcon mode={opt.id} className="w-3 h-3" />
+                            <span>{opt.label}</span>
                           </button>
                         );
                       })}

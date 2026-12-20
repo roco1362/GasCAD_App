@@ -11,6 +11,7 @@ import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import type { ProjectPayload } from '../types/project';
 import { getPolygonElementDimensions, getPolygonLocalVertices } from './polygon';
 import { getPipeHalfPx, metersToPx, MIN_PIPE_LENGTH_M, pxToMeters } from './scale';
+import { measureDrawTextBox } from './textMetrics';
 
 /** 取得單一物件之等比例縮放倍率（預設 1，安全夾限 0.1～10.0） */
 export function getElementScale(el: Pick<CanvasElement, 'scale'> | null | undefined): number {
@@ -214,8 +215,7 @@ export function getElementWorldBounds(
     const r = (el.r || 24) * getElementScale(el);
     return { minX: el.x - r, minY: el.y - r, maxX: el.x + r, maxY: el.y + r };
   } else if (el.defId === 'draw_text') {
-    const approxW = Math.max(40, (el.customText?.length || 4) * (el.fontSize || 14) * 0.7);
-    const approxH = (el.fontSize || 14) * 1.4;
+    const { width: approxW, height: approxH } = measureDrawTextBox(el.customText, el.fontSize);
     localCorners = [
       { x: -approxW / 2, y: -approxH / 2 },
       { x: approxW / 2, y: -approxH / 2 },
