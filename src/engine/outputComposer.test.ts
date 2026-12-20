@@ -637,8 +637,8 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
       expect(composed.svg).toContain('id="output-dynamic-fields"');
       expect(composed.svg).toContain('本案採明挖施工');
       expect(composed.svg).toContain('台中市北屯區松竹路99號');
-      expect(composed.svg).toContain('x="-450" y="-620" width="900" height="860"');
-      expect(composed.svg).toContain('x="-420" y="-590" width="320" height="280"');
+      expect(composed.svg).toContain('x="-450.00" y="-620.00" width="900.00" height="860.00"');
+      expect(composed.svg).toContain('x="-420.00" y="-590.00" width="320.00" height="280.00"');
     } finally {
       useLibraryStore.setState({ customBlocks: prevCustomBlocks });
     }
