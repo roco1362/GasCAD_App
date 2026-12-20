@@ -19,7 +19,7 @@ import {
 } from './connectionGuide';
 import { areConnectionGendersCompatible } from './connectionPolarity';
 import { getElementLabelPose, localToWorld } from './geometry';
-import { metersToPx, pxToMeters } from './scale';
+import { MAX_PIPE_LENGTH_M, metersToPx, MIN_PIPE_LENGTH_M, pxToMeters } from './scale';
 
 /**
  * 三向圖標準旋轉循環序列（SVG +Y 向下，以直立向上 0° 圖塊為基準）：
@@ -153,7 +153,7 @@ export function getPipeAxisGeometry(
   const ux = dx / baseLengthPx;
   const uy = dy / baseLengthPx;
   const midLocal: Point = { x: (cpA.x + cpB.x) / 2, y: (cpA.y + cpB.y) / 2 };
-  const lenM = Math.max(0.05, Number(el.lengthM) || 1);
+  const lenM = Math.max(MIN_PIPE_LENGTH_M, Number(el.lengthM) || 1);
   const targetLengthPx = Math.max(6, metersToPx(lenM, scaleCtx));
   const scaleFactor = targetLengthPx / baseLengthPx;
   const axisAngleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
@@ -200,7 +200,7 @@ export function getInitialPipeLengthM(
   const cps = getEffectiveConnectionPoints(def, blockMetadata);
   const baseLengthPx = Math.hypot(cps[1].x - cps[0].x, cps[1].y - cps[0].y);
   const meters = pxToMeters(baseLengthPx, scaleCtx);
-  return Math.max(0.05, Number(meters.toFixed(2)));
+  return Math.max(MIN_PIPE_LENGTH_M, Number(meters.toFixed(3)));
 }
 
 /**
@@ -1117,7 +1117,10 @@ export function computePipeResizeWithTopology(
     };
   }
 
-  const clampedLengthM = Math.max(0.05, Math.min(500, Number(newLengthM) || 0.05));
+  const clampedLengthM = Math.max(
+    MIN_PIPE_LENGTH_M,
+    Math.min(MAX_PIPE_LENGTH_M, Number(newLengthM) || MIN_PIPE_LENGTH_M)
+  );
   const candidatePipe: CanvasElement = {
     ...pipeEl,
     lengthM: clampedLengthM,

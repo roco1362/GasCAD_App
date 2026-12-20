@@ -1,9 +1,9 @@
 import { Camera, Check, Layers, PenTool, Ruler, Table2 } from 'lucide-react';
 import { useMemo } from 'react';
-import { PX_PER_CM, WORKSPACE_MODE_MAP } from '../../constants/canvas';
+import { WORKSPACE_MODE_MAP } from '../../constants/canvas';
 import { generateBomSummary } from '../../engine/bom';
 import { filterElementsInOutputMask } from '../../engine/outputComposer';
-import { getScaleCompactLabel } from '../../engine/scale';
+import { formatPxInUnit, getDimensionUnitLabel, getScaleCompactLabel } from '../../engine/scale';
 import { useDeviceStore } from '../../store/useDeviceStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -23,6 +23,7 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
   const photos = useEditorStore((s) => s.photos);
   const scaleCm = useEditorStore((s) => s.scaleCm);
   const scaleM = useEditorStore((s) => s.scaleM);
+  const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockGroups = useLibraryStore((s) => s.blockGroups);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
@@ -142,11 +143,13 @@ export function StatusFooter({ cursorWorld, autoSaveState = 'saved' }: StatusFoo
       <div className="flex items-center gap-3 shrink-0 font-mono text-[11px]">
         {workspaceMode !== 'OUTPUT' && workspaceMode !== 'PHOTOS' && (
           <span
-            data-tooltip="游標畫布座標 (cm)"
+            data-tooltip={`游標畫布座標 (${getDimensionUnitLabel(defaultDimUnit)})`}
             data-tooltip-pos="top"
             className="text-slate-400"
           >
-            {(cursorWorld.x / PX_PER_CM).toFixed(1)}, {(cursorWorld.y / PX_PER_CM).toFixed(1)} cm
+            {formatPxInUnit(cursorWorld.x, defaultDimUnit, { scaleCm, scaleM })},{' '}
+            {formatPxInUnit(cursorWorld.y, defaultDimUnit, { scaleCm, scaleM })}{' '}
+            {getDimensionUnitLabel(defaultDimUnit)}
           </span>
         )}
         <span
