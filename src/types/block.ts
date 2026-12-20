@@ -81,6 +81,15 @@ export interface GroupBaseMaterialAttributes {
   spec?: string;
   hasMaterialAttrs?: boolean;
   defaultColor?: string;
+  defaultStrokeWidth?: number;
+  defaultLengthM?: number;
+  defaultText?: string;
+  defaultShowLabel?: boolean;
+  defaultLabelOrientation?: 'parallel' | 'horizontal';
+  defaultFontSize?: number;
+  defaultFontFamily?: string;
+  defaultFontWeight?: number;
+  defaultLabelColor?: string;
 }
 
 /** 圖塊預設屬性（6 項物料屬性 / 顏色 / 自製接續點 / 可伸縮管段） */
@@ -220,6 +229,24 @@ export interface LibraryBlockGroup {
   hasMaterialAttrs?: boolean;
   /** 圖塊群預設顯示顏色 */
   defaultColor?: string;
+  /** 圖塊群預設線粗（px） */
+  defaultStrokeWidth?: number;
+  /** 圖塊群預設管長（M） */
+  defaultLengthM?: number;
+  /** 圖塊群預設標註文字 */
+  defaultText?: string;
+  /** 圖塊群置入時是否預設顯示標註文字 */
+  defaultShowLabel?: boolean;
+  /** 圖塊群預設標註方向（沿線平行 / 水平） */
+  defaultLabelOrientation?: 'parallel' | 'horizontal';
+  /** 圖塊群預設文字大小（px） */
+  defaultFontSize?: number;
+  /** 圖塊群預設字體 ID */
+  defaultFontFamily?: string;
+  /** 圖塊群預設文字粗細 */
+  defaultFontWeight?: number;
+  /** 圖塊群預設標註文字顏色 */
+  defaultLabelColor?: string;
   /** 群內圖塊 ID 列表（依序排列，第 0 顆固定作為封面） */
   memberIds: string[];
   createdAt: string;

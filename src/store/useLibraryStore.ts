@@ -201,23 +201,59 @@ export function resolveEffectiveBlockDef(
     defaultColor: resolvedDefaultColor,
     defaultAngle: meta?.defaultAngle !== undefined ? meta.defaultAngle : base.defaultAngle,
     defaultStrokeWidth:
-      meta?.defaultStrokeWidth !== undefined ? meta.defaultStrokeWidth : base.defaultStrokeWidth,
-    defaultLengthM: meta?.defaultLengthM !== undefined ? meta.defaultLengthM : base.defaultLengthM,
-    defaultText: meta?.defaultText !== undefined ? meta.defaultText : base.defaultText,
+      meta?.defaultStrokeWidth !== undefined
+        ? meta.defaultStrokeWidth
+        : ownerGroup?.defaultStrokeWidth !== undefined
+          ? ownerGroup.defaultStrokeWidth
+          : base.defaultStrokeWidth,
+    defaultLengthM:
+      meta?.defaultLengthM !== undefined
+        ? meta.defaultLengthM
+        : ownerGroup?.defaultLengthM !== undefined
+          ? ownerGroup.defaultLengthM
+          : base.defaultLengthM,
+    defaultText:
+      meta?.defaultText !== undefined
+        ? meta.defaultText
+        : ownerGroup?.defaultText !== undefined
+          ? ownerGroup.defaultText
+          : base.defaultText,
     defaultShowLabel:
-      meta?.defaultShowLabel !== undefined ? meta.defaultShowLabel : base.defaultShowLabel,
+      meta?.defaultShowLabel !== undefined
+        ? meta.defaultShowLabel
+        : ownerGroup?.defaultShowLabel !== undefined
+          ? ownerGroup.defaultShowLabel
+          : base.defaultShowLabel,
     defaultLabelOrientation:
       meta?.defaultLabelOrientation !== undefined
         ? meta.defaultLabelOrientation
-        : base.defaultLabelOrientation,
+        : ownerGroup?.defaultLabelOrientation !== undefined
+          ? ownerGroup.defaultLabelOrientation
+          : base.defaultLabelOrientation,
     defaultFontSize:
-      meta?.defaultFontSize !== undefined ? meta.defaultFontSize : base.defaultFontSize,
+      meta?.defaultFontSize !== undefined
+        ? meta.defaultFontSize
+        : ownerGroup?.defaultFontSize !== undefined
+          ? ownerGroup.defaultFontSize
+          : base.defaultFontSize,
     defaultFontFamily:
-      meta?.defaultFontFamily !== undefined ? meta.defaultFontFamily : base.defaultFontFamily,
+      meta?.defaultFontFamily !== undefined
+        ? meta.defaultFontFamily
+        : ownerGroup?.defaultFontFamily !== undefined
+          ? ownerGroup.defaultFontFamily
+          : base.defaultFontFamily,
     defaultFontWeight:
-      meta?.defaultFontWeight !== undefined ? meta.defaultFontWeight : base.defaultFontWeight,
+      meta?.defaultFontWeight !== undefined
+        ? meta.defaultFontWeight
+        : ownerGroup?.defaultFontWeight !== undefined
+          ? ownerGroup.defaultFontWeight
+          : base.defaultFontWeight,
     defaultLabelColor:
-      meta?.defaultLabelColor !== undefined ? meta.defaultLabelColor : base.defaultLabelColor,
+      meta?.defaultLabelColor !== undefined
+        ? meta.defaultLabelColor
+        : ownerGroup?.defaultLabelColor !== undefined
+          ? ownerGroup.defaultLabelColor
+          : base.defaultLabelColor,
     measureMode: resolvedMeasureMode,
     connectionPoints: resolvedConnectionPoints,
     isResizablePipe: resolvedIsResizablePipe,
@@ -1239,6 +1275,34 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       attrs.defaultColor !== undefined
         ? attrs.defaultColor.trim() || undefined
         : target.defaultColor;
+    const has = (k: keyof GroupBaseMaterialAttributes) =>
+      Object.prototype.hasOwnProperty.call(attrs, k);
+
+    const nextDefaultStrokeWidth = has('defaultStrokeWidth')
+      ? attrs.defaultStrokeWidth
+      : target.defaultStrokeWidth;
+    const nextDefaultLengthM = has('defaultLengthM')
+      ? attrs.defaultLengthM
+      : target.defaultLengthM;
+    const nextDefaultText = has('defaultText') ? attrs.defaultText : target.defaultText;
+    const nextDefaultShowLabel = has('defaultShowLabel')
+      ? attrs.defaultShowLabel
+      : target.defaultShowLabel;
+    const nextDefaultLabelOrientation = has('defaultLabelOrientation')
+      ? attrs.defaultLabelOrientation
+      : target.defaultLabelOrientation;
+    const nextDefaultFontSize = has('defaultFontSize')
+      ? attrs.defaultFontSize
+      : target.defaultFontSize;
+    const nextDefaultFontFamily = has('defaultFontFamily')
+      ? attrs.defaultFontFamily
+      : target.defaultFontFamily;
+    const nextDefaultFontWeight = has('defaultFontWeight')
+      ? attrs.defaultFontWeight
+      : target.defaultFontWeight;
+    const nextDefaultLabelColor = has('defaultLabelColor')
+      ? attrs.defaultLabelColor
+      : target.defaultLabelColor;
 
     const updatedGroup: LibraryBlockGroup = {
       ...target,
@@ -1250,16 +1314,38 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       measureMode: nextMeasureMode,
       hasMaterialAttrs: nextHasMaterialAttrs,
       defaultColor: nextDefaultColor,
+      defaultStrokeWidth: nextDefaultStrokeWidth,
+      defaultLengthM: nextDefaultLengthM,
+      defaultText: nextDefaultText,
+      defaultShowLabel: nextDefaultShowLabel,
+      defaultLabelOrientation: nextDefaultLabelOrientation,
+      defaultFontSize: nextDefaultFontSize,
+      defaultFontFamily: nextDefaultFontFamily,
+      defaultFontWeight: nextDefaultFontWeight,
+      defaultLabelColor: nextDefaultLabelColor,
     };
 
     const nextGroups = state.blockGroups.map((g) => (g.id === groupId ? updatedGroup : g));
 
-    // 圖塊群層級設定的基礎物料屬性自動套用至群內全體成員（清除舊的成員層級覆寫，保留個別接續點與管段設定）
+    // 圖塊群層級設定的屬性自動同步套用至群內全體成員（保留個別接續點與管段設定）
     const nextMetadata: Record<string, BlockAttributesConfig> = { ...state.blockMetadata };
+    const stylePatchKeys: Array<keyof GroupBaseMaterialAttributes> = [
+      'defaultColor',
+      'defaultStrokeWidth',
+      'defaultLengthM',
+      'defaultText',
+      'defaultShowLabel',
+      'defaultLabelOrientation',
+      'defaultFontSize',
+      'defaultFontFamily',
+      'defaultFontWeight',
+      'defaultLabelColor',
+    ];
+    const hasAnyStyleKey = stylePatchKeys.some((k) => has(k));
     for (const memberId of target.memberIds) {
       const prev = nextMetadata[memberId];
-      if (!prev) continue;
-      const cleanedMeta: BlockAttributesConfig = { ...prev };
+      if (!prev && !hasAnyStyleKey) continue;
+      const cleanedMeta: BlockAttributesConfig = prev ? { ...prev } : {};
       if (attrs.name !== undefined) delete cleanedMeta.name;
       if (attrs.partCodePrefix !== undefined) delete cleanedMeta.partCodePrefix;
       if (attrs.partCodeSuffix !== undefined) delete cleanedMeta.partCodeSuffix;
@@ -1273,8 +1359,45 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       }
       if (attrs.measureMode !== undefined) delete cleanedMeta.measureMode;
       if (attrs.hasMaterialAttrs !== undefined) delete cleanedMeta.hasMaterialAttrs;
-      if (attrs.defaultColor !== undefined) {
-        delete cleanedMeta.defaultColor;
+      if (has('defaultColor')) {
+        if (nextDefaultColor !== undefined) cleanedMeta.defaultColor = nextDefaultColor;
+        else delete cleanedMeta.defaultColor;
+      }
+      if (has('defaultStrokeWidth')) {
+        if (nextDefaultStrokeWidth !== undefined) cleanedMeta.defaultStrokeWidth = nextDefaultStrokeWidth;
+        else delete cleanedMeta.defaultStrokeWidth;
+      }
+      if (has('defaultLengthM')) {
+        if (nextDefaultLengthM !== undefined) cleanedMeta.defaultLengthM = nextDefaultLengthM;
+        else delete cleanedMeta.defaultLengthM;
+      }
+      if (has('defaultText')) {
+        if (nextDefaultText !== undefined) cleanedMeta.defaultText = nextDefaultText;
+        else delete cleanedMeta.defaultText;
+      }
+      if (has('defaultShowLabel')) {
+        if (nextDefaultShowLabel !== undefined) cleanedMeta.defaultShowLabel = nextDefaultShowLabel;
+        else delete cleanedMeta.defaultShowLabel;
+      }
+      if (has('defaultLabelOrientation')) {
+        if (nextDefaultLabelOrientation !== undefined) cleanedMeta.defaultLabelOrientation = nextDefaultLabelOrientation;
+        else delete cleanedMeta.defaultLabelOrientation;
+      }
+      if (has('defaultFontSize')) {
+        if (nextDefaultFontSize !== undefined) cleanedMeta.defaultFontSize = nextDefaultFontSize;
+        else delete cleanedMeta.defaultFontSize;
+      }
+      if (has('defaultFontFamily')) {
+        if (nextDefaultFontFamily !== undefined) cleanedMeta.defaultFontFamily = nextDefaultFontFamily;
+        else delete cleanedMeta.defaultFontFamily;
+      }
+      if (has('defaultFontWeight')) {
+        if (nextDefaultFontWeight !== undefined) cleanedMeta.defaultFontWeight = nextDefaultFontWeight;
+        else delete cleanedMeta.defaultFontWeight;
+      }
+      if (has('defaultLabelColor')) {
+        if (nextDefaultLabelColor !== undefined) cleanedMeta.defaultLabelColor = nextDefaultLabelColor;
+        else delete cleanedMeta.defaultLabelColor;
       }
       nextMetadata[memberId] = cleanedMeta;
     }
