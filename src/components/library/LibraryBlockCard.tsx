@@ -82,10 +82,8 @@ export function LibraryBlockCard({
   const resolvedTooltipName = (tooltipName !== undefined ? tooltipName : def.name).trim();
   const tooltipPos = inExpandedRow || inBottomDock ? 'top' : 'left';
   const isGroupCard = Boolean(groupCount && groupCount >= 2);
-  const isTouchDevice =
-    typeof window !== 'undefined' &&
-    (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
-  const disableNativeDrag = inBottomDock || isTouchDevice;
+  // 僅手機版底部橫向 Dock 停用原生拖曳（避免干擾手指橫滑並取消手機排序）；電腦版一律啟用拖曳排序／合併（含 Windows 觸控螢幕筆電）
+  const disableNativeDrag = inBottomDock;
 
   const cardRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<SVGGElement>(null);
