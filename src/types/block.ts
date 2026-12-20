@@ -123,6 +123,8 @@ export interface BlockAttributesConfig {
   defaultFontFamily?: string;
   /** 圖塊預設文字粗細 */
   defaultFontWeight?: number;
+  /** 圖塊預設標註文字顏色（未設定時跟隨線條顏色） */
+  defaultLabelColor?: string;
 }
 
 export interface BlockDef {
@@ -156,6 +158,7 @@ export interface BlockDef {
   defaultFontSize?: number;
   defaultFontFamily?: string;
   defaultFontWeight?: number;
+  defaultLabelColor?: string;
   /** @deprecated 舊版內建端點定義，畫布吸附改採自製 connectionPoints */
   ports?: Point[];
   /** 自製接續點清單（相對於圖塊本地座標系） */
