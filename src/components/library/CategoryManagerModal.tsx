@@ -1,6 +1,7 @@
 import { Check, GripVertical, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BUILTIN_BLOCK_DEFS } from '../../data/blocks';
+import { useDeviceStore } from '../../store/useDeviceStore';
 import { getOrderedLibraryCategories, useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 
@@ -10,6 +11,9 @@ interface CategoryManagerModalProps {
 }
 
 export function CategoryManagerModal({ open, onClose }: CategoryManagerModalProps) {
+  const isMobileDock = useDeviceStore(
+    (s) => s.profile.layout.libraryPlacement === 'bottom-dock'
+  );
   const customCategories = useLibraryStore((s) => s.customCategories);
   const deletedBuiltinCategoryIds = useLibraryStore((s) => s.deletedBuiltinCategoryIds);
   const categoryListOrder = useLibraryStore((s) => s.categoryListOrder);
@@ -127,7 +131,7 @@ export function CategoryManagerModal({ open, onClose }: CategoryManagerModalProp
   };
 
   const startHandleDrag = (e: React.PointerEvent, catId: string, startIdx: number) => {
-    if (e.button !== 0) return;
+    if (isMobileDock || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -227,8 +231,10 @@ export function CategoryManagerModal({ open, onClose }: CategoryManagerModalProp
           {orderedCategories.length > 0 && (
             <div className="border-t border-slate-100 pt-2.5 flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-                <span>圖塊類別排序與管理</span>
-                <span className="text-[10px] font-normal text-slate-400">拖曳 ⋮⋮ 可排序</span>
+                <span>{isMobileDock ? '圖塊類別管理' : '圖塊類別排序與管理'}</span>
+                {!isMobileDock && (
+                  <span className="text-[10px] font-normal text-slate-400">拖曳 ⋮⋮ 可排序</span>
+                )}
               </div>
               <div className="max-h-56 overflow-y-auto flex flex-col gap-1 pr-0.5 select-none">
                 {orderedCategories.map((cat, idx) => {
@@ -326,15 +332,17 @@ export function CategoryManagerModal({ open, onClose }: CategoryManagerModalProp
                           </div>
                         ) : (
                           <>
-                            <span
-                              role="button"
-                              tabIndex={0}
-                              onPointerDown={(e) => startHandleDrag(e, cat.id, idx)}
-                              title="按住左鍵上下拖曳調整類別順序"
-                              className="text-slate-400 hover:text-blue-600 cursor-grab active:cursor-grabbing p-0.5 -ml-0.5 shrink-0 touch-none"
-                            >
-                              <GripVertical className="w-3.5 h-3.5" />
-                            </span>
+                            {!isMobileDock && (
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                onPointerDown={(e) => startHandleDrag(e, cat.id, idx)}
+                                title="按住左鍵上下拖曳調整類別順序"
+                                className="text-slate-400 hover:text-blue-600 cursor-grab active:cursor-grabbing p-0.5 -ml-0.5 shrink-0 touch-none"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" />
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => {

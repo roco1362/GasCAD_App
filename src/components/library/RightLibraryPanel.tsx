@@ -162,36 +162,13 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
     const [attrModalTarget, setAttrModalTarget] = useState<BlockAttributesModalTarget | null>(null);
     const [connectionEditorDefId, setConnectionEditorDefId] = useState<string | null>(null);
 
-    // 手機版底部 Dock：類別膠囊列 & 圖塊縮圖列長按左右拖曳排序（支援 iPhone Chrome / Safari）
-    const [mobileCatDrag, setMobileCatDrag] = useState<{
-      draggedId: string;
-      insertIndex: number;
-    } | null>(null);
-    const mobileCatPillRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-    const mobileCatLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const mobileCatLongPressTriggeredRef = useRef(false);
-
-    const [mobileBlockDrag] = useState<{
-      entryId: string;
-      defId: string;
-      insertIndex: number;
-      mode: 'reorder' | 'canvas';
-      clientX: number;
-      clientY: number;
-    } | null>(null);
-    const mobileBlockLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // 手機版底部 Dock：保留捲動狀態與長按編輯防誤點旗標（已取消手機類別與圖塊排序）
     const mobileBlockLongPressTriggeredRef = useRef(false);
-    const mobileBlockLongPressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isListScrollingRef = useRef(false);
     const listScrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
       return () => {
-        if (mobileCatLongPressTimerRef.current) clearTimeout(mobileCatLongPressTimerRef.current);
-        if (mobileBlockLongPressTimerRef.current) clearTimeout(mobileBlockLongPressTimerRef.current);
-        if (mobileBlockLongPressResetTimerRef.current) {
-          clearTimeout(mobileBlockLongPressResetTimerRef.current);
-        }
         if (listScrollIdleTimerRef.current) clearTimeout(listScrollIdleTimerRef.current);
       };
     }, []);
@@ -334,102 +311,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       window.addEventListener('pointercancel', onUp);
     };
 
-    // 手機版（iPhone Chrome / Safari）：類別膠囊長按 250ms 鎖定橫向捲動並左右拖曳排序
-    const handleMobileCategoryTouchStart = (
-      catId: string,
-      startIdx: number,
-      e: React.TouchEvent<HTMLButtonElement>
-    ) => {
-      if (catId === 'FAVORITES' || e.touches.length !== 1) return;
-      const t0 = e.touches[0];
-      const startX = t0.clientX;
-      const startY = t0.clientY;
-      mobileCatLongPressTriggeredRef.current = false;
-      if (mobileCatLongPressTimerRef.current) {
-        clearTimeout(mobileCatLongPressTimerRef.current);
-      }
-
-      const idsSnapshot = orderedCategories.map((c) => c.id);
-      let latestInsertIdx = startIdx;
-
-      const computeInsertIndex = (clientX: number) => {
-        let idx = idsSnapshot.length;
-        for (let i = 0; i < idsSnapshot.length; i += 1) {
-          const el = mobileCatPillRefs.current[idsSnapshot[i]];
-          if (!el) continue;
-          const rect = el.getBoundingClientRect();
-          if (clientX < rect.left + rect.width / 2) {
-            idx = i;
-            break;
-          }
-        }
-        return idx;
-      };
-
-      const onPreMove = (ev: TouchEvent) => {
-        const t = ev.touches[0];
-        if (!t) return;
-        if (Math.hypot(t.clientX - startX, t.clientY - startY) > 8) {
-          cleanupPre();
-        }
-      };
-      const onPreEnd = () => cleanupPre();
-      const cleanupPre = () => {
-        if (mobileCatLongPressTimerRef.current) {
-          clearTimeout(mobileCatLongPressTimerRef.current);
-          mobileCatLongPressTimerRef.current = null;
-        }
-        window.removeEventListener('touchmove', onPreMove);
-        window.removeEventListener('touchend', onPreEnd);
-        window.removeEventListener('touchcancel', onPreEnd);
-      };
-
-      window.addEventListener('touchmove', onPreMove, { passive: true });
-      window.addEventListener('touchend', onPreEnd, { passive: true });
-      window.addEventListener('touchcancel', onPreEnd, { passive: true });
-
-      mobileCatLongPressTimerRef.current = setTimeout(() => {
-        cleanupPre();
-        mobileCatLongPressTriggeredRef.current = true;
-        try {
-          navigator.vibrate?.(12);
-        } catch {
-          // ignore
-        }
-        setMobileCatDrag({ draggedId: catId, insertIndex: startIdx });
-
-        const onDragMove = (ev: TouchEvent) => {
-          if (ev.cancelable) ev.preventDefault();
-          const t = ev.touches[0];
-          if (!t) return;
-          const nextIdx = computeInsertIndex(t.clientX);
-          latestInsertIdx = nextIdx;
-          setMobileCatDrag({ draggedId: catId, insertIndex: nextIdx });
-        };
-
-        const onDragEnd = () => {
-          window.removeEventListener('touchmove', onDragMove);
-          window.removeEventListener('touchend', onDragEnd);
-          window.removeEventListener('touchcancel', onDragEnd);
-          setMobileCatDrag(null);
-
-          const fromIdx = idsSnapshot.indexOf(catId);
-          if (fromIdx < 0) return;
-          const without = idsSnapshot.filter((id) => id !== catId);
-          const targetIdx = latestInsertIdx > fromIdx ? latestInsertIdx - 1 : latestInsertIdx;
-          const clampedIdx = Math.max(0, Math.min(without.length, targetIdx));
-          without.splice(clampedIdx, 0, catId);
-          if (without.some((id, idx) => id !== idsSnapshot[idx])) {
-            reorderCategories(without);
-          }
-        };
-
-        window.addEventListener('touchmove', onDragMove, { passive: false });
-        window.addEventListener('touchend', onDragEnd, { passive: true });
-        window.addEventListener('touchcancel', onDragEnd, { passive: true });
-      }, 250);
-    };
-
     const activeExpandedEntry = useMemo(() => {
       if (!expandedGroup) return null;
       const found = visibleEntries.find(
@@ -550,14 +431,14 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
           const cardId = cardEl.getAttribute('data-lib-card-id') || '';
           const relY = (clientY - cr.top) / Math.max(cr.height, 1);
 
-          if (relY < 0.24) {
+          if (relY < 0.3) {
             return { mode: 'reorder', index: i };
           }
-          if (relY > 0.76) {
+          if (relY > 0.7) {
             return { mode: 'reorder', index: i + 1 };
           }
 
-          // 中央 52% 熱區：排除拖到自身或拖回原本所屬同一個圖塊群
+          // 中央 40% 熱區：排除拖到自身或拖回原本所屬同一個圖塊群
           const isSelf =
             drag &&
             (cardId === drag.entryId ||
@@ -850,15 +731,11 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   : 'translate-y-full pointer-events-none'
               }`}
             >
-              {/* ① 上方：單列橫向滑動正方形純圖示格子（輕點位移 < 8px 立即放置，長按 > 400ms 才啟動排序） */}
+              {/* ① 上方：單列橫向滑動正方形純圖示格子（輕點放置，長按編輯屬性或展開圖塊群） */}
               <div
                 ref={listRef}
                 onScroll={() => {
                   isListScrollingRef.current = true;
-                  if (mobileBlockLongPressTimerRef.current) {
-                    clearTimeout(mobileBlockLongPressTimerRef.current);
-                    mobileBlockLongPressTimerRef.current = null;
-                  }
                   if (listScrollIdleTimerRef.current) {
                     clearTimeout(listScrollIdleTimerRef.current);
                   }
@@ -866,9 +743,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     isListScrollingRef.current = false;
                   }, 140);
                 }}
-                className={`w-full overflow-x-auto toolbar-scroll-rail ${
-                  mobileBlockDrag ? 'touch-none' : 'touch-pan-x'
-                } px-2 py-1.5 border-b border-slate-200/80 flex flex-row flex-nowrap items-center gap-1.5 min-h-[64px]`}
+                className="w-full overflow-x-auto toolbar-scroll-rail touch-pan-x px-2 py-1.5 border-b border-slate-200/80 flex flex-row flex-nowrap items-center gap-1.5 min-h-[64px]"
               >
                 {visibleEntries.length === 0 ? (
                   <div className="w-full text-center text-[11px] text-slate-400 py-2">
@@ -881,18 +756,10 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                     const entryTooltipName = isGroup
                       ? (entry.group.name !== undefined ? entry.group.name : coverDef.name)
                       : coverDef.name;
-                    const isDraggedBlock = mobileBlockDrag?.entryId === entry.entryId;
-                    const showInsertBefore =
-                      (mobileBlockDrag?.mode === 'reorder' &&
-                        mobileBlockDrag.insertIndex === idx &&
-                        mobileBlockDrag.entryId !== entry.entryId) ||
-                      canvasDropIndex === idx;
+                    const showInsertBefore = canvasDropIndex === idx;
                     const showInsertAfterLast =
                       idx === visibleEntries.length - 1 &&
-                      ((mobileBlockDrag?.mode === 'reorder' &&
-                        mobileBlockDrag.insertIndex === visibleEntries.length &&
-                        mobileBlockDrag.entryId !== entry.entryId) ||
-                        canvasDropIndex === visibleEntries.length);
+                      canvasDropIndex === visibleEntries.length;
                     return (
                       <Fragment key={entry.entryId}>
                         {showInsertBefore && (
@@ -900,13 +767,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                         )}
                         <div
                           data-mobile-block-id={entry.entryId}
-                          className={`shrink-0 touch-lib-card transition-transform duration-100 ${
-                            isDraggedBlock
-                              ? mobileBlockDrag.mode === 'canvas'
-                                ? 'scale-95 ring-2 ring-blue-500 rounded-xl shadow-md'
-                                : 'scale-105 ring-2 ring-blue-500 rounded-xl shadow-lg'
-                              : ''
-                          }`}
+                          className="shrink-0 touch-lib-card transition-transform duration-100"
                         >
                           <LibraryBlockCard
                             def={coverDef}
@@ -919,7 +780,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                             isMergeTarget={effectiveMergeTargetId === entry.entryId}
                             isExpandedGroup={isGroup && expandedGroup?.groupId === entry.group.id}
                             isFavorite={favorites.includes(coverDef.id)}
-                            isDragging={isDraggedBlock}
+                            isDragging={false}
                             onAddToCenter={(defId) => {
                               if (mobileBlockLongPressTriggeredRef.current || isListScrollingRef.current) {
                                 return;
@@ -937,10 +798,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                             onLongPressGroup={
                               isGroup
                                 ? (groupId, rect) => {
-                                    if (mobileBlockLongPressTimerRef.current) {
-                                      clearTimeout(mobileBlockLongPressTimerRef.current);
-                                      mobileBlockLongPressTimerRef.current = null;
-                                    }
                                     openExpandedRowForGroup(groupId, rect.top);
                                   }
                                 : undefined
@@ -948,10 +805,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                             onLongPressSingle={
                               !isGroup
                                 ? (_entryId, defId) => {
-                                    if (mobileBlockLongPressTimerRef.current) {
-                                      clearTimeout(mobileBlockLongPressTimerRef.current);
-                                      mobileBlockLongPressTimerRef.current = null;
-                                    }
                                     setExpandedGroup(null);
                                     setConnectionEditorDefId(defId);
                                   }
@@ -991,7 +844,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 )}
               </div>
 
-              {/* ② 下方：收合拉柄 ＋ 單手橫向滑動分類膠囊列（長按 250ms 左右拖曳排序） ＋ 管理／同步鈕 */}
+              {/* ② 下方：收合拉柄 ＋ 單手橫向滑動分類膠囊列 ＋ 管理／同步鈕 */}
               <div
                 onTouchStart={(e) => {
                   e.stopPropagation();
@@ -1000,7 +853,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 }}
                 onTouchMove={(e) => {
                   e.stopPropagation();
-                  if (mobileCatDrag || mobileBlockDrag) return;
                   const start = dockSwipeStartRef.current;
                   const t = e.touches[0];
                   if (!start || !t) return;
@@ -1028,12 +880,8 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   <ChevronDown className="w-3.5 h-3.5" />
                 </button>
 
-                {/* 精簡橫向滑動分類標籤列：☆常用固定置左，其餘類別長按 250ms 鎖定捲動並左右拖曳排序 */}
-                <div
-                  className={`flex-1 min-w-0 overflow-x-auto toolbar-scroll-rail ${
-                    mobileCatDrag ? 'touch-none' : 'touch-pan-x'
-                  } flex items-center gap-1 py-0.5`}
-                >
+                {/* 精簡橫向滑動分類標籤列（純點擊切換與流暢橫向捲動） */}
+                <div className="flex-1 min-w-0 overflow-x-auto toolbar-scroll-rail touch-pan-x flex items-center gap-1 py-0.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -1048,51 +896,24 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   >
                     ☆常用
                   </button>
-                  {orderedCategories.map((cat, idx) => {
+                  {orderedCategories.map((cat) => {
                     const active = activeCategory === cat.id;
-                    const isDragged = mobileCatDrag?.draggedId === cat.id;
-                    const showInsertBefore =
-                      mobileCatDrag !== null &&
-                      mobileCatDrag.insertIndex === idx &&
-                      mobileCatDrag.draggedId !== cat.id;
-                    const showInsertAfterLast =
-                      mobileCatDrag !== null &&
-                      idx === orderedCategories.length - 1 &&
-                      mobileCatDrag.insertIndex === orderedCategories.length &&
-                      mobileCatDrag.draggedId !== cat.id;
                     return (
-                      <Fragment key={cat.id}>
-                        {showInsertBefore && (
-                          <div className="w-0.5 h-5 bg-blue-500 rounded-full shrink-0" />
-                        )}
-                        <button
-                          ref={(el) => {
-                            mobileCatPillRefs.current[cat.id] = el;
-                          }}
-                          type="button"
-                          onTouchStart={(e) => handleMobileCategoryTouchStart(cat.id, idx, e)}
-                          onClick={() => {
-                            if (mobileCatLongPressTriggeredRef.current) {
-                              mobileCatLongPressTriggeredRef.current = false;
-                              return;
-                            }
-                            setExpandedGroup(null);
-                            setActiveCategory(cat.id as LibraryCategoryId);
-                          }}
-                          className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition select-none ${
-                            isDragged
-                              ? 'opacity-50 scale-105 shadow-md ring-2 ring-blue-400 bg-blue-50 text-blue-700 border-blue-400'
-                              : active
-                                ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                                : 'bg-white text-slate-600 border-slate-200 active:bg-slate-100'
-                          }`}
-                        >
-                          {cat.label}
-                        </button>
-                        {showInsertAfterLast && (
-                          <div className="w-0.5 h-5 bg-blue-500 rounded-full shrink-0" />
-                        )}
-                      </Fragment>
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setExpandedGroup(null);
+                          setActiveCategory(cat.id as LibraryCategoryId);
+                        }}
+                        className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition select-none ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                            : 'bg-white text-slate-600 border-slate-200 active:bg-slate-100'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
                     );
                   })}
                 </div>
@@ -1131,17 +952,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 </div>
               </div>
             </aside>
-            {mobileBlockDrag?.mode === 'canvas' && (
-              <div
-                style={{
-                  left: mobileBlockDrag.clientX,
-                  top: mobileBlockDrag.clientY - 32,
-                }}
-                className="pointer-events-none fixed -translate-x-1/2 -translate-y-1/2 z-50 px-2.5 py-1 rounded-full bg-blue-600 text-white text-[11px] font-semibold shadow-lg"
-              >
-                放開置入畫布
-              </div>
-            )}
           </>
         ) : (
           <>
