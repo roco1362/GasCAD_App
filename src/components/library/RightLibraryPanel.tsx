@@ -430,16 +430,6 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       }, 250);
     };
 
-    const existingGroupsInCategory = useMemo(
-      () =>
-        allowBlockGroups
-          ? visibleEntries.filter(
-              (e): e is Extract<LibraryDisplayEntry, { kind: 'group' }> => e.kind === 'group'
-            )
-          : [],
-      [allowBlockGroups, visibleEntries]
-    );
-
     const activeExpandedEntry = useMemo(() => {
       if (!expandedGroup) return null;
       const found = visibleEntries.find(
@@ -1647,105 +1637,37 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
               </>
             )}
 
-            {contextMenu.kind === 'single' && (() => {
-              const curIdx = visibleEntries.findIndex((e) => e.entryId === contextMenu.entryId);
-              const neighborEntry =
-                allowBlockGroups && curIdx >= 0
-                  ? visibleEntries[curIdx + 1] || visibleEntries[curIdx - 1] || null
-                  : null;
-              const neighborLabel = neighborEntry
-                ? neighborEntry.kind === 'group'
-                  ? neighborEntry.members[0].name
-                  : neighborEntry.block.name
-                : '';
-
-              return (
-                <>
-                  <div className="px-2.5 py-1 text-[10px] text-slate-400 truncate border-b border-slate-100">
-                    {contextMenu.name}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConnectionEditorDefId(contextMenu.defId);
-                      setContextMenu(null);
-                    }}
-                    className="w-full px-2.5 py-1.5 text-left text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5 font-medium"
-                  >
-                    <Crosshair className="w-3.5 h-3.5 shrink-0" />
-                    <span>設定接續點</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttrModalTarget({ kind: 'block', defId: contextMenu.defId });
-                      setContextMenu(null);
-                    }}
-                    className="w-full px-2.5 py-1.5 text-left text-blue-700 hover:bg-blue-50 flex items-center gap-1.5 font-medium"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                    <span>編輯圖塊屬性</span>
-                  </button>
-                  {allowBlockGroups &&
-                    existingGroupsInCategory.map((gEntry) => (
-                      <button
-                        key={gEntry.group.id}
-                        type="button"
-                        onClick={() => {
-                          const merged = mergeIntoGroup(
-                            contextMenu.entryId,
-                            gEntry.group.id,
-                            activeCategory
-                          );
-                          if (merged) {
-                            showToast(`✓ 已加入「${gEntry.members[0].name}」圖塊群`);
-                          }
-                          setContextMenu(null);
-                        }}
-                        className="w-full px-2.5 py-1.5 text-left text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5 font-medium truncate"
-                      >
-                        <Layers className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">
-                          加入「{gEntry.members[0].name}」群（{gEntry.members.length}）
-                        </span>
-                      </button>
-                    ))}
-                  {allowBlockGroups && neighborEntry && neighborEntry.kind === 'single' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const merged = mergeIntoGroup(
-                          contextMenu.entryId,
-                          neighborEntry.entryId,
-                          activeCategory
-                        );
-                        if (merged) {
-                          showToast(`✓ 已與「${neighborLabel}」結合成圖塊群`);
-                        }
-                        setContextMenu(null);
-                      }}
-                      className="w-full px-2.5 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 font-medium truncate"
-                    >
-                      <Layers className="w-3.5 h-3.5 shrink-0 text-indigo-500" />
-                      <span className="truncate">與「{neighborLabel}」合成圖塊群</span>
-                    </button>
-                  )}
-                  <div className="my-1 border-t border-slate-100" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      deleteBlock(contextMenu.defId);
-                      showToast(`已刪除圖塊「${contextMenu.name}」`);
-                      setContextMenu(null);
-                    }}
-                    className="w-full px-2.5 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 font-medium"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>刪除圖塊</span>
-                  </button>
-                </>
-              );
-            })()}
+            {contextMenu.kind === 'single' && (
+              <>
+                <div className="px-2.5 py-1 text-[10px] text-slate-400 truncate border-b border-slate-100">
+                  {contextMenu.name}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConnectionEditorDefId(contextMenu.defId);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-blue-700 hover:bg-blue-50 flex items-center gap-1.5 font-medium"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>編輯圖塊屬性</span>
+                </button>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteBlock(contextMenu.defId);
+                    showToast(`已刪除圖塊「${contextMenu.name}」`);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 font-medium"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>刪除圖塊</span>
+                </button>
+              </>
+            )}
 
             {contextMenu.kind === 'group-member' && (
               <>
