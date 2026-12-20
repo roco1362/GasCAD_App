@@ -1,12 +1,22 @@
-import { OUTPUT_PAPER_SIZES, PX_PER_CM, type OutputPaperSpec } from '../constants/canvas';
+import {
+  OUTPUT_PAPER_SIZES,
+  PX_PER_CM,
+  resolveTextFontFamily,
+  TEXT_DEFAULT_COLOR,
+  type OutputPaperSpec,
+} from '../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
 import type { CanvasElement, FrameData, WorldBounds } from '../types/element';
 import type {
+  OutputDynamicFieldBinding,
+  OutputDynamicFieldDef,
   OutputMapAnnotationPin,
   OutputMapPhotoConfig,
+  OutputMaskRect,
   OutputPaperSize,
   OutputTableConfig,
+  OutputTableLayoutConfig,
   ProjectPayload,
 } from '../types/project';
 import { generateBomSummary, type BomResolveOptions } from './bom';
@@ -23,6 +33,7 @@ import {
   renderMapInsetAnnotationsSvg,
 } from './mapInsetTransform';
 import { escXml, getScaleRatioText } from './scale';
+import { normalizeTextAlign } from './textMetrics';
 
 export interface OutputTableTemplateMeta {
   id: string;
@@ -111,10 +122,224 @@ export const BUILTIN_OUTPUT_TEMPLATES: OutputTableTemplateMeta[] = [
   },
 ];
 
-/** 將出圖紙張規格標準化為目前僅支援的兩種規格：A4 直式、A3 橫式（相容舊檔） */
+/** 將出圖紙張規格標準化為支援的四種規格：A4 直式、A4 橫式、A3 直式、A3 橫式 */
 export function normalizeOutputPaperSize(paperSize?: string): OutputPaperSize {
-  if (paperSize === 'A3_LANDSCAPE' || paperSize === 'A3') return 'A3_LANDSCAPE';
+  if (paperSize === 'A4_LANDSCAPE') return 'A4_LANDSCAPE';
+  if (paperSize === 'A3') return 'A3';
+  if (paperSize === 'A3_LANDSCAPE') return 'A3_LANDSCAPE';
   return 'A4';
+}
+
+export const OUTPUT_DYNAMIC_FIELD_BINDINGS: Array<{
+  id: OutputDynamicFieldBinding;
+  label: string;
+}> = [
+  { id: 'none', label: '自由填寫（不連動）' },
+  { id: 'projectTitle', label: '工程名稱（案件資料）' },
+  { id: 'jobNo', label: '工程編號（案件資料）' },
+  { id: 'address', label: '工程位置（案件資料）' },
+  { id: 'date', label: '施工日期（案件資料）' },
+  { id: 'zone', label: '圖區（案件資料）' },
+  { id: 'permitNo', label: '許可證號（案件資料）' },
+  { id: 'dispatchNo', label: '派工編號（案件資料）' },
+  { id: 'contractor', label: '承裝商（案件資料）' },
+  { id: 'scale', label: '圖面比例尺（自動）' },
+  { id: 'note', label: '備註（案件資料）' },
+];
+
+export type LayoutDragHandle =
+  | 'move'
+  | 'n'
+  | 's'
+  | 'e'
+  | 'w'
+  | 'nw'
+  | 'ne'
+  | 'sw'
+  | 'se';
+
+export function cloneMaskRect(rect?: OutputMaskRect | null): OutputMaskRect | null {
+  if (!rect || typeof rect !== 'object') return null;
+  const x = Number(rect.x);
+  const y = Number(rect.y);
+  const width = Number(rect.width);
+  const height = Number(rect.height);
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width < 12 ||
+    height < 12
+  ) {
+    return null;
+  }
+  return {
+    x: Math.round(x * 10) / 10,
+    y: Math.round(y * 10) / 10,
+    width: Math.round(width * 10) / 10,
+    height: Math.round(height * 10) / 10,
+  };
+}
+
+export function clampMaskRectToPaper(
+  rect: OutputMaskRect,
+  paper: OutputPaperSpec,
+  minW = 40,
+  minH = 40
+): OutputMaskRect {
+  const halfW = paper.width / 2;
+  const halfH = paper.height / 2;
+  const width = Math.max(minW, Math.min(paper.width, rect.width));
+  const height = Math.max(minH, Math.min(paper.height, rect.height));
+  const x = Math.max(-halfW, Math.min(halfW - width, rect.x));
+  const y = Math.max(-halfH, Math.min(halfH - height, rect.y));
+  return {
+    x: Math.round(x * 10) / 10,
+    y: Math.round(y * 10) / 10,
+    width: Math.round(width * 10) / 10,
+    height: Math.round(height * 10) / 10,
+  };
+}
+
+/** 依使用者拖曳的控點方向（移動或 8 向縮放）計算最新矩形並夾限於紙張範圍內 */
+export function computeResizedMaskRect(
+  orig: OutputMaskRect,
+  handle: LayoutDragHandle,
+  dx: number,
+  dy: number,
+  paper: OutputPaperSpec,
+  minW = 40,
+  minH = 24
+): OutputMaskRect {
+  const halfW = paper.width / 2;
+  const halfH = paper.height / 2;
+  if (handle === 'move') {
+    return clampMaskRectToPaper(
+      { x: orig.x + dx, y: orig.y + dy, width: orig.width, height: orig.height },
+      paper,
+      minW,
+      minH
+    );
+  }
+
+  let left = orig.x;
+  let right = orig.x + orig.width;
+  let top = orig.y;
+  let bottom = orig.y + orig.height;
+
+  if (handle.includes('w')) {
+    left = Math.max(-halfW, Math.min(right - minW, orig.x + dx));
+  }
+  if (handle.includes('e')) {
+    right = Math.min(halfW, Math.max(left + minW, orig.x + orig.width + dx));
+  }
+  if (handle.includes('n')) {
+    top = Math.max(-halfH, Math.min(bottom - minH, orig.y + dy));
+  }
+  if (handle.includes('s')) {
+    bottom = Math.min(halfH, Math.max(top + minH, orig.y + orig.height + dy));
+  }
+
+  return {
+    x: Math.round(left * 10) / 10,
+    y: Math.round(top * 10) / 10,
+    width: Math.round((right - left) * 10) / 10,
+    height: Math.round((bottom - top) * 10) / 10,
+  };
+}
+
+export function cloneDynamicFields(
+  list?: OutputDynamicFieldDef[]
+): OutputDynamicFieldDef[] {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  return list
+    .filter((f): f is OutputDynamicFieldDef => Boolean(f && typeof f === 'object'))
+    .map((f, idx) => ({
+      id: typeof f.id === 'string' && f.id.trim() ? f.id : `dyn_field_${idx + 1}`,
+      label: typeof f.label === 'string' && f.label.trim() ? f.label.trim() : `文字欄位 ${idx + 1}`,
+      x: Number.isFinite(f.x) ? Math.round(f.x * 10) / 10 : -80,
+      y: Number.isFinite(f.y) ? Math.round(f.y * 10) / 10 : 0,
+      width: Number.isFinite(f.width) ? Math.max(24, Math.round(f.width * 10) / 10) : 160,
+      height: Number.isFinite(f.height) ? Math.max(16, Math.round(f.height * 10) / 10) : 28,
+      fontSize: Number.isFinite(f.fontSize) ? Math.max(7, Math.min(72, Math.round(f.fontSize))) : 12,
+      ...(f.fontFamily ? { fontFamily: f.fontFamily } : {}),
+      ...(Number.isFinite(f.fontWeight) ? { fontWeight: f.fontWeight } : {}),
+      ...(f.color ? { color: f.color } : {}),
+      ...(f.textAlign ? { textAlign: normalizeTextAlign(f.textAlign) } : {}),
+      ...(typeof f.defaultValue === 'string' ? { defaultValue: f.defaultValue } : {}),
+      ...(f.binding ? { binding: f.binding } : {}),
+    }));
+}
+
+function cloneDynamicValuesByTemplate(
+  raw?: Record<string, Record<string, string>>
+): Record<string, Record<string, string>> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, Record<string, string>> = {};
+  for (const [tplId, vals] of Object.entries(raw)) {
+    if (!vals || typeof vals !== 'object') continue;
+    const copy: Record<string, string> = {};
+    for (const [fid, val] of Object.entries(vals)) {
+      if (typeof val === 'string') copy[fid] = val;
+    }
+    out[tplId] = copy;
+  }
+  return out;
+}
+
+export function createDefaultDynamicField(
+  existingCount: number,
+  paper: OutputPaperSpec
+): OutputDynamicFieldDef {
+  const step = (existingCount % 6) * 18;
+  const width = Math.min(180, Math.max(96, Math.round(paper.width * 0.24)));
+  const height = 28;
+  const x = Math.round(-width / 2 + (existingCount % 3) * 14);
+  const y = Math.round(Math.min(paper.height / 2 - 48, paper.height * 0.28 + step));
+  return {
+    id: `dyn_${Date.now().toString(36)}_${existingCount + 1}`,
+    label: `動態欄位 ${existingCount + 1}`,
+    x,
+    y,
+    width,
+    height,
+    fontSize: 12,
+    fontFamily: 'sans',
+    fontWeight: 600,
+    color: TEXT_DEFAULT_COLOR,
+    textAlign: 'left',
+    defaultValue: '',
+    binding: 'none',
+  };
+}
+
+export function buildTableLayoutSnapshotFromConfig(
+  config: OutputTableConfig,
+  customBlocks: CustomBlockRecord[] = []
+): OutputTableLayoutConfig {
+  const mainMask = getTableMaskClipRect(config, customBlocks);
+  const mapMask = getMapInsetMaskClipRect(config, customBlocks);
+  const dynamicFields = resolveOutputDynamicFields(config, customBlocks);
+  return {
+    paperSize: normalizeOutputPaperSize(config.paperSize),
+    tableScale:
+      typeof config.tableScale === 'number' && Number.isFinite(config.tableScale)
+        ? Math.max(0.2, Math.min(3, Number(config.tableScale.toFixed(3))))
+        : 1,
+    tableOffsetX:
+      typeof config.tableOffsetX === 'number' && Number.isFinite(config.tableOffsetX)
+        ? Math.round(config.tableOffsetX * 10) / 10
+        : 0,
+    tableOffsetY:
+      typeof config.tableOffsetY === 'number' && Number.isFinite(config.tableOffsetY)
+        ? Math.round(config.tableOffsetY * 10) / 10
+        : 0,
+    mainMask: { ...mainMask },
+    showMapMask: config.showMapMask !== false,
+    mapMask: { ...mapMask },
+    dynamicFields: cloneDynamicFields(dynamicFields),
+  };
 }
 
 function cloneMapAnnotations(
@@ -154,13 +379,25 @@ function cloneMapAnnotations(
 export function createDefaultOutputConfig(
   override?: Partial<OutputTableConfig>
 ): OutputTableConfig {
+  const clonedMainMask = cloneMaskRect(override?.mainMaskRect);
+  const clonedMapMask = cloneMaskRect(override?.mapMaskRect);
+  const clonedDynamicFields =
+    override?.dynamicFields !== undefined ? cloneDynamicFields(override.dynamicFields) : undefined;
+  const clonedDynamicValues = cloneDynamicValuesByTemplate(override?.dynamicValuesByTemplate);
   return {
-    templateId: override?.templateId || 'frame_sinchung_std',
+    templateId: override?.templateId ?? '',
     paperSize: normalizeOutputPaperSize(override?.paperSize),
     artworkOffsetX: override?.artworkOffsetX ?? 0,
     artworkOffsetY: override?.artworkOffsetY ?? 0,
     artworkScale: override?.artworkScale ?? 1,
     artworkAngle: override?.artworkAngle ?? 0,
+    ...(override?.tableScale !== undefined ? { tableScale: override.tableScale } : {}),
+    ...(override?.tableOffsetX !== undefined ? { tableOffsetX: override.tableOffsetX } : {}),
+    ...(override?.tableOffsetY !== undefined ? { tableOffsetY: override.tableOffsetY } : {}),
+    ...(clonedMainMask ? { mainMaskRect: clonedMainMask } : {}),
+    ...(clonedMapMask ? { mapMaskRect: clonedMapMask } : {}),
+    ...(clonedDynamicFields !== undefined ? { dynamicFields: clonedDynamicFields } : {}),
+    ...(clonedDynamicValues ? { dynamicValuesByTemplate: clonedDynamicValues } : {}),
     frameData: {
       ...DEFAULT_FRAME_DATA,
       ...(override?.frameData || {}),
@@ -180,7 +417,7 @@ export function createDefaultOutputConfig(
   };
 }
 
-/** 取得所有可用表格遮罩（內建表格 + 繪圖區建立並存於「圖表」分類之自訂表格） */
+/** 取得圖塊庫「圖表」分類之自訂表格清單（不再提供內建寫死表格） */
 export function getAvailableOutputTemplates(
   customBlocks: CustomBlockRecord[] = [],
   includeAllCustomBlocks = false
@@ -189,22 +426,33 @@ export function getAvailableOutputTemplates(
     ? customBlocks
     : customBlocks.filter((cb) => cb.category === 'FRAME_BLOCK');
 
-  const customMetas: OutputTableTemplateMeta[] = customTableBlocks.map((cb) => {
+  return customTableBlocks.map((cb) => {
     const bw = cb.customBounds?.width ?? 200;
     const bh = cb.customBounds?.height ?? 200;
+    const savedPaper = cb.outputLayout?.paperSize;
+    const inferredPaper: OutputPaperSize = savedPaper
+      ? normalizeOutputPaperSize(savedPaper)
+      : bw > bh * 1.15
+        ? 'A4_LANDSCAPE'
+        : 'A4';
+    const dynCount = cb.outputLayout?.dynamicFields?.length ?? 0;
+    const hasSavedLayout = Boolean(
+      cb.outputLayout &&
+        (cb.outputLayout.mainMask || cb.outputLayout.mapMask || dynCount > 0 || cb.outputLayout.paperSize)
+    );
     return {
       id: cb.id,
       name: cb.name,
       shortName: cb.name,
-      description: '由繪圖區繪製並加入圖庫的自訂表格遮罩',
-      defaultPaperSize: bw > bh * 1.15 ? 'A3_LANDSCAPE' : 'A4',
+      description: hasSavedLayout
+        ? `${OUTPUT_PAPER_SIZES[inferredPaper].shortLabel} · ${dynCount} 個動態欄位`
+        : '圖表分類自訂表格（可進入版型配置設定遮罩與動態欄位）',
+      defaultPaperSize: inferredPaper,
       isBuiltin: false,
       hasHeaderFields: false,
       customBlock: cb,
     };
   });
-
-  return [...BUILTIN_OUTPUT_TEMPLATES, ...customMetas];
 }
 
 function isLegacyFrameElement(
@@ -280,7 +528,7 @@ export function getOutputPaperSpec(paperSize: OutputPaperSize): OutputPaperSpec 
   return OUTPUT_PAPER_SIZES[normalizeOutputPaperSize(paperSize)];
 }
 
-/** 計算表格遮罩內的「貼圖作品裁切視窗」座標（紙張中心為 0,0） */
+/** 計算表格遮罩內的「貼圖作品裁切視窗（大遮罩）」座標（紙張中心為 0,0） */
 export function getTableMaskClipRect(
   config: OutputTableConfig,
   customBlocks: CustomBlockRecord[] = []
@@ -289,23 +537,35 @@ export function getTableMaskClipRect(
   const x0 = -paper.width / 2;
   const y0 = -paper.height / 2;
 
-  const isBuiltin = BUILTIN_OUTPUT_TEMPLATES.some((t) => t.id === config.templateId);
-  if (!isBuiltin) {
-    const cb = customBlocks.find((item) => item.id === config.templateId);
-    if (cb) {
-      const top = Math.max(0, config.maskInsetTop ?? 24);
-      const right = Math.max(0, config.maskInsetRight ?? 24);
-      const bottom = Math.max(0, config.maskInsetBottom ?? 24);
-      const left = Math.max(0, config.maskInsetLeft ?? 24);
-      return {
-        x: x0 + left,
-        y: y0 + top,
-        width: Math.max(80, paper.width - left - right),
-        height: Math.max(80, paper.height - top - bottom),
-      };
-    }
+  // 1. 優先採用專案內調整好的可變大遮罩矩形
+  const explicitMain = cloneMaskRect(config.mainMaskRect);
+  if (explicitMain) {
+    return clampMaskRectToPaper(explicitMain, paper, 40, 40);
   }
 
+  // 2. 次優先採用所選「圖表」圖塊範本儲存的預設大遮罩
+  const cb = customBlocks.find((item) => item.id === config.templateId);
+  const savedMain = cloneMaskRect(cb?.outputLayout?.mainMask);
+  if (savedMain) {
+    return clampMaskRectToPaper(savedMain, paper, 40, 40);
+  }
+
+  // 3. 尚未選表或使用圖表分類自訂表格（未自訂遮罩矩形時以四邊內縮推算）
+  const isBuiltin = BUILTIN_OUTPUT_TEMPLATES.some((t) => t.id === config.templateId);
+  if (cb || !isBuiltin) {
+    const top = Math.max(0, config.maskInsetTop ?? 24);
+    const right = Math.max(0, config.maskInsetRight ?? 24);
+    const bottom = Math.max(0, config.maskInsetBottom ?? 24);
+    const left = Math.max(0, config.maskInsetLeft ?? 24);
+    return {
+      x: x0 + left,
+      y: y0 + top,
+      width: Math.max(80, paper.width - left - right),
+      height: Math.max(80, paper.height - top - bottom),
+    };
+  }
+
+  // 4. 舊專案內建表格向下相容
   if (config.templateId === 'frame_clean_a4') {
     const pad = 26;
     return {
@@ -316,7 +576,6 @@ export function getTableMaskClipRect(
     };
   }
 
-  // 欣中系列標準外框與內框距
   const outerMargin = 26;
   const innerInset = 14;
   const ix0 = x0 + outerMargin + innerInset;
@@ -347,7 +606,6 @@ export function getTableMaskClipRect(
     };
   }
 
-  // frame_sinchung_std (預設)
   const tbH = 82;
   const metaH = 38;
   return {
@@ -358,16 +616,30 @@ export function getTableMaskClipRect(
   };
 }
 
-/** 取得出圖紙張對應的左上角地圖小遮罩邊長（公分）：A4 為 10cm、A3 為 15cm */
+/** 取得出圖紙張對應的預設地圖小遮罩邊長（公分）：A4（直／橫）為 10cm、A3（直／橫）為 15cm */
 export function getMapInsetMaskSizeCm(paperSize?: string): number {
-  return normalizeOutputPaperSize(paperSize) === 'A3_LANDSCAPE' ? 15 : 10;
+  const norm = normalizeOutputPaperSize(paperSize);
+  return norm === 'A3' || norm === 'A3_LANDSCAPE' ? 15 : 10;
 }
 
-/** 計算表格遮罩區左上角的「地圖相片小遮罩」座標（A4：10×10cm、A3：15×15cm） */
+/** 計算位置略圖「地圖相片小遮罩」座標（支援專案與表格範本自訂位置大小，未設定時預設左上角 10/15cm） */
 export function getMapInsetMaskClipRect(
   config: OutputTableConfig,
   customBlocks: CustomBlockRecord[] = []
 ): ClipRect {
+  const paper = getOutputPaperSpec(config.paperSize);
+
+  const explicitMap = cloneMaskRect(config.mapMaskRect);
+  if (explicitMap) {
+    return clampMaskRectToPaper(explicitMap, paper, 40, 40);
+  }
+
+  const cb = customBlocks.find((item) => item.id === config.templateId);
+  const savedMap = cloneMaskRect(cb?.outputLayout?.mapMask);
+  if (savedMap) {
+    return clampMaskRectToPaper(savedMap, paper, 40, 40);
+  }
+
   const mainClip = getTableMaskClipRect(config, customBlocks);
   const sizePx = Math.round(getMapInsetMaskSizeCm(config.paperSize) * PX_PER_CM);
   return {
@@ -376,6 +648,145 @@ export function getMapInsetMaskClipRect(
     width: Math.min(sizePx, mainClip.width),
     height: Math.min(sizePx, mainClip.height),
   };
+}
+
+/** 取得目前表格有效之動態文字輸入框定義清單（優先取 config.dynamicFields，否則取表格範本） */
+export function resolveOutputDynamicFields(
+  config: OutputTableConfig,
+  customBlocks: CustomBlockRecord[] = []
+): OutputDynamicFieldDef[] {
+  if (Array.isArray(config.dynamicFields)) {
+    return config.dynamicFields;
+  }
+  const cb = customBlocks.find((item) => item.id === config.templateId);
+  if (cb?.outputLayout?.dynamicFields) {
+    return cb.outputLayout.dynamicFields;
+  }
+  return [];
+}
+
+/** 解析單一動態文字輸入框於目前專案應顯示之文字（支援本案手動值、案件基本資料自動帶入與預設文字） */
+export function resolveDynamicFieldDisplayValue(
+  field: OutputDynamicFieldDef,
+  config: OutputTableConfig,
+  scaleCtx: ScaleContext
+): { text: string; isManual: boolean; autoText: string } {
+  const d: FrameData = { ...DEFAULT_FRAME_DATA, ...(config.frameData || {}) };
+  let autoText = field.defaultValue ?? '';
+  switch (field.binding) {
+    case 'projectTitle':
+      autoText = d.projectTitle || '';
+      break;
+    case 'jobNo':
+      autoText = d.jobNo || '';
+      break;
+    case 'address':
+      autoText = d.address || '';
+      break;
+    case 'date':
+      autoText = d.date || '';
+      break;
+    case 'zone':
+      autoText = d.zone || '';
+      break;
+    case 'permitNo':
+      autoText = d.permitNo || '';
+      break;
+    case 'dispatchNo':
+      autoText = d.dispatchNo || '';
+      break;
+    case 'contractor':
+      autoText = d.contractor || '';
+      break;
+    case 'scale':
+      autoText = getScaleRatioText(scaleCtx);
+      break;
+    case 'note':
+      autoText = d.note || '';
+      break;
+    default:
+      break;
+  }
+
+  const tplKey = config.templateId || '__blank__';
+  const tplVals = config.dynamicValuesByTemplate?.[tplKey];
+  if (tplVals && Object.prototype.hasOwnProperty.call(tplVals, field.id)) {
+    return {
+      text: tplVals[field.id] ?? '',
+      isManual: true,
+      autoText,
+    };
+  }
+
+  return {
+    text: autoText,
+    isManual: false,
+    autoText,
+  };
+}
+
+/** 將目前表格的所有動態文字輸入框渲染為向量 SVG（供匯出 PNG／SVG／PDF 與縮圖共用） */
+export function renderOutputDynamicFieldsSvg(
+  config: OutputTableConfig,
+  scaleCtx: ScaleContext,
+  customBlocks: CustomBlockRecord[] = [],
+  clipPrefix = 'giso_dyn_clip'
+): string {
+  const fields = resolveOutputDynamicFields(config, customBlocks);
+  if (fields.length === 0) return '';
+
+  const parts: string[] = [];
+  for (let idx = 0; idx < fields.length; idx += 1) {
+    const f = fields[idx];
+    const { text } = resolveDynamicFieldDisplayValue(f, config, scaleCtx);
+    if (!text) continue;
+
+    const fs = Math.max(7, Math.min(72, f.fontSize || 12));
+    const fw = f.fontWeight || 600;
+    const ff = resolveTextFontFamily(f.fontFamily);
+    const col = f.color || TEXT_DEFAULT_COLOR;
+    const align = normalizeTextAlign(f.textAlign ?? 'left');
+    const anchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle';
+    const padX = 4;
+    const textX =
+      align === 'left'
+        ? f.x + padX
+        : align === 'right'
+          ? f.x + f.width - padX
+          : f.x + f.width / 2;
+
+    const lines = text.split('\n');
+    const lineH = fs * 1.25;
+    const centerY = f.y + f.height / 2;
+    const startY = centerY - ((lines.length - 1) * lineH) / 2 + fs * 0.35;
+    const fieldClipId = `${clipPrefix}_${idx}`;
+
+    const tspans =
+      lines.length > 1
+        ? lines
+            .map(
+              (line, i) =>
+                `<tspan x="${textX.toFixed(1)}" dy="${i === 0 ? '0' : lineH.toFixed(1)}">${escXml(
+                  line || ' '
+                )}</tspan>`
+            )
+            .join('')
+        : escXml(text);
+
+    parts.push(`
+      <clipPath id="${fieldClipId}">
+        <rect x="${f.x.toFixed(1)}" y="${f.y.toFixed(1)}" width="${f.width.toFixed(1)}" height="${f.height.toFixed(1)}" />
+      </clipPath>
+      <g clip-path="url(#${fieldClipId})">
+        <text x="${textX.toFixed(1)}" y="${startY.toFixed(1)}" text-anchor="${anchor}" font-size="${fs}" font-family="${escXml(
+          ff
+        )}" font-weight="${fw}" fill="${escXml(col)}">${tspans}</text>
+      </g>
+    `);
+  }
+
+  if (parts.length === 0) return '';
+  return `<g id="output-dynamic-fields">${parts.join('')}</g>`;
 }
 
 /** 計算地圖相片以 cover 比例鋪滿小遮罩時的基準繪製寬高與中心點 */
@@ -742,7 +1153,7 @@ function renderSinChungTableOverlaySvg(
   `;
 }
 
-/** 渲染目前所選的表格遮罩圖層（支援所有內建表格與繪圖區建立的自訂表格） */
+/** 渲染目前所選的表格圖層（圖表分類自訂表格支援縮放與偏移微調；舊專案內建表格保留向下相容） */
 export function renderOutputTableMaskSvg(
   config: OutputTableConfig,
   stampElements: CanvasElement[],
@@ -752,25 +1163,32 @@ export function renderOutputTableMaskSvg(
 ): string {
   const paper = getOutputPaperSpec(config.paperSize);
 
-  // 1. 自訂表格遮罩（使用者於繪圖區繪製並存入圖塊庫）
+  // 1. 圖塊庫「圖表」自訂表格（支援縮放倍率與 XY 偏移微調）
   const customBlock = customBlocks.find((cb) => cb.id === config.templateId);
   if (customBlock) {
     const bw = Math.max(24, customBlock.customBounds?.width ?? 400);
     const bh = Math.max(24, customBlock.customBounds?.height ?? 560);
     const availW = Math.max(100, paper.width - 40);
     const availH = Math.max(100, paper.height - 40);
-    const fitScale = Math.min(availW / bw, availH / bh);
+    const baseFitScale = Math.min(availW / bw, availH / bh);
+    const userScale = Math.max(
+      0.2,
+      Math.min(3, config.tableScale ?? customBlock.outputLayout?.tableScale ?? 1)
+    );
+    const finalScale = baseFitScale * userScale;
+    const offX = config.tableOffsetX ?? customBlock.outputLayout?.tableOffsetX ?? 0;
+    const offY = config.tableOffsetY ?? customBlock.outputLayout?.tableOffsetY ?? 0;
 
     return `
       <g id="output-table-mask">
-        <g transform="scale(${fitScale.toFixed(4)})">
+        <g transform="translate(${offX.toFixed(2)}, ${offY.toFixed(2)}) scale(${finalScale.toFixed(4)})">
           ${customBlock.svgTemplate}
         </g>
       </g>
     `;
   }
 
-  // 2. 簡約純圖框
+  // 2. 舊專案內建表格向下相容（僅當 templateId 明確指涉舊內建 ID 時保留渲染；未選表則呈現純白紙張）
   if (config.templateId === 'frame_clean_a4') {
     const pad = 24;
     const x0 = -paper.width / 2 + pad;
@@ -782,7 +1200,6 @@ export function renderOutputTableMaskSvg(
     `;
   }
 
-  // 3. 欣中內建表格系列
   if (config.templateId === 'frame_sinchung_ext' || config.templateId === 'frame_sinchung_a3') {
     return renderSinChungTableOverlaySvg(config, stampElements, scaleCtx, customBlocks, {
       isExt: true,
@@ -798,10 +1215,15 @@ export function renderOutputTableMaskSvg(
     });
   }
 
-  return renderSinChungTableOverlaySvg(config, stampElements, scaleCtx, customBlocks, {
-    isExt: false,
-    bomOptions,
-  });
+  if (config.templateId === 'frame_sinchung_std') {
+    return renderSinChungTableOverlaySvg(config, stampElements, scaleCtx, customBlocks, {
+      isExt: false,
+      bomOptions,
+    });
+  }
+
+  // 未選取表格時呈現乾淨空白紙張（不強制疊加內建圖框）
+  return '';
 }
 
 let clipUidCounter = 0;
@@ -816,7 +1238,7 @@ export interface BuildOutputSvgOptions {
 }
 
 /**
- * 組合完整的「出圖區」SVG（紙張底板 + 表格視窗遮罩裁切之貼圖區作品 + 表格遮罩圖層）。
+ * 組合完整的「出圖區」SVG（紙張底板 + 大小遮罩裁切內容 + 圖表圖層 + 動態文字欄位）。
  * 供「出圖匯出 PNG / SVG / 列印 PDF」與「檔案總覽縮圖預覽」共用，確保完全所見即所得。
  */
 export function buildOutputCompositionSvg(
@@ -852,6 +1274,12 @@ export function buildOutputCompositionSvg(
     scaleCtx,
     customBlocks,
     options.bomOptions
+  );
+  const dynamicFieldsSvg = renderOutputDynamicFieldsSvg(
+    outputConfig,
+    scaleCtx,
+    customBlocks,
+    `${clipId}_dyn`
   );
 
   const px0 = -paper.width / 2;
@@ -929,6 +1357,7 @@ export function buildOutputCompositionSvg(
       ${artworkGroup}
       ${mapPhotoGroup}
       ${tableMaskSvg}
+      ${dynamicFieldsSvg}
       ${mapCompassGroup}
     </svg>`;
 
@@ -953,6 +1382,7 @@ export function buildOutputCompositionSvg(
   ${artworkGroup}
   ${mapPhotoGroup}
   ${tableMaskSvg}
+  ${dynamicFieldsSvg}
   ${mapCompassGroup}
 </svg>`;
 

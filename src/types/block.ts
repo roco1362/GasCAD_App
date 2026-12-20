@@ -206,6 +206,8 @@ export interface CustomBlockRecord {
   isResizablePipe?: boolean;
   customBounds?: { width: number; height: number };
   sourceElements?: CanvasElement[];
+  /** 出圖區「圖表」專用版型設定（預設紙張、大小遮罩位置尺寸與動態文字輸入框定義，隨圖塊庫跨專案保存與同步） */
+  outputLayout?: import('./project').OutputTableLayoutConfig;
   createdAt: string;
 }
 

@@ -45,6 +45,7 @@ import type {
   SpecSuffixCatalog,
 } from '../types/block';
 import type { CanvasElement } from '../types/element';
+import type { OutputTableLayoutConfig } from '../types/project';
 import { createUniqueId } from '../utils/id';
 
 interface LibraryState {
@@ -86,6 +87,7 @@ interface LibraryState {
 
   // 圖塊階段 1 基礎 4 項屬性（名稱 / 物料編號-前4碼 / 分類 / 單位）與圖塊群繼承
   updateBlockMetadata: (defId: string, patch: Partial<BlockAttributesConfig>) => void;
+  updateCustomBlockOutputLayout: (blockId: string, layout: OutputTableLayoutConfig) => boolean;
   updateBlockGroupBaseAttributes: (groupId: string, attrs: GroupBaseMaterialAttributes) => boolean;
   renameBlockGroup: (groupId: string, rawName: string) => boolean;
   recordSpecSuffixMapping: (prefix: string, spec: string, suffix: string) => void;
@@ -1255,6 +1257,33 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       blockGroups: cleaned.blockGroups,
       categoryOrder: cleaned.categoryOrder,
     });
+  },
+
+  updateCustomBlockOutputLayout: (blockId, layout) => {
+    const state = get();
+    const exists = state.customBlocks.some((cb) => cb.id === blockId);
+    if (!exists) return false;
+    const clonedLayout: OutputTableLayoutConfig = {
+      ...(layout.paperSize ? { paperSize: layout.paperSize } : {}),
+      ...(layout.tableScale !== undefined ? { tableScale: layout.tableScale } : {}),
+      ...(layout.tableOffsetX !== undefined ? { tableOffsetX: layout.tableOffsetX } : {}),
+      ...(layout.tableOffsetY !== undefined ? { tableOffsetY: layout.tableOffsetY } : {}),
+      ...(layout.mainMask ? { mainMask: { ...layout.mainMask } } : {}),
+      ...(layout.showMapMask !== undefined ? { showMapMask: layout.showMapMask } : {}),
+      ...(layout.mapMask ? { mapMask: { ...layout.mapMask } } : {}),
+      ...(Array.isArray(layout.dynamicFields)
+        ? { dynamicFields: layout.dynamicFields.map((f) => ({ ...f })) }
+        : {}),
+    };
+    const nextCustomBlocks = state.customBlocks.map((cb) =>
+      cb.id === blockId ? { ...cb, outputLayout: clonedLayout } : cb
+    );
+    set({ customBlocks: nextCustomBlocks });
+    persistState({
+      ...get(),
+      customBlocks: nextCustomBlocks,
+    });
+    return true;
   },
 
   updateBlockGroupBaseAttributes: (groupId, attrs) => {
