@@ -123,7 +123,7 @@ function PolygonToolIcon({ className }: { className?: string }) {
 }
 
 const TOOLS: Array<{ id: DrawTool; tooltip: string; icon: ComponentType<{ className?: string }> }> = [
-  { id: 'SELECT', tooltip: '選取 / 移動 (V)', icon: MousePointer2 },
+  { id: 'SELECT', tooltip: '選取 / 移動 (V) · Ctrl+點擊多選', icon: MousePointer2 },
   { id: 'MARQUEE', tooltip: '框選 / 套索 (M)', icon: MarqueeRectIcon },
   { id: 'PAN', tooltip: '抓手平移畫布 (H)', icon: Hand },
   { id: 'LINE', tooltip: '三向直線 (L)', icon: Minus },

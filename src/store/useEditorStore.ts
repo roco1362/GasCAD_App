@@ -417,6 +417,7 @@ export interface EditorState {
 
   // 選取與群組
   setSelectedIds: (ids: string[], expandGroups?: boolean) => void;
+  toggleSelectElement: (id: string) => 'added' | 'removed' | null;
   setLastAnchoredBlockId: (id: string | null) => void;
   setLastSnapChainSession: (session: EditorState['lastSnapChainSession']) => void;
   setRecentSnapContext: (ctx: EditorState['recentSnapContext']) => void;
@@ -1596,6 +1597,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ...(keepSession ? {} : { lastSnapChainSession: null }),
       ...(keepRecentSnap ? {} : { recentSnapContext: null }),
     });
+  },
+
+  toggleSelectElement: (id) => {
+    const s = get();
+    const target = s.elements.find((el) => el.id === id);
+    if (!target) return null;
+    const unitIds = target.groupId
+      ? s.elements.filter((el) => el.groupId === target.groupId).map((el) => el.id)
+      : [target.id];
+    const alreadySelected = s.selectedIds.includes(target.id);
+    if (alreadySelected) {
+      const removeSet = new Set(unitIds);
+      const nextIds = s.selectedIds.filter((sid) => !removeSet.has(sid));
+      s.setSelectedIds(nextIds, false);
+      return 'removed';
+    }
+    const nextIds = Array.from(new Set([...s.selectedIds, ...unitIds]));
+    s.setSelectedIds(nextIds, true);
+    return 'added';
   },
 
   setLastAnchoredBlockId: (id) => set({ lastAnchoredBlockId: id }),
