@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Layers, SlidersHorizontal, Tag, X } from 'lucide-react';
+import { Eye, EyeOff, Layers, SlidersHorizontal, Tag, Type, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ELEMENT_COLOR_PRESETS,
@@ -397,17 +397,25 @@ export function BlockBasicAttributesForm({ target, onSaved }: BlockBasicAttribut
 
 export function BlockObjectAttributesForm({
   defId,
+  groupId,
   onSaved,
 }: {
   defId: string;
+  groupId?: string;
   onSaved?: (message: string) => void;
 }) {
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockGroups = useLibraryStore((s) => s.blockGroups);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
   const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
+  const updateBlockGroupBaseAttributes = useLibraryStore((s) => s.updateBlockGroupBaseAttributes);
   const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
   const setDefaultDimUnit = useEditorStore((s) => s.setDefaultDimUnit);
+
+  const ownerGroup = useMemo(
+    () => (groupId ? blockGroups.find((g) => g.id === groupId) || null : null),
+    [groupId, blockGroups]
+  );
 
   const resolvedBlock = useMemo(() => {
     const base = getDefById(defId, customBlocks);
@@ -416,10 +424,33 @@ export function BlockObjectAttributesForm({
   }, [defId, customBlocks, blockMetadata, blockGroups]);
 
   const meta = blockMetadata[defId];
-  const activeStrokeWidth = meta?.defaultStrokeWidth ?? resolvedBlock?.defaultStrokeWidth;
-  const activeColor = meta?.defaultColor ?? resolvedBlock?.defaultColor;
-  const isPipe = Boolean(resolvedBlock?.isResizablePipe || resolvedBlock?.isScalablePipe);
-  const activeLengthM = meta?.defaultLengthM ?? resolvedBlock?.defaultLengthM ?? 1;
+  const activeStrokeWidth = ownerGroup
+    ? (ownerGroup.defaultStrokeWidth ?? meta?.defaultStrokeWidth ?? resolvedBlock?.defaultStrokeWidth)
+    : (meta?.defaultStrokeWidth ?? resolvedBlock?.defaultStrokeWidth);
+  const activeColor = ownerGroup
+    ? (ownerGroup.defaultColor ?? meta?.defaultColor ?? resolvedBlock?.defaultColor)
+    : (meta?.defaultColor ?? resolvedBlock?.defaultColor);
+  const isPipe = ownerGroup
+    ? ownerGroup.memberIds.some((id) => {
+        const d = getDefById(id, customBlocks);
+        return Boolean(d?.isResizablePipe || d?.isScalablePipe || blockMetadata[id]?.isResizablePipe);
+      })
+    : Boolean(resolvedBlock?.isResizablePipe || resolvedBlock?.isScalablePipe);
+  const activeLengthM = ownerGroup
+    ? (ownerGroup.defaultLengthM ?? meta?.defaultLengthM ?? resolvedBlock?.defaultLengthM ?? 1)
+    : (meta?.defaultLengthM ?? resolvedBlock?.defaultLengthM ?? 1);
+
+  const persistObjectPatch = (patch: {
+    defaultStrokeWidth?: number;
+    defaultColor?: string;
+    defaultLengthM?: number;
+  }) => {
+    if (groupId && ownerGroup) {
+      updateBlockGroupBaseAttributes(groupId, patch);
+    } else {
+      updateBlockMetadata(defId, patch);
+    }
+  };
 
   const [strokeDraft, setStrokeDraft] = useState('');
   const [lengthDraft, setLengthDraft] = useState('');
@@ -430,22 +461,22 @@ export function BlockObjectAttributesForm({
     if (!strokeFocusedRef.current) {
       setStrokeDraft(activeStrokeWidth !== undefined ? String(activeStrokeWidth) : '');
     }
-  }, [activeStrokeWidth, defId]);
+  }, [activeStrokeWidth, defId, groupId]);
 
   useEffect(() => {
     if (!lengthFocusedRef.current) {
       setLengthDraft(formatMetersInUnit(activeLengthM, defaultDimUnit));
     }
-  }, [activeLengthM, defaultDimUnit, defId]);
+  }, [activeLengthM, defaultDimUnit, defId, groupId]);
 
-  if (!resolvedBlock) return null;
+  if (!resolvedBlock && !ownerGroup) return null;
 
   const commitStrokeDraft = () => {
     const raw = strokeDraft.trim();
     if (!raw) {
       if (activeStrokeWidth !== undefined) {
-        updateBlockMetadata(defId, { defaultStrokeWidth: undefined });
-        onSaved?.('已還原預設線粗');
+        persistObjectPatch({ defaultStrokeWidth: undefined });
+        onSaved?.(groupId ? '已還原圖塊群預設線粗' : '已還原預設線粗');
       }
       return;
     }
@@ -457,7 +488,7 @@ export function BlockObjectAttributesForm({
     const clamped = Math.min(20, Math.max(0.1, Number(val.toFixed(1))));
     setStrokeDraft(String(clamped));
     if (activeStrokeWidth === undefined || Math.abs(clamped - activeStrokeWidth) >= 0.05) {
-      updateBlockMetadata(defId, { defaultStrokeWidth: clamped });
+      persistObjectPatch({ defaultStrokeWidth: clamped });
       onSaved?.(`已儲存預設線粗 ${clamped.toFixed(1)} px`);
     }
   };
@@ -475,7 +506,7 @@ export function BlockObjectAttributesForm({
     );
     setLengthDraft(formatMetersInUnit(clampedM, defaultDimUnit));
     if (Math.abs(clampedM - activeLengthM) >= 0.0005) {
-      updateBlockMetadata(defId, { defaultLengthM: clampedM });
+      persistObjectPatch({ defaultLengthM: clampedM });
       onSaved?.(`已儲存預設管長 ${formatMetersWithUnit(clampedM, defaultDimUnit)}`);
     }
   };
@@ -503,7 +534,7 @@ export function BlockObjectAttributesForm({
                 type="button"
                 onClick={() => {
                   strokeFocusedRef.current = false;
-                  updateBlockMetadata(defId, { defaultStrokeWidth: wOpt });
+                  persistObjectPatch({ defaultStrokeWidth: wOpt });
                   setStrokeDraft(String(wOpt));
                   onSaved?.(`已儲存預設線粗 ${wOpt.toFixed(1)} px`);
                 }}
@@ -554,9 +585,9 @@ export function BlockObjectAttributesForm({
               type="button"
               onClick={() => {
                 strokeFocusedRef.current = false;
-                updateBlockMetadata(defId, { defaultStrokeWidth: undefined });
+                persistObjectPatch({ defaultStrokeWidth: undefined });
                 setStrokeDraft('');
-                onSaved?.('已還原圖塊原始線粗');
+                onSaved?.('已還原原始線粗');
               }}
               className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[10.5px] text-slate-500 hover:bg-slate-100 hover:text-slate-700"
             >
@@ -574,8 +605,8 @@ export function BlockObjectAttributesForm({
             <button
               type="button"
               onClick={() => {
-                updateBlockMetadata(defId, { defaultColor: undefined });
-                onSaved?.('已還原圖塊原始顏色');
+                persistObjectPatch({ defaultColor: undefined });
+                onSaved?.('已還原原始顏色');
               }}
               className="text-[10.5px] text-slate-500 hover:text-slate-700"
             >
@@ -591,7 +622,7 @@ export function BlockObjectAttributesForm({
                 key={sw.hex}
                 type="button"
                 onClick={() => {
-                  updateBlockMetadata(defId, { defaultColor: sw.hex });
+                  persistObjectPatch({ defaultColor: sw.hex });
                   onSaved?.(`已儲存預設顏色`);
                 }}
                 title={sw.title}
@@ -608,7 +639,7 @@ export function BlockObjectAttributesForm({
           <input
             type="color"
             value={activeColor || '#dc2626'}
-            onChange={(e) => updateBlockMetadata(defId, { defaultColor: e.target.value })}
+            onChange={(e) => persistObjectPatch({ defaultColor: e.target.value })}
             aria-label="自訂預設顏色"
             className="w-6 h-6 rounded-full border border-slate-300 cursor-pointer overflow-hidden p-0 bg-transparent"
           />
@@ -682,15 +713,23 @@ export function BlockObjectAttributesForm({
 
 export function BlockTextAttributesForm({
   defId,
+  groupId,
   onSaved,
 }: {
   defId: string;
+  groupId?: string;
   onSaved?: (message: string) => void;
 }) {
   const customBlocks = useLibraryStore((s) => s.customBlocks);
   const blockGroups = useLibraryStore((s) => s.blockGroups);
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
   const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
+  const updateBlockGroupBaseAttributes = useLibraryStore((s) => s.updateBlockGroupBaseAttributes);
+
+  const ownerGroup = useMemo(
+    () => (groupId ? blockGroups.find((g) => g.id === groupId) || null : null),
+    [groupId, blockGroups]
+  );
 
   const resolvedBlock = useMemo(() => {
     const base = getDefById(defId, customBlocks);
@@ -699,14 +738,43 @@ export function BlockTextAttributesForm({
   }, [defId, customBlocks, blockMetadata, blockGroups]);
 
   const meta = blockMetadata[defId];
-  const activeText = meta?.defaultText ?? resolvedBlock?.defaultText ?? '';
-  const activeShowLabel = meta?.defaultShowLabel ?? resolvedBlock?.defaultShowLabel ?? false;
-  const activeOrientation =
-    meta?.defaultLabelOrientation ?? resolvedBlock?.defaultLabelOrientation ?? 'parallel';
-  const activeFontSize = meta?.defaultFontSize ?? resolvedBlock?.defaultFontSize ?? 12.5;
-  const activeFontFamily = meta?.defaultFontFamily ?? resolvedBlock?.defaultFontFamily ?? 'sans';
-  const activeFontWeight = meta?.defaultFontWeight ?? resolvedBlock?.defaultFontWeight ?? 600;
-  const activeLabelColor = meta?.defaultLabelColor ?? resolvedBlock?.defaultLabelColor;
+  const activeText = ownerGroup
+    ? (ownerGroup.defaultText ?? meta?.defaultText ?? resolvedBlock?.defaultText ?? '')
+    : (meta?.defaultText ?? resolvedBlock?.defaultText ?? '');
+  const activeShowLabel = ownerGroup
+    ? (ownerGroup.defaultShowLabel ?? meta?.defaultShowLabel ?? resolvedBlock?.defaultShowLabel ?? false)
+    : (meta?.defaultShowLabel ?? resolvedBlock?.defaultShowLabel ?? false);
+  const activeOrientation = ownerGroup
+    ? (ownerGroup.defaultLabelOrientation ?? meta?.defaultLabelOrientation ?? resolvedBlock?.defaultLabelOrientation ?? 'parallel')
+    : (meta?.defaultLabelOrientation ?? resolvedBlock?.defaultLabelOrientation ?? 'parallel');
+  const activeFontSize = ownerGroup
+    ? (ownerGroup.defaultFontSize ?? meta?.defaultFontSize ?? resolvedBlock?.defaultFontSize ?? 12.5)
+    : (meta?.defaultFontSize ?? resolvedBlock?.defaultFontSize ?? 12.5);
+  const activeFontFamily = ownerGroup
+    ? (ownerGroup.defaultFontFamily ?? meta?.defaultFontFamily ?? resolvedBlock?.defaultFontFamily ?? 'sans')
+    : (meta?.defaultFontFamily ?? resolvedBlock?.defaultFontFamily ?? 'sans');
+  const activeFontWeight = ownerGroup
+    ? (ownerGroup.defaultFontWeight ?? meta?.defaultFontWeight ?? resolvedBlock?.defaultFontWeight ?? 600)
+    : (meta?.defaultFontWeight ?? resolvedBlock?.defaultFontWeight ?? 600);
+  const activeLabelColor = ownerGroup
+    ? (ownerGroup.defaultLabelColor ?? meta?.defaultLabelColor ?? resolvedBlock?.defaultLabelColor)
+    : (meta?.defaultLabelColor ?? resolvedBlock?.defaultLabelColor);
+
+  const persistTextPatch = (patch: {
+    defaultText?: string;
+    defaultShowLabel?: boolean;
+    defaultLabelOrientation?: 'parallel' | 'horizontal';
+    defaultFontSize?: number;
+    defaultFontFamily?: string;
+    defaultFontWeight?: number;
+    defaultLabelColor?: string;
+  }) => {
+    if (groupId && ownerGroup) {
+      updateBlockGroupBaseAttributes(groupId, patch);
+    } else {
+      updateBlockMetadata(defId, patch);
+    }
+  };
 
   const [textDraft, setTextDraft] = useState('');
   const [fontSizeDraft, setFontSizeDraft] = useState('');
@@ -717,20 +785,20 @@ export function BlockTextAttributesForm({
     if (!textFocusedRef.current) {
       setTextDraft(activeText);
     }
-  }, [activeText, defId]);
+  }, [activeText, defId, groupId]);
 
   useEffect(() => {
     if (!fontSizeFocusedRef.current) {
       setFontSizeDraft(String(activeFontSize));
     }
-  }, [activeFontSize, defId]);
+  }, [activeFontSize, defId, groupId]);
 
-  if (!resolvedBlock) return null;
+  if (!resolvedBlock && !ownerGroup) return null;
 
   const commitTextDraft = () => {
     const trimmed = textDraft.trim();
     if (trimmed === activeText) return;
-    updateBlockMetadata(defId, { defaultText: trimmed || undefined });
+    persistTextPatch({ defaultText: trimmed || undefined });
     onSaved?.(trimmed ? `已儲存預設標註「${trimmed}」` : '已清除預設標註（改回自動組合）');
   };
 
@@ -743,7 +811,7 @@ export function BlockTextAttributesForm({
     const clamped = Math.min(72, Math.max(6, Number(val.toFixed(1))));
     setFontSizeDraft(String(clamped));
     if (Math.abs(clamped - activeFontSize) >= 0.05) {
-      updateBlockMetadata(defId, { defaultFontSize: clamped });
+      persistTextPatch({ defaultFontSize: clamped });
       onSaved?.(`已儲存預設字級 ${clamped} px`);
     }
   };
@@ -787,7 +855,7 @@ export function BlockTextAttributesForm({
             type="button"
             onClick={() => {
               const next = !activeShowLabel;
-              updateBlockMetadata(defId, { defaultShowLabel: next });
+              persistTextPatch({ defaultShowLabel: next });
               onSaved?.(next ? '置入時預設顯示標註' : '置入時預設隱藏標註');
             }}
             className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1 shrink-0 transition ${
@@ -811,7 +879,7 @@ export function BlockTextAttributesForm({
             onClick={() => {
               const next: 'parallel' | 'horizontal' =
                 activeOrientation === 'horizontal' ? 'parallel' : 'horizontal';
-              updateBlockMetadata(defId, { defaultLabelOrientation: next });
+              persistTextPatch({ defaultLabelOrientation: next });
               onSaved?.(next === 'horizontal' ? '預設水平標註' : '預設沿線平行');
             }}
             className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border shrink-0 transition ${
@@ -837,7 +905,7 @@ export function BlockTextAttributesForm({
                 type="button"
                 onClick={() => {
                   fontSizeFocusedRef.current = false;
-                  updateBlockMetadata(defId, { defaultFontSize: fsOpt });
+                  persistTextPatch({ defaultFontSize: fsOpt });
                   setFontSizeDraft(String(fsOpt));
                   onSaved?.(`已儲存預設字級 ${fsOpt} px`);
                 }}
@@ -893,7 +961,7 @@ export function BlockTextAttributesForm({
           <select
             value={activeFontFamily}
             onChange={(e) => {
-              updateBlockMetadata(defId, { defaultFontFamily: e.target.value });
+              persistTextPatch({ defaultFontFamily: e.target.value });
               onSaved?.('已儲存預設字體');
             }}
             style={{ fontFamily: resolveTextFontFamily(activeFontFamily) }}
@@ -913,7 +981,7 @@ export function BlockTextAttributesForm({
                   key={opt.weight}
                   type="button"
                   onClick={() => {
-                    updateBlockMetadata(defId, { defaultFontWeight: opt.weight });
+                    persistTextPatch({ defaultFontWeight: opt.weight });
                     onSaved?.(`已儲存預設粗細：${opt.label}`);
                   }}
                   style={{ fontWeight: opt.weight }}
@@ -939,7 +1007,7 @@ export function BlockTextAttributesForm({
             <button
               type="button"
               onClick={() => {
-                updateBlockMetadata(defId, { defaultLabelColor: undefined });
+                persistTextPatch({ defaultLabelColor: undefined });
                 onSaved?.('預設文字顏色已改回跟隨線條顏色');
               }}
               className="text-[10.5px] text-slate-500 hover:text-slate-700"
@@ -956,7 +1024,7 @@ export function BlockTextAttributesForm({
                 key={`lbl-${sw.hex}`}
                 type="button"
                 onClick={() => {
-                  updateBlockMetadata(defId, { defaultLabelColor: sw.hex });
+                  persistTextPatch({ defaultLabelColor: sw.hex });
                   onSaved?.('已儲存預設文字顏色');
                 }}
                 title={`文字顏色：${sw.title}`}
@@ -973,7 +1041,7 @@ export function BlockTextAttributesForm({
           <input
             type="color"
             value={activeLabelColor || meta?.defaultColor || resolvedBlock?.defaultColor || '#1e293b'}
-            onChange={(e) => updateBlockMetadata(defId, { defaultLabelColor: e.target.value })}
+            onChange={(e) => persistTextPatch({ defaultLabelColor: e.target.value })}
             aria-label="自訂預設文字顏色"
             className="w-6 h-6 rounded-full border border-slate-300 cursor-pointer overflow-hidden p-0 bg-transparent"
           />
@@ -991,8 +1059,20 @@ export function BlockTextAttributesForm({
 }
 
 export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttributesModalProps) {
+  const blockGroups = useLibraryStore((s) => s.blockGroups);
+  const [activeTab, setActiveTab] = useState<'basic' | 'object' | 'text'>('basic');
+
+  const targetKey = target ? (target.kind === 'group' ? `g:${target.groupId}` : `b:${target.defId}`) : '';
+  useEffect(() => {
+    if (targetKey) setActiveTab('basic');
+  }, [targetKey]);
+
   if (!target) return null;
   const isGroupTarget = target.kind === 'group';
+  const ownerGroup = isGroupTarget
+    ? blockGroups.find((g) => g.id === target.groupId) || null
+    : null;
+  const sampleDefId = isGroupTarget ? ownerGroup?.memberIds[0] || '' : target.defId;
 
   return (
     <div
@@ -1001,8 +1081,8 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden flex flex-col max-h-[88dvh]">
+        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
             {isGroupTarget ? (
               <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
@@ -1023,8 +1103,74 @@ export function BlockAttributesModal({ target, onClose, onSaved }: BlockAttribut
           </button>
         </div>
 
-        <div className="p-4 max-h-[82vh] overflow-y-auto">
-          <BlockBasicAttributesForm target={target} onSaved={onSaved} />
+        {/* 三分頁標籤列（基本屬性 / 物件屬性 / 文字屬性） */}
+        <div className="px-4 py-2 border-b border-slate-200 bg-white shrink-0">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setActiveTab('basic')}
+              aria-selected={activeTab === 'basic'}
+              className={`py-1.5 px-1 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                activeTab === 'basic'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5 shrink-0" />
+              <span>基本屬性</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('object')}
+              aria-selected={activeTab === 'object'}
+              className={`py-1.5 px-1 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                activeTab === 'object'
+                  ? 'bg-white text-indigo-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>物件屬性</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('text')}
+              aria-selected={activeTab === 'text'}
+              className={`py-1.5 px-1 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                activeTab === 'text'
+                  ? 'bg-white text-amber-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              <Type className="w-3.5 h-3.5 shrink-0" />
+              <span>文字屬性</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 overflow-y-auto flex-1">
+          {isGroupTarget && ownerGroup && activeTab !== 'basic' && (
+            <div className="rounded-xl bg-indigo-50/90 border border-indigo-200/80 px-3 py-2 mb-2.5 text-[11px] text-indigo-800 leading-relaxed">
+              群內全部 <strong className="font-mono">{ownerGroup.memberIds.length}</strong> 個圖塊將即時同步套用以下設定（變更即自動回存）。
+            </div>
+          )}
+          {activeTab === 'basic' && (
+            <BlockBasicAttributesForm target={target} onSaved={onSaved} />
+          )}
+          {activeTab === 'object' && sampleDefId && (
+            <BlockObjectAttributesForm
+              defId={sampleDefId}
+              groupId={ownerGroup?.id}
+              onSaved={onSaved}
+            />
+          )}
+          {activeTab === 'text' && sampleDefId && (
+            <BlockTextAttributesForm
+              defId={sampleDefId}
+              groupId={ownerGroup?.id}
+              onSaved={onSaved}
+            />
+          )}
         </div>
       </div>
     </div>
