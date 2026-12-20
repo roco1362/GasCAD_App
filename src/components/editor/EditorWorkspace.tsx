@@ -1,7 +1,7 @@
 import { Minimize } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { computeBlockPlacement, type SafeViewportWorld } from '../../engine/blockPlacement';
-import { buildCustomBlockFromElements } from '../../engine/customBlockBuilder';
+import { buildLibraryBlockFromCanvasElements } from '../../engine/customBlockBuilder';
 import {
   downloadGisoFile,
   downloadLibraryFile,
@@ -608,35 +608,43 @@ export function EditorWorkspace() {
     );
   };
 
-  // 從畫布拖曳框選物件進入右側窄版圖塊區（僅「繪圖區」且圖塊區展開時開放拖曳入庫）
+  // 從畫布拖曳選取物件進入右側窄版圖塊區（繪圖區與貼圖區皆開放，常用類別不允許拖入）
   const handleLibraryDragHover = (clientX: number, clientY: number) => {
-    if (useEditorStore.getState().workspaceMode !== 'DRAW') return false;
+    const mode = useEditorStore.getState().workspaceMode;
+    if (mode !== 'DRAW' && mode !== 'STAMP') return false;
     if (!useUiStore.getState().libraryPanelOpen) return false;
+    if (useLibraryStore.getState().activeCategory === 'FAVORITES') return false;
     return libraryRef.current?.updateDropIndicator(clientX, clientY) ?? false;
   };
 
   const handleLibraryDragDrop = (clientX: number, clientY: number) => {
-    if (useEditorStore.getState().workspaceMode !== 'DRAW') return false;
+    const mode = useEditorStore.getState().workspaceMode;
+    if (mode !== 'DRAW' && mode !== 'STAMP') return false;
     if (!useUiStore.getState().libraryPanelOpen) return false;
+    const libSt = useLibraryStore.getState();
+    if (libSt.activeCategory === 'FAVORITES') return false;
     const dropRes = libraryRef.current?.commitDrop(clientX, clientY);
     if (!dropRes) return false;
 
     const st = useEditorStore.getState();
-    const libSt = useLibraryStore.getState();
     const selSet = new Set(st.selectedIds);
     const selEls = st.elements.filter((el) => selSet.has(el.id));
     if (selEls.length === 0) return false;
 
-    const newBlock = buildCustomBlockFromElements(
+    const built = buildLibraryBlockFromCanvasElements(
       selEls,
       libSt.activeCategory,
       { scaleCm: st.scaleCm, scaleM: st.scaleM },
-      libSt.customBlocks
+      libSt.customBlocks,
+      libSt.blockMetadata,
+      libSt.blockGroups
     );
-    if (!newBlock) return false;
+    if (!built) return false;
+
+    const { block: newBlock, metadata: initialMeta } = built;
 
     if (dropRes.mode === 'merge') {
-      libSt.insertCustomBlock(newBlock, libSt.activeCategory, 0);
+      libSt.insertCustomBlock(newBlock, libSt.activeCategory, 0, initialMeta);
       const merged = useLibraryStore
         .getState()
         .mergeIntoGroup(newBlock.id, dropRes.targetEntryId, libSt.activeCategory);
@@ -648,7 +656,7 @@ export function EditorWorkspace() {
       return true;
     }
 
-    libSt.insertCustomBlock(newBlock, libSt.activeCategory, dropRes.index);
+    libSt.insertCustomBlock(newBlock, libSt.activeCategory, dropRes.index, initialMeta);
     showToast(`✓ 已永久新增圖塊「${newBlock.name}」至右側圖庫`);
     return true;
   };

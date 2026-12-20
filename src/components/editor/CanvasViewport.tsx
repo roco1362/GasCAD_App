@@ -3071,8 +3071,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         ? { x: e.clientX - rect.left, y: e.clientY - rect.top }
         : inter.lastDragScreen;
 
-      // 僅在「繪圖區」開放將畫布物件拖入右側圖塊庫存成永久圖塊或表格
-      const isOverLib = st.workspaceMode === 'DRAW' && onLibraryDragHover(e.clientX, e.clientY);
+      // 在「繪圖區」與「貼圖區」皆開放將畫布物件拖入右側圖塊庫存成新圖塊（常用類別會由圖塊區拒絕拖入）
+      const isOverLib =
+        (st.workspaceMode === 'DRAW' || st.workspaceMode === 'STAMP') &&
+        onLibraryDragHover(e.clientX, e.clientY);
       inter.overLibrary = isOverLib;
       if (isOverLib) {
         setHudText('放開以永久加入右側圖塊庫');

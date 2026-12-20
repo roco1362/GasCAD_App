@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { customRecordToBlockDef } from '../data/blocks';
 import { useEditorStore } from '../store/useEditorStore';
+import type { BlockAttributesConfig, CustomBlockRecord } from '../types/block';
 import type { CanvasElement } from '../types/element';
 import {
   buildCustomBlockFromElements,
+  buildLibraryBlockFromCanvasElements,
   extractElementsFromCustomBlock,
 } from './customBlockBuilder';
 
@@ -109,5 +111,137 @@ describe('自訂圖塊建立與解除群組拆解', () => {
     expect(count).toBe(2);
     expect(useEditorStore.getState().elements).toHaveLength(2);
     expect(useEditorStore.getState().selectedIds).toHaveLength(2);
+  });
+
+  it('貼圖區既有圖塊拖入目標類別時會建立新圖塊、保留屬性與轉換後接續點並覆寫圖塊類別，且禁止拖入常用類別', () => {
+    const sourceBlock: CustomBlockRecord = {
+      id: 'custom_pe_pipe_src',
+      name: 'PE直管',
+      category: 'PE',
+      svgTemplate: '<g><line x1="-40" y1="0" x2="40" y2="0" stroke="#16a34a" stroke-width="2" /></g>',
+      ports: [],
+      connectionPoints: [
+        { id: 'cp_1', x: -40, y: 0, gender: 'male', guideAngle: 180 },
+        { id: 'cp_2', x: 40, y: 0, gender: 'female', guideAngle: 0 },
+      ],
+      isResizablePipe: true,
+      customBounds: { width: 80, height: 24 },
+      createdAt: '2026-12-20T00:00:00.000Z',
+    };
+
+    const blockMetadata: Record<string, BlockAttributesConfig> = {
+      [sourceBlock.id]: {
+        name: 'PE直管',
+        partCodePrefix: 'A01',
+        partCodeSuffix: '000050',
+        category: 'PE',
+        baseCategory: 'PE',
+        measureMode: 'METER',
+        spec: '50',
+        isResizablePipe: true,
+        connectionPoints: sourceBlock.connectionPoints,
+        defaultColor: '#16a34a',
+        defaultStrokeWidth: 2.5,
+        defaultLengthM: 1,
+        defaultShowLabel: true,
+        defaultFontSize: 13,
+        defaultLabelColor: '#1e293b',
+      },
+    };
+
+    // 畫布上已旋轉 90° 的既有圖塊實例
+    const placedEl: CanvasElement = {
+      id: 'el_stamp_1',
+      defId: sourceBlock.id,
+      x: 300,
+      y: 220,
+      angle: 90,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: 'PE',
+      diameter: '50',
+      lengthM: 2.5,
+      omitDraw: false,
+      customText: '',
+      showLabel: true,
+      labelAngle: 0,
+      strokeColor: '#16a34a',
+      strokeWidth: 2.5,
+      fontSize: 13,
+      labelColor: '#1e293b',
+    };
+
+    // 1. 常用類別（FAVORITES）嚴格禁止拖入
+    const favBlocked = buildLibraryBlockFromCanvasElements(
+      [placedEl],
+      'FAVORITES',
+      scaleCtx,
+      [sourceBlock],
+      blockMetadata,
+      []
+    );
+    expect(favBlocked).toBeNull();
+
+    // 2. 拖入目標類別「VI」（cat_vi）→ 建立新圖塊、類別改為 cat_vi、保留全屬性與旋轉後的接續點
+    const built = buildLibraryBlockFromCanvasElements(
+      [placedEl],
+      'cat_vi',
+      scaleCtx,
+      [sourceBlock],
+      blockMetadata,
+      []
+    );
+    expect(built).not.toBeNull();
+    const { block, metadata } = built!;
+
+    expect(block.id).not.toBe(sourceBlock.id);
+    expect(block.category).toBe('cat_vi');
+    expect(metadata.category).toBe('cat_vi');
+    expect(metadata.baseCategory).toBe('cat_vi');
+    expect(metadata.name).toBe('PE直管');
+    expect(metadata.partCodePrefix).toBe('A01');
+    expect(metadata.partCodeSuffix).toBe('000050');
+    expect(metadata.measureMode).toBe('METER');
+    expect(metadata.spec).toBe('50');
+    expect(block.isResizablePipe).toBe(true);
+    expect(metadata.isResizablePipe).toBe(true);
+    expect(metadata.defaultLengthM).toBe(2.5);
+    expect(metadata.defaultLabelColor).toBe('#1e293b');
+    expect(metadata.defaultAngle).toBe(0);
+    // 不應把動態標籤 <text> 烘焙進 svgTemplate 避免二次置入時重疊
+    expect(block.svgTemplate).not.toContain('<text');
+
+    // 原 (-40, 0) / (40, 0) 旋轉 90° 後變為 (0, -40) 朝上(90) 與 (0, 40) 朝下(270)
+    expect(block.connectionPoints).toHaveLength(2);
+    expect(block.connectionPoints![0]).toMatchObject({
+      id: 'cp_1',
+      x: 0,
+      y: -40,
+      gender: 'male',
+      guideAngle: 90,
+    });
+    expect(block.connectionPoints![1]).toMatchObject({
+      id: 'cp_2',
+      x: 0,
+      y: 40,
+      gender: 'female',
+      guideAngle: 270,
+    });
+
+    // 3. 多物件拖入目標類別同樣同步設定 category 與 baseCategory
+    const multiBuilt = buildLibraryBlockFromCanvasElements(
+      [makeLine('m1', 0, 0, 50, 0), makeLine('m2', 50, 0, 50, 50)],
+      'cat_vi',
+      scaleCtx,
+      [sourceBlock],
+      blockMetadata,
+      []
+    );
+    expect(multiBuilt).not.toBeNull();
+    expect(multiBuilt!.block.category).toBe('cat_vi');
+    expect(multiBuilt!.metadata.category).toBe('cat_vi');
+    expect(multiBuilt!.metadata.baseCategory).toBe('cat_vi');
   });
 });

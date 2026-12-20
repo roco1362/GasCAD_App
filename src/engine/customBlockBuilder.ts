@@ -2,23 +2,397 @@ import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type {
   BlockAttributesConfig,
   BlockDef,
+  ConnectionPoint,
   CustomBlockRecord,
+  LibraryBlockGroup,
   LibraryCategoryId,
   ScaleContext,
 } from '../types/block';
 import type { CanvasElement, Point } from '../types/element';
+import { isAllowedGuideAngle, transformGuideAngle } from './connectionGuide';
 import { getEffectiveConnectionPoints } from './connectionTopology';
 import {
   getElementLabelColor,
   getElementLabelPose,
   getElementLabelText,
+  getElementScale,
   getElementTransformAttr,
   getUnionBounds,
   localToWorld,
   worldToLocal,
 } from './geometry';
+import {
+  combinePartCode,
+  normalizePartCodeSegment,
+  splitLegacyPartCode,
+} from './materialCatalog';
 import { escXml } from './scale';
 import { createUniqueId } from '../utils/id';
+
+export interface BuiltLibraryBlockResult {
+  block: CustomBlockRecord;
+  metadata: BlockAttributesConfig;
+}
+
+function resolveSourceBlockAttributes(
+  baseDef: BlockDef,
+  blockMetadata: Record<string, BlockAttributesConfig>,
+  blockGroups: LibraryBlockGroup[]
+) {
+  const meta = blockMetadata[baseDef.id];
+  const ownerGroup = blockGroups.find((g) => g.memberIds.includes(baseDef.id));
+
+  const name =
+    meta?.name !== undefined
+      ? meta.name.trim()
+      : ownerGroup?.name !== undefined
+        ? ownerGroup.name.trim()
+        : baseDef.name;
+
+  const legacy = splitLegacyPartCode(meta?.partCode ?? baseDef.partCode);
+  const partCodePrefix = normalizePartCodeSegment(
+    meta?.partCodePrefix !== undefined
+      ? meta.partCodePrefix
+      : ownerGroup?.partCodePrefix !== undefined
+        ? ownerGroup.partCodePrefix
+        : baseDef.partCodePrefix || legacy.prefix
+  );
+  const partCodeSuffix = normalizePartCodeSegment(
+    meta?.partCodeSuffix !== undefined
+      ? meta.partCodeSuffix
+      : ownerGroup?.partCodeSuffix !== undefined
+        ? ownerGroup.partCodeSuffix
+        : baseDef.partCodeSuffix || legacy.suffix
+  );
+  const partCode =
+    partCodePrefix || partCodeSuffix
+      ? combinePartCode(partCodePrefix, partCodeSuffix)
+      : meta?.partCode !== undefined
+        ? meta.partCode
+        : baseDef.partCode;
+
+  const isResizablePipe =
+    meta?.isResizablePipe !== undefined
+      ? Boolean(meta.isResizablePipe)
+      : Boolean(baseDef.isResizablePipe);
+
+  const measureMode =
+    meta?.measureMode ||
+    ownerGroup?.measureMode ||
+    (isResizablePipe ? 'METER' : baseDef.measureMode || (baseDef.isScalablePipe ? 'METER' : 'UNIT'));
+
+  const spec =
+    meta?.spec !== undefined
+      ? meta.spec
+      : ownerGroup?.spec !== undefined
+        ? ownerGroup.spec
+        : baseDef.diameter;
+
+  const material = meta?.material !== undefined ? meta.material : baseDef.material;
+
+  const hasMaterialAttrs =
+    meta?.hasMaterialAttrs !== undefined
+      ? Boolean(meta.hasMaterialAttrs)
+      : ownerGroup?.hasMaterialAttrs !== undefined
+        ? Boolean(ownerGroup.hasMaterialAttrs)
+        : baseDef.hasMaterialAttrs;
+
+  const defaultColor =
+    meta?.defaultColor !== undefined
+      ? meta.defaultColor
+      : ownerGroup?.defaultColor !== undefined
+        ? ownerGroup.defaultColor
+        : baseDef.defaultColor;
+
+  const defaultStrokeWidth =
+    meta?.defaultStrokeWidth !== undefined
+      ? meta.defaultStrokeWidth
+      : ownerGroup?.defaultStrokeWidth !== undefined
+        ? ownerGroup.defaultStrokeWidth
+        : baseDef.defaultStrokeWidth;
+
+  const defaultLengthM =
+    meta?.defaultLengthM !== undefined
+      ? meta.defaultLengthM
+      : ownerGroup?.defaultLengthM !== undefined
+        ? ownerGroup.defaultLengthM
+        : baseDef.defaultLengthM;
+
+  const defaultText =
+    meta?.defaultText !== undefined
+      ? meta.defaultText
+      : ownerGroup?.defaultText !== undefined
+        ? ownerGroup.defaultText
+        : baseDef.defaultText;
+
+  const defaultShowLabel =
+    meta?.defaultShowLabel !== undefined
+      ? meta.defaultShowLabel
+      : ownerGroup?.defaultShowLabel !== undefined
+        ? ownerGroup.defaultShowLabel
+        : baseDef.defaultShowLabel;
+
+  const defaultLabelOrientation =
+    meta?.defaultLabelOrientation !== undefined
+      ? meta.defaultLabelOrientation
+      : ownerGroup?.defaultLabelOrientation !== undefined
+        ? ownerGroup.defaultLabelOrientation
+        : baseDef.defaultLabelOrientation;
+
+  const defaultFontSize =
+    meta?.defaultFontSize !== undefined
+      ? meta.defaultFontSize
+      : ownerGroup?.defaultFontSize !== undefined
+        ? ownerGroup.defaultFontSize
+        : baseDef.defaultFontSize;
+
+  const defaultFontFamily =
+    meta?.defaultFontFamily !== undefined
+      ? meta.defaultFontFamily
+      : ownerGroup?.defaultFontFamily !== undefined
+        ? ownerGroup.defaultFontFamily
+        : baseDef.defaultFontFamily;
+
+  const defaultFontWeight =
+    meta?.defaultFontWeight !== undefined
+      ? meta.defaultFontWeight
+      : ownerGroup?.defaultFontWeight !== undefined
+        ? ownerGroup.defaultFontWeight
+        : baseDef.defaultFontWeight;
+
+  const defaultLabelColor =
+    meta?.defaultLabelColor !== undefined
+      ? meta.defaultLabelColor
+      : ownerGroup?.defaultLabelColor !== undefined
+        ? ownerGroup.defaultLabelColor
+        : baseDef.defaultLabelColor;
+
+  return {
+    name,
+    partCode,
+    partCodePrefix: partCodePrefix || undefined,
+    partCodeSuffix: partCodeSuffix || undefined,
+    isResizablePipe,
+    measureMode,
+    spec,
+    material,
+    hasMaterialAttrs,
+    defaultColor,
+    defaultStrokeWidth,
+    defaultLengthM,
+    defaultText,
+    defaultShowLabel,
+    defaultLabelOrientation,
+    defaultFontSize,
+    defaultFontFamily,
+    defaultFontWeight,
+    defaultLabelColor,
+  };
+}
+
+/**
+ * 從畫布拖入圖塊欄建立新圖塊（同時支援繪圖區與貼圖區；禁止拖入「常用」類別）：
+ * - 單一既有圖塊：智慧克隆，套用畫布當下的旋轉／翻轉外觀並同步轉換接續點座標與導引方向、
+ *   完整繼承可變長度設定與既有屬性（基本／物件／文字），並將圖塊類別（category & baseCategory）覆寫為移入的目標類別。
+ * - 多物件或純繪圖原語：沿用組合打包流程，並將 category 與 baseCategory 設為移入的目標類別。
+ */
+export function buildLibraryBlockFromCanvasElements(
+  elements: CanvasElement[],
+  targetCategory: LibraryCategoryId,
+  scaleCtx: ScaleContext,
+  existingCustomBlocks: CustomBlockRecord[],
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  blockGroups: LibraryBlockGroup[] = []
+): BuiltLibraryBlockResult | null {
+  if (elements.length === 0 || targetCategory === 'FAVORITES') return null;
+
+  const resolvedCat: Exclude<LibraryCategoryId, 'FAVORITES'> = targetCategory;
+  const singleEl = elements.length === 1 ? elements[0] : null;
+  const singleBaseDef = singleEl ? getDefById(singleEl.defId, existingCustomBlocks) : undefined;
+  const isSingleExistingLibraryBlock =
+    Boolean(singleEl) &&
+    Boolean(singleBaseDef) &&
+    !singleBaseDef!.isDrawShape &&
+    !singleBaseDef!.isFrame;
+
+  if (isSingleExistingLibraryBlock && singleEl && singleBaseDef) {
+    const resolved = resolveSourceBlockAttributes(singleBaseDef, blockMetadata, blockGroups);
+    const centeredEl: CanvasElement = { ...singleEl, x: 0, y: 0 };
+    const angle = Number.isFinite(centeredEl.angle) ? centeredEl.angle : 0;
+    const flipX = Boolean(centeredEl.flipX);
+    const flipY = Boolean(centeredEl.flipY);
+    const elScale = getElementScale(centeredEl);
+    const hasTransform =
+      Math.abs(angle % 360) > 1e-4 || flipX || flipY || Math.abs(elScale - 1) > 1e-4;
+
+    // 保留未經軸向拉伸扭曲的純淨基準幾何（僅套用旋轉／翻轉／顏色／線粗），避免可伸縮長管縮圖變形與標籤重複烘焙
+    const unstretchedBaseDef: BlockDef = { ...singleBaseDef, isResizablePipe: false };
+    const innerSvg = getBlockSvgContent(unstretchedBaseDef, centeredEl, false, scaleCtx);
+    const svgTemplate = hasTransform
+      ? `<g transform="${getElementTransformAttr(centeredEl)}">${innerSvg}</g>`
+      : `<g>${innerSvg}</g>`;
+
+    const liveCps = getEffectiveConnectionPoints(singleBaseDef, blockMetadata);
+    const sourceCps: ConnectionPoint[] =
+      liveCps.length > 0
+        ? liveCps
+        : Array.isArray(singleEl.snapPoints) && singleEl.snapPoints.length > 0
+          ? singleEl.snapPoints
+          : [];
+
+    const transformedCps: ConnectionPoint[] = sourceCps.map((cp, idx) => {
+      const pt = localToWorld(centeredEl, cp.x, cp.y);
+      const nx = Number(pt.x.toFixed(2));
+      const ny = Number(pt.y.toFixed(2));
+      const guideRes = isAllowedGuideAngle(cp.guideAngle)
+        ? transformGuideAngle(cp.guideAngle, centeredEl)
+        : null;
+      const nextGuide = guideRes
+        ? (guideRes.worldGuide ?? guideRes.snappedWorldGuide)
+        : undefined;
+      return {
+        id: cp.id || `cp_${idx + 1}`,
+        x: Object.is(nx, -0) ? 0 : nx,
+        y: Object.is(ny, -0) ? 0 : ny,
+        ...(cp.gender ? { gender: cp.gender } : {}),
+        ...(nextGuide !== undefined ? { guideAngle: nextGuide } : {}),
+      };
+    });
+
+    let width = 48;
+    let height = 48;
+    if (!hasTransform && singleBaseDef.customBounds) {
+      width = Math.max(24, singleBaseDef.customBounds.width);
+      height = Math.max(24, singleBaseDef.customBounds.height);
+    } else if (singleBaseDef.customBounds) {
+      const hw = singleBaseDef.customBounds.width / 2;
+      const hh = singleBaseDef.customBounds.height / 2;
+      const corners = [
+        localToWorld(centeredEl, -hw, -hh),
+        localToWorld(centeredEl, hw, -hh),
+        localToWorld(centeredEl, hw, hh),
+        localToWorld(centeredEl, -hw, hh),
+      ];
+      const minX = Math.min(...corners.map((p) => p.x));
+      const maxX = Math.max(...corners.map((p) => p.x));
+      const minY = Math.min(...corners.map((p) => p.y));
+      const maxY = Math.max(...corners.map((p) => p.y));
+      width = Math.max(24, Number((maxX - minX).toFixed(2)));
+      height = Math.max(24, Number((maxY - minY).toFixed(2)));
+    } else {
+      const unstretchedBoundsEl: CanvasElement = {
+        ...centeredEl,
+        lengthM: resolved.defaultLengthM || 1,
+      };
+      const union = getUnionBounds([unstretchedBoundsEl], scaleCtx, existingCustomBlocks);
+      if (union) {
+        width = Math.max(24, Number((union.maxX - union.minX).toFixed(2)));
+        height = Math.max(24, Number((union.maxY - union.minY).toFixed(2)));
+      }
+    }
+
+    const clonedSourceElements: CanvasElement[] =
+      !hasTransform &&
+      Array.isArray(singleBaseDef.sourceElements) &&
+      singleBaseDef.sourceElements.length > 0
+        ? (JSON.parse(JSON.stringify(singleBaseDef.sourceElements)) as CanvasElement[])
+        : [
+            {
+              ...(JSON.parse(JSON.stringify(centeredEl)) as CanvasElement),
+              groupId: null,
+              locked: false,
+            },
+          ];
+
+    const resolvedName = resolved.name || singleEl.customText?.trim() || '自訂圖塊';
+    const resolvedSpec = singleEl.diameter || resolved.spec;
+    const resolvedMaterial = singleEl.material || resolved.material;
+    const resolvedColor = singleEl.strokeColor || resolved.defaultColor;
+    const resolvedStrokeWidth =
+      typeof singleEl.strokeWidth === 'number' && Number.isFinite(singleEl.strokeWidth) && singleEl.strokeWidth > 0
+        ? singleEl.strokeWidth
+        : resolved.defaultStrokeWidth;
+    const resolvedLengthM =
+      resolved.isResizablePipe || resolved.measureMode === 'METER'
+        ? (typeof singleEl.lengthM === 'number' && Number.isFinite(singleEl.lengthM) && singleEl.lengthM > 0
+            ? singleEl.lengthM
+            : resolved.defaultLengthM)
+        : resolved.defaultLengthM;
+    const resolvedText =
+      singleEl.customText !== undefined && singleEl.customText !== ''
+        ? singleEl.customText
+        : resolved.defaultText;
+    const resolvedShowLabel =
+      singleEl.showLabel !== undefined ? singleEl.showLabel : resolved.defaultShowLabel;
+    const resolvedLabelOrientation =
+      singleEl.labelOrientation ?? resolved.defaultLabelOrientation;
+    const resolvedFontSize = singleEl.fontSize ?? resolved.defaultFontSize;
+    const resolvedFontFamily = singleEl.fontFamily ?? resolved.defaultFontFamily;
+    const resolvedFontWeight = singleEl.fontWeight ?? resolved.defaultFontWeight;
+    const resolvedLabelColor = singleEl.labelColor ?? resolved.defaultLabelColor;
+
+    const block: CustomBlockRecord = {
+      id: createUniqueId('custom'),
+      name: resolvedName,
+      category: resolvedCat,
+      ...(resolved.partCode !== undefined ? { partCode: resolved.partCode } : {}),
+      ...(resolved.partCodePrefix !== undefined ? { partCodePrefix: resolved.partCodePrefix } : {}),
+      ...(resolved.partCodeSuffix !== undefined ? { partCodeSuffix: resolved.partCodeSuffix } : {}),
+      ...(resolved.hasMaterialAttrs !== undefined ? { hasMaterialAttrs: resolved.hasMaterialAttrs } : {}),
+      ...(resolvedSpec !== undefined ? { spec: resolvedSpec } : {}),
+      ...(resolvedMaterial !== undefined ? { material: resolvedMaterial } : {}),
+      ...(resolvedColor !== undefined ? { defaultColor: resolvedColor } : {}),
+      ...(resolved.measureMode !== undefined ? { measureMode: resolved.measureMode } : {}),
+      svgTemplate,
+      ports: [],
+      connectionPoints: transformedCps,
+      isResizablePipe: resolved.isResizablePipe,
+      customBounds: { width, height },
+      sourceElements: clonedSourceElements,
+      createdAt: new Date().toISOString(),
+    };
+
+    const metadata: BlockAttributesConfig = {
+      name: resolvedName,
+      category: resolvedCat,
+      baseCategory: resolvedCat,
+      ...(resolved.partCode !== undefined ? { partCode: resolved.partCode } : {}),
+      ...(resolved.partCodePrefix !== undefined ? { partCodePrefix: resolved.partCodePrefix } : {}),
+      ...(resolved.partCodeSuffix !== undefined ? { partCodeSuffix: resolved.partCodeSuffix } : {}),
+      ...(resolved.hasMaterialAttrs !== undefined ? { hasMaterialAttrs: resolved.hasMaterialAttrs } : {}),
+      ...(resolvedSpec !== undefined ? { spec: resolvedSpec } : {}),
+      ...(resolvedMaterial !== undefined ? { material: resolvedMaterial } : {}),
+      ...(resolved.measureMode !== undefined ? { measureMode: resolved.measureMode } : {}),
+      connectionPoints: transformedCps,
+      isResizablePipe: resolved.isResizablePipe,
+      defaultAngle: 0,
+      ...(resolvedColor !== undefined ? { defaultColor: resolvedColor } : {}),
+      ...(resolvedStrokeWidth !== undefined ? { defaultStrokeWidth: resolvedStrokeWidth } : {}),
+      ...(resolvedLengthM !== undefined ? { defaultLengthM: resolvedLengthM } : {}),
+      ...(resolvedText !== undefined ? { defaultText: resolvedText } : {}),
+      ...(resolvedShowLabel !== undefined ? { defaultShowLabel: resolvedShowLabel } : {}),
+      ...(resolvedLabelOrientation !== undefined
+        ? { defaultLabelOrientation: resolvedLabelOrientation }
+        : {}),
+      ...(resolvedFontSize !== undefined ? { defaultFontSize: resolvedFontSize } : {}),
+      ...(resolvedFontFamily !== undefined ? { defaultFontFamily: resolvedFontFamily } : {}),
+      ...(resolvedFontWeight !== undefined ? { defaultFontWeight: resolvedFontWeight } : {}),
+      ...(resolvedLabelColor !== undefined ? { defaultLabelColor: resolvedLabelColor } : {}),
+    };
+
+    return { block, metadata };
+  }
+
+  const block = buildCustomBlockFromElements(elements, resolvedCat, scaleCtx, existingCustomBlocks);
+  if (!block) return null;
+  return {
+    block,
+    metadata: {
+      category: resolvedCat,
+      baseCategory: resolvedCat,
+    },
+  };
+}
 
 /**
  * 將畫布上框選的 1 個或多個物件打包為永久自訂圖塊：
