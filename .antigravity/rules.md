@@ -63,11 +63,11 @@
 
 ## 四、PR 合併與 CI／部署自檢規範
 
-1. **改完程式後直接開 PR（無須額外詢問）**：
-   - `main` 分支受保護，所有程式碼與規範變更完成後，**直接建立獨立功能／修正分支、commit、push 並透過 `gh pr create` 建立 Pull Request**（附帶 `.url.json` 連結方便使用者檢視），**無須再詢問使用者「是否要開 PR」**。
-   - 若使用者指示合併或確認推進，可透過 `gh pr merge`（或由使用者於 GitHub 合併）合入 `main`，並立即切換／同步最新 `main` 狀態。
+1. **改完程式後直接開 PR、合併並自檢（全部完成後再回報）**：
+   - `main` 分支受保護，所有程式碼與規範變更完成後，**直接建立獨立功能／修正分支、commit、push、透過 `gh pr create` 建立 Pull Request，並自行透過 `gh pr merge --merge --delete-branch` 合併至 `main`**（附帶 `.url.json` 連結方便使用者回顧），無須再中途詢問是否開 PR 或是否合併。
+   - 合併後立即切回並同步最新 `main` 狀態（`git pull --ff-only origin main`），同時刪除本地已合併分支。
 2. **本地與 GitHub Actions 自檢（Self-Check）**：
    - **本地自檢**：改完程式後提交／開 PR 前，必須執行自檢；若工作區已安裝 `node_modules`，執行 `npm run typecheck`（`tsc --noEmit`）與 `npm test` 確認零型別錯誤與全數測試通過；若環境未安裝 `node_modules` 或無法連線套件庫，則執行 `git diff` 與靜態未使用符號盤點（符合 `tsconfig.app.json` 之 `strict`、`noUnusedLocals`、`noUnusedParameters`）並誠實註記於 PR 說明。
-   - **遠端 CI／部署自檢**：每次 PR 合併至 `main` 後，**必須主動透過 `gh run list`／`gh run watch` 追蹤 `Deploy GasCAD App to GitHub Pages` 工作流狀態**，確認 `Run unit tests`、`Build production bundle`（`tsc -b && vite build`）與 `Deploy to GitHub Pages` 全數通過（`success`）才算交付完成。
-   - **失敗自動定位與修正**：若遠端建置或測試失敗，應主動透過 `gh run view --json jobs` 與 `gh api repos/<owner>/<repo>/check-runs/<job_id>/annotations` 取得精確錯誤行號與訊息，立即修正並重新開 PR 驗證至部署成功為止。
+   - **遠端 CI／部署自檢**：每次 PR 合併至 `main` 後，**必須主動透過 `gh run list`／`gh run watch --exit-status` 追蹤 `Deploy GasCAD App to GitHub Pages` 工作流狀態**，確認 `Run unit tests`、`Build production bundle`（`tsc -b && vite build`）與 `Deploy to GitHub Pages` 全數通過（`success`）才算交付完成，**都完成後再一次告知使用者**。
+   - **失敗自動定位與修正**：若遠端建置或測試失敗，應主動透過 `gh run view --json jobs` 與 `gh api repos/<owner>/<repo>/check-runs/<job_id>/annotations` 取得精確錯誤行號與訊息，立即修正、重開 PR、合併並追蹤驗證至部署成功為止。
 
