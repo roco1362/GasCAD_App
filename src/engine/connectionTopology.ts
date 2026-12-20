@@ -154,7 +154,7 @@ export function getPipeAxisGeometry(
   const uy = dy / baseLengthPx;
   const midLocal: Point = { x: (cpA.x + cpB.x) / 2, y: (cpA.y + cpB.y) / 2 };
   const lenM = Math.max(MIN_PIPE_LENGTH_M, Number(el.lengthM) || 1);
-  const targetLengthPx = Math.max(6, metersToPx(lenM, scaleCtx));
+  const targetLengthPx = Math.max(1, metersToPx(lenM, scaleCtx));
   const scaleFactor = targetLengthPx / baseLengthPx;
   const axisAngleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
   const halfTarget = targetLengthPx / 2;

@@ -3,7 +3,7 @@ import {
   applyStrokeWidthOverrideToSvg,
   applyStrokeWidthScaleCompensation,
 } from '../../engine/elementColor';
-import { metersToPx } from '../../engine/scale';
+import { metersToPx, MIN_PIPE_LENGTH_M } from '../../engine/scale';
 import type { BlockAttributesConfig, BlockDef, CustomBlockRecord, ScaleContext } from '../../types/block';
 import type { CanvasElement } from '../../types/element';
 import { CIP_BLOCK_DEFS } from './cipBlocks';
@@ -76,8 +76,8 @@ function computePipeAxialSvgTransform(
   const dy = cps[1].y - cps[0].y;
   const baseLen = Math.hypot(dx, dy);
   if (baseLen <= 1e-3) return '';
-  const lenM = Math.max(0.05, Number(el.lengthM) || 1);
-  const targetLen = Math.max(6, metersToPx(lenM, scaleCtx));
+  const lenM = Math.max(MIN_PIPE_LENGTH_M, Number(el.lengthM) || 1);
+  const targetLen = Math.max(1, metersToPx(lenM, scaleCtx));
   const scaleFactor = targetLen / baseLen;
   if (Math.abs(scaleFactor - 1) < 1e-5) return '';
   const mx = (cps[0].x + cps[1].x) / 2;
