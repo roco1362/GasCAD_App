@@ -1049,6 +1049,31 @@ export function computeOutputArtworkWheelZoom(
   );
 }
 
+/** 出圖區整張紙張預覽縮放：以容器中心相對游標位置 (pivotRelX, pivotRelY) 為不動點，同步計算下一個 viewZoom 與 viewPan */
+export function computeOutputViewWheelZoom(
+  curZoom: number,
+  curPanX: number,
+  curPanY: number,
+  pivotRelX: number,
+  pivotRelY: number,
+  factor: number,
+  minZoom = 0.18,
+  maxZoom = 2.6
+): { viewZoom: number; viewPanX: number; viewPanY: number } {
+  const safeCurZoom = Math.max(0.05, curZoom);
+  const nextZoom = Number(
+    Math.min(maxZoom, Math.max(minZoom, safeCurZoom * factor)).toFixed(3)
+  );
+  const ratio = nextZoom / safeCurZoom;
+  const nextPanX = pivotRelX - ratio * (pivotRelX - curPanX);
+  const nextPanY = pivotRelY - ratio * (pivotRelY - curPanY);
+  return {
+    viewZoom: nextZoom,
+    viewPanX: Number(nextPanX.toFixed(2)),
+    viewPanY: Number(nextPanY.toFixed(2)),
+  };
+}
+
 /**
  * 決定出圖區雙指縮放目標（比照滑鼠點擊遮罩區啟用規則）：
  * - 已點擊啟用遮罩區（顯示虛線）且非手掌檢視模式 → 雙指縮放遮罩內畫布

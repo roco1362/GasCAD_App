@@ -12,6 +12,7 @@ import {
   computeAutoFitArtworkTransform,
   computeOutputArtworkPinch,
   computeOutputArtworkWheelZoom,
+  computeOutputViewWheelZoom,
   createDefaultOutputConfig,
   getAvailableOutputTemplates,
   getMapInsetMaskClipRect,
@@ -305,6 +306,23 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(wheelOut.artworkScale).toBeCloseTo(0.9, 3);
     expect(wheelOut.artworkOffsetX).toBeCloseTo(10, 1);
     expect(wheelOut.artworkOffsetY).toBeCloseTo(-5, 1);
+
+    // 整張紙張預覽縮放：依滑鼠相對容器中心位置 (pivotRelX, pivotRelY) 固定焦點
+    const viewZoomIn = computeOutputViewWheelZoom(1, 0, 0, 200, -100, 1.1);
+    expect(viewZoomIn.viewZoom).toBeCloseTo(1.1, 3);
+    expect(viewZoomIn.viewPanX).toBeCloseTo(-20, 2);
+    expect(viewZoomIn.viewPanY).toBeCloseTo(10, 2);
+
+    const viewZoomOut = computeOutputViewWheelZoom(1.2, 60, -40, 180, 80, 0.9);
+    expect(viewZoomOut.viewZoom).toBeCloseTo(1.08, 3);
+    expect(viewZoomOut.viewPanX).toBeCloseTo(72, 2);
+    expect(viewZoomOut.viewPanY).toBeCloseTo(-28, 2);
+
+    // 抵達縮放上下限時平移量保持不動、不產生偏移漂移
+    const clampedMax = computeOutputViewWheelZoom(2.6, 50, -30, 200, 100, 1.1);
+    expect(clampedMax.viewZoom).toBe(2.6);
+    expect(clampedMax.viewPanX).toBe(50);
+    expect(clampedMax.viewPanY).toBe(-30);
 
     // 手指雙指縮放比照滑鼠點擊遮罩區啟用規則：
     // 僅點擊遮罩區啟用後縮放遮罩畫布，點擊遮罩外（未啟用）恢復縮放整張紙張
