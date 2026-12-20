@@ -6,6 +6,7 @@ import {
 import { getPolygonElementDimensions, getPolygonLocalVertices } from '../../engine/polygon';
 import { renderFillRegionSvg } from '../../engine/fillRegionSvg';
 import { escXml } from '../../engine/scale';
+import { measureDrawTextBox, normalizeTextAlign } from '../../engine/textMetrics';
 import type { BlockDef } from '../../types/block';
 
 function dashAttr(strokeDash?: boolean, strokeDashArray?: string): string {
@@ -168,31 +169,33 @@ export const DRAW_SHAPE_DEFS: BlockDef[] = [
       const fs = el?.fontSize || 14;
       const fw = el?.fontWeight || 600;
       const ff = resolveTextFontFamily(el?.fontFamily);
+      const align = normalizeTextAlign(el?.textAlign);
+      const anchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle';
       const show = el?.showLabel !== false;
       if (!show) return '<circle cx="0" cy="0" r="3" fill="#64748b" />';
-      if (txt.includes('\n')) {
-        const lines = txt.split('\n');
-        const lineH = fs * 1.25;
-        const maxLen = Math.max(...lines.map((l) => l.length), 1);
-        const hitW = Math.max(64, maxLen * fs * 0.8 + 16);
-        const hitH = Math.max(24, lines.length * lineH + fs * 0.4);
-        const startY = -((lines.length - 1) * lineH) / 2 + fs * 0.35;
+
+      const { lines, width: contentW, height: contentH, lineHeight } = measureDrawTextBox(txt, fs);
+      const hitW = Math.max(48, contentW + 12);
+      const hitH = Math.max(24, contentH + 6);
+      const textX = align === 'left' ? -contentW / 2 : align === 'right' ? contentW / 2 : 0;
+      const xAttr = textX === 0 ? '0' : textX.toFixed(1);
+
+      if (lines.length > 1) {
+        const startY = -((lines.length - 1) * lineHeight) / 2 + fs * 0.35;
         const tspans = lines
           .map(
             (line, i) =>
-              `<tspan x="0" dy="${i === 0 ? '0' : lineH.toFixed(1)}">${escXml(line || ' ')}</tspan>`
+              `<tspan x="${xAttr}" dy="${i === 0 ? '0' : lineHeight.toFixed(1)}">${escXml(line || ' ')}</tspan>`
           )
           .join('');
         return `
         <rect x="${(-hitW / 2).toFixed(1)}" y="${(-hitH / 2).toFixed(1)}" width="${hitW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="transparent" data-text-edit-hit="1" />
-        <text x="0" y="${startY.toFixed(1)}" text-anchor="middle" font-size="${fs}" font-family="${escXml(ff)}" font-weight="${fw}" fill="${col}" data-text-edit-hit="1">${tspans}</text>
+        <text x="${xAttr}" y="${startY.toFixed(1)}" text-anchor="${anchor}" font-size="${fs}" font-family="${escXml(ff)}" font-weight="${fw}" fill="${col}" data-text-edit-hit="1">${tspans}</text>
       `;
       }
-      const hitW = Math.max(64, txt.length * fs * 0.8 + 16);
-      const hitH = Math.max(24, fs * 1.6);
       return `
         <rect x="${(-hitW / 2).toFixed(1)}" y="${(-hitH / 2).toFixed(1)}" width="${hitW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="transparent" data-text-edit-hit="1" />
-        <text x="0" y="${(fs * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fs}" font-family="${escXml(ff)}" font-weight="${fw}" fill="${col}" data-text-edit-hit="1">${escXml(txt)}</text>
+        <text x="${xAttr}" y="${(fs * 0.35).toFixed(1)}" text-anchor="${anchor}" font-size="${fs}" font-family="${escXml(ff)}" font-weight="${fw}" fill="${col}" data-text-edit-hit="1">${escXml(txt)}</text>
       `;
     },
   },

@@ -112,6 +112,7 @@ import {
   getViewportSvgTransform,
   worldToContainerPoint,
 } from '../../engine/viewport';
+import { measureDrawTextBox } from '../../engine/textMetrics';
 import {
   buildTextEditElementPatch,
   isWithinLongPressMoveThreshold,
@@ -129,7 +130,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { BlockAttributesConfig } from '../../types/block';
-import type { CanvasElement, Point, SnapNode } from '../../types/element';
+import type { CanvasElement, Point, SnapNode, TextAlignMode } from '../../types/element';
 import type { DraftShape } from '../../types/interaction';
 import type { BlockConnectionEdge } from '../../types/project';
 import { getActiveLibraryDragDefId } from '../library/LibraryBlockCard';
@@ -238,6 +239,7 @@ interface InlineTextEditState {
   fontSize: number;
   fontFamily?: string;
   fontWeight?: number;
+  textAlign?: TextAlignMode;
 }
 
 interface FloatingTextEditState {
@@ -4062,6 +4064,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             fontSize: existingText.fontSize || 14,
             fontFamily: existingText.fontFamily || 'sans',
             fontWeight: existingText.fontWeight || 600,
+            textAlign: existingText.textAlign,
           });
         }
       } else {
@@ -4659,6 +4662,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           continue;
         }
       }
+      const drawTextMetrics =
+        el.defId === 'draw_text' ? measureDrawTextBox(el.customText, el.fontSize) : null;
       const hw =
         (def.isFrame
           ? 360
@@ -4666,8 +4671,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             ? Math.max(8, el.w || 60) / 2
             : el.defId === 'draw_circle'
               ? Math.max(6, el.r || 24)
-              : el.defId === 'draw_text'
-                ? Math.max(20, ((el.customText?.length || 4) * (el.fontSize || 14) * 0.7) / 2)
+              : drawTextMetrics
+                ? drawTextMetrics.width / 2
                 : def.isCustom && def.customBounds
                   ? def.customBounds.width / 2
                   : el.defId === 'building_line' || el.defId === 'ditch_line'
@@ -4680,8 +4685,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             ? Math.max(8, el.h || 40) / 2
             : el.defId === 'draw_circle'
               ? Math.max(6, el.r || 24)
-              : el.defId === 'draw_text'
-                ? ((el.fontSize || 14) * 1.4) / 2
+              : drawTextMetrics
+                ? drawTextMetrics.height / 2
                 : def.isCustom && def.customBounds
                   ? def.customBounds.height / 2
                   : el.defId === 'valve_box_small'
@@ -6472,6 +6477,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               color: inlineTextEdit.color,
               fontFamily: resolveTextFontFamily(inlineTextEdit.fontFamily),
               fontWeight: inlineTextEdit.fontWeight || 600,
+              textAlign: inlineTextEdit.textAlign || 'center',
               fontSize: `${Math.max(16, Math.min(28, Math.round(inlineTextEdit.fontSize * zoom)))}px`,
               width: `${Math.max(96, Math.min(260, (inlineTextEdit.value.length + 3) * 15))}px`,
             }}
