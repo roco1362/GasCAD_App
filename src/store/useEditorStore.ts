@@ -2565,8 +2565,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (movable.length === 0) return;
     const isStamp = s.workspaceMode === 'STAMP';
 
-    // 非貼圖區且關閉三向角度鎖定：自由步進旋轉（SVG +Y 向下：順時針 +15°、逆時針 -15°）
-    if (!isStamp && !s.triAxisLock) {
+    // 繪圖區一律自由步進旋轉（SVG +Y 向下：順時針 +15°、逆時針 -15°）；貼圖區才使用三向鎖定
+    if (!isStamp) {
       const stepDeg = direction === 'cw' ? FREE_ROTATION_STEP_DEG : -FREE_ROTATION_STEP_DEG;
       s.rotateSelected(stepDeg, customBlocks, blockMetadata);
       return;

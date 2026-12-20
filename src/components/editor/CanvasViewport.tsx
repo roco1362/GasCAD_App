@@ -2671,7 +2671,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
             selectedIds: pinch.baseSelectedIds,
             scaleFactor,
             deltaAngleDeg,
-            triAxisLock: st.triAxisLock,
+            triAxisLock: st.workspaceMode === 'STAMP' ? st.triAxisLock : false,
             scaleCtx: sc,
             customBlocks: cBlocks,
             blockMetadata: bMeta,
@@ -3252,7 +3252,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const resolved = resolveConstrainedGridPoint(
           inter.startWorld,
           worldPt,
-          st.triAxisLock,
+          st.workspaceMode === 'STAMP' ? st.triAxisLock : false,
           gridCfg
         );
         targetEnd = { x: resolved.x, y: resolved.y };
@@ -3312,7 +3312,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const resolved = resolveConstrainedGridPoint(
           inter.curveP1,
           worldPt,
-          st.triAxisLock,
+          st.workspaceMode === 'STAMP' ? st.triAxisLock : false,
           gridCfg
         );
         targetEnd = { x: resolved.x, y: resolved.y };
@@ -3540,7 +3540,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         moved = { x: snapRes.snap.x, y: snapRes.snap.y };
         setGridSnapPoint(null);
       } else {
-        const resolved = resolveConstrainedGridPoint(fixed, worldPt, st.triAxisLock, gridCfg);
+        const resolved = resolveConstrainedGridPoint(
+          fixed,
+          worldPt,
+          st.workspaceMode === 'STAMP' ? st.triAxisLock : false,
+          gridCfg
+        );
         moved = { x: resolved.x, y: resolved.y };
         setGridSnapPoint(
           resolved.gridSnap ? { x: resolved.gridSnap.x, y: resolved.gridSnap.y, strong: true } : null
@@ -3752,9 +3757,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         st.workspaceMode === 'STAMP' && st.selectedIds.length === 1
           ? st.elements.find((item) => item.id === st.selectedIds[0])
           : undefined;
+      const useTriAxis = st.workspaceMode === 'STAMP' && st.triAxisLock;
       const snappedTarget = rotTargetEl
         ? resolveNearestSixWayAngleForElement(rotTargetEl, rawTargetAngle, cBlocks, bMeta, sc)
-        : snapDragRotationAngle(rawTargetAngle, st.triAxisLock);
+        : snapDragRotationAngle(rawTargetAngle, useTriAxis);
       let stepDelta = snappedTarget - inter.rotateLastAppliedAngleDeg;
       while (stepDelta > 180) stepDelta -= 360;
       while (stepDelta <= -180) stepDelta += 360;
@@ -3777,7 +3783,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
 
       setHudText(
-        st.triAxisLock ? `三向吸附 ${snappedTarget}°` : `旋轉 ${snappedTarget}°`
+        useTriAxis ? `三向吸附 ${snappedTarget}°` : `旋轉 ${snappedTarget}°`
       );
       return;
     }
