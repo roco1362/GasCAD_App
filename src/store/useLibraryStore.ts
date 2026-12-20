@@ -75,7 +75,12 @@ interface LibraryState {
   deleteCategory: (id: LibraryCategoryId) => void;
   reorderCategories: (orderedIds: string[]) => void;
   toggleFavorite: (defId: string) => void;
-  insertCustomBlock: (block: CustomBlockRecord, targetCategory: LibraryCategoryId, insertIndex: number) => void;
+  insertCustomBlock: (
+    block: CustomBlockRecord,
+    targetCategory: LibraryCategoryId,
+    insertIndex: number,
+    initialMetadata?: BlockAttributesConfig
+  ) => void;
   reorderBlock: (draggedEntryId: string, targetCategory: LibraryCategoryId, toIndex: number) => void;
   deleteBlock: (defId: string) => void;
 
@@ -993,9 +998,17 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     });
   },
 
-  insertCustomBlock: (block, targetCategory, insertIndex) => {
+  insertCustomBlock: (block, targetCategory, insertIndex, initialMetadata) => {
     const state = get();
     const nextCustomBlocks = [block, ...state.customBlocks];
+    const nextBlockMetadata = initialMetadata
+      ? {
+          ...state.blockMetadata,
+          [block.id]: {
+            ...initialMetadata,
+          },
+        }
+      : state.blockMetadata;
     let nextFavorites = state.favorites;
 
     if (targetCategory === 'FAVORITES' && !nextFavorites.includes(block.id)) {
@@ -1040,12 +1053,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       customBlocks: nextCustomBlocks,
       favorites: nextFavorites,
       categoryOrder: nextCategoryOrder,
+      blockMetadata: nextBlockMetadata,
     });
     persistState({
       ...get(),
       customBlocks: nextCustomBlocks,
       favorites: nextFavorites,
       categoryOrder: nextCategoryOrder,
+      blockMetadata: nextBlockMetadata,
     });
   },
 

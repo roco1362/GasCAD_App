@@ -576,6 +576,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
       clientX: number,
       clientY: number
     ): LibraryCanvasDropResult | null => {
+      // 常用類別僅供既有圖塊收藏，不允許從畫布拖入新增圖塊
+      if (activeCategory === 'FAVORITES') return null;
+
       // 1. 若有展開中的橫向圖塊列且游標正停在上面，直接併入該圖塊群
       if (activeExpandedEntry && expandedRowRef.current) {
         const rr = expandedRowRef.current.getBoundingClientRect();
@@ -1322,9 +1325,15 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 {visibleEntries.length === 0 && activeDropIndex === null && (
                   <div className="text-[9px] text-slate-400 text-center py-6 leading-relaxed flex flex-col items-center gap-2">
                     <div>
-                      無圖塊
-                      <br />
-                      可拖入新增
+                      {activeCategory === 'FAVORITES' ? (
+                        <>尚無常用</>
+                      ) : (
+                        <>
+                          無圖塊
+                          <br />
+                          可拖入新增
+                        </>
+                      )}
                     </div>
                     {activeCategory !== 'FAVORITES' && (
                       <button
