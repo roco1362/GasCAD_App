@@ -878,6 +878,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                   visibleEntries.map((entry, idx) => {
                     const coverDef = entry.kind === 'group' ? entry.members[0] : entry.block;
                     const isGroup = entry.kind === 'group';
+                    const entryTooltipName = isGroup
+                      ? (entry.group.name !== undefined ? entry.group.name : coverDef.name)
+                      : coverDef.name;
                     const isDraggedBlock = mobileBlockDrag?.entryId === entry.entryId;
                     const showInsertBefore =
                       (mobileBlockDrag?.mode === 'reorder' &&
@@ -908,6 +911,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                           <LibraryBlockCard
                             def={coverDef}
                             entryId={entry.entryId}
+                            tooltipName={entryTooltipName}
                             inBottomDock
                             isScrollingRef={isListScrollingRef}
                             suppressTapRef={mobileBlockLongPressTriggeredRef}
@@ -1358,6 +1362,9 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                 {visibleEntries.map((entry, idx) => {
                   const coverDef = entry.kind === 'group' ? entry.members[0] : entry.block;
                   const isGroup = entry.kind === 'group';
+                  const entryTooltipName = isGroup
+                    ? (entry.group.name !== undefined ? entry.group.name : coverDef.name)
+                    : coverDef.name;
                   return (
                     <Fragment key={entry.entryId}>
                       {activeDropIndex === idx && (
@@ -1375,6 +1382,7 @@ export const RightLibraryPanel = forwardRef<RightLibraryPanelHandle, RightLibrar
                       <LibraryBlockCard
                         def={coverDef}
                         entryId={entry.entryId}
+                        tooltipName={entryTooltipName}
                         groupCount={isGroup ? entry.members.length : undefined}
                         isMergeTarget={effectiveMergeTargetId === entry.entryId}
                         isExpandedGroup={isGroup && expandedGroup?.groupId === entry.group.id}

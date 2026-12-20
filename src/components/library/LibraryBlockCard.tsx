@@ -17,6 +17,8 @@ interface LibraryBlockCardProps {
   def: BlockDef;
   /** 右側主清單的識別鍵（單圖塊為 def.id；圖塊群為 group.id） */
   entryId?: string;
+  /** 鼠標移入時短暫顯示的基礎屬性名稱（預設取 def.name；空白時不顯示） */
+  tooltipName?: string;
   /** 若為圖塊群則傳入群內圖塊總數（>= 2） */
   groupCount?: number;
   /** 是否正被另一顆拖曳中的圖塊懸停在中央準備合併 */
@@ -48,8 +50,8 @@ interface LibraryBlockCardProps {
 }
 
 /**
- * 1:1 純淨無提示圖塊卡片（桌面版與手機版一致）：
- * - 僅保留純白背景與置中放大的圖塊幾何圖形本身（移除所有角標、箭頭、徽章與 Tooltip）
+ * 1:1 純淨圖塊卡片（桌面版與手機版一致）：
+ * - 僅保留純白背景與置中放大的圖塊幾何圖形本身；滑鼠移入時短暫浮出基礎屬性名稱並自動淡出
  * - 單擊／觸控輕點（位移 < 8px 且未捲動）：立即放上貼圖區畫布並選取
  * - 長按圖塊群：浮出一列顯示群內全部圖塊
  * - 手機版長按單一圖塊：開啟圖塊編輯／管理視窗
@@ -59,6 +61,7 @@ interface LibraryBlockCardProps {
 export function LibraryBlockCard({
   def,
   entryId,
+  tooltipName,
   groupCount,
   isMergeTarget = false,
   isExpandedGroup = false,
@@ -76,6 +79,8 @@ export function LibraryBlockCard({
   onLongPressSingle,
 }: LibraryBlockCardProps) {
   const resolvedEntryId = entryId || def.id;
+  const resolvedTooltipName = (tooltipName !== undefined ? tooltipName : def.name).trim();
+  const tooltipPos = inExpandedRow || inBottomDock ? 'top' : 'left';
   const isGroupCard = Boolean(groupCount && groupCount >= 2);
   const isTouchDevice =
     typeof window !== 'undefined' &&
@@ -149,6 +154,8 @@ export function LibraryBlockCard({
       ref={cardRef}
       data-lib-card-id={inExpandedRow ? undefined : resolvedEntryId}
       data-lib-row-block-id={inExpandedRow ? def.id : undefined}
+      data-tooltip={!isDragging && resolvedTooltipName ? resolvedTooltipName : undefined}
+      data-tooltip-pos={!isDragging && resolvedTooltipName ? tooltipPos : undefined}
       draggable={!disableNativeDrag}
       onDragStart={(e) => {
         if (disableNativeDrag) {
