@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Cloud,
   CloudOff,
   Copy,
@@ -10,10 +11,11 @@ import {
   Unlink,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   GITHUB_TOKEN_CREATE_URL,
   encodePairingCode,
+  formatCooldownDuration,
   isFineGrainedGitHubToken,
   parseTokenOrPairingInput,
 } from '../../services/storage/cloudSync';
@@ -47,6 +49,8 @@ export function CloudSyncModal() {
   const status = useCloudSyncStore((s) => s.status);
   const lastSyncedAt = useCloudSyncStore((s) => s.lastSyncedAt);
   const lastError = useCloudSyncStore((s) => s.lastError);
+  const rateLimitedUntil = useCloudSyncStore((s) => s.rateLimitedUntil);
+  const hasPendingAutoSync = useCloudSyncStore((s) => s.hasPendingAutoSync);
   const connectWithToken = useCloudSyncStore((s) => s.connectWithToken);
   const disconnect = useCloudSyncStore((s) => s.disconnect);
   const setSyncProjects = useCloudSyncStore((s) => s.setSyncProjects);
@@ -58,10 +62,29 @@ export function CloudSyncModal() {
 
   const [tokenInput, setTokenInput] = useState('');
   const [syncProjectsDraft, setSyncProjectsDraft] = useState(true);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open || !rateLimitedUntil || rateLimitedUntil <= Date.now()) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      if (now >= rateLimitedUntil) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, rateLimitedUntil]);
 
   if (!open) return null;
 
   const isSyncing = status === 'syncing';
+  const cooldownRemainingSec =
+    rateLimitedUntil && rateLimitedUntil > nowMs
+      ? Math.max(1, Math.ceil((rateLimitedUntil - nowMs) / 1000))
+      : 0;
+  const isCoolingDown = cooldownRemainingSec > 0;
   const parsedDraft = parseTokenOrPairingInput(tokenInput);
   const isFineGrainedDraft = isFineGrainedGitHubToken(parsedDraft.token);
 
@@ -113,24 +136,33 @@ export function CloudSyncModal() {
           <div
             className={`rounded-xl border p-3 ${
               config
-                ? status === 'error'
-                  ? 'bg-rose-50 border-rose-200'
-                  : 'bg-emerald-50/70 border-emerald-200'
+                ? isSyncing
+                  ? 'bg-blue-50/70 border-blue-200'
+                  : isCoolingDown
+                    ? 'bg-amber-50 border-amber-200'
+                    : status === 'error'
+                      ? 'bg-rose-50 border-rose-200'
+                      : 'bg-emerald-50/70 border-emerald-200'
                 : 'bg-slate-50 border-slate-200'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-bold">
                 {config ? (
-                  status === 'error' ? (
-                    <>
-                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                      <span className="text-rose-800">雲端同步異常</span>
-                    </>
-                  ) : isSyncing ? (
+                  isSyncing ? (
                     <>
                       <RefreshCw className="w-4 h-4 text-blue-600 animate-spin shrink-0" />
                       <span className="text-blue-800">正在雙向同步...</span>
+                    </>
+                  ) : isCoolingDown ? (
+                    <>
+                      <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span className="text-amber-800">GitHub 限流冷卻中</span>
+                    </>
+                  ) : status === 'error' ? (
+                    <>
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span className="text-rose-800">雲端同步異常</span>
                     </>
                   ) : (
                     <>
@@ -167,11 +199,24 @@ export function CloudSyncModal() {
               </div>
             )}
 
-            {lastError && (
+            {isCoolingDown ? (
+              <div className="mt-2 text-[11px] text-amber-800 bg-white/85 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                {lastError?.includes('每小時 API 配額')
+                  ? 'GitHub 每小時 API 配額已達上限（限流保護）'
+                  : 'GitHub 寫入頻率過高（限流保護）'}
+                ，將於{' '}
+                <strong className="font-mono">{formatCooldownDuration(cooldownRemainingSec)}</strong>{' '}
+                後自動補傳（本機資料已安全保存，冷卻期間會自動暫停推送以避免延長等待）。
+              </div>
+            ) : lastError ? (
               <div className="mt-2 text-[11px] text-rose-700 bg-white/80 border border-rose-200 rounded-lg px-2 py-1 leading-relaxed">
                 {lastError}
               </div>
-            )}
+            ) : config && hasPendingAutoSync && !isSyncing ? (
+              <div className="mt-2 text-[11px] text-sky-700 bg-white/80 border border-sky-200 rounded-lg px-2 py-1 leading-relaxed">
+                本機有近期異動排隊中，將於數秒內自動合併上傳至雲端…
+              </div>
+            ) : null}
           </div>
 
           {config ? (
@@ -203,12 +248,21 @@ export function CloudSyncModal() {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  disabled={isSyncing}
+                  disabled={isSyncing || isCoolingDown}
                   onClick={() => void handleManualSync()}
                   className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-1.5 transition"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                  <span>立即雙向同步</span>
+                  {isCoolingDown ? (
+                    <>
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>冷卻中（{formatCooldownDuration(cooldownRemainingSec)}）</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                      <span>立即雙向同步</span>
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"
