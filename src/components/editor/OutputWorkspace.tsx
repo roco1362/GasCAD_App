@@ -16,7 +16,6 @@ import {
   Printer,
   RotateCcw,
   RotateCw,
-  Save,
   SlidersHorizontal,
   Sparkles,
   Table2,
@@ -444,20 +443,89 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     showToast(`已新增「${created.label}」，請拖曳至表格欄位位置並調整大小`);
   }, [dynamicFields.length, paper, upsertOutputDynamicField, showToast]);
 
-  const handleSaveCurrentTableLayout = useCallback(() => {
-    if (!activeCustomBlock) {
-      showToast('請先由「圖表」分類選擇一張自訂表格，才能儲存為該表預設版型');
+  // 套用自訂「圖表」範本時，將紙張／遮罩／動態欄位版型異動於 350ms 防抖後自動寫回該圖表範本（開啟舊檔或切換範本不主動覆蓋）
+  const syncedTableLayoutRef = useRef<{ templateId: string; serialized: string } | null>(null);
+  const pendingTableLayoutSyncRef = useRef<{
+    blockId: string;
+    snapshot: ReturnType<typeof buildTableLayoutSnapshotFromConfig>;
+    serialized: string;
+  } | null>(null);
+  const tableLayoutSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const updateCustomBlockOutputLayoutRef = useRef(updateCustomBlockOutputLayout);
+  updateCustomBlockOutputLayoutRef.current = updateCustomBlockOutputLayout;
+
+  const flushPendingTableLayoutSync = useCallback(() => {
+    if (tableLayoutSyncTimerRef.current) {
+      clearTimeout(tableLayoutSyncTimerRef.current);
+      tableLayoutSyncTimerRef.current = null;
+    }
+    const pending = pendingTableLayoutSyncRef.current;
+    pendingTableLayoutSyncRef.current = null;
+    if (!pending) return;
+    syncedTableLayoutRef.current = {
+      templateId: pending.blockId,
+      serialized: pending.serialized,
+    };
+    updateCustomBlockOutputLayoutRef.current(pending.blockId, pending.snapshot);
+  }, []);
+
+  const currentTableLayoutSnapshot = useMemo(
+    () =>
+      activeCustomBlock ? buildTableLayoutSnapshotFromConfig(outputConfig, customBlocks) : null,
+    [activeCustomBlock, outputConfig, customBlocks]
+  );
+
+  const currentTableLayoutSerialized = useMemo(
+    () => (currentTableLayoutSnapshot ? JSON.stringify(currentTableLayoutSnapshot) : ''),
+    [currentTableLayoutSnapshot]
+  );
+
+  useEffect(() => {
+    if (!activeCustomBlock || !currentTableLayoutSnapshot) {
+      flushPendingTableLayoutSync();
+      syncedTableLayoutRef.current = null;
       return;
     }
-    const snapshot = buildTableLayoutSnapshotFromConfig(outputConfig, customBlocks);
-    const ok = updateCustomBlockOutputLayout(activeCustomBlock.id, snapshot);
-    if (ok) {
-      const count = snapshot.dynamicFields?.length ?? 0;
-      showToast(
-        `已儲存「${activeCustomBlock.name}」版型（${OUTPUT_PAPER_SIZES[snapshot.paperSize || outputConfig.paperSize].shortLabel}、大小遮罩與 ${count} 個動態欄位）`
-      );
+
+    const activeId = activeCustomBlock.id;
+    const prev = syncedTableLayoutRef.current;
+    if (!prev || prev.templateId !== activeId) {
+      flushPendingTableLayoutSync();
+      syncedTableLayoutRef.current = {
+        templateId: activeId,
+        serialized: currentTableLayoutSerialized,
+      };
+      return;
     }
-  }, [activeCustomBlock, outputConfig, customBlocks, updateCustomBlockOutputLayout, showToast]);
+
+    if (prev.serialized === currentTableLayoutSerialized) {
+      return;
+    }
+
+    pendingTableLayoutSyncRef.current = {
+      blockId: activeId,
+      snapshot: currentTableLayoutSnapshot,
+      serialized: currentTableLayoutSerialized,
+    };
+    if (tableLayoutSyncTimerRef.current) {
+      clearTimeout(tableLayoutSyncTimerRef.current);
+    }
+    tableLayoutSyncTimerRef.current = setTimeout(() => {
+      tableLayoutSyncTimerRef.current = null;
+      flushPendingTableLayoutSync();
+    }, 350);
+  }, [
+    activeCustomBlock?.id,
+    currentTableLayoutSnapshot,
+    currentTableLayoutSerialized,
+    flushPendingTableLayoutSync,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      flushPendingTableLayoutSync();
+    };
+  }, [flushPendingTableLayoutSync]);
 
   const elementsSvgMarkup = useMemo(
     () => renderElementsToSvgString(stampElements, scaleCtx, customBlocks),
@@ -1972,14 +2040,10 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   <span>新增文字框</span>
                 </button>
                 {activeCustomBlock && (
-                  <button
-                    type="button"
-                    onClick={handleSaveCurrentTableLayout}
-                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center gap-1 transition"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>儲存表格版型</span>
-                  </button>
+                  <span className="px-2 py-1 text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>版型自動同步</span>
+                  </span>
                 )}
               </div>
             )}
@@ -2362,31 +2426,26 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   三、此表格專屬版型（大小遮罩與動態文字框）
                 </div>
                 <p className="text-[10.5px] text-slate-500 leading-relaxed">
-                  進入「版型配置模式」可直接拖拉大遮罩、小遮罩與動態文字框；儲存後將寫回此「圖表」範本，日後開新案套用即自動就位。
+                  進入「版型配置模式」可直接拖拉大遮罩、小遮罩與動態文字框；所有版型調整皆自動同步寫回此「圖表」範本，日後開新案套用即自動就位。
                 </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setEditMode((m) => (m === 'layout' ? 'fill' : 'layout'))}
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 border transition ${
-                      editMode === 'layout'
-                        ? 'bg-amber-500 text-white border-amber-500 hover:bg-amber-600'
-                        : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>{editMode === 'layout' ? '返回填寫模式' : '編輯版型配置'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!activeCustomBlock}
-                    onClick={handleSaveCurrentTableLayout}
-                    className="py-1.5 px-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>儲存為預設版型</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditMode((m) => (m === 'layout' ? 'fill' : 'layout'))}
+                  className={`w-full py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 border transition ${
+                    editMode === 'layout'
+                      ? 'bg-amber-500 text-white border-amber-500 hover:bg-amber-600'
+                      : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>{editMode === 'layout' ? '返回填寫模式' : '編輯版型配置'}</span>
+                </button>
+                {activeCustomBlock && (
+                  <div className="text-[10px] font-semibold text-emerald-700 flex items-center gap-1">
+                    <Check className="w-3 h-3 shrink-0" />
+                    <span>版型變更已自動同步至「{activeCustomBlock.name}」範本</span>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -2394,7 +2453,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
           {/* ============ TAB 2：每份表格專屬之動態文字輸入框與填寫資料 ============ */}
           {panelTab === 'fields' && (
             <div className="space-y-3">
-              {/* 頂部操作列：新增動態文字框 ＋ 切換版型配置 ＋ 儲存表格版型 */}
+              {/* 頂部操作列：新增動態文字框 ＋ 切換版型配置 */}
               <div className="rounded-xl bg-amber-50/75 border border-amber-200/80 p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-amber-900">
@@ -2410,7 +2469,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   </button>
                 </div>
                 <p className="text-[10.5px] text-amber-900/85 leading-relaxed">
-                  <strong>出圖填寫模式</strong>下點畫布文字框即可即時改字；切換至<strong>版型配置模式</strong>可將框拖移至表格內任何欄位並拉調整寬高。
+                  <strong>出圖填寫模式</strong>下點畫布文字框即可即時改字；切換至<strong>版型配置模式</strong>可將框拖移至表格內任何欄位並拉調整寬高（變更自動同步至圖表範本）。
                 </p>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -2420,16 +2479,6 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   >
                     {editMode === 'layout' ? '完成擺位（切回填寫）' : '在畫布上拖曳擺位'}
                   </button>
-                  {activeCustomBlock && (
-                    <button
-                      type="button"
-                      onClick={handleSaveCurrentTableLayout}
-                      className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10.5px] font-bold flex items-center gap-1 transition"
-                    >
-                      <Save className="w-3 h-3" />
-                      <span>存至圖表</span>
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -3355,14 +3404,10 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                       />
                     </label>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSaveCurrentTableLayout}
-                    className="w-full py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 transition"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>將以上遮罩與表格位置存為此圖表預設版型</span>
-                  </button>
+                  <div className="pt-1 text-[10.5px] font-semibold text-emerald-700 flex items-center justify-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    <span>以上遮罩與表格位置已自動同步至此圖表預設版型</span>
+                  </div>
                 </div>
               )}
             </div>

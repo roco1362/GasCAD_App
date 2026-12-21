@@ -20,14 +20,12 @@ import type { LibraryStoragePayload } from '../../types/block';
 import { countFrameManualOverrides } from '../../types/caseInfo';
 import type { Point } from '../../types/element';
 import type { ProjectStatus, SavedProject } from '../../types/project';
-import { createUniqueId } from '../../utils/id';
 import { learnSnapCorrectionIfEligible } from '../../utils/snapPreferenceLearning';
 import { FloatingActionBar } from '../floating/FloatingActionBar';
 import { RightLibraryPanel, type RightLibraryPanelHandle } from '../library/RightLibraryPanel';
 import { BomModal } from '../modals/BomModal';
 import { CaseBasicInfoModal } from '../modals/CaseBasicInfoModal';
 import { ClearCanvasModal } from '../modals/ClearCanvasModal';
-import { SaveProjectModal } from '../modals/SaveProjectModal';
 import { SettingsModal } from '../modals/SettingsModal';
 import { CanvasViewport, type CanvasViewportHandle } from './CanvasViewport';
 import { LeftDrawToolbar } from './LeftDrawToolbar';
@@ -334,10 +332,10 @@ export function EditorWorkspace() {
         const ui = useUiStore.getState();
         if (
           ui.settingsModalOpen ||
-          ui.saveModalOpen ||
           ui.bomModalOpen ||
           ui.clearModalOpen ||
-          ui.cloudSyncModalOpen
+          ui.cloudSyncModalOpen ||
+          ui.caseInfoModalOpen
         ) {
           return;
         }
@@ -432,24 +430,6 @@ export function EditorWorkspace() {
     }
     persistCurrentProject(true);
     setActiveView('gallery');
-  };
-
-  const handleConfirmSaveModal = (
-    name: string,
-    status: ProjectStatus,
-    isSaveAs: boolean,
-    alsoDownload: boolean
-  ) => {
-    const st = useEditorStore.getState();
-    st.setProjectMeta(name, status);
-    const newId = isSaveAs ? createUniqueId('proj') : st.projectId || undefined;
-    const saved = persistCurrentProject(false, { id: newId, name, status });
-    if (isSaveAs) {
-      useEditorStore.setState({ projectId: saved.id });
-    }
-    if (alsoDownload) {
-      downloadGisoFile(saved.name, saved.status, saved.payload);
-    }
   };
 
   const handleAddBlockToCenter = (defId: string) => {
@@ -833,13 +813,10 @@ export function EditorWorkspace() {
         initialValue={caseInfo}
         manualOverrideCount={countFrameManualOverrides(outputConfig.frameManualOverrides)}
         onClose={closeCaseInfoModal}
-        onSubmit={(nextInfo) => {
+        onAutoSave={(nextInfo) => {
           updateCaseInfo(nextInfo);
-          closeCaseInfoModal();
-          showToast(`已更新案件基本資料：${useEditorStore.getState().projectName}`);
         }}
       />
-      <SaveProjectModal onConfirmSave={handleConfirmSaveModal} />
       <BomModal />
       <ClearCanvasModal />
 

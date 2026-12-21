@@ -2051,7 +2051,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         }}
       />
 
-      {/* 首頁圖檔卡片長按／右鍵「案件基本資料」直接編輯 */}
+      {/* 首頁圖檔卡片長按／右鍵「案件基本資料」直接編輯（即時自動儲存） */}
       <CaseBasicInfoModal
         open={Boolean(editingCaseProject)}
         mode="edit"
@@ -2060,13 +2060,9 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
           editingCaseProject?.payload.outputConfig?.frameManualOverrides
         )}
         onClose={() => setEditingCaseProjectId(null)}
-        onSubmit={(nextInfo) => {
+        onAutoSave={(nextInfo) => {
           if (!editingCaseProject) return;
-          const updated = updateProjectCaseInfo(editingCaseProject.id, nextInfo);
-          setEditingCaseProjectId(null);
-          if (updated) {
-            showToast(`已更新案件基本資料：${updated.name}`);
-          }
+          updateProjectCaseInfo(editingCaseProject.id, nextInfo);
         }}
       />
     </div>

@@ -118,8 +118,6 @@ interface UiState {
   activeView: ActiveView;
   toastMessage: string | null;
   settingsModalOpen: boolean;
-  saveModalOpen: boolean;
-  saveModalIsSaveAs: boolean;
   bomModalOpen: boolean;
   clearModalOpen: boolean;
   cloudSyncModalOpen: boolean;
@@ -145,8 +143,6 @@ interface UiState {
   showToast: (msg: string) => void;
   openSettingsModal: () => void;
   closeSettingsModal: () => void;
-  openSaveModal: (isSaveAs?: boolean) => void;
-  closeSaveModal: () => void;
   openBomModal: () => void;
   closeBomModal: () => void;
   openClearModal: () => void;
@@ -182,8 +178,6 @@ export const useUiStore = create<UiState>((set) => ({
   activeView: 'gallery',
   toastMessage: null,
   settingsModalOpen: false,
-  saveModalOpen: false,
-  saveModalIsSaveAs: false,
   bomModalOpen: false,
   clearModalOpen: false,
   cloudSyncModalOpen: false,
@@ -212,8 +206,6 @@ export const useUiStore = create<UiState>((set) => ({
 
   openSettingsModal: () => set({ settingsModalOpen: true }),
   closeSettingsModal: () => set({ settingsModalOpen: false }),
-  openSaveModal: (isSaveAs = false) => set({ saveModalOpen: true, saveModalIsSaveAs: isSaveAs }),
-  closeSaveModal: () => set({ saveModalOpen: false }),
   openBomModal: () => set({ bomModalOpen: true }),
   closeBomModal: () => set({ bomModalOpen: false }),
   openClearModal: () => set({ clearModalOpen: true }),
