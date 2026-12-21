@@ -591,115 +591,165 @@ export function findClosestEndpointSnapPair(
     bestTarget = fallbackTarget;
   }
 
-  // 次優先：當未命中點對點吸附時，允許「母（female）」接續點吸附於繪圖線段（draw_line）與直管段上滑動、佇點
+  // 次優先：當未命中點對點吸附時，支援雙向「母（female）接續點 ↔ 繪圖線段／直管段」吸附與沿線滑動對位
   if (!bestSource || !bestTarget) {
-    const freeFemaleMovingNodes = movingNodes.filter(
-      (n) =>
-        n.kind === 'connection' &&
-        n.gender === 'female' &&
-        !(occupiedCpKeys && n.cpId && occupiedCpKeys.has(`${n.elId}::${n.cpId}`))
-    );
-    if (freeFemaleMovingNodes.length > 0) {
-      const targetLineSegs: Array<{ a: Point; b: Point; elId: string }> = [];
-      for (const sel of stationaryEls) {
-        const def = getDefById(sel.defId, customBlocks);
+    const extractSnappableLineSegments = (
+      els: CanvasElement[]
+    ): Array<{ a: Point; b: Point; elId: string }> => {
+      const segs: Array<{ a: Point; b: Point; elId: string }> = [];
+      for (const el of els) {
+        const def = getDefById(el.defId, customBlocks);
         if (!def || def.isFrame) continue;
-        if (sel.defId === 'draw_line') {
-          const m = getDrawLineMetrics(sel);
-          targetLineSegs.push({ a: m.p1, b: m.p2, elId: sel.id });
+        if (el.defId === 'draw_line') {
+          const m = getDrawLineMetrics(el);
+          segs.push({ a: m.p1, b: m.p2, elId: el.id });
+          continue;
+        }
+        const pipeGeom = getPipeAxisGeometry(el, def, scaleCtx, blockMetadata);
+        if (pipeGeom) {
+          const p1 = localToWorld(el, pipeGeom.scaledLocalA.x, pipeGeom.scaledLocalA.y);
+          const p2 = localToWorld(el, pipeGeom.scaledLocalB.x, pipeGeom.scaledLocalB.y);
+          segs.push({ a: p1, b: p2, elId: el.id });
           continue;
         }
         if (def.isScalablePipe) {
-          const half = getPipeHalfPx(sel, false, scaleCtx);
-          const p1 = localToWorld(sel, -half, 0);
-          const p2 = localToWorld(sel, half, 0);
-          targetLineSegs.push({ a: p1, b: p2, elId: sel.id });
-          continue;
-        }
-        const pipeGeom = getPipeAxisGeometry(sel, def, scaleCtx, blockMetadata);
-        if (pipeGeom) {
-          const p1 = localToWorld(sel, pipeGeom.scaledLocalA.x, pipeGeom.scaledLocalA.y);
-          const p2 = localToWorld(sel, pipeGeom.scaledLocalB.x, pipeGeom.scaledLocalB.y);
-          targetLineSegs.push({ a: p1, b: p2, elId: sel.id });
+          const half = getPipeHalfPx(el, false, scaleCtx);
+          const p1 = localToWorld(el, -half, 0);
+          const p2 = localToWorld(el, half, 0);
+          segs.push({ a: p1, b: p2, elId: el.id });
         }
       }
+      return segs;
+    };
 
-      if (targetLineSegs.length > 0) {
-        const lineCandidates: Array<{
-          mNode: SnapNode;
-          proj: Point;
-          elId: string;
-          dist: number;
-        }> = [];
-        for (const mNode of freeFemaleMovingNodes) {
-          for (const seg of targetLineSegs) {
-            const sdx = seg.b.x - seg.a.x;
-            const sdy = seg.b.y - seg.a.y;
-            const lenSq = sdx * sdx + sdy * sdy;
-            if (lenSq <= 1e-6) continue;
-            const t = Math.max(
-              0,
-              Math.min(1, ((mNode.x - seg.a.x) * sdx + (mNode.y - seg.a.y) * sdy) / lenSq)
-            );
-            const proj = { x: seg.a.x + t * sdx, y: seg.a.y + t * sdy };
-            const dist = Math.hypot(proj.x - mNode.x, proj.y - mNode.y);
-            if (dist < snapRadius) {
-              lineCandidates.push({ mNode, proj, elId: seg.elId, dist });
+    const isFreeFemaleConnection = (n: SnapNode): boolean =>
+      n.kind === 'connection' &&
+      n.gender === 'female' &&
+      !(occupiedCpKeys && n.cpId && occupiedCpKeys.has(`${n.elId}::${n.cpId}`));
+
+    const lineCandidates: Array<{
+      sourceNode: SnapNode;
+      targetNode: SnapNode;
+      ignoreNearPoint: Point;
+      dist: number;
+    }> = [];
+
+    // 方向 1：移動中的空閒母點 → 吸附至靜止的線段／直管段
+    const freeFemaleMovingNodes = movingNodes.filter(isFreeFemaleConnection);
+    if (freeFemaleMovingNodes.length > 0) {
+      const targetLineSegs = extractSnappableLineSegments(stationaryEls);
+      for (const mNode of freeFemaleMovingNodes) {
+        for (const seg of targetLineSegs) {
+          const sdx = seg.b.x - seg.a.x;
+          const sdy = seg.b.y - seg.a.y;
+          const lenSq = sdx * sdx + sdy * sdy;
+          if (lenSq <= 1e-6) continue;
+          const t = Math.max(
+            0,
+            Math.min(1, ((mNode.x - seg.a.x) * sdx + (mNode.y - seg.a.y) * sdy) / lenSq)
+          );
+          const proj = { x: seg.a.x + t * sdx, y: seg.a.y + t * sdy };
+          const dist = Math.hypot(proj.x - mNode.x, proj.y - mNode.y);
+          if (dist < snapRadius) {
+            lineCandidates.push({
+              sourceNode: mNode,
+              targetNode: {
+                x: proj.x,
+                y: proj.y,
+                kind: 'endpoint',
+                elId: seg.elId,
+                onLine: true,
+              },
+              ignoreNearPoint: proj,
+              dist,
+            });
+          }
+        }
+      }
+    }
+
+    // 方向 2：移動中的線段／直管段 → 吸附至靜止的空閒母點
+    const freeFemaleTargetNodes = targetNodes.filter(isFreeFemaleConnection);
+    if (freeFemaleTargetNodes.length > 0) {
+      const movingLineSegs = extractSnappableLineSegments(movingElements);
+      for (const seg of movingLineSegs) {
+        const sdx = seg.b.x - seg.a.x;
+        const sdy = seg.b.y - seg.a.y;
+        const lenSq = sdx * sdx + sdy * sdy;
+        if (lenSq <= 1e-6) continue;
+        for (const tNode of freeFemaleTargetNodes) {
+          const t = Math.max(
+            0,
+            Math.min(1, ((tNode.x - seg.a.x) * sdx + (tNode.y - seg.a.y) * sdy) / lenSq)
+          );
+          const proj = { x: seg.a.x + t * sdx, y: seg.a.y + t * sdy };
+          const dist = Math.hypot(tNode.x - proj.x, tNode.y - proj.y);
+          if (dist < snapRadius) {
+            lineCandidates.push({
+              sourceNode: {
+                x: proj.x,
+                y: proj.y,
+                kind: 'endpoint',
+                elId: seg.elId,
+                onLine: true,
+              },
+              targetNode: {
+                ...tNode,
+                onLine: true,
+              },
+              ignoreNearPoint: { x: tNode.x, y: tNode.y },
+              dist,
+            });
+          }
+        }
+      }
+    }
+
+    if (lineCandidates.length > 0) {
+      lineCandidates.sort((a, b) => a.dist - b.dist);
+
+      let fallbackLineSource: SnapNode | null = null;
+      let fallbackLineTarget: SnapNode | null = null;
+      for (const cand of lineCandidates) {
+        if (!fallbackLineSource) {
+          fallbackLineSource = cand.sourceNode;
+          fallbackLineTarget = cand.targetNode;
+        }
+        const dx = cand.targetNode.x - cand.sourceNode.x;
+        const dy = cand.targetNode.y - cand.sourceNode.y;
+        let hasCollision = false;
+        for (const mel of movingElements) {
+          const shiftedEl = { ...mel, x: mel.x + dx, y: mel.y + dy };
+          for (const sel of stationaryEls) {
+            if (
+              doElementPrimitivesIntersect(
+                shiftedEl,
+                sel,
+                scaleCtx,
+                customBlocks,
+                blockMetadata,
+                {
+                  ignoreNearPoint: cand.ignoreNearPoint,
+                  ignoreRadiusPx: 4,
+                  touchEps: 0.5,
+                }
+              )
+            ) {
+              hasCollision = true;
+              break;
             }
           }
+          if (hasCollision) break;
         }
-        lineCandidates.sort((a, b) => a.dist - b.dist);
+        if (hasCollision) continue;
 
-        let fallbackLineSource: SnapNode | null = null;
-        let fallbackLineTarget: SnapNode | null = null;
-        for (const cand of lineCandidates) {
-          const candidateTarget: SnapNode = {
-            x: cand.proj.x,
-            y: cand.proj.y,
-            kind: 'endpoint',
-            elId: cand.elId,
-            onLine: true,
-          };
-          if (!fallbackLineSource) {
-            fallbackLineSource = cand.mNode;
-            fallbackLineTarget = candidateTarget;
-          }
-          const dx = cand.proj.x - cand.mNode.x;
-          const dy = cand.proj.y - cand.mNode.y;
-          let hasCollision = false;
-          for (const mel of movingElements) {
-            const shiftedEl = { ...mel, x: mel.x + dx, y: mel.y + dy };
-            for (const sel of stationaryEls) {
-              if (
-                doElementPrimitivesIntersect(
-                  shiftedEl,
-                  sel,
-                  scaleCtx,
-                  customBlocks,
-                  blockMetadata,
-                  {
-                    ignoreNearPoint: cand.proj,
-                    ignoreRadiusPx: 4,
-                    touchEps: 0.5,
-                  }
-                )
-              ) {
-                hasCollision = true;
-                break;
-              }
-            }
-            if (hasCollision) break;
-          }
-          if (hasCollision) continue;
-
-          bestSource = cand.mNode;
-          bestTarget = candidateTarget;
-          break;
-        }
-        if ((!bestSource || !bestTarget) && fallbackLineSource && fallbackLineTarget) {
-          bestSource = fallbackLineSource;
-          bestTarget = fallbackLineTarget;
-        }
+        bestSource = cand.sourceNode;
+        bestTarget = cand.targetNode;
+        break;
+      }
+      if ((!bestSource || !bestTarget) && fallbackLineSource && fallbackLineTarget) {
+        bestSource = fallbackLineSource;
+        bestTarget = fallbackLineTarget;
       }
     }
   }

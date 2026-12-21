@@ -1612,7 +1612,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     if (pairRes.targetNode && pairRes.sourceNode) {
       setHudText(
         pairRes.targetNode.onLine
-          ? '🧲 放開以將母點停佇於線段上'
+          ? pairRes.sourceNode.onLine
+            ? '🧲 放開以將線段吸附於母點'
+            : '🧲 放開以將母點停佇於線段上'
           : '🧲 放開以接續點完全重合對接'
       );
     } else {
@@ -3260,7 +3262,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         dy += pairRes.dy;
         setGridSnapPoint(null);
         if (pairRes.targetNode.onLine) {
-          setHudText('🧲 母點已吸附於線段（可沿線移動佇點）');
+          setHudText(
+            pairRes.sourceNode.onLine
+              ? '🧲 線段已吸附於母點（可沿線滑動對位）'
+              : '🧲 母點已吸附於線段（可沿線移動佇點）'
+          );
         } else if (pairRes.targetNode.kind === 'connection' || pairRes.sourceNode.kind === 'connection') {
           setHudText('🧲 接續點完全重合對接');
         } else {
