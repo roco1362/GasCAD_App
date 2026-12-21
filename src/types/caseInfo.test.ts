@@ -132,6 +132,7 @@ describe('CaseBasicInfo 案件基本資料（單一資料源）與出圖表單�
       y: 0,
       width: 120,
       height: 24,
+      fontSize: 12,
       binding: 'address',
     });
     useEditorStore.getState().setOutputDynamicFieldValue('dyn_addr_1', '文心路三段88號', 'address');
