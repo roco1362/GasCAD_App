@@ -543,9 +543,15 @@ export function findClosestEndpointSnapPair(
   const stationaryEls = allElements.filter((el) => !movingIds.has(el.id));
   let bestSource: SnapNode | null = null;
   let bestTarget: SnapNode | null = null;
+  let fallbackSource: SnapNode | null = null;
+  let fallbackTarget: SnapNode | null = null;
 
   for (const cand of candidates) {
     if (cand.mNode.kind === 'connection' && cand.tNode.kind === 'connection') {
+      if (!fallbackSource) {
+        fallbackSource = cand.mNode;
+        fallbackTarget = cand.tNode;
+      }
       const dx = cand.tNode.x - cand.mNode.x;
       const dy = cand.tNode.y - cand.mNode.y;
       let hasCollision = false;
@@ -577,6 +583,12 @@ export function findClosestEndpointSnapPair(
     bestSource = cand.mNode;
     bestTarget = cand.tNode;
     break;
+  }
+
+  // 與 computeBlockPlacement 保持一致：無碰撞候選優先；若所有合法公母／導引候選皆穿過外框（如閥箱／圓筒內部接點），回退吸附最近合法點
+  if ((!bestSource || !bestTarget) && fallbackSource && fallbackTarget) {
+    bestSource = fallbackSource;
+    bestTarget = fallbackTarget;
   }
 
   // 次優先：當未命中點對點吸附時，允許「母（female）」接續點吸附於繪圖線段（draw_line）與直管段上滑動、佇點
@@ -638,7 +650,20 @@ export function findClosestEndpointSnapPair(
         }
         lineCandidates.sort((a, b) => a.dist - b.dist);
 
+        let fallbackLineSource: SnapNode | null = null;
+        let fallbackLineTarget: SnapNode | null = null;
         for (const cand of lineCandidates) {
+          const candidateTarget: SnapNode = {
+            x: cand.proj.x,
+            y: cand.proj.y,
+            kind: 'endpoint',
+            elId: cand.elId,
+            onLine: true,
+          };
+          if (!fallbackLineSource) {
+            fallbackLineSource = cand.mNode;
+            fallbackLineTarget = candidateTarget;
+          }
           const dx = cand.proj.x - cand.mNode.x;
           const dy = cand.proj.y - cand.mNode.y;
           let hasCollision = false;
@@ -668,14 +693,12 @@ export function findClosestEndpointSnapPair(
           if (hasCollision) continue;
 
           bestSource = cand.mNode;
-          bestTarget = {
-            x: cand.proj.x,
-            y: cand.proj.y,
-            kind: 'endpoint',
-            elId: cand.elId,
-            onLine: true,
-          };
+          bestTarget = candidateTarget;
           break;
+        }
+        if ((!bestSource || !bestTarget) && fallbackLineSource && fallbackLineTarget) {
+          bestSource = fallbackLineSource;
+          bestTarget = fallbackLineTarget;
         }
       }
     }

@@ -987,4 +987,85 @@ describe('connectionPolarity', () => {
     expect(resEnd.targetNode?.x).toBeCloseTo(-100, 2);
     expect(resEnd.targetNode?.y).toBeCloseTo(0, 2);
   });
+
+  it('接續點位於圖塊外框內部（如圓筒／閥箱頂部中央）時，吸附後移開再拖回仍可透過保底機制重新吸附', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    // 模擬閥箱／圓筒：外框頂緣在 y=-14，母接續點位於外框內部中央 (0, 0)，導引朝上 (-90°)
+    const valveBoxBlock: CustomBlockRecord = {
+      id: 'blk_valve_box_inner_cp',
+      name: '閥箱圓筒',
+      category: 'PE',
+      svgTemplate:
+        '<rect x="-18" y="-14" width="36" height="44" fill="none" stroke="#94a3b8" stroke-width="1.5" />' +
+        '<circle cx="0" cy="0" r="3" fill="none" stroke="#ea580c" stroke-width="1.5" />',
+      connectionPoints: [{ id: 'cp_top', x: 0, y: 0, gender: 'female', guideAngle: -90 }],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    // 垂直虛線管段：底部公點在 (0, 25)，導引朝下 (+90°)；接到 (0, 0) 時線段必穿過 y=-14 頂框
+    const vertPipeBlock: CustomBlockRecord = {
+      id: 'blk_vert_drop_pipe',
+      name: '垂直引線管段',
+      category: 'PE',
+      svgTemplate: '<line x1="0" y1="-25" x2="0" y2="25" stroke="#a16207" stroke-width="2.2" />',
+      connectionPoints: [{ id: 'cp_bottom', x: 0, y: 25, gender: 'male', guideAngle: 90 }],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const base: Omit<CanvasElement, 'id' | 'defId' | 'x' | 'y'> = {
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 1,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+
+    const boxEl: CanvasElement = { ...base, id: 'el_box', defId: valveBoxBlock.id, x: 0, y: 0 };
+
+    // 1. 初次點擊放置（computeBlockPlacement）可正常吸附於 (0, 0) → 管中心落於 (0, -25)
+    const initialPlacement = computeBlockPlacement({
+      defId: vertPipeBlock.id,
+      elements: [boxEl],
+      connections: [],
+      selectedIds: [boxEl.id],
+      safeViewport: {
+        center: { x: 0, y: 0 },
+        bounds: { minX: -200, maxX: 200, minY: -200, maxY: 200 },
+      },
+      scaleCtx,
+      customBlocks: [valveBoxBlock, vertPipeBlock],
+    });
+    expect(initialPlacement.rule).toBe('C_SNAP_CHAIN');
+    expect(initialPlacement.y).toBeCloseTo(-25, 2);
+
+    // 2. 移開後再拖回靠近 (0, 0)（底端在 (3, -6)，距目標點約 6.7px < snapRadius=20）
+    //    雖線段穿過頂緣 y=-14，findClosestEndpointSnapPair 仍透過保底機制精準吸回 (0, 0)
+    const draggedPipe: CanvasElement = {
+      ...base,
+      id: 'el_pipe',
+      defId: vertPipeBlock.id,
+      x: 3,
+      y: -31,
+    };
+    const resnap = findClosestEndpointSnapPair(
+      [draggedPipe],
+      [boxEl, draggedPipe],
+      1,
+      true,
+      scaleCtx,
+      [valveBoxBlock, vertPipeBlock],
+      {},
+      { snapRadiusPx: 20, enforceSixWayGuides: true }
+    );
+    expect(resnap.sourceNode?.cpId).toBe('cp_bottom');
+    expect(resnap.targetNode?.cpId).toBe('cp_top');
+    expect(draggedPipe.x + resnap.dx).toBeCloseTo(0, 2);
+    expect(draggedPipe.y + resnap.dy).toBeCloseTo(-25, 2);
+  });
 });

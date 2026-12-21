@@ -18,7 +18,6 @@ import { buildFillContoursPathD, getFillPatternLabel } from '../../engine/region
 import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
   areElementGuidesAllValidSixWay,
-  buildEffectiveConnectionsForTopology,
   buildLiveGeometricConnections,
   collectDownstreamElementsBFS,
   findTransformPivotForElement,
@@ -1583,15 +1582,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta, defaultExtra);
     if (!previewEl) return;
 
-    const effectiveConns = buildEffectiveConnectionsForTopology(
-      st.elements,
-      st.connections,
-      cBlocks,
-      bMeta,
-      sc
-    );
+    const liveConns = buildLiveGeometricConnections(st.elements, cBlocks, bMeta, sc);
     const occupiedCpKeys = new Set<string>();
-    for (const edge of effectiveConns) {
+    for (const edge of liveConns) {
       occupiedCpKeys.add(`${edge.fromElId}::${edge.fromCpId}`);
       occupiedCpKeys.add(`${edge.toElId}::${edge.toCpId}`);
     }
@@ -1670,15 +1663,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const defaultExtra = libState.getBlockEffectiveDefaults(defId);
     const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta, defaultExtra)!;
 
-    const effectiveConns = buildEffectiveConnectionsForTopology(
-      st.elements,
-      st.connections,
-      cBlocks,
-      bMeta,
-      sc
-    );
+    const liveConns = buildLiveGeometricConnections(st.elements, cBlocks, bMeta, sc);
     const occupiedCpKeys = new Set<string>();
-    for (const edge of effectiveConns) {
+    for (const edge of liveConns) {
       occupiedCpKeys.add(`${edge.fromElId}::${edge.fromCpId}`);
       occupiedCpKeys.add(`${edge.toElId}::${edge.toCpId}`);
     }
@@ -3783,8 +3770,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         liveConns
       );
       const excludeSnapIds = new Set<string>([el.id, ...movingDownstreamIds]);
+      const stationaryEls = st.elements.filter((item) => !excludeSnapIds.has(item.id));
+      const stationaryConns = buildLiveGeometricConnections(
+        stationaryEls,
+        cBlocks,
+        bMeta,
+        sc,
+        2.5
+      );
       const occupiedCpKeys = new Set<string>();
-      for (const edge of liveConns) {
+      for (const edge of stationaryConns) {
         occupiedCpKeys.add(`${edge.fromElId}::${edge.fromCpId}`);
         occupiedCpKeys.add(`${edge.toElId}::${edge.toCpId}`);
       }
