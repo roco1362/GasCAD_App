@@ -1,3 +1,11 @@
+import {
+  getMatrixEffectiveScale,
+  IDENTITY_MATRIX,
+  multiplyMatrix,
+  parseSvgTransformToMatrix,
+  type Matrix2D,
+} from './pipeAxialStretch';
+
 export type ElementColorRole = 'NEW' | 'EXISTING' | 'OTHER';
 
 const NAMED_COLORS: Record<string, string> = {
@@ -176,56 +184,187 @@ export function applyColorOverrideToSvg(svg: string, overrideColor: string): str
   });
 }
 
+const SVG_TAG_WALK_RE = /<(\/?)(g|svg|a|line|path|rect|circle|ellipse|polygon|polyline|text|tspan)\b([^>]*?)(\/?)>/gi;
+
+function getTransformAttrValue(attrs: string): string | null {
+  const m = /\btransform\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+  return m ? (m[1] ?? m[2] ?? '').trim() : null;
+}
+
+function setStrokeWidthOnAttrs(attrs: string, formattedWidth: string): string {
+  const swAttrRe = /(\bstroke-width\s*=\s*)(?:"[^"]*"|'[^']*')/i;
+  if (swAttrRe.test(attrs)) {
+    return attrs.replace(swAttrRe, `$1"${formattedWidth}"`);
+  }
+  const styleRe = /(\bstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
+  const styleMatch = styleRe.exec(attrs);
+  const styleStr = styleMatch ? (styleMatch[2] ?? styleMatch[3] ?? '') : '';
+  const propRe = /((?:^|;)\s*stroke-width\s*:\s*)([^;]+)/i;
+  if (styleMatch && propRe.test(styleStr)) {
+    return attrs.replace(
+      styleRe,
+      (_sFull, prefix: string, dq: string | undefined, sq: string | undefined) => {
+        const inner = dq ?? sq ?? '';
+        return `${prefix}"${inner.replace(propRe, `$1${formattedWidth}`)}"`;
+      }
+    );
+  }
+  const spacer = attrs.length > 0 && !/\s$/.test(attrs) ? ' ' : '';
+  return `${attrs}${spacer}stroke-width="${formattedWidth}"`;
+}
+
+function scaleStrokeWidthOnAttrs(
+  attrs: string,
+  scale: number,
+  addDefaultIfMissing: boolean
+): string {
+  const swAttrRe = /(\bstroke-width\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
+  const swAttrMatch = swAttrRe.exec(attrs);
+  if (swAttrMatch) {
+    const rawVal = swAttrMatch[2] ?? swAttrMatch[3] ?? '';
+    const num = parseFloat(rawVal);
+    if (Number.isFinite(num) && num > 0) {
+      const compensated = String(Number((num / scale).toFixed(3)));
+      const unitSuffix = rawVal.trim().endsWith('px') ? 'px' : '';
+      return attrs.replace(swAttrRe, `$1"${compensated}${unitSuffix}"`);
+    }
+    return attrs;
+  }
+
+  const styleRe = /(\bstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
+  const styleMatch = styleRe.exec(attrs);
+  const styleStr = styleMatch ? (styleMatch[2] ?? styleMatch[3] ?? '') : '';
+  const propRe = /((?:^|;)\s*stroke-width\s*:\s*)([^;]+)/i;
+  const propMatch = styleMatch ? propRe.exec(styleStr) : null;
+  if (styleMatch && propMatch) {
+    const rawVal = propMatch[2].trim();
+    const num = parseFloat(rawVal);
+    if (Number.isFinite(num) && num > 0) {
+      const compensated = String(Number((num / scale).toFixed(3)));
+      const unitSuffix = rawVal.endsWith('px') ? 'px' : '';
+      return attrs.replace(
+        styleRe,
+        (_sFull, prefix: string, dq: string | undefined, sq: string | undefined) => {
+          const inner = dq ?? sq ?? '';
+          return `${prefix}"${inner.replace(propRe, `$1${compensated}${unitSuffix}`)}"`;
+        }
+      );
+    }
+    return attrs;
+  }
+
+  if (addDefaultIfMissing) {
+    const compensated = String(Number((1 / scale).toFixed(3)));
+    const spacer = attrs.length > 0 && !/\s$/.test(attrs) ? ' ' : '';
+    return `${attrs}${spacer}stroke-width="${compensated}"`;
+  }
+
+  return attrs;
+}
+
 /**
  * 將圖塊內所有具可見線條（非 transparent / none）之幾何圖元統一覆寫為指定線粗（stroke-width）：
- * - 嚴格略過 stroke="transparent" / stroke="none" 的隱形點擊命中區，確保選取與拖移手感不受影響
- * - 略過 <text> / <tspan> 文字節點，避免意外替文字加上描邊
+ * - 自動追蹤外層 `<g transform="... scale(...)">` 累積縮放倍率，寫入 `overrideWidth / inheritedScale`，確保曾縮放烘焙的自訂圖塊視覺線粗與一般線段完全一致
+ * - 支援從父層 `<g stroke="...">` 繼承顏色的子圖元，並嚴格略過 `stroke="transparent"` / `stroke="none"` 隱形命中區
+ * - 略過 `<text>` / `<tspan>` 文字節點，避免意外替文字加上描邊
  */
 export function applyStrokeWidthOverrideToSvg(svg: string, overrideWidth: number): string {
   if (!svg || !Number.isFinite(overrideWidth) || overrideWidth <= 0) return svg;
-  const formattedWidth = String(Number(overrideWidth.toFixed(3)));
 
-  return svg.replace(SVG_GRAPHIC_TAG_RE, (_full, rawTag: string, attrs: string, selfClose: string) => {
-    const tag = rawTag.toLowerCase();
-    if (tag === 'text' || tag === 'tspan') {
-      return `<${rawTag}${attrs}${selfClose}>`;
-    }
+  interface OverrideFrame {
+    tag: string;
+    matrix: Matrix2D;
+    inheritedStrokeVisible: boolean | null;
+    inheritedSwScale: number | null;
+  }
 
-    const strokeVal = getSvgAttrValue(attrs, 'stroke');
-    if (tag === 'g') {
-      const hasSwAttr = /\bstroke-width\s*=|\bstroke-width\s*:/i.test(attrs);
-      if (isIgnoredCssColor(strokeVal) && !hasSwAttr) {
-        return `<${rawTag}${attrs}${selfClose}>`;
-      }
-    } else if (isIgnoredCssColor(strokeVal)) {
-      return `<${rawTag}${attrs}${selfClose}>`;
-    }
+  const stack: OverrideFrame[] = [];
+  const topFrame = (): OverrideFrame | null => (stack.length > 0 ? stack[stack.length - 1] : null);
 
-    let nextAttrs = attrs;
-    const swAttrRe = /(\bstroke-width\s*=\s*)(?:"[^"]*"|'[^']*')/i;
-    if (swAttrRe.test(nextAttrs)) {
-      nextAttrs = nextAttrs.replace(swAttrRe, `$1"${formattedWidth}"`);
-    } else {
-      const styleRe = /(\bstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
-      const styleMatch = styleRe.exec(nextAttrs);
-      const styleStr = styleMatch ? (styleMatch[2] ?? styleMatch[3] ?? '') : '';
-      const propRe = /((?:^|;)\s*stroke-width\s*:\s*)([^;]+)/i;
-      if (styleMatch && propRe.test(styleStr)) {
-        nextAttrs = nextAttrs.replace(
-          styleRe,
-          (_sFull, prefix: string, dq: string | undefined, sq: string | undefined) => {
-            const inner = dq ?? sq ?? '';
-            return `${prefix}"${inner.replace(propRe, `$1${formattedWidth}`)}"`;
+  return svg.replace(
+    SVG_TAG_WALK_RE,
+    (full, closingSlash: string, rawTag: string, attrs: string, selfClose: string) => {
+      const tag = rawTag.toLowerCase();
+
+      if (closingSlash) {
+        for (let idx = stack.length - 1; idx >= 0; idx -= 1) {
+          if (stack[idx].tag === tag) {
+            stack.length = idx;
+            break;
           }
-        );
-      } else {
-        const spacer = nextAttrs.length > 0 && !/\s$/.test(nextAttrs) ? ' ' : '';
-        nextAttrs = `${nextAttrs}${spacer}stroke-width="${formattedWidth}"`;
+        }
+        return full;
       }
-    }
 
-    return `<${rawTag}${nextAttrs}${selfClose}>`;
-  });
+      const parent = topFrame();
+      const parentMatrix = parent ? parent.matrix : IDENTITY_MATRIX;
+      const ownTransform = getTransformAttrValue(attrs);
+      const totalMatrix = ownTransform
+        ? multiplyMatrix(parentMatrix, parseSvgTransformToMatrix(ownTransform))
+        : parentMatrix;
+      const effectiveScale = getMatrixEffectiveScale(totalMatrix);
+      const formattedWidth = String(Number((overrideWidth / effectiveScale).toFixed(3)));
+
+      const strokeVal = getSvgAttrValue(attrs, 'stroke');
+      const hasExplicitStroke = strokeVal !== null;
+      const explicitVisibleStroke = hasExplicitStroke && !isIgnoredCssColor(strokeVal);
+      const explicitHiddenStroke = hasExplicitStroke && isIgnoredCssColor(strokeVal);
+      const hasSwAttr = /\bstroke-width\s*=|\bstroke-width\s*:/i.test(attrs);
+      const parentStrokeVisible = parent ? parent.inheritedStrokeVisible : null;
+      const parentSwScale = parent ? parent.inheritedSwScale : null;
+
+      if (tag === 'g' || tag === 'svg' || tag === 'a') {
+        const nextStrokeVisible = explicitVisibleStroke
+          ? true
+          : explicitHiddenStroke
+            ? false
+            : parentStrokeVisible;
+        let nextAttrs = attrs;
+        let nextSwScale = parentSwScale;
+
+        if (tag === 'g' && (explicitVisibleStroke || (hasSwAttr && !explicitHiddenStroke))) {
+          nextAttrs = setStrokeWidthOnAttrs(attrs, formattedWidth);
+          nextSwScale = effectiveScale;
+        }
+
+        if (!selfClose) {
+          stack.push({
+            tag,
+            matrix: totalMatrix,
+            inheritedStrokeVisible: nextStrokeVisible,
+            inheritedSwScale: nextSwScale,
+          });
+        }
+        return `<${rawTag}${nextAttrs}${selfClose}>`;
+      }
+
+      if (tag === 'text' || tag === 'tspan') {
+        return full;
+      }
+
+      if (explicitHiddenStroke) {
+        return full;
+      }
+
+      const isInheritedVisible = !hasExplicitStroke && parentStrokeVisible === true;
+      if (!explicitVisibleStroke && !isInheritedVisible) {
+        return full;
+      }
+
+      // 若子圖元僅繼承父層 <g> 的 stroke 且未覆寫 stroke-width，且有效縮放與父層寫入線粗時相同，直接沿用父層線粗即可
+      if (
+        isInheritedVisible &&
+        !hasSwAttr &&
+        parentSwScale !== null &&
+        Math.abs(effectiveScale - parentSwScale) < 1e-4
+      ) {
+        return full;
+      }
+
+      const nextAttrs = setStrokeWidthOnAttrs(attrs, formattedWidth);
+      return `<${rawTag}${nextAttrs}${selfClose}>`;
+    }
+  );
 }
 
 /**
@@ -237,67 +376,85 @@ export function applyStrokeWidthScaleCompensation(svg: string, scale: number): s
     return svg;
   }
 
-  return svg.replace(SVG_GRAPHIC_TAG_RE, (_full, rawTag: string, attrs: string, selfClose: string) => {
-    const tag = rawTag.toLowerCase();
-    if (tag === 'text' || tag === 'tspan') {
-      return `<${rawTag}${attrs}${selfClose}>`;
-    }
+  interface CompFrame {
+    tag: string;
+    inheritedStrokeVisible: boolean | null;
+    inheritedHasSw: boolean;
+  }
 
-    const strokeVal = getSvgAttrValue(attrs, 'stroke');
-    if (tag === 'g') {
-      const hasSwAttr = /\bstroke-width\s*=|\bstroke-width\s*:/i.test(attrs);
-      if (isIgnoredCssColor(strokeVal) && !hasSwAttr) {
-        return `<${rawTag}${attrs}${selfClose}>`;
-      }
-    } else if (isIgnoredCssColor(strokeVal)) {
-      return `<${rawTag}${attrs}${selfClose}>`;
-    }
+  const stack: CompFrame[] = [];
+  const topFrame = (): CompFrame | null => (stack.length > 0 ? stack[stack.length - 1] : null);
 
-    let nextAttrs = attrs;
-    const swAttrRe = /(\bstroke-width\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
-    const swAttrMatch = swAttrRe.exec(nextAttrs);
-    if (swAttrMatch) {
-      const rawVal = swAttrMatch[2] ?? swAttrMatch[3] ?? '';
-      const num = parseFloat(rawVal);
-      if (Number.isFinite(num) && num > 0) {
-        const compensated = String(Number((num / scale).toFixed(3)));
-        const unitSuffix = rawVal.trim().endsWith('px') ? 'px' : '';
-        nextAttrs = nextAttrs.replace(swAttrRe, `$1"${compensated}${unitSuffix}"`);
-      }
-      return `<${rawTag}${nextAttrs}${selfClose}>`;
-    }
+  return svg.replace(
+    SVG_TAG_WALK_RE,
+    (full, closingSlash: string, rawTag: string, attrs: string, selfClose: string) => {
+      const tag = rawTag.toLowerCase();
 
-    const styleRe = /(\bstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
-    const styleMatch = styleRe.exec(nextAttrs);
-    const styleStr = styleMatch ? (styleMatch[2] ?? styleMatch[3] ?? '') : '';
-    const propRe = /((?:^|;)\s*stroke-width\s*:\s*)([^;]+)/i;
-    const propMatch = styleMatch ? propRe.exec(styleStr) : null;
-    if (styleMatch && propMatch) {
-      const rawVal = propMatch[2].trim();
-      const num = parseFloat(rawVal);
-      if (Number.isFinite(num) && num > 0) {
-        const compensated = String(Number((num / scale).toFixed(3)));
-        const unitSuffix = rawVal.endsWith('px') ? 'px' : '';
-        nextAttrs = nextAttrs.replace(
-          styleRe,
-          (_sFull, prefix: string, dq: string | undefined, sq: string | undefined) => {
-            const inner = dq ?? sq ?? '';
-            return `${prefix}"${inner.replace(propRe, `$1${compensated}${unitSuffix}`)}"`;
+      if (closingSlash) {
+        for (let idx = stack.length - 1; idx >= 0; idx -= 1) {
+          if (stack[idx].tag === tag) {
+            stack.length = idx;
+            break;
           }
-        );
+        }
+        return full;
       }
+
+      const parent = topFrame();
+      const strokeVal = getSvgAttrValue(attrs, 'stroke');
+      const hasExplicitStroke = strokeVal !== null;
+      const explicitVisibleStroke = hasExplicitStroke && !isIgnoredCssColor(strokeVal);
+      const explicitHiddenStroke = hasExplicitStroke && isIgnoredCssColor(strokeVal);
+      const hasSwAttr = /\bstroke-width\s*=|\bstroke-width\s*:/i.test(attrs);
+      const parentStrokeVisible = parent ? parent.inheritedStrokeVisible : null;
+      const parentHasSw = parent ? parent.inheritedHasSw : false;
+
+      if (tag === 'g' || tag === 'svg' || tag === 'a') {
+        const nextStrokeVisible = explicitVisibleStroke
+          ? true
+          : explicitHiddenStroke
+            ? false
+            : parentStrokeVisible;
+        let nextAttrs = attrs;
+        let nextHasSw = parentHasSw;
+
+        if (tag === 'g' && (explicitVisibleStroke || (hasSwAttr && !explicitHiddenStroke))) {
+          nextAttrs = scaleStrokeWidthOnAttrs(attrs, scale, explicitVisibleStroke && !hasSwAttr);
+          nextHasSw = true;
+        }
+
+        if (!selfClose) {
+          stack.push({
+            tag,
+            inheritedStrokeVisible: nextStrokeVisible,
+            inheritedHasSw: nextHasSw,
+          });
+        }
+        return `<${rawTag}${nextAttrs}${selfClose}>`;
+      }
+
+      if (tag === 'text' || tag === 'tspan') {
+        return full;
+      }
+
+      if (explicitHiddenStroke) {
+        return full;
+      }
+
+      const isInheritedVisible = !hasExplicitStroke && parentStrokeVisible === true;
+      if (!explicitVisibleStroke && !isInheritedVisible) {
+        return full;
+      }
+
+      const addDefault = explicitVisibleStroke && !hasSwAttr && !parentHasSw;
+      if (!hasSwAttr && !addDefault) {
+        return full;
+      }
+
+      const nextAttrs = scaleStrokeWidthOnAttrs(attrs, scale, addDefault);
       return `<${rawTag}${nextAttrs}${selfClose}>`;
     }
-
-    // 具明確可見 stroke 但未顯式指定 stroke-width 的圖元（SVG 預設 1）
-    if (tag !== 'g' && strokeVal && !isIgnoredCssColor(strokeVal)) {
-      const compensated = String(Number((1 / scale).toFixed(3)));
-      const spacer = nextAttrs.length > 0 && !/\s$/.test(nextAttrs) ? ' ' : '';
-      nextAttrs = `${nextAttrs}${spacer}stroke-width="${compensated}"`;
-    }
-
-    return `<${rawTag}${nextAttrs}${selfClose}>`;
-  });
+  );
 }
 
 /**

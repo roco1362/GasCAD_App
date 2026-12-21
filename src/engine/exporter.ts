@@ -83,7 +83,6 @@ export function buildStandaloneSvgString(
 <svg xmlns="http://www.w3.org/2000/svg" ${mmAttr} viewBox="${minX.toFixed(2)} ${minY.toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)}">
   <style>
     text { font-family: 'Noto Sans TC', 'Microsoft JhengHei', 'Inter', sans-serif; }
-    .pipe-axial-stretch, .pipe-axial-stretch * { vector-effect: non-scaling-stroke; }
   </style>
   <rect x="${minX.toFixed(2)}" y="${minY.toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}" fill="#ffffff" />
   ${body}
