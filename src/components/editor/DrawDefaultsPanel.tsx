@@ -11,21 +11,17 @@ import {
   resolveTextFontFamily,
   sanitizeStrokeDashArray,
   STROKE_WIDTH_OPTIONS,
+  TEXT_COLOR_SWATCHES,
   TEXT_FONT_OPTIONS,
   TEXT_FONT_WEIGHT_OPTIONS,
 } from '../../constants/canvas';
 import { getPolygonLocalVertices } from '../../engine/polygon';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUiStore } from '../../store/useUiStore';
-
-const TEXT_COLOR_SWATCHES = [
-  { hex: '#0f172a', label: '黑色（預設）' },
-  { hex: '#334155', label: '深灰' },
-  { hex: '#dc2626', label: '紅色' },
-  { hex: '#1d4ed8', label: '藍色' },
-  { hex: '#16a34a', label: '綠色' },
-  { hex: '#d97706', label: '橘黃' },
-];
+import {
+  FavoriteColorQueue,
+  useCommittedColorPicker,
+} from '../common/FavoriteColorQueue';
 
 interface DrawDefaultsPanelProps {
   open: boolean;
@@ -71,6 +67,9 @@ export function DrawDefaultsPanel({
   const setDefaultDimUnit = useEditorStore((s) => s.setDefaultDimUnit);
   const resetDrawDefaults = useEditorStore((s) => s.resetDrawDefaults);
   const showToast = useUiStore((s) => s.showToast);
+
+  const drawColorCommit = useCommittedColorPicker();
+  const textColorCommit = useCommittedColorPicker();
 
   if (!open) return null;
 
@@ -235,12 +234,24 @@ export function DrawDefaultsPanel({
                 <input
                   type="color"
                   value={drawColor}
-                  onChange={(e) => setDrawColor(e.target.value)}
+                  onChange={(e) => {
+                    const nextHex = e.target.value;
+                    setDrawColor(nextHex);
+                    drawColorCommit.scheduleCommit(nextHex);
+                  }}
+                  onBlur={() => drawColorCommit.flushCommit()}
                   className="w-3.5 h-3.5 border-0 p-0 bg-transparent cursor-pointer"
                 />
                 <span>自訂</span>
               </label>
             </div>
+            <FavoriteColorQueue
+              compact
+              showWhenEmpty
+              activeColor={drawColor}
+              onSelect={(hex) => setDrawColor(hex)}
+              className="pt-1"
+            />
           </div>
 
           {/* 2. 預設線條粗細 */}
@@ -449,12 +460,24 @@ export function DrawDefaultsPanel({
                 <input
                   type="color"
                   value={defaultTextColor}
-                  onChange={(e) => setDefaultTextColor(e.target.value)}
+                  onChange={(e) => {
+                    const nextHex = e.target.value;
+                    setDefaultTextColor(nextHex);
+                    textColorCommit.scheduleCommit(nextHex);
+                  }}
+                  onBlur={() => textColorCommit.flushCommit()}
                   className="w-3.5 h-3.5 border-0 p-0 bg-transparent cursor-pointer"
                 />
                 <span>自訂</span>
               </label>
             </div>
+            <FavoriteColorQueue
+              compact
+              showWhenEmpty
+              activeColor={defaultTextColor}
+              onSelect={(hex) => setDefaultTextColor(hex)}
+              className="pt-1"
+            />
           </div>
 
           {/* 7. 預設字體大小 */}

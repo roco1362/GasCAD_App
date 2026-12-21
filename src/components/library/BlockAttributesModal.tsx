@@ -32,6 +32,10 @@ import {
   useLibraryStore,
 } from '../../store/useLibraryStore';
 import type { BlockMeasureMode, LibraryCategoryId } from '../../types/block';
+import {
+  FavoriteColorQueue,
+  useCommittedColorPicker,
+} from '../common/FavoriteColorQueue';
 
 const BLOCK_FONT_SIZE_OPTIONS = [10, 12.5, 16, 20];
 
@@ -411,6 +415,7 @@ export function BlockObjectAttributesForm({
   const updateBlockGroupBaseAttributes = useLibraryStore((s) => s.updateBlockGroupBaseAttributes);
   const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
   const setDefaultDimUnit = useEditorStore((s) => s.setDefaultDimUnit);
+  const defaultColorCommit = useCommittedColorPicker();
 
   const ownerGroup = useMemo(
     () => (groupId ? blockGroups.find((g) => g.id === groupId) || null : null),
@@ -639,11 +644,26 @@ export function BlockObjectAttributesForm({
           <input
             type="color"
             value={activeColor || '#dc2626'}
-            onChange={(e) => persistObjectPatch({ defaultColor: e.target.value })}
+            onChange={(e) => {
+              const nextHex = e.target.value;
+              persistObjectPatch({ defaultColor: nextHex });
+              defaultColorCommit.scheduleCommit(nextHex);
+            }}
+            onBlur={() => defaultColorCommit.flushCommit()}
             aria-label="自訂預設顏色"
             className="w-6 h-6 rounded-full border border-slate-300 cursor-pointer overflow-hidden p-0 bg-transparent"
           />
         </div>
+        <FavoriteColorQueue
+          compact
+          showWhenEmpty
+          activeColor={activeColor}
+          onSelect={(hex) => {
+            persistObjectPatch({ defaultColor: hex });
+            onSaved?.('已儲存預設顏色');
+          }}
+          className="pt-1 border-t border-slate-200/70"
+        />
       </div>
 
       {/* 預設管長（僅可伸縮管段顯示） */}
@@ -725,6 +745,7 @@ export function BlockTextAttributesForm({
   const blockMetadata = useLibraryStore((s) => s.blockMetadata);
   const updateBlockMetadata = useLibraryStore((s) => s.updateBlockMetadata);
   const updateBlockGroupBaseAttributes = useLibraryStore((s) => s.updateBlockGroupBaseAttributes);
+  const defaultLabelColorCommit = useCommittedColorPicker();
 
   const ownerGroup = useMemo(
     () => (groupId ? blockGroups.find((g) => g.id === groupId) || null : null),
@@ -1041,11 +1062,26 @@ export function BlockTextAttributesForm({
           <input
             type="color"
             value={activeLabelColor || meta?.defaultColor || resolvedBlock?.defaultColor || '#1e293b'}
-            onChange={(e) => persistTextPatch({ defaultLabelColor: e.target.value })}
+            onChange={(e) => {
+              const nextHex = e.target.value;
+              persistTextPatch({ defaultLabelColor: nextHex });
+              defaultLabelColorCommit.scheduleCommit(nextHex);
+            }}
+            onBlur={() => defaultLabelColorCommit.flushCommit()}
             aria-label="自訂預設文字顏色"
             className="w-6 h-6 rounded-full border border-slate-300 cursor-pointer overflow-hidden p-0 bg-transparent"
           />
         </div>
+        <FavoriteColorQueue
+          compact
+          showWhenEmpty
+          activeColor={activeLabelColor}
+          onSelect={(hex) => {
+            persistTextPatch({ defaultLabelColor: hex });
+            onSaved?.('已儲存預設文字顏色');
+          }}
+          className="pt-1 border-t border-slate-200/70"
+        />
         {!activeLabelColor && (
           <div className="text-[10px] text-slate-400">未指定（自動跟隨圖塊線條顏色）</div>
         )}

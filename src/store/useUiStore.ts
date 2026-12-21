@@ -6,6 +6,15 @@ import {
   type DeviceMode,
 } from '../constants/deviceProfiles';
 import type { StorageStatusInfo } from '../services/storage/persistence';
+import {
+  clearRecentColors,
+  loadFavoriteColorsState,
+  recordRecentColor,
+  removeFavoriteColor,
+  saveFavoriteColorsState,
+  togglePinColor,
+  type FavoriteColorsState,
+} from '../utils/favoriteColors';
 
 export type ActiveView = 'gallery' | 'editor';
 
@@ -129,6 +138,8 @@ interface UiState {
   isFullscreen: boolean;
   /** 是否正於畫布上拖曳移動圖塊或拉動手把（拖曳期間自動隱藏浮動功能列） */
   isCanvasDraggingElement: boolean;
+  /** 全站共用的常用色佇列（已釘選＋最近使用，持久化於 localStorage） */
+  favoriteColors: FavoriteColorsState;
 
   setActiveView: (view: ActiveView) => void;
   showToast: (msg: string) => void;
@@ -159,6 +170,10 @@ interface UiState {
   setFullscreen: (fullscreen: boolean) => void;
   toggleFullscreen: () => void;
   setCanvasDraggingElement: (dragging: boolean) => void;
+  recordFavoriteColor: (hex: string) => void;
+  togglePinFavoriteColor: (hex: string) => void;
+  removeFavoriteColor: (hex: string) => void;
+  clearRecentFavoriteColors: () => void;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -183,6 +198,7 @@ export const useUiStore = create<UiState>((set) => ({
   libraryPanelOpen: initialPanelPrefs.libraryPanelOpen,
   isFullscreen: false,
   isCanvasDraggingElement: false,
+  favoriteColors: loadFavoriteColorsState(),
 
   setActiveView: (view) => set({ activeView: view }),
 
@@ -288,4 +304,32 @@ export const useUiStore = create<UiState>((set) => ({
   toggleFullscreen: () => set((s) => ({ isFullscreen: !s.isFullscreen })),
   setCanvasDraggingElement: (isCanvasDraggingElement) =>
     set((s) => (s.isCanvasDraggingElement === isCanvasDraggingElement ? s : { isCanvasDraggingElement })),
+  recordFavoriteColor: (hex) =>
+    set((s) => {
+      const next = recordRecentColor(s.favoriteColors, hex);
+      if (next === s.favoriteColors) return s;
+      saveFavoriteColorsState(next);
+      return { favoriteColors: next };
+    }),
+  togglePinFavoriteColor: (hex) =>
+    set((s) => {
+      const next = togglePinColor(s.favoriteColors, hex);
+      if (next === s.favoriteColors) return s;
+      saveFavoriteColorsState(next);
+      return { favoriteColors: next };
+    }),
+  removeFavoriteColor: (hex) =>
+    set((s) => {
+      const next = removeFavoriteColor(s.favoriteColors, hex);
+      if (next === s.favoriteColors) return s;
+      saveFavoriteColorsState(next);
+      return { favoriteColors: next };
+    }),
+  clearRecentFavoriteColors: () =>
+    set((s) => {
+      const next = clearRecentColors(s.favoriteColors);
+      if (next === s.favoriteColors) return s;
+      saveFavoriteColorsState(next);
+      return { favoriteColors: next };
+    }),
 }));

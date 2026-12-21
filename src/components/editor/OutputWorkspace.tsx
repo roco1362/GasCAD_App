@@ -37,6 +37,7 @@ import {
   OUTPUT_PAPER_SIZES,
   PX_PER_CM,
   resolveTextFontFamily,
+  TEXT_COLOR_SWATCHES,
   TEXT_DEFAULT_COLOR,
   TEXT_FONT_OPTIONS,
   TEXT_FONT_WEIGHT_OPTIONS,
@@ -88,7 +89,13 @@ import type {
   OutputMaskRect,
   OutputPaperSize,
 } from '../../types/project';
+import { formatHexDisplay, normalizeHexColor } from '../../utils/favoriteColors';
 import { readMapImageFile } from '../../utils/mapImageImport';
+import {
+  FavoriteColorQueue,
+  HexColorInput,
+  useCommittedColorPicker,
+} from '../common/FavoriteColorQueue';
 
 export interface OutputWorkspaceHandle {
   fitPaperToPreview: () => void;
@@ -405,6 +412,27 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   const selectedField = useMemo(
     () => dynamicFields.find((f) => f.id === selectedFieldId) || null,
     [dynamicFields, selectedFieldId]
+  );
+
+  const fieldColorCommit = useCommittedColorPicker();
+
+  useEffect(() => {
+    fieldColorCommit.flushCommit();
+  }, [selectedFieldId, fieldColorCommit.flushCommit]);
+
+  const handleApplyColorToAllFields = useCallback(
+    (rawHex: string) => {
+      const normalized = normalizeHexColor(rawHex) || TEXT_DEFAULT_COLOR;
+      if (dynamicFields.length === 0) return;
+      fieldColorCommit.flushCommit();
+      updateOutputConfig({
+        dynamicFields: dynamicFields.map((f) => ({ ...f, color: normalized })),
+      });
+      showToast(
+        `已將顏色 ${formatHexDisplay(normalized)} 套用至全部 ${dynamicFields.length} 個欄位`
+      );
+    },
+    [dynamicFields, fieldColorCommit, updateOutputConfig, showToast]
   );
 
   const handleAddDynamicField = useCallback(() => {
@@ -2617,17 +2645,94 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                         );
                       })}
                     </div>
-
-                    <input
-                      type="color"
-                      aria-label="文字顏色"
-                      value={selectedField.color || TEXT_DEFAULT_COLOR}
-                      onChange={(e) =>
-                        upsertOutputDynamicField({ ...selectedField, color: e.target.value })
-                      }
-                      className="w-6 h-6 rounded border border-slate-300 cursor-pointer shrink-0"
-                    />
                   </div>
+
+                  {/* 文字顏色：預設色票＋自訂調色盤＋HEX 色碼＋常用色佇列＋一鍵套用全部欄位 */}
+                  {(() => {
+                    const activeFieldColor =
+                      normalizeHexColor(selectedField.color) || TEXT_DEFAULT_COLOR;
+                    return (
+                      <div className="space-y-1.5 rounded-lg border border-slate-200/80 bg-white/90 p-2">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[10.5px] font-semibold text-slate-600">
+                            文字顏色
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <HexColorInput
+                              value={activeFieldColor}
+                              ariaLabel="文字色碼"
+                              onChange={(hex) =>
+                                upsertOutputDynamicField({ ...selectedField, color: hex })
+                              }
+                            />
+                            <label
+                              title="開啟自訂調色盤"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-600 cursor-pointer hover:border-blue-400 hover:text-blue-700 shrink-0"
+                            >
+                              <input
+                                type="color"
+                                aria-label="文字顏色"
+                                value={activeFieldColor}
+                                onChange={(e) => {
+                                  const nextHex = e.target.value;
+                                  upsertOutputDynamicField({ ...selectedField, color: nextHex });
+                                  fieldColorCommit.scheduleCommit(nextHex);
+                                }}
+                                onBlur={() => fieldColorCommit.flushCommit()}
+                                className="w-3.5 h-3.5 border-0 p-0 bg-transparent cursor-pointer"
+                              />
+                              <span>自訂</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {TEXT_COLOR_SWATCHES.map((sw) => {
+                            const active = activeFieldColor === sw.hex;
+                            return (
+                              <button
+                                key={sw.hex}
+                                type="button"
+                                title={sw.label}
+                                aria-label={`文字顏色：${sw.label}`}
+                                onClick={() =>
+                                  upsertOutputDynamicField({ ...selectedField, color: sw.hex })
+                                }
+                                style={{ backgroundColor: sw.hex }}
+                                className={`w-5 h-5 rounded-full transition ${
+                                  active
+                                    ? 'ring-2 ring-offset-1 ring-slate-800 scale-105'
+                                    : 'border border-black/15 opacity-90 hover:opacity-100 hover:scale-105'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
+
+                        <div className="pt-1 border-t border-slate-100">
+                          <FavoriteColorQueue
+                            activeColor={activeFieldColor}
+                            onSelect={(hex) =>
+                              upsertOutputDynamicField({ ...selectedField, color: hex })
+                            }
+                            showWhenEmpty
+                          />
+                        </div>
+
+                        {dynamicFields.length > 1 && (
+                          <div className="pt-1 border-t border-slate-100 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleApplyColorToAllFields(activeFieldColor)}
+                              className="px-2 py-0.5 rounded-md border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-[10px] font-semibold text-blue-700 transition"
+                            >
+                              套用此色至全部 {dynamicFields.length} 個欄位
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-4 gap-1">
                     {(
