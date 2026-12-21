@@ -569,6 +569,42 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
     showToast(`已建立空白資料夾「${created.name}」`);
   };
 
+  const [recentlyDuplicatedId, setRecentlyDuplicatedId] = useState<string | null>(null);
+  const duplicateHighlightTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (duplicateHighlightTimerRef.current !== null) {
+        window.clearTimeout(duplicateHighlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleDuplicateProject = useCallback(
+    (id: string) => {
+      const copy = duplicateProject(id);
+      if (!copy) {
+        showToast('已建立副本');
+        return;
+      }
+      setRecentlyDuplicatedId(copy.id);
+      if (duplicateHighlightTimerRef.current !== null) {
+        window.clearTimeout(duplicateHighlightTimerRef.current);
+      }
+      duplicateHighlightTimerRef.current = window.setTimeout(() => {
+        setRecentlyDuplicatedId((prev) => (prev === copy.id ? null : prev));
+        duplicateHighlightTimerRef.current = null;
+      }, 3000);
+      requestAnimationFrame(() => {
+        document
+          .querySelector(`[data-project-card="${copy.id}"]`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+      showToast(`已複製為「${copy.name}」`);
+    },
+    [duplicateProject, showToast]
+  );
+
   const handleDeleteProject = (id: string) => {
     const target = projects.find((p) => p.id === id);
     if (!target) return;
@@ -1089,6 +1125,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                 activeActionKey === `project:${proj.id}` ? activeAction?.anchor : null
                               }
                               isDragging={isDragging}
+                              isRecentlyDuplicated={recentlyDuplicatedId === proj.id}
                               dropEdge={dropEdge}
                               onBeginPointerPress={beginPointerPress}
                               shouldSuppressClick={shouldSuppressClick}
@@ -1097,10 +1134,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                               onOpen={onOpenProject}
                               onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
                               onMissingLocationNavigate={handleMissingLocationNavigate}
-                              onDuplicate={(id) => {
-                                const copy = duplicateProject(id);
-                                showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
-                              }}
+                              onDuplicate={handleDuplicateProject}
                               onDelete={handleDeleteProject}
                               onOpenMoveMenu={(pid, rect) =>
                                 setMoveMenu({
@@ -1428,6 +1462,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                             : null
                                         }
                                         isDragging={isDragging}
+                                        isRecentlyDuplicated={recentlyDuplicatedId === proj.id}
                                         dropEdge={dropEdge}
                                         onBeginPointerPress={beginPointerPress}
                                         shouldSuppressClick={shouldSuppressClick}
@@ -1438,10 +1473,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                         onOpen={onOpenProject}
                                         onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
                                         onMissingLocationNavigate={handleMissingLocationNavigate}
-                                        onDuplicate={(id) => {
-                                          const copy = duplicateProject(id);
-                                          showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
-                                        }}
+                                        onDuplicate={handleDuplicateProject}
                                         onDelete={handleDeleteProject}
                                         onOpenMoveMenu={(pid, rect) =>
                                           setMoveMenu({
@@ -1473,6 +1505,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                           : null
                                       }
                                       isDragging={isDragging}
+                                      isRecentlyDuplicated={recentlyDuplicatedId === proj.id}
                                       dropEdge={dropEdge}
                                       onBeginPointerPress={beginPointerPress}
                                       shouldSuppressClick={shouldSuppressClick}
@@ -1483,10 +1516,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                       onOpen={onOpenProject}
                                       onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
                                       onMissingLocationNavigate={handleMissingLocationNavigate}
-                                      onDuplicate={(id) => {
-                                        const copy = duplicateProject(id);
-                                        showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
-                                      }}
+                                      onDuplicate={handleDuplicateProject}
                                       onDelete={handleDeleteProject}
                                       onOpenMoveMenu={(pid, rect) =>
                                         setMoveMenu({
@@ -1655,6 +1685,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                     : null
                                 }
                                 isDragging={isDragging}
+                                isRecentlyDuplicated={recentlyDuplicatedId === proj.id}
                                 dropEdge={dropEdge}
                                 onBeginPointerPress={beginPointerPress}
                                 shouldSuppressClick={shouldSuppressClick}
@@ -1663,10 +1694,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                 onOpen={onOpenProject}
                                 onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
                                 onMissingLocationNavigate={handleMissingLocationNavigate}
-                                onDuplicate={(id) => {
-                                  const copy = duplicateProject(id);
-                                  showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
-                                }}
+                                onDuplicate={handleDuplicateProject}
                                 onDelete={handleDeleteProject}
                                 onOpenMoveMenu={(pid, rect) =>
                                   setMoveMenu({
@@ -1699,6 +1727,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                                   : null
                               }
                               isDragging={isDragging}
+                              isRecentlyDuplicated={recentlyDuplicatedId === proj.id}
                               dropEdge={dropEdge}
                               onBeginPointerPress={beginPointerPress}
                               shouldSuppressClick={shouldSuppressClick}
@@ -1707,10 +1736,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
                               onOpen={onOpenProject}
                               onEditCaseInfo={(p) => setEditingCaseProjectId(p.id)}
                               onMissingLocationNavigate={handleMissingLocationNavigate}
-                              onDuplicate={(id) => {
-                                const copy = duplicateProject(id);
-                                showToast(copy ? `已複製為「${copy.name}」` : '已建立副本');
-                              }}
+                              onDuplicate={handleDuplicateProject}
                               onDelete={handleDeleteProject}
                               onOpenMoveMenu={(pid, rect) =>
                                 setMoveMenu({

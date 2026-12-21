@@ -34,6 +34,7 @@ import type {
   SavedProject,
 } from '../types/project';
 import { createUniqueId } from '../utils/id';
+import { buildDuplicateProjectName } from '../utils/projectCardHelpers';
 
 export interface FolderTreeItem {
   folder: ProjectFolder;
@@ -699,7 +700,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   duplicateProject: (id) => {
     const src = get().projects.find((p) => p.id === id);
     if (!src) return null;
-    const copyName = `${src.name}_副本`;
+    const copyName = buildDuplicateProjectName(
+      src.name,
+      get().projects.map((p) => p.name)
+    );
     const clonedPayload = JSON.parse(JSON.stringify(src.payload)) as ProjectPayload;
     if (clonedPayload.caseInfo) {
       clonedPayload.caseInfo = {

@@ -4,11 +4,13 @@ import { createDefaultOutputConfig } from '../engine/outputComposer';
 import { useProjectStore } from '../store/useProjectStore';
 import type { SavedProject } from '../types/project';
 import {
+  buildDuplicateProjectName,
   buildGoogleMapsNavUrl,
   formatProjectListSummary,
   formatProjectUpdatedAt,
   getProjectCardMeta,
   getProjectLocation,
+  parseProjectCopyBadge,
   parseRocConstructionDateSortKey,
   sortProjectsByTableColumn,
 } from './projectCardHelpers';
@@ -204,15 +206,41 @@ describe('圖庫卡片快捷導航、列表欄位摘要、表頭排序與複製�
     ).toEqual(['b', 'a', 'c']);
   });
 
-  it('duplicateProject 複製專案時自動加上 _副本 並同步更新 caseInfo.fileName', () => {
+  it('duplicateProject 複製專案時自動加上 _副本 並同步更新 caseInfo.fileName，連續複製不堆疊後綴', () => {
     const src = useProjectStore.getState().createBlankProject(null, {
       projectCode: '工-99',
       projectLocation: '公益路二段50號',
     });
-    const copy = useProjectStore.getState().duplicateProject(src.id);
-    expect(copy).not.toBeNull();
-    expect(copy?.name).toBe('工-99 公益路二段50號_副本');
-    expect(copy?.payload.caseInfo?.fileName).toBe('工-99 公益路二段50號_副本');
-    expect(copy?.payload.caseInfo?.projectLocation).toBe('公益路二段50號');
+    const copy1 = useProjectStore.getState().duplicateProject(src.id);
+    expect(copy1).not.toBeNull();
+    expect(copy1?.name).toBe('工-99 公益路二段50號_副本');
+    expect(copy1?.payload.caseInfo?.fileName).toBe('工-99 公益路二段50號_副本');
+    expect(copy1?.payload.caseInfo?.projectLocation).toBe('公益路二段50號');
+
+    const copy2 = useProjectStore.getState().duplicateProject(copy1!.id);
+    expect(copy2?.name).toBe('工-99 公益路二段50號_副本2');
+    expect(copy2?.payload.caseInfo?.fileName).toBe('工-99 公益路二段50號_副本2');
+
+    const copy3 = useProjectStore.getState().duplicateProject(src.id);
+    expect(copy3?.name).toBe('工-99 公益路二段50號_副本3');
+  });
+
+  it('buildDuplicateProjectName 與 parseProjectCopyBadge 正確處理遞增編號、填補空缺與改名後隱藏徽章', () => {
+    expect(buildDuplicateProjectName('華美西案', ['華美西案'])).toBe('華美西案_副本');
+    expect(buildDuplicateProjectName('華美西案_副本', ['華美西案', '華美西案_副本'])).toBe(
+      '華美西案_副本2'
+    );
+    expect(
+      buildDuplicateProjectName('華美西案_副本2', ['華美西案', '華美西案_副本', '華美西案_副本2'])
+    ).toBe('華美西案_副本3');
+    expect(
+      buildDuplicateProjectName('華美西案', ['華美西案', '華美西案_副本', '華美西案_副本3'])
+    ).toBe('華美西案_副本2');
+
+    expect(parseProjectCopyBadge('華美西案')).toBeNull();
+    expect(parseProjectCopyBadge('華美西案_副本')).toBe('副本');
+    expect(parseProjectCopyBadge('華美西案_副本2')).toBe('副本2');
+    expect(parseProjectCopyBadge('華美西案_定稿')).toBeNull();
+    expect(parseProjectCopyBadge('  華美西案_副本12  ')).toBe('副本12');
   });
 });
