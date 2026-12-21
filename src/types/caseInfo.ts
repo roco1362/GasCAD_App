@@ -239,8 +239,9 @@ export function isCaseInfoFrameBinding(binding?: string | null): binding is keyo
 
 /**
  * 反向同步（三方連動）：當使用者在出圖區或表格內修改綁定專案基本資料的欄位時，
- * 回寫對應的 CaseBasicInfo 欄位；若修改的是工程編號（jobNo）或工程位置（address），
- * 且原本的檔名等於自動組合的「工程編號 + 工程位置」（或為空白），則同步自動更新檔名。
+ * 回寫對應的 CaseBasicInfo 欄位；只要修改工程編號（jobNo）或工程位置（address），
+ * 即自動重算檔名為「工程編號 + 工程位置」（同時自動解除 _副本 後綴）；
+ * 若僅修改其他欄位（如圖區、施工日期），則暫時保留原檔名（含 _副本）。
  */
 export function applyFrameFieldToCaseInfo(
   currentCaseInfo: CaseBasicInfo,
@@ -249,21 +250,14 @@ export function applyFrameFieldToCaseInfo(
   value: string
 ): { caseInfo: CaseBasicInfo; projectName: string } {
   const caseKey = FRAME_FIELD_TO_CASE_FIELD[frameField];
-  const prevAutoName = buildDefaultFileName(
-    currentCaseInfo.projectCode,
-    currentCaseInfo.projectLocation
-  );
   const nextInfo: CaseBasicInfo = {
     ...currentCaseInfo,
     [caseKey]: value,
   };
   let nextFileName = currentCaseInfo.fileName;
   if (caseKey === 'projectCode' || caseKey === 'projectLocation') {
-    const curTrimmed = currentCaseInfo.fileName.trim();
-    if (!curTrimmed || curTrimmed === prevAutoName) {
-      const nextAutoName = buildDefaultFileName(nextInfo.projectCode, nextInfo.projectLocation);
-      nextFileName = nextAutoName || currentCaseInfo.fileName;
-    }
+    const nextAutoName = buildDefaultFileName(nextInfo.projectCode, nextInfo.projectLocation);
+    nextFileName = nextAutoName || currentCaseInfo.fileName;
   }
   nextInfo.fileName = nextFileName;
   return {

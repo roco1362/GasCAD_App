@@ -140,15 +140,20 @@ describe('CaseBasicInfo 案件基本資料（單一資料源）與出圖表單�
     expect(useEditorStore.getState().outputConfig.frameData.address).toBe('文心路三段88號');
     expect(useEditorStore.getState().projectName).toBe('工-115-01 文心路三段88號');
 
-    // 3. 若使用者已自訂專案檔名，透過動態欄位修改 address / jobNo 時保留自訂檔名
+    // 3. 複製後的 _副本 檔名：只改其他欄位（如圖區）時保留 _副本；一旦修改工程位置或案號即自動重算並解除 _副本
     useEditorStore.getState().updateCaseInfo({
       ...useEditorStore.getState().caseInfo,
-      fileName: '自訂重要案件名稱',
+      fileName: '工-115-01 文心路三段88號_副本',
     });
+    useEditorStore.getState().setOutputDynamicFieldValue('dyn_zone_1', '509', 'zone');
+    expect(useEditorStore.getState().caseInfo.drawingZone).toBe('509');
+    expect(useEditorStore.getState().caseInfo.fileName).toBe('工-115-01 文心路三段88號_副本');
+    expect(useEditorStore.getState().projectName).toBe('工-115-01 文心路三段88號_副本');
+
     useEditorStore.getState().setOutputDynamicFieldValue('dyn_addr_1', '公益路二段50號', 'address');
     expect(useEditorStore.getState().caseInfo.projectLocation).toBe('公益路二段50號');
-    expect(useEditorStore.getState().caseInfo.fileName).toBe('自訂重要案件名稱');
-    expect(useEditorStore.getState().projectName).toBe('自訂重要案件名稱');
+    expect(useEditorStore.getState().caseInfo.fileName).toBe('工-115-01 公益路二段50號');
+    expect(useEditorStore.getState().projectName).toBe('工-115-01 公益路二段50號');
 
     // 4. 回頭修改案件基本資料 -> 出圖表與動態欄位同步更新
     useEditorStore.getState().updateCaseInfo({

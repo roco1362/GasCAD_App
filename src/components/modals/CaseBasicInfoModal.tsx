@@ -1,4 +1,4 @@
-import { Calendar, CalendarRange, Check, RotateCcw, Sparkles, X } from 'lucide-react';
+import { Calendar, CalendarRange, Check, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   applyPickedRocDate,
@@ -27,19 +27,19 @@ export interface CaseBasicInfoModalProps {
   onSkipCreate?: () => void;
 }
 
-function shouldStartAutoLinked(mode: 'create' | 'edit', info: CaseBasicInfo): boolean {
-  if (mode === 'create') return true;
+function resolveInitialDraftFileName(mode: 'create' | 'edit', info: CaseBasicInfo): string {
+  const autoBuilt = buildDefaultFileName(info.projectCode, info.projectLocation);
+  if (mode === 'create') return autoBuilt;
   const trimmed = info.fileName.trim();
-  if (!trimmed || trimmed.startsWith('未命名竣工圖')) return true;
-  const built = buildDefaultFileName(info.projectCode, info.projectLocation);
-  return built.length > 0 && trimmed === built;
+  if (!trimmed || trimmed.startsWith('未命名竣工圖')) {
+    return autoBuilt || trimmed;
+  }
+  return trimmed;
 }
 
-function normalizeCaseBasicInfoDraft(draft: CaseBasicInfo, autoLinked: boolean): CaseBasicInfo {
+function normalizeCaseBasicInfoDraft(draft: CaseBasicInfo): CaseBasicInfo {
   const autoBuiltName = buildDefaultFileName(draft.projectCode, draft.projectLocation);
-  const resolvedFileName = autoLinked
-    ? autoBuiltName || draft.fileName.trim()
-    : draft.fileName.trim() || autoBuiltName;
+  const resolvedFileName = draft.fileName.trim() || autoBuiltName;
   return {
     ...draft,
     fileName: resolvedFileName,
@@ -65,10 +65,10 @@ export function CaseBasicInfoModal({
   onAutoSave,
   onSkipCreate,
 }: CaseBasicInfoModalProps) {
-  const [draft, setDraft] = useState<CaseBasicInfo>(initialValue);
-  const [autoLinked, setAutoLinked] = useState<boolean>(() =>
-    shouldStartAutoLinked(mode, initialValue)
-  );
+  const [draft, setDraft] = useState<CaseBasicInfo>(() => ({
+    ...initialValue,
+    fileName: resolveInitialDraftFileName(mode, initialValue),
+  }));
   const [editSaveState, setEditSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const singleDateInputRef = useRef<HTMLInputElement>(null);
   const rangeEndDateInputRef = useRef<HTMLInputElement>(null);
@@ -77,8 +77,6 @@ export function CaseBasicInfoModal({
   const wasOpenRef = useRef(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const autoLinkedRef = useRef(autoLinked);
-  autoLinkedRef.current = autoLinked;
   const lastSavedJsonRef = useRef<string>('');
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onAutoSaveRef = useRef(onAutoSave);
@@ -92,7 +90,7 @@ export function CaseBasicInfoModal({
       saveTimerRef.current = null;
     }
     if (mode !== 'edit') return;
-    const normalized = normalizeCaseBasicInfoDraft(draftRef.current, autoLinkedRef.current);
+    const normalized = normalizeCaseBasicInfoDraft(draftRef.current);
     const serialized = JSON.stringify(normalized);
     if (serialized === lastSavedJsonRef.current) {
       return;
@@ -122,18 +120,14 @@ export function CaseBasicInfoModal({
 
     const nextDraft: CaseBasicInfo = {
       ...initialValue,
+      fileName: resolveInitialDraftFileName(mode, initialValue),
       excavationPermitNo: initialValue.excavationPermitNo ?? '',
       dispatchNo: initialValue.dispatchNo ?? '',
       notes: initialValue.notes ?? '',
     };
-    const nextAutoLinked = shouldStartAutoLinked(mode, nextDraft);
     setDraft(nextDraft);
-    setAutoLinked(nextAutoLinked);
     draftRef.current = nextDraft;
-    autoLinkedRef.current = nextAutoLinked;
-    lastSavedJsonRef.current = JSON.stringify(
-      normalizeCaseBasicInfoDraft(nextDraft, nextAutoLinked)
-    );
+    lastSavedJsonRef.current = JSON.stringify(normalizeCaseBasicInfoDraft(nextDraft));
     setEditSaveState('idle');
 
     const timer = window.setTimeout(() => {
@@ -145,8 +139,8 @@ export function CaseBasicInfoModal({
   // 編輯模式：任一欄位異動後 250ms 防抖動自動回存
   useEffect(() => {
     if (!open || mode !== 'edit' || !wasOpenRef.current) return;
-    if (draft !== draftRef.current || autoLinked !== autoLinkedRef.current) return;
-    const normalized = normalizeCaseBasicInfoDraft(draft, autoLinked);
+    if (draft !== draftRef.current) return;
+    const normalized = normalizeCaseBasicInfoDraft(draft);
     const serialized = JSON.stringify(normalized);
     if (serialized === lastSavedJsonRef.current) return;
 
@@ -163,7 +157,7 @@ export function CaseBasicInfoModal({
         saveTimerRef.current = null;
       }
     };
-  }, [open, mode, draft, autoLinked, flushAutoSave]);
+  }, [open, mode, draft, flushAutoSave]);
 
   useEffect(() => {
     if (!open) return;
@@ -181,39 +175,21 @@ export function CaseBasicInfoModal({
   if (!open) return null;
 
   const autoBuiltName = buildDefaultFileName(draft.projectCode, draft.projectLocation);
+  const displayedFileName = draft.fileName.trim() || autoBuiltName;
 
   const updateProjectCode = (projectCode: string) => {
-    setDraft((prev) => {
-      const nextAuto = buildDefaultFileName(projectCode, prev.projectLocation);
-      return {
-        ...prev,
-        projectCode,
-        fileName: autoLinked ? nextAuto : prev.fileName,
-      };
-    });
+    setDraft((prev) => ({
+      ...prev,
+      projectCode,
+      fileName: buildDefaultFileName(projectCode, prev.projectLocation),
+    }));
   };
 
   const updateProjectLocation = (projectLocation: string) => {
-    setDraft((prev) => {
-      const nextAuto = buildDefaultFileName(prev.projectCode, projectLocation);
-      return {
-        ...prev,
-        projectLocation,
-        fileName: autoLinked ? nextAuto : prev.fileName,
-      };
-    });
-  };
-
-  const updateManualFileName = (fileName: string) => {
-    setAutoLinked(false);
-    setDraft((prev) => ({ ...prev, fileName }));
-  };
-
-  const relinkAutoFileName = () => {
-    setAutoLinked(true);
     setDraft((prev) => ({
       ...prev,
-      fileName: buildDefaultFileName(prev.projectCode, prev.projectLocation),
+      projectLocation,
+      fileName: buildDefaultFileName(prev.projectCode, projectLocation),
     }));
   };
 
@@ -238,7 +214,7 @@ export function CaseBasicInfoModal({
       flushAutoSave();
       return;
     }
-    onSubmit?.(normalizeCaseBasicInfoDraft(draft, autoLinked));
+    onSubmit?.(normalizeCaseBasicInfoDraft(draft));
   };
 
   const hasStartDate = draft.constructionDate.trim().length > 0;
@@ -265,8 +241,8 @@ export function CaseBasicInfoModal({
               </h3>
               <p className="text-[11px] text-slate-500 truncate">
                 {mode === 'create'
-                  ? '單一資料源 · 建立後自動同步檔名與出圖表欄位'
-                  : '單一資料源 · 變更即時自動儲存，同步檔名與未手動改字的出圖表欄位'}
+                  ? '單一資料源 · 建立後自動同步檔名與出圖表連動欄位'
+                  : '單一資料源 · 變更即時自動儲存，同步檔名與出圖表連動欄位'}
               </p>
             </div>
           </div>
@@ -282,37 +258,27 @@ export function CaseBasicInfoModal({
 
         {/* 內容捲動區 */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5 text-xs">
-          {/* 檔名（自動產生） */}
+          {/* 檔名（唯讀自動產生） */}
           <div className="rounded-xl bg-blue-50/60 border border-blue-200/80 p-3 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="case-info-filename"
-                className="text-[11px] font-bold text-blue-900 flex items-center gap-1"
-              >
+              <div className="text-[11px] font-bold text-blue-900 flex items-center gap-1">
                 <span>檔名</span>
-                <span className="font-medium text-blue-600">
-                  {autoLinked ? '（自動：工程編號 + 工程位置）' : '（已自訂檔名）'}
+                <span className="font-medium text-blue-600">（自動：工程編號 + 工程位置）</span>
+              </div>
+            </div>
+            <div
+              id="case-info-filename"
+              aria-readonly="true"
+              className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg bg-slate-100/85 border border-blue-200/80 text-xs font-semibold text-slate-700 select-text cursor-default break-words flex items-center"
+            >
+              {displayedFileName ? (
+                <span>{displayedFileName}</span>
+              ) : (
+                <span className="font-normal text-slate-400">
+                  輸入工程編號與工程位置後自動產生
                 </span>
-              </label>
-              {!autoLinked && (
-                <button
-                  type="button"
-                  onClick={relinkAutoFileName}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-blue-200 text-[10.5px] font-semibold text-blue-700 hover:bg-blue-100/70 transition"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>套用自動檔名</span>
-                </button>
               )}
             </div>
-            <input
-              id="case-info-filename"
-              type="text"
-              value={autoLinked ? autoBuiltName : draft.fileName}
-              onChange={(e) => updateManualFileName(e.target.value)}
-              placeholder="輸入工程編號與工程位置後自動產生（可手動微調）"
-              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-blue-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            />
           </div>
 
           {/* 工程編號 + 圖區 */}
@@ -629,7 +595,7 @@ export function CaseBasicInfoModal({
                   </span>
                 </span>
                 <span className="text-[10.5px] text-slate-400 hidden sm:inline truncate">
-                  · 出圖表手動改字不會回寫此處
+                  · 與出圖區及表格連動欄位即時同步
                 </span>
               </div>
               <button
