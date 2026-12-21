@@ -81,9 +81,11 @@ import type {
 } from '../types/block';
 import {
   applyCaseInfoToFrameData,
+  applyFrameFieldToCaseInfo,
   caseInfoToFrameData,
   createBlankCaseInfo,
   deriveCaseInfoFromLegacy,
+  isCaseInfoFrameBinding,
   normalizeCaseBasicInfo,
   resolveCaseFileName,
   saveLastContractor,
@@ -94,6 +96,7 @@ import type { DrawTool, GridStyle, SelectDragMode } from '../types/interaction';
 import type {
   BlockConnectionEdge,
   CanvasSizeKey,
+  OutputDynamicFieldBinding,
   OutputDynamicFieldDef,
   OutputTableConfig,
   ProjectPayload,
@@ -335,7 +338,11 @@ export interface EditorState {
   updateOutputConfig: (patch: Partial<OutputTableConfig>) => void;
   selectOutputTemplate: (templateId: string, customBlocks?: CustomBlockRecord[]) => void;
   updateOutputFrameField: (field: keyof FrameData, value: string) => void;
-  setOutputDynamicFieldValue: (fieldId: string, value: string) => void;
+  setOutputDynamicFieldValue: (
+    fieldId: string,
+    value: string,
+    binding?: OutputDynamicFieldBinding
+  ) => void;
   clearOutputDynamicFieldValue: (fieldId: string) => void;
   upsertOutputDynamicField: (field: OutputDynamicFieldDef) => void;
   deleteOutputDynamicField: (fieldId: string) => void;
@@ -1012,25 +1019,71 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
 
   updateOutputFrameField: (field, value) =>
-    set((s) => ({
-      outputConfig: {
-        ...s.outputConfig,
-        frameData: {
-          ...DEFAULT_FRAME_DATA,
-          ...s.outputConfig.frameData,
-          [field]: value,
-        },
-        frameManualOverrides: {
-          ...(s.outputConfig.frameManualOverrides || {}),
-          [field]: true,
-        },
-      },
-    })),
-
-  setOutputDynamicFieldValue: (fieldId, value) =>
     set((s) => {
+      const synced = applyFrameFieldToCaseInfo(s.caseInfo, s.projectName, field, value);
+      if (field === 'contractor' && value.trim()) {
+        saveLastContractor(value);
+      }
+      const nextOverrides = { ...(s.outputConfig.frameManualOverrides || {}) };
+      delete nextOverrides[field];
+      return {
+        caseInfo: synced.caseInfo,
+        projectName: synced.projectName,
+        outputConfig: {
+          ...s.outputConfig,
+          frameData: {
+            ...DEFAULT_FRAME_DATA,
+            ...s.outputConfig.frameData,
+            [field]: value,
+          },
+          frameManualOverrides: nextOverrides,
+        },
+      };
+    }),
+
+  setOutputDynamicFieldValue: (fieldId, value, binding) =>
+    set((s) => {
+      const resolvedBinding =
+        binding ?? s.outputConfig.dynamicFields?.find((item) => item.id === fieldId)?.binding;
       const tplKey = s.outputConfig.templateId || '__blank__';
       const prevMap = s.outputConfig.dynamicValuesByTemplate || {};
+
+      if (isCaseInfoFrameBinding(resolvedBinding)) {
+        const synced = applyFrameFieldToCaseInfo(
+          s.caseInfo,
+          s.projectName,
+          resolvedBinding,
+          value
+        );
+        if (resolvedBinding === 'contractor' && value.trim()) {
+          saveLastContractor(value);
+        }
+        const nextOverrides = { ...(s.outputConfig.frameManualOverrides || {}) };
+        delete nextOverrides[resolvedBinding];
+
+        let nextValMap = prevMap;
+        if (prevMap[tplKey] && Object.prototype.hasOwnProperty.call(prevMap[tplKey], fieldId)) {
+          const nextTpl = { ...prevMap[tplKey] };
+          delete nextTpl[fieldId];
+          nextValMap = { ...prevMap, [tplKey]: nextTpl };
+        }
+
+        return {
+          caseInfo: synced.caseInfo,
+          projectName: synced.projectName,
+          outputConfig: {
+            ...s.outputConfig,
+            frameData: {
+              ...DEFAULT_FRAME_DATA,
+              ...s.outputConfig.frameData,
+              [resolvedBinding]: value,
+            },
+            frameManualOverrides: nextOverrides,
+            dynamicValuesByTemplate: nextValMap,
+          },
+        };
+      }
+
       return {
         outputConfig: {
           ...s.outputConfig,

@@ -82,6 +82,7 @@ import { normalizeTextAlign } from '../../engine/textMetrics';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
+import { isCaseInfoFrameBinding } from '../../types/caseInfo';
 import type { TextAlignMode } from '../../types/element';
 import type {
   OutputDynamicFieldBinding,
@@ -1877,7 +1878,9 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                         autoFocus
                         value={resolved.text}
                         placeholder={field.label}
-                        onChange={(e) => setOutputDynamicFieldValue(field.id, e.target.value)}
+                        onChange={(e) =>
+                          setOutputDynamicFieldValue(field.id, e.target.value, field.binding)
+                        }
                         onKeyDown={(e) => {
                           e.stopPropagation();
                           if (e.key === 'Enter' && !e.shiftKey) {
@@ -2579,6 +2582,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                     const resolved = resolveDynamicFieldDisplayValue(field, outputConfig, scaleCtx);
                     const isSel = field.id === selectedFieldId;
                     const isBound = Boolean(field.binding && field.binding !== 'none');
+                    const isCaseLinked = isCaseInfoFrameBinding(field.binding);
                     return (
                       <div
                         key={field.id}
@@ -2597,17 +2601,23 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                             {isBound && (
                               <span
                                 className={`px-1.5 py-0.2 rounded text-[9.5px] font-semibold shrink-0 ${
-                                  resolved.isManual
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-blue-100 text-blue-700'
+                                  isCaseLinked
+                                    ? 'bg-blue-100 text-blue-700'
+                                    : resolved.isManual
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-blue-100 text-blue-700'
                                 }`}
                               >
-                                {resolved.isManual ? '手動覆寫' : '自動帶入'}
+                                {isCaseLinked
+                                  ? '已連動'
+                                  : resolved.isManual
+                                    ? '手動覆寫'
+                                    : '自動帶入'}
                               </span>
                             )}
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
-                            {isBound && resolved.isManual && (
+                            {isBound && !isCaseLinked && resolved.isManual && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -2640,7 +2650,9 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                           rows={resolved.text.includes('\n') ? 2 : 1}
                           value={resolved.text}
                           onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => setOutputDynamicFieldValue(field.id, e.target.value)}
+                          onChange={(e) =>
+                            setOutputDynamicFieldValue(field.id, e.target.value, field.binding)
+                          }
                           placeholder={`輸入 ${field.label}（亦可直接點畫布輸入）`}
                           className="w-full px-2 py-1 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 resize-y"
                         />

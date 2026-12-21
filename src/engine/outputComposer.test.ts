@@ -600,15 +600,19 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
       expect(autoAddr.isManual).toBe(false);
 
       useEditorStore.getState().setOutputDynamicFieldValue('dyn_a_addr', '臨時改寫地址');
-      const overriddenAddr = resolveDynamicFieldDisplayValue(
+      const linkedAddr = resolveDynamicFieldDisplayValue(
         fieldAddr,
         useEditorStore.getState().outputConfig,
         { scaleCm: 1, scaleM: 2 }
       );
-      expect(overriddenAddr.text).toBe('臨時改寫地址');
-      expect(overriddenAddr.isManual).toBe(true);
+      expect(linkedAddr.text).toBe('臨時改寫地址');
+      expect(linkedAddr.isManual).toBe(false);
+      expect(useEditorStore.getState().caseInfo.projectLocation).toBe('臨時改寫地址');
 
-      useEditorStore.getState().clearOutputDynamicFieldValue('dyn_a_addr');
+      useEditorStore.getState().updateCaseInfo({
+        ...useEditorStore.getState().caseInfo,
+        projectLocation: '台中市北屯區松竹路99號',
+      });
       expect(
         resolveDynamicFieldDisplayValue(fieldAddr, useEditorStore.getState().outputConfig, {
           scaleCm: 1,
