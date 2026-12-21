@@ -30,10 +30,11 @@ import {
   findTransformPivotForElement,
   FREE_ROTATION_STEP_DEG,
   getEffectiveConnectionPoints,
-  getInitialPipeLengthM,
   getNextIsometricAngle,
   isBlockResizablePipe,
   reconcileConnections,
+  resolveInitialBlockAngle,
+  resolveInitialBlockLengthM,
   resolveNearestSixWayAngleForElement,
   type PipeResizeTopologyResult,
   type RotationDirection,
@@ -1740,7 +1741,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ...placedEl,
       x: nextCand.x,
       y: nextCand.y,
-      angle: nextCand.angle ?? 0,
+      angle: nextCand.angle ?? resolveInitialBlockAngle(def, blockMetadata),
       flipX: Boolean(nextCand.flipX),
       flipY: Boolean(nextCand.flipY),
     };
@@ -1891,12 +1892,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
     const isResizable = isBlockResizablePipe(def, blockMetadata);
     const metaDefaults = blockMetadata[defId];
-    const defaultLenM = isResizable
-      ? metaDefaults?.defaultLengthM !== undefined
-        ? metaDefaults.defaultLengthM
-        : getInitialPipeLengthM(def, scaleCtx, blockMetadata)
-      : metaDefaults?.defaultLengthM ?? def?.defaultLengthM ?? 1.0;
-    const resolvedLengthM = extra.lengthM !== undefined ? extra.lengthM : defaultLenM;
+    const resolvedLengthM = resolveInitialBlockLengthM(def, scaleCtx, blockMetadata, extra.lengthM);
     const isDrawMode = s.workspaceMode === 'DRAW';
     const resolvedCps = getEffectiveConnectionPoints(def, blockMetadata);
     const basePreservedSnapPoints =
@@ -1915,7 +1911,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       : basePreservedSnapPoints;
 
     const id = `el_${s.nextId}`;
-    const rawAngle = extra.angle !== undefined ? extra.angle : def?.defaultAngle || 0;
+    const rawAngle = resolveInitialBlockAngle(def, blockMetadata, extra.angle);
     const resolvedDefaultText =
       metaDefaults?.defaultText !== undefined ? metaDefaults.defaultText : def?.defaultText || '';
     const resolvedShowLabel =
@@ -1955,7 +1951,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       // 圖塊區貼上圖塊後依圖塊預設顯示設定（預設隱藏，僅獨立文字工具 draw_text 預設顯示）
       showLabel: resolvedShowLabel,
       ...(resolvedLabelOrientation ? { labelOrientation: resolvedLabelOrientation } : {}),
-      labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : def?.defaultAngle || 0,
+      labelAngle: extra.labelAngle !== undefined ? extra.labelAngle : rawAngle,
       pipeLabelLength: isDrawMode ? undefined : extra.pipeLabelLength,
       x1: extra.x1,
       y1: extra.y1,

@@ -204,6 +204,49 @@ export function getInitialPipeLengthM(
 }
 
 /**
+ * 統一解析圖塊置入畫布時的初始管長（公尺）：
+ * 優先序：extraLengthM（含圖塊群繼承預設） → blockMetadata[def.id].defaultLengthM →
+ * （可伸縮管段：依兩接續點原始距離按比例尺換算；非可伸縮：def.defaultLengthM ?? 1.0）。
+ */
+export function resolveInitialBlockLengthM(
+  def: BlockDef | undefined,
+  scaleCtx: ScaleContext,
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  extraLengthM?: number
+): number {
+  if (extraLengthM !== undefined && Number.isFinite(extraLengthM)) {
+    return extraLengthM;
+  }
+  const metaLen = def ? blockMetadata[def.id]?.defaultLengthM : undefined;
+  if (metaLen !== undefined && Number.isFinite(metaLen)) {
+    return metaLen;
+  }
+  if (isBlockResizablePipe(def, blockMetadata)) {
+    return getInitialPipeLengthM(def, scaleCtx, blockMetadata);
+  }
+  return def?.defaultLengthM ?? 1.0;
+}
+
+/**
+ * 統一解析圖塊置入畫布時的初始角度（度）：
+ * 優先序：extraAngle → blockMetadata[def.id].defaultAngle → def.defaultAngle → 0。
+ */
+export function resolveInitialBlockAngle(
+  def: BlockDef | undefined,
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  extraAngle?: number
+): number {
+  if (extraAngle !== undefined && Number.isFinite(extraAngle)) {
+    return extraAngle;
+  }
+  const metaAngle = def ? blockMetadata[def.id]?.defaultAngle : undefined;
+  if (metaAngle !== undefined && Number.isFinite(metaAngle)) {
+    return metaAngle;
+  }
+  return def?.defaultAngle ?? 0;
+}
+
+/**
  * 計算可伸縮管段於目前 `lengthM` 下應同步寫回本體的本地接續點陣列（`el.snapPoints`）：
  * - 兩端管口 A / B 精準同步至單軸伸縮後的 `scaledLocalA` / `scaledLocalB`
  * - 若物件另帶有沿線比例接續點（非 A / B），同步依管軸伸縮比例更新其局部座標

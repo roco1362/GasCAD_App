@@ -12,8 +12,8 @@ import {
   areElementGuidesAllValidSixWay,
   buildLiveGeometricConnections,
   getElementConnectionWorldPoints,
-  getInitialPipeLengthM,
-  isBlockResizablePipe,
+  resolveInitialBlockAngle,
+  resolveInitialBlockLengthM,
 } from './connectionTopology';
 import { areGuideAnglesCompatible } from './connectionGuide';
 import { areConnectionGendersCompatible } from './connectionPolarity';
@@ -128,18 +128,15 @@ export function computeBlockPlacement({
   snapPreferenceCatalog,
 }: ComputeBlockPlacementInput): BlockPlacementResult {
   const def = getDefById(defId, customBlocks);
-  const isResizable = isBlockResizablePipe(def, blockMetadata);
-  const defaultLenM = isResizable
-    ? getInitialPipeLengthM(def, scaleCtx, blockMetadata)
-    : def?.defaultLengthM || 1.0;
-  const resolvedLengthM = extra.lengthM !== undefined ? extra.lengthM : defaultLenM;
+  const resolvedLengthM = resolveInitialBlockLengthM(def, scaleCtx, blockMetadata, extra.lengthM);
+  const resolvedAngle = resolveInitialBlockAngle(def, blockMetadata, extra.angle);
 
   const probe: CanvasElement = {
     id: '__placement_probe__',
     defId,
     x: 0,
     y: 0,
-    angle: extra.angle !== undefined ? extra.angle : def?.defaultAngle || 0,
+    angle: resolvedAngle,
     flipX: Boolean(extra.flipX),
     flipY: Boolean(extra.flipY),
     scale: extra.scale,

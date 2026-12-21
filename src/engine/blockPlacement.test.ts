@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { PX_PER_MM } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
 import { useEditorStore } from '../store/useEditorStore';
-import type { BlockAttributesConfig, CustomBlockRecord, ScaleContext } from '../types/block';
+import type {
+  BlockAttributesConfig,
+  ConnectionPoint,
+  CustomBlockRecord,
+  ScaleContext,
+} from '../types/block';
 import type { CanvasElement } from '../types/element';
 import { computeBlockPlacement, type SafeViewportWorld } from './blockPlacement';
 import { getElementConnectionWorldPoints } from './connectionTopology';
@@ -18,7 +23,7 @@ const defaultSafeViewport: SafeViewportWorld = {
 function makeCustomBlock(
   id: string,
   name: string,
-  connectionPoints: Array<{ id: string; x: number; y: number }>,
+  connectionPoints: ConnectionPoint[],
   width = 40,
   height = 24
 ): CustomBlockRecord {
@@ -376,5 +381,112 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
     // 應對齊最新 cp_2 (20, 0) 與新圖塊最新 cp_1 (-20, 0) → 中心位於 (40, 0)，而非舊快照的 (30, 0)
     expect(p2.x).toBeCloseTo(40, 2);
     expect(p2.y).toBeCloseTo(0, 2);
+  });
+
+  it('可伸縮管段設定自訂預設管長（短於或長於原始圖塊長度）時，點擊置入與換接點位皆精準貼合目標出口不懸空', () => {
+    const fitting = makeCustomBlock(
+      'blk_elbow_up',
+      '上向彎頭',
+      [
+        { id: 'cp_in', x: 0, y: 20, gender: 'female', guideAngle: 90 },
+        { id: 'cp_out', x: 0, y: -20, gender: 'female', guideAngle: 270 },
+      ],
+      30,
+      40
+    );
+    // 原始管段長度 100px（在 scaleCm=1, scaleM=1 下約 2.646m），但使用者將預設管長設為 0.5m（較短）
+    const pipe: CustomBlockRecord = {
+      ...makeCustomBlock(
+        'blk_custom_pipe',
+        '英制PE管',
+        [
+          { id: 'cp_a', x: -50, y: 0, gender: 'male', guideAngle: 180 },
+          { id: 'cp_b', x: 50, y: 0, gender: 'male', guideAngle: 0 },
+        ],
+        100,
+        10
+      ),
+      isResizablePipe: true,
+    };
+
+    const customBlocks = [fitting, pipe];
+    const blockMetadata: Record<string, BlockAttributesConfig> = {
+      [pipe.id]: {
+        isResizablePipe: true,
+        defaultLengthM: 0.5,
+      },
+    };
+
+    const st = useEditorStore.getState();
+    const fittingEl = st.createAndAddElement(
+      fitting.id,
+      0,
+      0,
+      customBlocks,
+      {},
+      false,
+      true,
+      blockMetadata
+    );
+    // 模擬 cp_in 已被佔用，只剩上方出口 cp_out (0, -20) 空閒
+    const upstreamEl = makeEl('el_up', fitting.id, 0, 40);
+
+    const placement = computeBlockPlacement({
+      defId: pipe.id,
+      elements: [upstreamEl, fittingEl],
+      connections: [],
+      selectedIds: [fittingEl.id],
+      safeViewport: defaultSafeViewport,
+      scaleCtx,
+      customBlocks,
+      blockMetadata,
+    });
+    expect(placement.rule).toBe('C_SNAP_CHAIN');
+    expect(placement.connection?.targetElId).toBe(fittingEl.id);
+    expect(placement.connection?.targetCpId).toBe('cp_out');
+
+    const createdPipe = useEditorStore.getState().createAndAddElement(
+      pipe.id,
+      placement.x,
+      placement.y,
+      customBlocks,
+      {
+        ...(placement.angle !== undefined ? { angle: placement.angle } : {}),
+        ...(placement.flipX !== undefined ? { flipX: placement.flipX } : {}),
+        ...(placement.flipY !== undefined ? { flipY: placement.flipY } : {}),
+      },
+      true,
+      true,
+      blockMetadata,
+      placement.connection
+        ? {
+            targetElId: placement.connection.targetElId,
+            targetCpId: placement.connection.targetCpId,
+            sourceCpId: placement.connection.sourceCpId,
+          }
+        : undefined
+    );
+
+    expect(createdPipe.lengthM).toBeCloseTo(0.5, 4);
+
+    // 驗證實際建立的管段連接端點世界座標與彎頭出口 (0, -20) 精準貼合（無懸空位移）
+    const pipeDef = getDefById(pipe.id, customBlocks);
+    const createdCps = getElementConnectionWorldPoints(createdPipe, pipeDef, scaleCtx, blockMetadata);
+    const matchedCp = createdCps.find((c) => c.id === placement.connection!.sourceCpId);
+    expect(matchedCp).toBeDefined();
+    expect(matchedCp!.x).toBeCloseTo(0, 2);
+    expect(matchedCp!.y).toBeCloseTo(-20, 2);
+
+    // 且拓撲連線必須成功建立（不會因懸空而被 reconcileConnections 移除）
+    expect(useEditorStore.getState().connections.length).toBeGreaterThanOrEqual(1);
+    expect(
+      useEditorStore
+        .getState()
+        .connections.some(
+          (e) =>
+            (e.fromElId === fittingEl.id && e.toElId === createdPipe.id) ||
+            (e.fromElId === createdPipe.id && e.toElId === fittingEl.id)
+        )
+    ).toBe(true);
   });
 });
