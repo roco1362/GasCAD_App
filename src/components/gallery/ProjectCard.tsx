@@ -6,6 +6,7 @@ import type { SavedProject } from '../../types/project';
 import {
   buildGoogleMapsNavUrl,
   getProjectCardMeta,
+  parseProjectCopyBadge,
 } from '../../utils/projectCardHelpers';
 import {
   type FloatingAnchorPoint,
@@ -31,6 +32,7 @@ interface ProjectCardProps {
   actionsOpen: boolean;
   actionAnchor?: FloatingAnchorPoint | null;
   isDragging?: boolean;
+  isRecentlyDuplicated?: boolean;
   dropEdge?: 'before' | 'after' | null;
   onBeginPointerPress: (e: React.PointerEvent, payload: GalleryDragPayload) => void;
   shouldSuppressClick: () => boolean;
@@ -59,6 +61,7 @@ export function ProjectCard({
   actionsOpen,
   actionAnchor = null,
   isDragging = false,
+  isRecentlyDuplicated = false,
   dropEdge = null,
   onBeginPointerPress,
   shouldSuppressClick,
@@ -77,6 +80,7 @@ export function ProjectCard({
   );
 
   const meta = useMemo(() => getProjectCardMeta(project), [project]);
+  const copyBadge = useMemo(() => parseProjectCopyBadge(project.name), [project.name]);
   const googleMapsUrl = useMemo(() => buildGoogleMapsNavUrl(meta.location), [meta.location]);
 
   const stopInteractivePointer = (e: React.SyntheticEvent) => {
@@ -181,7 +185,9 @@ export function ProjectCard({
             ? 'opacity-35 bg-slate-100'
             : actionsOpen
               ? 'bg-blue-50/80'
-              : 'hover:bg-blue-50/60'
+              : isRecentlyDuplicated
+                ? 'bg-blue-50/90 ring-2 ring-inset ring-blue-500/60'
+                : 'hover:bg-blue-50/60'
         }`}
       >
         {/* 上下插入位置指示線 */}
@@ -216,6 +222,11 @@ export function ProjectCard({
 
         {/* 欄 3：檔名 / 工程位置（全裝置顯示；手機版為左側唯一主欄位） */}
         <div className="min-w-0 flex items-center gap-1.5">
+          {copyBadge && (
+            <span className="px-1.5 py-0.5 rounded-full bg-amber-100/95 border border-amber-300/90 text-amber-800 text-[10px] font-bold leading-tight shrink-0">
+              {copyBadge}
+            </span>
+          )}
           <span
             title={project.name}
             className="text-[13.5px] font-bold text-slate-900 truncate"
@@ -285,7 +296,9 @@ export function ProjectCard({
           ? 'opacity-30 scale-[0.95] border-slate-200'
           : actionsOpen
             ? 'border-blue-400 ring-2 ring-blue-500/20 shadow-md scale-[0.99]'
-            : 'border-slate-200/85 shadow-xs hover:shadow-md hover:border-blue-300/85 hover:-translate-y-[1px]'
+            : isRecentlyDuplicated
+              ? 'border-blue-500 ring-2 ring-blue-500/40 shadow-lg'
+              : 'border-slate-200/85 shadow-xs hover:shadow-md hover:border-blue-300/85 hover:-translate-y-[1px]'
       }`}
     >
       {/* 左右插入位置指示線（自訂位置拖曳用） */}
@@ -300,17 +313,26 @@ export function ProjectCard({
         </div>
       )}
 
-      {/* 上方預覽區：左上圖區膠囊 ＋ 右上「...」按鈕 */}
+      {/* 上方預覽區：左上圖區／副本膠囊 ＋ 右上「...」按鈕 */}
       <div className="relative aspect-[4/3] w-full bg-slate-50/40 overflow-hidden">
         <div
           className="w-full h-full pointer-events-none transition-transform duration-200 group-hover:scale-[1.02]"
           dangerouslySetInnerHTML={{ __html: thumbSvg }}
         />
 
-        {/* 預覽區左上角：圖區圓角膠囊標籤（未填寫時自動隱藏） */}
-        {meta.drawingZone && (
-          <div className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded-full bg-slate-100/95 backdrop-blur-xs border border-slate-200/90 text-slate-600 text-[10.5px] font-semibold leading-tight max-w-[55%] truncate shadow-2xs pointer-events-none">
-            {meta.drawingZone}
+        {/* 預覽區左上角：圖區膠囊標籤 ＋ 副本膠囊標籤（各自無資料時自動隱藏） */}
+        {(meta.drawingZone || copyBadge) && (
+          <div className="absolute top-2 left-2 z-10 flex items-center gap-1 max-w-[70%] pointer-events-none">
+            {meta.drawingZone && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-100/95 backdrop-blur-xs border border-slate-200/90 text-slate-600 text-[10.5px] font-semibold leading-tight truncate shadow-2xs">
+                {meta.drawingZone}
+              </span>
+            )}
+            {copyBadge && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-100/95 backdrop-blur-xs border border-amber-300/90 text-amber-800 text-[10.5px] font-bold leading-tight shrink-0 shadow-2xs">
+                {copyBadge}
+              </span>
+            )}
           </div>
         )}
 

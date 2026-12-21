@@ -184,3 +184,38 @@ export function sortProjectsByTableColumn(
 
   return copy;
 }
+
+const DUPLICATE_SUFFIX_REGEX = /_副本\d*$/;
+const COPY_BADGE_REGEX = /_(副本\d*)$/;
+
+/**
+ * 產生不堆疊、不撞名的副本檔名：
+ * - 若來源檔名已以 `_副本` 或 `_副本N` 結尾，先去除舊後綴再遞增編號，避免 `_副本_副本`。
+ * - 依序尋找第一個未被佔用的 `${base}_副本`、`${base}_副本2`、`${base}_副本3`...
+ */
+export function buildDuplicateProjectName(
+  sourceName: string,
+  existingNames: string[]
+): string {
+  const base = sourceName.trim().replace(DUPLICATE_SUFFIX_REGEX, '');
+  const used = new Set(existingNames.map((n) => n.trim()));
+  const firstCandidate = `${base}_副本`;
+  if (!used.has(firstCandidate)) {
+    return firstCandidate;
+  }
+  let index = 2;
+  while (used.has(`${base}_副本${index}`)) {
+    index += 1;
+  }
+  return `${base}_副本${index}`;
+}
+
+/**
+ * 若專案名稱結尾符合 `_副本` 或 `_副本N`，回傳徽章顯示文字（如 `副本`、`副本2`）；
+ * 使用者自行重新命名移除後綴後即自動回傳 `null` 隱藏徽章。
+ */
+export function parseProjectCopyBadge(projectName: string): string | null {
+  const match = COPY_BADGE_REGEX.exec(projectName.trim());
+  return match ? match[1] : null;
+}
+
