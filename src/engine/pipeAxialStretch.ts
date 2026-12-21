@@ -129,13 +129,13 @@ export function buildAxialStretchMatrix(params: PipeAxialStretchParams): Matrix2
 }
 
 function getRawAttr(attrs: string, name: string): string | null {
-  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
+  const re = new RegExp(`(?<![\\w-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
   const m = re.exec(attrs);
   return m ? (m[1] ?? m[2] ?? '') : null;
 }
 
 function setRawAttr(attrs: string, name: string, value: string): string {
-  const re = new RegExp(`(\\b${name}\\s*=\\s*)(?:"[^"]*"|'[^']*')`, 'i');
+  const re = new RegExp(`((?<![\\w-])${name}\\s*=\\s*)(?:"[^"]*"|'[^']*')`, 'i');
   if (re.test(attrs)) {
     return attrs.replace(re, `$1"${value}"`);
   }
@@ -144,7 +144,7 @@ function setRawAttr(attrs: string, name: string, value: string): string {
 }
 
 function removeRawAttr(attrs: string, name: string): string {
-  const re = new RegExp(`\\s*\\b${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`, 'gi');
+  const re = new RegExp(`\\s*(?<![\\w-])${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`, 'gi');
   return attrs.replace(re, '');
 }
 
