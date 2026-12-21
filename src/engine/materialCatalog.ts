@@ -473,15 +473,17 @@ export function resolveCategoryDisplayLabel(
  *   完整集齊全部 6 項非空白有效值時，自動判定為「新設零件」並納入材料表（BOM）統計計數；
  * - 凡未集齊 6 項屬性者，其餘一律視為「既設」（不計入材料表統計），不再依顏色或舊有屬性種類開關判定。
  */
+export interface ElementMaterialResolveOptions {
+  customBlocks?: CustomBlockRecord[];
+  blockMetadata?: Record<string, BlockAttributesConfig>;
+  blockGroups?: LibraryBlockGroup[];
+  customCategories?: CustomLibraryCategory[];
+}
+
 export function resolveElementMaterialState(
   el: CanvasElement,
   def: BlockDef | undefined,
-  options: {
-    customBlocks?: CustomBlockRecord[];
-    blockMetadata?: Record<string, BlockAttributesConfig>;
-    blockGroups?: LibraryBlockGroup[];
-    customCategories?: CustomLibraryCategory[];
-  } = {}
+  options: ElementMaterialResolveOptions = {}
 ): ElementMaterialState {
   const emptyState: ElementMaterialState = {
     hasMaterialAttrs: false,
@@ -651,7 +653,7 @@ export function resolveElementMaterialState(
 export function resolveStampElementRenderStrokeColor(
   el: CanvasElement,
   def: BlockDef | null | undefined,
-  options: MaterialResolveOptions = {}
+  options: ElementMaterialResolveOptions = {}
 ): string | undefined {
   if (!def || def.isFrame || def.isDrawShape) return el.strokeColor;
   const matState = resolveElementMaterialState(el, def, options);
