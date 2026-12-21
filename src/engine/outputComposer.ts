@@ -1518,12 +1518,15 @@ export function computeOutputViewWheelZoom(
 
 /**
  * 決定出圖區雙指縮放目標（比照滑鼠點擊遮罩區啟用規則）：
+ * - 已鎖住遮罩（maskLocked === true）→ 一律縮放整張預覽紙張，防止誤觸遮罩內物件
  * - 已點擊啟用遮罩區（顯示虛線）且非手掌檢視模式 → 雙指縮放遮罩內畫布
  * - 未啟用遮罩區（或點擊遮罩外恢復正常） → 雙指縮放整張預覽紙張
  */
 export function resolveOutputPinchTarget(
   maskActive: boolean,
-  dragTarget: 'artwork' | 'view'
+  dragTarget: 'artwork' | 'view',
+  maskLocked = false
 ): 'artwork' | 'view' {
+  if (maskLocked) return 'view';
   return maskActive && dragTarget !== 'view' ? 'artwork' : 'view';
 }

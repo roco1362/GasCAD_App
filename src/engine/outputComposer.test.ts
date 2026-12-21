@@ -348,6 +348,10 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(resolveOutputPinchTarget(true, 'artwork')).toBe('artwork');
     expect(resolveOutputPinchTarget(false, 'artwork')).toBe('view');
     expect(resolveOutputPinchTarget(true, 'view')).toBe('view');
+    // 已鎖住遮罩時，即使遮罩曾啟用且為移動作品模式，雙指縮放一律操作整張預覽紙張
+    expect(resolveOutputPinchTarget(true, 'artwork', true)).toBe('view');
+    expect(resolveOutputPinchTarget(false, 'artwork', true)).toBe('view');
+    expect(resolveOutputPinchTarget(true, 'view', true)).toBe('view');
   });
 
   it('左上角地圖相片小遮罩：A4 為 10×10cm、A3 為 15×15cm，僅接受 PNG/JPEG 並完整匯出至 SVG', () => {
