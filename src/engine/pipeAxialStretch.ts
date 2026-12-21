@@ -15,6 +15,10 @@ export interface PipeAxialStretchParams {
   ux: number;
   uy: number;
   scaleFactor: number;
+  /** 兩接續點原始距離（px）；提供時採固定端點偏移量伸長模式，確保端點與接續點相對位置不隨管長變化 */
+  baseLen?: number;
+  /** 目標管長（px）；與 baseLen 搭配計算 ΔL = targetLen - baseLen */
+  targetLen?: number;
 }
 
 function formatSvgNum(val: number): string {
@@ -387,10 +391,339 @@ function transformPointsAttr(pointsStr: string, m: Matrix2D): string {
 
 const SVG_TAG_TOKEN_RE = /<(\/?)([a-zA-Z][\w:-]*)([^>]*?)(\/?)>/g;
 
+function getPaintAttrOrStyle(attrs: string, name: 'stroke' | 'fill'): string | null {
+  const raw = getRawAttr(attrs, name);
+  if (raw !== null) return raw.trim().toLowerCase();
+  const styleVal = getRawAttr(attrs, 'style');
+  if (!styleVal) return null;
+  const re = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]+)`, 'i');
+  const m = re.exec(styleVal);
+  return m ? m[1].trim().toLowerCase() : null;
+}
+
+function isInvisiblePaint(val: string | null): boolean {
+  return val === 'none' || val === 'transparent';
+}
+
+function isInvisibleHitPrimitive(attrs: string, inheritedStrokeVisible: boolean): boolean {
+  const stroke = getPaintAttrOrStyle(attrs, 'stroke');
+  const fill = getPaintAttrOrStyle(attrs, 'fill');
+  if (isInvisiblePaint(stroke) && (fill === null || isInvisiblePaint(fill))) {
+    return true;
+  }
+  if (stroke === null && !inheritedStrokeVisible && isInvisiblePaint(fill)) {
+    return true;
+  }
+  return false;
+}
+
+function collectPathSamplePoints(d: string): Array<{ x: number; y: number }> {
+  const pts: Array<{ x: number; y: number }> = [];
+  const len = d.length;
+  let i = 0;
+
+  const skipSep = () => {
+    while (i < len && (d[i] === ' ' || d[i] === '\t' || d[i] === '\n' || d[i] === '\r' || d[i] === ',')) {
+      i += 1;
+    }
+  };
+  const readNumber = (): number | null => {
+    skipSep();
+    if (i >= len) return null;
+    const match = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i.exec(d.slice(i));
+    if (!match) return null;
+    i += match[0].length;
+    const num = Number(match[0]);
+    return Number.isFinite(num) ? num : null;
+  };
+  const readFlag = (): number | null => {
+    skipSep();
+    if (i >= len) return null;
+    const ch = d[i];
+    if (ch === '0' || ch === '1') {
+      i += 1;
+      return ch === '1' ? 1 : 0;
+    }
+    return null;
+  };
+
+  let cmd = '';
+  let curX = 0;
+  let curY = 0;
+  let subX = 0;
+  let subY = 0;
+
+  while (i < len) {
+    skipSep();
+    if (i >= len) break;
+    if (/[a-zA-Z]/.test(d[i])) {
+      cmd = d[i];
+      i += 1;
+    } else if (!cmd) {
+      break;
+    }
+
+    const upper = cmd.toUpperCase();
+    const isRel = cmd !== upper;
+
+    if (upper === 'Z') {
+      curX = subX;
+      curY = subY;
+      cmd = '';
+      continue;
+    }
+    if (upper === 'M' || upper === 'L' || upper === 'T') {
+      const x = readNumber();
+      const y = readNumber();
+      if (x === null || y === null) break;
+      const ax = isRel ? curX + x : x;
+      const ay = isRel ? curY + y : y;
+      pts.push({ x: ax, y: ay });
+      curX = ax;
+      curY = ay;
+      if (upper === 'M') {
+        subX = ax;
+        subY = ay;
+        cmd = isRel ? 'l' : 'L';
+      }
+      continue;
+    }
+    if (upper === 'H') {
+      const x = readNumber();
+      if (x === null) break;
+      curX = isRel ? curX + x : x;
+      pts.push({ x: curX, y: curY });
+      continue;
+    }
+    if (upper === 'V') {
+      const y = readNumber();
+      if (y === null) break;
+      curY = isRel ? curY + y : y;
+      pts.push({ x: curX, y: curY });
+      continue;
+    }
+    if (upper === 'Q' || upper === 'S') {
+      const x1 = readNumber();
+      const y1 = readNumber();
+      const x = readNumber();
+      const y = readNumber();
+      if (x1 === null || y1 === null || x === null || y === null) break;
+      const ax = isRel ? curX + x : x;
+      const ay = isRel ? curY + y : y;
+      pts.push({ x: ax, y: ay });
+      curX = ax;
+      curY = ay;
+      continue;
+    }
+    if (upper === 'C') {
+      const x1 = readNumber();
+      const y1 = readNumber();
+      const x2 = readNumber();
+      const y2 = readNumber();
+      const x = readNumber();
+      const y = readNumber();
+      if (x1 === null || y1 === null || x2 === null || y2 === null || x === null || y === null) break;
+      const ax = isRel ? curX + x : x;
+      const ay = isRel ? curY + y : y;
+      pts.push({ x: ax, y: ay });
+      curX = ax;
+      curY = ay;
+      continue;
+    }
+    if (upper === 'A') {
+      const rx = readNumber();
+      const ry = readNumber();
+      const rot = readNumber();
+      const largeArc = readFlag();
+      const sweep = readFlag();
+      const x = readNumber();
+      const y = readNumber();
+      if (
+        rx === null ||
+        ry === null ||
+        rot === null ||
+        largeArc === null ||
+        sweep === null ||
+        x === null ||
+        y === null
+      ) {
+        break;
+      }
+      const ax = isRel ? curX + x : x;
+      const ay = isRel ? curY + y : y;
+      pts.push({ x: ax, y: ay });
+      curX = ax;
+      curY = ay;
+      continue;
+    }
+    break;
+  }
+
+  return pts;
+}
+
+/** 量測 SVG 內所有可見幾何圖元沿管軸 (ux, uy) 相對於 (mx, my) 的投影範圍 [minS, maxS] */
+export function measureVisibleAxialExtent(
+  svg: string,
+  mx: number,
+  my: number,
+  ux: number,
+  uy: number
+): { minS: number; maxS: number } | null {
+  let minS = Infinity;
+  let maxS = -Infinity;
+
+  const pushPoint = (mat: Matrix2D, x: number, y: number) => {
+    const bp = applyMatrixToPoint(mat, x, y);
+    const s = (bp.x - mx) * ux + (bp.y - my) * uy;
+    if (s < minS) minS = s;
+    if (s > maxS) maxS = s;
+  };
+
+  const matrixStack: Array<{ tag: string; matrix: Matrix2D; strokeVisible: boolean }> = [];
+  const currentMatrix = () =>
+    matrixStack.length > 0 ? matrixStack[matrixStack.length - 1].matrix : IDENTITY_MATRIX;
+  const currentStrokeVisible = () =>
+    matrixStack.length > 0 ? matrixStack[matrixStack.length - 1].strokeVisible : false;
+
+  SVG_TAG_TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SVG_TAG_TOKEN_RE.exec(svg)) !== null) {
+    const closingSlash = m[1];
+    const tag = m[2].toLowerCase();
+    const attrs = m[3];
+    const selfClose = m[4];
+
+    if (closingSlash) {
+      for (let idx = matrixStack.length - 1; idx >= 0; idx -= 1) {
+        if (matrixStack[idx].tag === tag) {
+          matrixStack.length = idx;
+          break;
+        }
+      }
+      continue;
+    }
+
+    const ownTransform = getRawAttr(attrs, 'transform');
+    const ownMatrix = ownTransform ? parseSvgTransformToMatrix(ownTransform) : IDENTITY_MATRIX;
+    const totalMatrix = ownTransform
+      ? multiplyMatrix(currentMatrix(), ownMatrix)
+      : currentMatrix();
+
+    if (!selfClose && (tag === 'g' || tag === 'svg' || tag === 'a')) {
+      const groupStroke = getPaintAttrOrStyle(attrs, 'stroke');
+      const nextStrokeVisible =
+        groupStroke !== null ? !isInvisiblePaint(groupStroke) : currentStrokeVisible();
+      matrixStack.push({ tag, matrix: totalMatrix, strokeVisible: nextStrokeVisible });
+      continue;
+    }
+
+    if (isInvisibleHitPrimitive(attrs, currentStrokeVisible())) continue;
+
+    if (tag === 'line') {
+      const x1 = Number(getRawAttr(attrs, 'x1') ?? '0');
+      const y1 = Number(getRawAttr(attrs, 'y1') ?? '0');
+      const x2 = Number(getRawAttr(attrs, 'x2') ?? '0');
+      const y2 = Number(getRawAttr(attrs, 'y2') ?? '0');
+      if ([x1, y1, x2, y2].every(Number.isFinite)) {
+        pushPoint(totalMatrix, x1, y1);
+        pushPoint(totalMatrix, x2, y2);
+      }
+    } else if (tag === 'polyline' || tag === 'polygon') {
+      const rawPoints = getRawAttr(attrs, 'points');
+      if (rawPoints) {
+        const nums = (rawPoints.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || []).map(Number);
+        for (let idx = 0; idx + 1 < nums.length; idx += 2) {
+          if (Number.isFinite(nums[idx]) && Number.isFinite(nums[idx + 1])) {
+            pushPoint(totalMatrix, nums[idx], nums[idx + 1]);
+          }
+        }
+      }
+    } else if (tag === 'path') {
+      const rawD = getRawAttr(attrs, 'd');
+      if (rawD) {
+        for (const pt of collectPathSamplePoints(rawD)) {
+          pushPoint(totalMatrix, pt.x, pt.y);
+        }
+      }
+    } else if (tag === 'rect') {
+      const x = Number(getRawAttr(attrs, 'x') ?? '0');
+      const y = Number(getRawAttr(attrs, 'y') ?? '0');
+      const w = Number(getRawAttr(attrs, 'width') ?? '0');
+      const h = Number(getRawAttr(attrs, 'height') ?? '0');
+      if ([x, y, w, h].every(Number.isFinite)) {
+        pushPoint(totalMatrix, x, y);
+        pushPoint(totalMatrix, x + w, y);
+        pushPoint(totalMatrix, x + w, y + h);
+        pushPoint(totalMatrix, x, y + h);
+      }
+    } else if (tag === 'circle') {
+      const cx = Number(getRawAttr(attrs, 'cx') ?? '0');
+      const cy = Number(getRawAttr(attrs, 'cy') ?? '0');
+      const r = Math.abs(Number(getRawAttr(attrs, 'r') ?? '0'));
+      if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(r)) {
+        pushPoint(totalMatrix, cx - r, cy);
+        pushPoint(totalMatrix, cx + r, cy);
+        pushPoint(totalMatrix, cx, cy - r);
+        pushPoint(totalMatrix, cx, cy + r);
+      }
+    } else if (tag === 'ellipse') {
+      const cx = Number(getRawAttr(attrs, 'cx') ?? '0');
+      const cy = Number(getRawAttr(attrs, 'cy') ?? '0');
+      const rx = Math.abs(Number(getRawAttr(attrs, 'rx') ?? '0'));
+      const ry = Math.abs(Number(getRawAttr(attrs, 'ry') ?? '0'));
+      if ([cx, cy, rx, ry].every(Number.isFinite)) {
+        pushPoint(totalMatrix, cx - rx, cy);
+        pushPoint(totalMatrix, cx + rx, cy);
+        pushPoint(totalMatrix, cx, cy - ry);
+        pushPoint(totalMatrix, cx, cy + ry);
+      }
+    }
+  }
+
+  if (!Number.isFinite(minS) || !Number.isFinite(maxS) || maxS - minS <= 1e-3) {
+    return null;
+  }
+  return { minS, maxS };
+}
+
+function resolveAnchorPreservingStretchMatrix(
+  svg: string,
+  params: PipeAxialStretchParams
+): Matrix2D {
+  if (
+    typeof params.baseLen === 'number' &&
+    typeof params.targetLen === 'number' &&
+    Number.isFinite(params.baseLen) &&
+    Number.isFinite(params.targetLen) &&
+    params.baseLen > 1e-3 &&
+    params.targetLen > 1e-3
+  ) {
+    const extent = measureVisibleAxialExtent(svg, params.mx, params.my, params.ux, params.uy);
+    if (extent) {
+      const geomSpan = extent.maxS - extent.minS;
+      const deltaLen = params.targetLen - params.baseLen;
+      const targetGeomSpan = geomSpan + deltaLen;
+      // 保留端點與接續點之固定像素偏移（左端移 -ΔL/2、右端移 +ΔL/2）；僅在管長極短致幾何區間塌縮時平滑退回等比縮放
+      if (targetGeomSpan > Math.max(1, geomSpan * 0.05)) {
+        const geomMidS = (extent.minS + extent.maxS) / 2;
+        return buildAxialStretchMatrix({
+          mx: params.mx + geomMidS * params.ux,
+          my: params.my + geomMidS * params.uy,
+          ux: params.ux,
+          uy: params.uy,
+          scaleFactor: targetGeomSpan / geomSpan,
+        });
+      }
+    }
+  }
+  return buildAxialStretchMatrix(params);
+}
+
 /**
  * 將可伸縮管段 SVG 內所有幾何圖元的座標直接沿管軸映射為目標長度，
  * 不使用 `<g transform="scale(scaleFactor, 1)">` 或 `vector-effect: non-scaling-stroke`，
- * 確保在任何畫布縮放與 PDF／PNG／SVG 出圖中，線粗與其他物件、線段完全一致。
+ * 並固定保留管段端點與接續點之原始相對偏移量（絕不因管長放大／縮小而漂移）。
  */
 export function applyPipeAxialStretchToSvg(svg: string, params: PipeAxialStretchParams): string {
   if (
@@ -402,7 +735,7 @@ export function applyPipeAxialStretchToSvg(svg: string, params: PipeAxialStretch
     return svg;
   }
 
-  const stretchMat = buildAxialStretchMatrix(params);
+  const stretchMat = resolveAnchorPreservingStretchMatrix(svg, params);
   const matrixStack: Array<{ tag: string; matrix: Matrix2D }> = [];
   const currentMatrix = () =>
     matrixStack.length > 0 ? matrixStack[matrixStack.length - 1].matrix : IDENTITY_MATRIX;

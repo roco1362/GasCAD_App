@@ -90,6 +90,8 @@ function computePipeAxialStretchParams(
     ux: dx / baseLen,
     uy: dy / baseLen,
     scaleFactor,
+    baseLen,
+    targetLen,
   };
 }
 
