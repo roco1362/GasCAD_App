@@ -170,6 +170,18 @@ export const GRID_SPACING_PRESETS_CM = [0.5, 1, 2, 5];
 /** 繪圖區獨立文字預設顏色（純黑／深黑，不隨紅藍管線畫筆變色） */
 export const TEXT_DEFAULT_COLOR = '#0f172a';
 
+/** 工程文字常用預設色票（供出圖動態欄位與繪圖文字預設共用） */
+export const TEXT_COLOR_SWATCHES = [
+  { hex: '#0f172a', label: '黑色（預設）' },
+  { hex: '#334155', label: '深灰' },
+  { hex: '#dc2626', label: '紅色' },
+  { hex: '#1d4ed8', label: '藍色' },
+  { hex: '#0ea5e9', label: '淺藍' },
+  { hex: '#16a34a', label: '綠色' },
+  { hex: '#d97706', label: '橘黃' },
+  { hex: '#7c3aed', label: '紫色' },
+] as const;
+
 export interface TextFontOption {
   id: 'sans' | 'serif' | 'kai' | 'rounded' | 'mono';
   label: string;

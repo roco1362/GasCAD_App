@@ -50,6 +50,10 @@ import {
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { FillPatternIcon } from '../common/FillPatternIcon';
 import {
+  FavoriteColorQueue,
+  useCommittedColorPicker,
+} from '../common/FavoriteColorQueue';
+import {
   isBlockResizablePipe,
   resolvePipeAnchorWithCoincidence,
 } from '../../engine/connectionTopology';
@@ -408,6 +412,8 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
   const holdingDrawRef = useRef(false);
   const colorPickerPushedRef = useRef(false);
   const labelColorPickerPushedRef = useRef(false);
+  const elementColorCommit = useCommittedColorPicker();
+  const labelColorCommit = useCommittedColorPicker();
   const lineLengthFocusedRef = useRef(false);
   const lineAngleFocusedRef = useRef(false);
   const curveChordFocusedRef = useRef(false);
@@ -2034,66 +2040,77 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
 
     if (workspaceMode === 'DRAW') {
       return (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {ELEMENT_COLOR_PRESETS.map((sw) => (
-            <button
-              key={sw.hex}
-              type="button"
-              disabled={allLocked}
-              onClick={() => applyColorChoice(sw.hex)}
-              data-tooltip={sw.title}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {ELEMENT_COLOR_PRESETS.map((sw) => (
+              <button
+                key={sw.hex}
+                type="button"
+                disabled={allLocked}
+                onClick={() => applyColorChoice(sw.hex)}
+                data-tooltip={sw.title}
+                data-tooltip-pos="top"
+                aria-label={sw.title}
+                style={{ backgroundColor: sw.hex }}
+                className={`w-5 h-5 rounded-full transition disabled:opacity-35 ${
+                  activeHex === sw.hex
+                    ? 'ring-2 ring-offset-1 ring-slate-800 scale-110'
+                    : 'border border-black/15 opacity-90 hover:opacity-100 hover:scale-105'
+                }`}
+              />
+            ))}
+            <label
+              data-tooltip="自訂顏色"
               data-tooltip-pos="top"
-              aria-label={sw.title}
-              style={{ backgroundColor: sw.hex }}
-              className={`w-5 h-5 rounded-full transition disabled:opacity-35 ${
-                activeHex === sw.hex
-                  ? 'ring-2 ring-offset-1 ring-slate-800 scale-110'
-                  : 'border border-black/15 opacity-90 hover:opacity-100 hover:scale-105'
-              }`}
-            />
-          ))}
-          <label
-            data-tooltip="自訂顏色"
-            data-tooltip-pos="top"
-            className="relative w-5 h-5 rounded-full border border-slate-300 cursor-pointer overflow-hidden flex items-center justify-center shrink-0"
-            style={{
-              background:
-                'conic-gradient(#dc2626, #d97706, #16a34a, #0ea5e9, #1d4ed8, #7c3aed, #dc2626)',
-            }}
-          >
-            <input
-              type="color"
-              disabled={allLocked}
-              value={selectionColorSummary.uniformHex || ELEMENT_COLOR_NEW}
-              onPointerDown={() => {
-                colorPickerPushedRef.current = false;
+              className="relative w-5 h-5 rounded-full border border-slate-300 cursor-pointer overflow-hidden flex items-center justify-center shrink-0"
+              style={{
+                background:
+                  'conic-gradient(#dc2626, #d97706, #16a34a, #0ea5e9, #1d4ed8, #7c3aed, #dc2626)',
               }}
-              onFocus={() => {
-                colorPickerPushedRef.current = false;
-              }}
-              onBlur={() => {
-                colorPickerPushedRef.current = false;
-              }}
-              onChange={(e) => {
-                const record = !colorPickerPushedRef.current;
-                colorPickerPushedRef.current = true;
-                setSelectedColor(e.target.value, record);
-              }}
-              aria-label="自訂顏色"
-              className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
-            />
-          </label>
-          {selectionColorSummary.hasRestorableOverride && (
-            <button
-              type="button"
-              disabled={allLocked}
-              onClick={() => applyColorChoice(undefined, '已恢復圖塊原色')}
-              className="ml-auto px-1.5 py-0.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] text-slate-600 hover:bg-slate-100 disabled:opacity-35 flex items-center gap-0.5"
             >
-              <RotateCcw className="w-3 h-3" />
-              <span>原色</span>
-            </button>
-          )}
+              <input
+                type="color"
+                disabled={allLocked}
+                value={selectionColorSummary.uniformHex || ELEMENT_COLOR_NEW}
+                onPointerDown={() => {
+                  colorPickerPushedRef.current = false;
+                }}
+                onFocus={() => {
+                  colorPickerPushedRef.current = false;
+                }}
+                onBlur={() => {
+                  colorPickerPushedRef.current = false;
+                  elementColorCommit.flushCommit();
+                }}
+                onChange={(e) => {
+                  const nextHex = e.target.value;
+                  const record = !colorPickerPushedRef.current;
+                  colorPickerPushedRef.current = true;
+                  setSelectedColor(nextHex, record);
+                  elementColorCommit.scheduleCommit(nextHex);
+                }}
+                aria-label="自訂顏色"
+                className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+              />
+            </label>
+            {selectionColorSummary.hasRestorableOverride && (
+              <button
+                type="button"
+                disabled={allLocked}
+                onClick={() => applyColorChoice(undefined, '已恢復圖塊原色')}
+                className="ml-auto px-1.5 py-0.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] text-slate-600 hover:bg-slate-100 disabled:opacity-35 flex items-center gap-0.5"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>原色</span>
+              </button>
+            )}
+          </div>
+          <FavoriteColorQueue
+            compact
+            disabled={allLocked}
+            activeColor={selectionColorSummary.uniformHex}
+            onSelect={(hex) => applyColorChoice(hex)}
+          />
         </div>
       );
     }
@@ -2182,17 +2199,27 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
               }}
               onBlur={() => {
                 colorPickerPushedRef.current = false;
+                elementColorCommit.flushCommit();
               }}
               onChange={(e) => {
+                const nextHex = e.target.value;
                 const record = !colorPickerPushedRef.current;
                 colorPickerPushedRef.current = true;
-                setSelectedColor(e.target.value, record);
+                setSelectedColor(nextHex, record);
+                elementColorCommit.scheduleCommit(nextHex);
               }}
               aria-label="自訂其他顏色"
               className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
             />
           </label>
         </div>
+
+        <FavoriteColorQueue
+          compact
+          disabled={allLocked}
+          activeColor={selectionColorSummary.uniformHex}
+          onSelect={(hex) => applyColorChoice(hex)}
+        />
       </div>
     );
   };
@@ -6277,11 +6304,14 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                           }}
                           onBlur={() => {
                             labelColorPickerPushedRef.current = false;
+                            labelColorCommit.flushCommit();
                           }}
                           onChange={(e) => {
+                            const nextHex = e.target.value;
                             const record = !labelColorPickerPushedRef.current;
                             labelColorPickerPushedRef.current = true;
-                            updateSelectedProps({ labelColor: e.target.value }, record);
+                            updateSelectedProps({ labelColor: nextHex }, record);
+                            labelColorCommit.scheduleCommit(nextHex);
                           }}
                           aria-label="自訂文字顏色"
                           className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
@@ -6300,6 +6330,12 @@ export function FloatingActionBar({ containerSize }: FloatingActionBarProps) {
                         </button>
                       )}
                     </div>
+                    <FavoriteColorQueue
+                      compact
+                      disabled={allLocked}
+                      activeColor={batchLabelSummary.uniformLabelColor}
+                      onSelect={(hex) => applyLabelColor(hex)}
+                    />
                   </div>
                 </div>
               )}
