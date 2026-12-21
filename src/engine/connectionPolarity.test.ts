@@ -1068,4 +1068,147 @@ describe('connectionPolarity', () => {
     expect(draggedPipe.x + resnap.dx).toBeCloseTo(0, 2);
     expect(draggedPipe.y + resnap.dy).toBeCloseTo(-25, 2);
   });
+
+  it('雙向吸線：移動手繪線段或可伸縮直管靠近靜止空閒母點時自動吸附，靠近公點或已佔用母點則不觸發', () => {
+    const scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 };
+    const saddleFemale: CustomBlockRecord = {
+      id: 'blk_saddle_f_target',
+      name: '分歧鞍帶',
+      category: 'PE',
+      svgTemplate:
+        '<line x1="-10" y1="0" x2="10" y2="0" stroke="#16a34a" stroke-width="2" />' +
+        '<line x1="0" y1="0" x2="0" y2="-24" stroke="#16a34a" stroke-width="2" />',
+      connectionPoints: [{ id: 'cp_f', x: 0, y: 0, gender: 'female', guideAngle: 270 }],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const maleOnly: CustomBlockRecord = {
+      id: 'blk_male_target',
+      name: '單公接頭',
+      category: 'PE',
+      svgTemplate: '<line x1="0" y1="0" x2="0" y2="-16" stroke="#16a34a" stroke-width="2" />',
+      connectionPoints: [{ id: 'cp_m', x: 0, y: 0, gender: 'male', guideAngle: 270 }],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const customPipe: CustomBlockRecord = {
+      id: 'blk_horiz_pipe_moving',
+      name: '水平直管',
+      category: 'PE',
+      isResizablePipe: true,
+      svgTemplate: '<line x1="-40" y1="0" x2="40" y2="0" stroke="#16a34a" stroke-width="2.2" />',
+      connectionPoints: [
+        { id: 'cp_l', x: -40, y: 0, gender: 'male', guideAngle: 180 },
+        { id: 'cp_r', x: 40, y: 0, gender: 'male', guideAngle: 0 },
+      ],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const base: Omit<CanvasElement, 'id' | 'defId' | 'x' | 'y'> = {
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      locked: false,
+      groupId: null,
+      material: '',
+      diameter: '',
+      lengthM: 2,
+      omitDraw: false,
+      customText: '',
+      showLabel: false,
+      labelAngle: 0,
+    };
+
+    const stationaryFemale: CanvasElement = {
+      ...base,
+      id: 'el_sf',
+      defId: saddleFemale.id,
+      x: 30,
+      y: 0,
+    };
+    const stationaryMale: CanvasElement = {
+      ...base,
+      id: 'el_sm',
+      defId: maleOnly.id,
+      x: 30,
+      y: 0,
+    };
+
+    // 1. 移動手繪線段靠近靜止母點 (30, 0)（線段位於 y = -6）→ 吸附並往下偏移 dy = +6
+    const movingDrawLine: CanvasElement = {
+      ...base,
+      id: 'el_dl',
+      defId: 'draw_line',
+      x: 0,
+      y: -6,
+      x1: -100,
+      y1: 0,
+      x2: 100,
+      y2: 0,
+    };
+    const resDrawLine = findClosestEndpointSnapPair(
+      [movingDrawLine],
+      [stationaryFemale, movingDrawLine],
+      1,
+      true,
+      scaleCtx,
+      [saddleFemale],
+      {},
+      { snapRadiusPx: 20 }
+    );
+    expect(resDrawLine.sourceNode?.onLine).toBe(true);
+    expect(resDrawLine.targetNode?.onLine).toBe(true);
+    expect(resDrawLine.targetNode?.cpId).toBe('cp_f');
+    expect(resDrawLine.dx).toBeCloseTo(0, 2);
+    expect(resDrawLine.dy).toBeCloseTo(6, 2);
+
+    // 2. 移動自訂可伸縮直管中段靠近靜止母點 (30, 0)（管軸位於 y = +7）→ 吸附並往上偏移 dy = -7
+    const movingPipe: CanvasElement = {
+      ...base,
+      id: 'el_pipe',
+      defId: customPipe.id,
+      x: 10,
+      y: 7,
+      lengthM: 3,
+    };
+    const resPipe = findClosestEndpointSnapPair(
+      [movingPipe],
+      [stationaryFemale, movingPipe],
+      1,
+      true,
+      scaleCtx,
+      [saddleFemale, customPipe],
+      {},
+      { snapRadiusPx: 20 }
+    );
+    expect(resPipe.sourceNode?.onLine).toBe(true);
+    expect(resPipe.targetNode?.onLine).toBe(true);
+    expect(resPipe.targetNode?.cpId).toBe('cp_f');
+    expect(resPipe.dx).toBeCloseTo(0, 2);
+    expect(resPipe.dy).toBeCloseTo(-7, 2);
+
+    // 3. 靜止母點已被佔用時不觸發吸附
+    const resOccupied = findClosestEndpointSnapPair(
+      [movingPipe],
+      [stationaryFemale, movingPipe],
+      1,
+      true,
+      scaleCtx,
+      [saddleFemale, customPipe],
+      {},
+      { snapRadiusPx: 20, occupiedCpKeys: new Set(['el_sf::cp_f']) }
+    );
+    expect(resOccupied.targetNode).toBeNull();
+
+    // 4. 移動線段中段靠近靜止公點時不觸發吸線
+    const resToMale = findClosestEndpointSnapPair(
+      [movingPipe],
+      [stationaryMale, movingPipe],
+      1,
+      true,
+      scaleCtx,
+      [maleOnly, customPipe],
+      {},
+      { snapRadiusPx: 20 }
+    );
+    expect(resToMale.targetNode).toBeNull();
+  });
 });
