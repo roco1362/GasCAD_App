@@ -806,6 +806,9 @@ export function computeMapPhotoDrawSize(
   };
 }
 
+/** 出圖區與遮罩內容最小數值安全下限（僅避免除以零與 scale(0)，視覺上不限制縮小範圍） */
+export const OUTPUT_MIN_SCALE = 0.001;
+
 /** 計算將貼圖區作品自動置中並適配表格遮罩視窗所需的偏移與縮放 */
 export function computeAutoFitArtworkTransform(
   stampElements: CanvasElement[],
@@ -835,7 +838,7 @@ export function computeAutoFitArtworkTransform(
   const availW = Math.max(60, clip.width - pad * 2);
   const availH = Math.max(60, clip.height - pad * 2);
   const rawScale = Math.min(availW / artW, availH / artH);
-  const clampedScale = Number(Math.min(1.6, Math.max(0.25, rawScale)).toFixed(3));
+  const clampedScale = Number(Math.min(1.6, Math.max(OUTPUT_MIN_SCALE, rawScale)).toFixed(4));
 
   const offsetX = Number((clipCx - artCx * clampedScale).toFixed(1));
   const offsetY = Number((clipCy - artCy * clampedScale).toFixed(1));
@@ -855,7 +858,7 @@ export function stampWorldToOutputPaperPoint(
 ): { x: number; y: number } {
   const artX = config.artworkOffsetX || 0;
   const artY = config.artworkOffsetY || 0;
-  const artScale = Math.max(0.05, config.artworkScale || 1);
+  const artScale = Math.max(OUTPUT_MIN_SCALE, config.artworkScale || 1);
   const rad = ((config.artworkAngle || 0) * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -1272,7 +1275,7 @@ export function buildOutputCompositionSvg(
 
   const artX = outputConfig.artworkOffsetX || 0;
   const artY = outputConfig.artworkOffsetY || 0;
-  const artScale = Math.max(0.05, outputConfig.artworkScale || 1);
+  const artScale = Math.max(OUTPUT_MIN_SCALE, outputConfig.artworkScale || 1);
   const artAngle = outputConfig.artworkAngle || 0;
 
   const elementsSvg = renderElementsToSvgString(
@@ -1322,7 +1325,7 @@ export function buildOutputCompositionSvg(
             mapPhoto && mapPhoto.dataUrl
               ? (() => {
                   const { drawW, drawH } = computeMapPhotoDrawSize(mapPhoto, mapClip);
-                  const mScale = Math.max(0.15, mapPhoto.scale || 1);
+                  const mScale = Math.max(OUTPUT_MIN_SCALE, mapPhoto.scale || 1);
                   const mOffX = mapPhoto.offsetX || 0;
                   const mOffY = mapPhoto.offsetY || 0;
                   const safeHref = escXml(mapPhoto.dataUrl);
@@ -1446,10 +1449,10 @@ export function computeOutputArtworkPinch(
   curDist: number,
   curPaperX: number,
   curPaperY: number,
-  minScale = 0.15,
+  minScale = OUTPUT_MIN_SCALE,
   maxScale = 4
 ): { artworkScale: number; artworkOffsetX: number; artworkOffsetY: number } {
-  const safeStartScale = Math.max(0.05, startScale);
+  const safeStartScale = Math.max(OUTPUT_MIN_SCALE, startScale);
   const safeStartDist = Math.max(8, startDist);
   const nextScale = Math.min(
     maxScale,
@@ -1459,7 +1462,7 @@ export function computeOutputArtworkPinch(
   const nextOffsetX = curPaperX - (startPaperX - startOffsetX) * ratio;
   const nextOffsetY = curPaperY - (startPaperY - startOffsetY) * ratio;
   return {
-    artworkScale: Number(nextScale.toFixed(3)),
+    artworkScale: Number(nextScale.toFixed(4)),
     artworkOffsetX: Number(nextOffsetX.toFixed(1)),
     artworkOffsetY: Number(nextOffsetY.toFixed(1)),
   };
@@ -1473,7 +1476,7 @@ export function computeOutputArtworkWheelZoom(
   pivotPaperX: number,
   pivotPaperY: number,
   factor: number,
-  minScale = 0.15,
+  minScale = OUTPUT_MIN_SCALE,
   maxScale = 4
 ): { artworkScale: number; artworkOffsetX: number; artworkOffsetY: number } {
   return computeOutputArtworkPinch(
@@ -1499,12 +1502,12 @@ export function computeOutputViewWheelZoom(
   pivotRelX: number,
   pivotRelY: number,
   factor: number,
-  minZoom = 0.18,
+  minZoom = OUTPUT_MIN_SCALE,
   maxZoom = 2.6
 ): { viewZoom: number; viewPanX: number; viewPanY: number } {
-  const safeCurZoom = Math.max(0.05, curZoom);
+  const safeCurZoom = Math.max(OUTPUT_MIN_SCALE, curZoom);
   const nextZoom = Number(
-    Math.min(maxZoom, Math.max(minZoom, safeCurZoom * factor)).toFixed(3)
+    Math.min(maxZoom, Math.max(minZoom, safeCurZoom * factor)).toFixed(4)
   );
   const ratio = nextZoom / safeCurZoom;
   const nextPanX = pivotRelX - ratio * (pivotRelX - curPanX);
