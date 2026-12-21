@@ -998,7 +998,7 @@ describe('connectionPolarity', () => {
       svgTemplate:
         '<rect x="-18" y="-14" width="36" height="44" fill="none" stroke="#94a3b8" stroke-width="1.5" />' +
         '<circle cx="0" cy="0" r="3" fill="none" stroke="#ea580c" stroke-width="1.5" />',
-      connectionPoints: [{ id: 'cp_top', x: 0, y: 0, gender: 'female', guideAngle: -90 }],
+      connectionPoints: [{ id: 'cp_top', x: 0, y: 0, gender: 'female', guideAngle: 270 }],
       createdAt: '2026-01-01T00:00:00.000Z',
     };
     // 垂直虛線管段：底部公點在 (0, 25)，導引朝下 (+90°)；接到 (0, 0) 時線段必穿過 y=-14 頂框
