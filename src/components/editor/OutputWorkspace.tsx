@@ -68,6 +68,7 @@ import {
   getTableMaskClipRect,
   isPointInClipRect,
   OUTPUT_DYNAMIC_FIELD_BINDINGS,
+  OUTPUT_MIN_SCALE,
   renderElementsToSvgString,
   renderOutputDynamicFieldsSvg,
   renderOutputTableMaskSvg,
@@ -593,7 +594,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     if (rect.width <= 0 || rect.height <= 0) return;
     const zx = (rect.width - 72) / paper.width;
     const zy = (rect.height - 96) / paper.height;
-    const nextZoom = Number(Math.min(1.25, Math.max(0.22, Math.min(zx, zy))).toFixed(3));
+    const nextZoom = Number(Math.min(1.25, Math.max(OUTPUT_MIN_SCALE, Math.min(zx, zy))).toFixed(4));
     viewZoomRef.current = nextZoom;
     viewPanRef.current = { x: 0, y: 0 };
     setViewZoom(nextZoom);
@@ -720,7 +721,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
           relPivotX,
           relPivotY,
           factor,
-          0.3,
+          OUTPUT_MIN_SCALE,
           6
         );
         useEditorStore.getState().updateOutputConfig({
@@ -1166,7 +1167,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
             curDist,
             localCur.x,
             localCur.y,
-            0.3,
+            OUTPUT_MIN_SCALE,
             6
           );
           updateMapPhoto({
@@ -1199,13 +1200,13 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       }
 
       const nextZoom = Number(
-        Math.min(2.6, Math.max(0.18, p.startZoom * (curDist / p.startDist))).toFixed(3)
+        Math.min(2.6, Math.max(OUTPUT_MIN_SCALE, p.startZoom * (curDist / p.startDist))).toFixed(4)
       );
       const containerRect = previewContainerRef.current?.getBoundingClientRect();
       if (containerRect) {
         const cx = containerRect.left + containerRect.width / 2;
         const cy = containerRect.top + containerRect.height / 2;
-        const ratio = nextZoom / Math.max(0.05, p.startZoom);
+        const ratio = nextZoom / Math.max(OUTPUT_MIN_SCALE, p.startZoom);
         const startRelX = p.startMidX - cx;
         const startRelY = p.startMidY - cy;
         const curRelX = midX - cx;
@@ -1244,8 +1245,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       return;
     }
 
-    const worldDx = dx / Math.max(0.1, viewZoom);
-    const worldDy = dy / Math.max(0.1, viewZoom);
+    const worldDx = dx / Math.max(OUTPUT_MIN_SCALE, viewZoom);
+    const worldDy = dy / Math.max(OUTPUT_MIN_SCALE, viewZoom);
 
     if (d.mode === 'layout_main_mask' && d.origRect) {
       const nextRect = computeResizedMaskRect(
@@ -1494,7 +1495,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                           <g
                             transform={`translate(${(mapPhoto.offsetX || 0).toFixed(2)}, ${(
                               mapPhoto.offsetY || 0
-                            ).toFixed(2)}) scale(${Math.max(0.15, mapPhoto.scale || 1).toFixed(4)})`}
+                            ).toFixed(2)}) scale(${Math.max(OUTPUT_MIN_SCALE, mapPhoto.scale || 1).toFixed(4)})`}
                           >
                             <image
                               href={mapPhoto.dataUrl}
@@ -2988,7 +2989,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                 </div>
                 <input
                   type="range"
-                  min={15}
+                  min={1}
                   max={400}
                   step={1}
                   disabled={maskLocked}

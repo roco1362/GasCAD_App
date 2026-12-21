@@ -25,6 +25,7 @@ import {
   isPointInClipRect,
   normalizeOutputPaperSize,
   resolveDynamicFieldDisplayValue,
+  OUTPUT_MIN_SCALE,
   resolveOutputPinchTarget,
   resolveProjectLayers,
 } from './outputComposer';
@@ -183,7 +184,7 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     ];
     const cfg = createDefaultOutputConfig({ templateId: 'frame_sinchung_std', paperSize: 'A4' });
     const fit = computeAutoFitArtworkTransform(els, cfg, { scaleCm: 1, scaleM: 1 }, []);
-    expect(fit.artworkScale).toBeGreaterThanOrEqual(0.25);
+    expect(fit.artworkScale).toBeGreaterThanOrEqual(OUTPUT_MIN_SCALE);
     expect(fit.artworkScale).toBeLessThanOrEqual(1.6);
     expect(Number.isFinite(fit.artworkOffsetX)).toBe(true);
     expect(Number.isFinite(fit.artworkOffsetY)).toBe(true);
@@ -311,9 +312,16 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     expect(zoomOut.artworkOffsetX).toBeCloseTo(100, 1);
     expect(zoomOut.artworkOffsetY).toBeCloseTo(60, 1);
 
-    // 縮放比例安全限制在 [0.15, 4]
-    expect(computeOutputArtworkPinch(0.2, 0, 0, 0, 0, 300, 10, 0, 0).artworkScale).toBe(0.15);
+    // 取消人為縮小下限：僅保留數值安全下限 OUTPUT_MIN_SCALE（0.001），上限維持 4
+    expect(computeOutputArtworkPinch(0.2, 0, 0, 0, 0, 300, 10, 0, 0).artworkScale).toBeCloseTo(
+      0.0067,
+      4
+    );
+    expect(computeOutputArtworkPinch(0.01, 0, 0, 0, 0, 300, 10, 0, 0).artworkScale).toBe(
+      OUTPUT_MIN_SCALE
+    );
     expect(computeOutputArtworkPinch(2, 0, 0, 0, 0, 20, 400, 0, 0).artworkScale).toBe(4);
+    expect(computeOutputViewWheelZoom(0.1, 0, 0, 0, 0, 0.5).viewZoom).toBeCloseTo(0.05, 4);
 
     // 遮罩啟用狀態下，滾輪以游標焦點放大／縮小遮罩內畫布
     const wheelIn = computeOutputArtworkWheelZoom(1, 0, 0, 100, -50, 1.1);
