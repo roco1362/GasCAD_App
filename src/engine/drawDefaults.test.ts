@@ -84,7 +84,8 @@ describe('繪圖區預設設定與虛線間距輔助函式', () => {
     expect(sanitized.defaultTextFont).toBe('sans');
     expect(sanitized.defaultTextWeight).toBe(600);
     expect(sanitized.eraserSize).toBe(120);
-    expect(sanitized.defaultDimUnit).toBe('m');
+    expect(FACTORY_DRAW_DEFAULTS.defaultDimUnit).toBe('mm');
+    expect(sanitized.defaultDimUnit).toBe('mm');
   });
 
   it('DRAW_SHAPE_DEFS SVG 輸出：依 strokeDashArray 輸出對應 stroke-dasharray，舊檔與實線相容', () => {

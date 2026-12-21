@@ -349,7 +349,7 @@ export const FACTORY_DRAW_DEFAULTS: DrawDefaultPrefs = {
   triAxisLock: true,
   snapEnabled: true,
   eraserSize: ERASER_DEFAULT_SIZE,
-  defaultDimUnit: 'm',
+  defaultDimUnit: 'mm',
   defaultFillPattern: 'solid',
   defaultFillSpacing: FILL_SPACING_DEFAULT,
   defaultFillOpacity: FILL_OPACITY_DEFAULT,

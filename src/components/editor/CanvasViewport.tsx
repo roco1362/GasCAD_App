@@ -11,6 +11,7 @@ import {
   PX_PER_MM,
   resolveTextFontFamily,
   TEXT_DEFAULT_COLOR,
+  type DimensionUnit,
 } from '../../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../../data/blocks';
 import { buildFillContoursPathD, getFillPatternLabel } from '../../engine/regionFiller';
@@ -104,7 +105,13 @@ import {
   getPolygonShapeLabel,
   getPolygonSideLengthPx,
 } from '../../engine/polygon';
-import { escXml, formatMetersWithUnit, MIN_PIPE_LENGTH_M, pxToMeters } from '../../engine/scale';
+import {
+  escXml,
+  formatMetersWithUnit,
+  formatPxWithUnit,
+  MIN_PIPE_LENGTH_M,
+  pxToMeters,
+} from '../../engine/scale';
 import { findGridSnapPoint, resolveConstrainedGridPoint } from '../../engine/gridSnap';
 import { getToolCursor } from '../../engine/toolCursors';
 import {
@@ -382,6 +389,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const defaultFillSpacing = useEditorStore((s) => s.defaultFillSpacing);
   const setDefaultFillSpacing = useEditorStore((s) => s.setDefaultFillSpacing);
   const defaultFillOpacity = useEditorStore((s) => s.defaultFillOpacity);
+  const defaultDimUnit = useEditorStore((s) => s.defaultDimUnit);
   const eraserSize = useEditorStore((s) => s.eraserSize);
   const setEraserSize = useEditorStore((s) => s.setEraserSize);
 
@@ -449,6 +457,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const st = useEditorStore.getState();
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
     const polySides = st.defaultPolygonSides;
+    const dimUnit = st.defaultDimUnit;
 
     if (polySides === 0) {
       if (shiftHeld) {
@@ -457,7 +466,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const r = Math.max(rx, ry);
         const wM = pxToMeters(rx * 2, sc);
         const hM = pxToMeters(ry * 2, sc);
-        const dimText = `${wM.toFixed(2)} m × ${hM.toFixed(2)} m`;
+        const dimText = `${formatMetersWithUnit(wM, dimUnit)} × ${formatMetersWithUnit(hM, dimUnit)}`;
         setDraftShape({
           type: 'POLYGON',
           cx: startWorld.x,
@@ -472,7 +481,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       } else {
         const r = Math.hypot(endPt.x - startWorld.x, endPt.y - startWorld.y);
         const dM = pxToMeters(r * 2, sc);
-        const dimText = `Ø ${dM.toFixed(2)} m (${Math.round(dM * 100)} cm)`;
+        const dimText = `Ø ${formatMetersWithUnit(dM, dimUnit)}`;
         setDraftShape({
           type: 'POLYGON',
           cx: startWorld.x,
@@ -501,12 +510,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (shiftHeld) {
         const wM = pxToMeters(q.w, sc);
         const hM = pxToMeters(q.h, sc);
-        const dimText = `${wM.toFixed(2)} m × ${hM.toFixed(2)} m`;
+        const dimText = `${formatMetersWithUnit(wM, dimUnit)} × ${formatMetersWithUnit(hM, dimUnit)}`;
         setHudText(`長方形 · ${dimText}`);
         setPolyDrawHud({ text: dimText, clientX, clientY });
       } else {
         const sideM = pxToMeters(q.w, sc);
-        const dimText = `邊長 ${sideM.toFixed(2)} m (${Math.round(sideM * 100)} cm)`;
+        const dimText = `邊長 ${formatMetersWithUnit(sideM, dimUnit)}`;
         setHudText(`正方形 · ${dimText}`);
         setPolyDrawHud({ text: dimText, clientX, clientY });
       }
@@ -516,7 +525,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const r = Math.hypot(endPt.x - startWorld.x, endPt.y - startWorld.y);
     const sidePx = getPolygonSideLengthPx(polySides, r);
     const sideM = pxToMeters(sidePx, sc);
-    const dimText = `邊長 ${sideM.toFixed(2)} m (${Math.round(sideM * 100)} cm)`;
+    const dimText = `邊長 ${formatMetersWithUnit(sideM, dimUnit)}`;
     setDraftShape({
       type: 'POLYGON',
       cx: startWorld.x,
@@ -3374,7 +3383,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         x2: targetEnd.x,
         y2: targetEnd.y,
       });
-      setHudText(`長度 ${lenM.toFixed(2)} m${angleInfo}`);
+      setHudText(`長度 ${formatMetersWithUnit(lenM, st.defaultDimUnit)}${angleInfo}`);
       return;
     }
 
@@ -3443,7 +3452,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         cy: chordMid.y,
         stage: 'END',
       });
-      setHudText(`曲線弦長 ${chordM.toFixed(2)} m${snapInfo}`);
+      setHudText(`曲線弦長 ${formatMetersWithUnit(chordM, st.defaultDimUnit)}${snapInfo}`);
       return;
     }
 
@@ -3485,7 +3494,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         cy: ctrl.y,
         stage: 'CTRL',
       });
-      setHudText(`弧長 ${arcM.toFixed(2)} m · 彎度 ${bendM.toFixed(2)} m（點擊完成）`);
+      setHudText(
+        `弧長 ${formatMetersWithUnit(arcM, st.defaultDimUnit)} · 彎度 ${formatMetersWithUnit(bendM, st.defaultDimUnit)}（點擊完成）`
+      );
       return;
     }
 
@@ -3667,7 +3678,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         x2: nextP2.x - cx,
         y2: nextP2.y - cy,
       });
-      setHudText(`線長 ${lenM.toFixed(2)} m`);
+      setHudText(`線長 ${formatMetersWithUnit(lenM, st.defaultDimUnit)}`);
       return;
     }
 
@@ -3720,7 +3731,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const chordMidX = (metrics.p1.x + metrics.p2.x) / 2;
         const chordMidY = (metrics.p1.y + metrics.p2.y) / 2;
         const bendM = pxToMeters(Math.hypot(moved.x - chordMidX, moved.y - chordMidY), sc);
-        setHudText(`弧長 ${arcM.toFixed(2)} m · 彎度 ${bendM.toFixed(2)} m`);
+        setHudText(
+          `弧長 ${formatMetersWithUnit(arcM, st.defaultDimUnit)} · 彎度 ${formatMetersWithUnit(bendM, st.defaultDimUnit)}`
+        );
       } else {
         const nextP1 = inter.resizeCurveHandle === '1' ? moved : metrics.p1;
         const nextP2 = inter.resizeCurveHandle === '2' ? moved : metrics.p2;
@@ -3731,7 +3744,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           computeQuadBezierLength(nextP1, metrics.ctrl, nextP2, 24),
           sc
         );
-        setHudText(`弦長 ${chordM.toFixed(2)} m · 弧長 ${arcM.toFixed(2)} m`);
+        setHudText(
+          `弦長 ${formatMetersWithUnit(chordM, st.defaultDimUnit)} · 弧長 ${formatMetersWithUnit(arcM, st.defaultDimUnit)}`
+        );
       }
       return;
     }
@@ -4785,17 +4800,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
   const renderLineDimTag = (p1: Point, p2: Point) => {
     const distPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
     if (distPx < 8) return null;
-    const lenM = pxToMeters(distPx, scaleCtx);
     const mx = (p1.x + p2.x) / 2;
     const my = (p1.y + p2.y) / 2;
     const angleDeg = normalizeReadableLineAngle((Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI);
-    const label = `${lenM.toFixed(2)} m`;
+    const label = formatPxWithUnit(distPx, defaultDimUnit, scaleCtx);
+    const boxW = Math.max(56, label.length * 7.2 + 16);
     return (
       <g
         className="pointer-events-none"
         transform={`translate(${mx.toFixed(1)}, ${my.toFixed(1)}) rotate(${angleDeg.toFixed(2)})`}
       >
-        <rect x={-28} y={-24} width={56} height={18} rx={6} fill="#64748b" fillOpacity={0.22} />
+        <rect x={-boxW / 2} y={-24} width={boxW} height={18} rx={6} fill="#64748b" fillOpacity={0.22} />
         <text x={0} y={-11.5} textAnchor="middle" fontSize={11} fontWeight={600} fill="#334155">
           {label}
         </text>
@@ -5314,6 +5329,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       endpointSizeScale={endpointSizeScale}
                       zoom={zoom}
                       workspaceMode={workspaceMode}
+                      defaultDimUnit={defaultDimUnit}
                     />
                   )}
                 </g>
@@ -5532,14 +5548,18 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                       <circle cx={mid.x} cy={mid.y} r={3.5} fill="#ffffff" stroke="#d97706" strokeWidth={1.6} />
                     </>
                   )}
-                  {arcPx >= 8 && (
-                    <g transform={`translate(${mid.x.toFixed(1)}, ${mid.y.toFixed(1)})`}>
-                      <rect x={-30} y={-24} width={60} height={18} rx={6} fill="#64748b" fillOpacity={0.24} />
-                      <text x={0} y={-11.5} textAnchor="middle" fontSize={11} fontWeight={600} fill="#334155">
-                        {`${arcM.toFixed(2)} m`}
-                      </text>
-                    </g>
-                  )}
+                  {arcPx >= 8 && (() => {
+                    const arcLabel = formatMetersWithUnit(arcM, defaultDimUnit);
+                    const boxW = Math.max(60, arcLabel.length * 7.2 + 16);
+                    return (
+                      <g transform={`translate(${mid.x.toFixed(1)}, ${mid.y.toFixed(1)})`}>
+                        <rect x={-boxW / 2} y={-24} width={boxW} height={18} rx={6} fill="#64748b" fillOpacity={0.24} />
+                        <text x={0} y={-11.5} textAnchor="middle" fontSize={11} fontWeight={600} fill="#334155">
+                          {arcLabel}
+                        </text>
+                      </g>
+                    );
+                  })()}
                 </g>
               );
             })()}
@@ -6137,7 +6157,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       {/* 拖曳繪製圓形／橢圓／三角形／正方形／長方形時，於游標右下方 +16px 顯示即時尺寸 HUD（視窗邊緣自動翻轉、放開或 Esc 消失） */}
       {polyDrawHud &&
         (() => {
-          const badgeW = 156;
+          const badgeW = Math.max(96, polyDrawHud.text.length * 8.5 + 24);
           const badgeH = 26;
           const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
           const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -6165,13 +6185,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           );
         })()}
 
-      {/* Shift 點拉臨時測量工具：於游標右下方 +16px 即時顯示實際距離（放開滑鼠或 Shift 立即消失） */}
+      {/* Shift 點拉臨時測量工具：於游標右下方 +16px 即時顯示實際距離（依快速尺寸預設單位顯示，放開滑鼠或 Shift 立即消失） */}
       {measureDraft &&
         (() => {
           const distPx = Math.hypot(measureDraft.x2 - measureDraft.x1, measureDraft.y2 - measureDraft.y1);
-          const distM = pxToMeters(distPx, scaleCtx);
-          const text = `${distM.toFixed(2)} m (${Math.round(distM * 100)} cm)`;
-          const badgeW = 148;
+          const text = formatPxWithUnit(distPx, defaultDimUnit, scaleCtx);
+          const badgeW = Math.max(76, text.length * 8.2 + 24);
           const badgeH = 26;
           const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
           const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -6660,6 +6679,7 @@ interface SingleOverlayProps {
   endpointSizeScale?: number;
   zoom?: number;
   workspaceMode?: string;
+  defaultDimUnit?: DimensionUnit;
 }
 
 function getEndpointVisualMetrics(lineWidth: number, endpointScale = 1, zoom = 1) {
@@ -6693,6 +6713,7 @@ function SingleElementOverlay({
   endpointSizeScale = 1.5,
   zoom = 1,
   workspaceMode,
+  defaultDimUnit = 'mm',
 }: SingleOverlayProps) {
   const def = getDefById(el.defId, customBlocks);
   if (!def) return null;
@@ -6953,17 +6974,21 @@ function SingleElementOverlay({
           strokeLinecap="round"
           className="pointer-events-none"
         />
-        {isSingleSelected && workspaceMode !== 'STAMP' && (
-          <g
-            transform={`translate(${midX.toFixed(1)}, ${midY.toFixed(1)})`}
-            className="pointer-events-none"
-          >
-            <rect x={-26} y={-22} width={52} height={16} rx={5} fill="#64748b" fillOpacity={0.22} />
-            <text x={0} y={-11} textAnchor="middle" fontSize={10.5} fontWeight={600} fill="#334155">
-              {`${Number(el.lengthM || 1).toFixed(2)} m`}
-            </text>
-          </g>
-        )}
+        {isSingleSelected && workspaceMode !== 'STAMP' && (() => {
+          const lenLabel = formatMetersWithUnit(Number(el.lengthM || 1), defaultDimUnit);
+          const boxW = Math.max(52, lenLabel.length * 6.8 + 14);
+          return (
+            <g
+              transform={`translate(${midX.toFixed(1)}, ${midY.toFixed(1)})`}
+              className="pointer-events-none"
+            >
+              <rect x={-boxW / 2} y={-22} width={boxW} height={16} rx={5} fill="#64748b" fillOpacity={0.22} />
+              <text x={0} y={-11} textAnchor="middle" fontSize={10.5} fontWeight={600} fill="#334155">
+                {lenLabel}
+              </text>
+            </g>
+          );
+        })()}
         {showPipeHandles && (
           <>
             <circle
