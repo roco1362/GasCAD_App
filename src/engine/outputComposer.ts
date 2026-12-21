@@ -1365,7 +1365,6 @@ export function buildOutputCompositionSvg(
           <rect x="${mapClip.x.toFixed(2)}" y="${mapClip.y.toFixed(2)}" width="${mapClip.width.toFixed(2)}" height="${mapClip.height.toFixed(2)}" />
         </clipPath>
       </defs>
-      <style>.pipe-axial-stretch, .pipe-axial-stretch * { vector-effect: non-scaling-stroke; }</style>
       <rect x="${vbX.toFixed(1)}" y="${vbY.toFixed(1)}" width="${vbW.toFixed(1)}" height="${vbH.toFixed(1)}" fill="#f1f5f9" />
       <rect x="${px0.toFixed(2)}" y="${py0.toFixed(2)}" width="${paper.width.toFixed(2)}" height="${paper.height.toFixed(2)}" fill="#ffffff" stroke="#cbd5e1" stroke-width="4" />
       ${artworkGroup}
@@ -1390,7 +1389,6 @@ export function buildOutputCompositionSvg(
   </defs>
   <style>
     text { font-family: 'Noto Sans TC', 'Microsoft JhengHei', 'Inter', sans-serif; }
-    .pipe-axial-stretch, .pipe-axial-stretch * { vector-effect: non-scaling-stroke; }
   </style>
   <rect x="${px0.toFixed(2)}" y="${py0.toFixed(2)}" width="${paper.width.toFixed(2)}" height="${paper.height.toFixed(2)}" fill="#ffffff" />
   ${artworkGroup}

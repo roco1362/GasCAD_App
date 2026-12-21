@@ -153,4 +153,34 @@ describe('圖塊內物件色彩解析、變色與語意角色引擎', () => {
     );
     expect(halvedPipeSvg).toContain('stroke="#dc2626" stroke-width="8"');
   });
+
+  it('applyStrokeWidthOverrideToSvg 自動扣除自訂圖塊內層 <g transform="scale(...)"> 累積縮放倍率，確保視覺線粗一致', () => {
+    const scaledBlockSvg =
+      '<g transform="translate(0.00, 0.00) rotate(0.00) scale(0.4000, 0.4000)">' +
+      '<line x1="-10" y1="0" x2="10" y2="0" stroke="transparent" stroke-width="16" />' +
+      '<path d="M -10 0 L 10 0" fill="none" stroke="#16a34a" stroke-width="2.2" />' +
+      '</g>';
+
+    const overridden = applyStrokeWidthOverrideToSvg(scaledBlockSvg, 2.2);
+    // 2.2 / 0.4 = 5.5 → 渲染乘上內層 scale(0.4) 後視覺粗細精準等於 2.2
+    expect(overridden).toContain('stroke="transparent" stroke-width="16"');
+    expect(overridden).toContain('stroke="#16a34a" stroke-width="5.5"');
+
+    // 再疊加物件層 el.scale = 2 補償後應為 5.5 / 2 = 2.75（2.75 * 0.4 * 2 = 2.2）
+    const doubleComp = applyStrokeWidthScaleCompensation(overridden, 2);
+    expect(doubleComp).toContain('stroke="#16a34a" stroke-width="2.75"');
+  });
+
+  it('applyStrokeWidthOverrideToSvg 同步更新繼承父層 <g stroke="..."> 且自帶 stroke-width 的子圖元', () => {
+    const inheritedSvg =
+      '<g stroke="#16a34a">' +
+      '<path d="M 0 0 L 10 0" stroke-width="1.2" />' +
+      '<line x1="0" y1="0" x2="10" y2="0" stroke="transparent" stroke-width="16" />' +
+      '</g>';
+
+    const overridden = applyStrokeWidthOverrideToSvg(inheritedSvg, 2.2);
+    expect(overridden).toContain('<g stroke="#16a34a" stroke-width="2.2">');
+    expect(overridden).toContain('<path d="M 0 0 L 10 0" stroke-width="2.2" />');
+    expect(overridden).toContain('stroke="transparent" stroke-width="16"');
+  });
 });

@@ -3,6 +3,10 @@ import {
   applyStrokeWidthOverrideToSvg,
   applyStrokeWidthScaleCompensation,
 } from '../../engine/elementColor';
+import {
+  applyPipeAxialStretchToSvg,
+  type PipeAxialStretchParams,
+} from '../../engine/pipeAxialStretch';
 import { metersToPx, MIN_PIPE_LENGTH_M } from '../../engine/scale';
 import type { BlockAttributesConfig, BlockDef, CustomBlockRecord, ScaleContext } from '../../types/block';
 import type { CanvasElement } from '../../types/element';
@@ -60,30 +64,33 @@ export function getDefById(defId: string, customBlocks: CustomBlockRecord[] = []
 
 const BASE_BLOCK_SCALE_CTX: ScaleContext = { scaleCm: 1, scaleM: 1 };
 
-function computePipeAxialSvgTransform(
+function computePipeAxialStretchParams(
   def: BlockDef,
   el: Partial<CanvasElement>,
   scaleCtx: ScaleContext,
   blockMetadata?: Record<string, BlockAttributesConfig>
-): string {
-  if (def.isDrawShape || def.isFrame) return '';
+): PipeAxialStretchParams | null {
+  if (def.isDrawShape || def.isFrame) return null;
   const meta = blockMetadata?.[def.id];
   const isResizable = meta?.isResizablePipe ?? def.isResizablePipe ?? false;
-  if (!isResizable) return '';
+  if (!isResizable) return null;
   const cps = meta?.connectionPoints ?? def.connectionPoints ?? [];
-  if (!Array.isArray(cps) || cps.length !== 2) return '';
+  if (!Array.isArray(cps) || cps.length !== 2) return null;
   const dx = cps[1].x - cps[0].x;
   const dy = cps[1].y - cps[0].y;
   const baseLen = Math.hypot(dx, dy);
-  if (baseLen <= 1e-3) return '';
+  if (baseLen <= 1e-3) return null;
   const lenM = Math.max(MIN_PIPE_LENGTH_M, Number(el.lengthM) || 1);
   const targetLen = Math.max(1, metersToPx(lenM, scaleCtx));
   const scaleFactor = targetLen / baseLen;
-  if (Math.abs(scaleFactor - 1) < 1e-5) return '';
-  const mx = (cps[0].x + cps[1].x) / 2;
-  const my = (cps[0].y + cps[1].y) / 2;
-  const axisDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
-  return `translate(${mx.toFixed(3)}, ${my.toFixed(3)}) rotate(${axisDeg.toFixed(3)}) scale(${scaleFactor.toFixed(6)}, 1) rotate(${(-axisDeg).toFixed(3)}) translate(${(-mx).toFixed(3)}, ${(-my).toFixed(3)})`;
+  if (Math.abs(scaleFactor - 1) < 1e-5) return null;
+  return {
+    mx: (cps[0].x + cps[1].x) / 2,
+    my: (cps[0].y + cps[1].y) / 2,
+    ux: dx / baseLen,
+    uy: dy / baseLen,
+    scaleFactor,
+  };
 }
 
 export function getBlockSvgContent(
@@ -99,7 +106,7 @@ export function getBlockSvgContent(
     raw = def.svgTemplate || '';
   } else if (def.renderSvg) {
     if (def.isScalablePipe && !def.isDrawShape) {
-      // 內建管段統一使用固定基準幾何尺寸（伸縮由 isResizablePipe 單軸變換控制，確保自製接續點座標永不漂移）
+      // 內建管段統一使用固定基準幾何尺寸（伸縮由 isResizablePipe 單軸幾何映射控制，確保自製接續點座標永不漂移且線寬恆等）
       const baseEl: Partial<CanvasElement> | null = isThumb
         ? null
         : {
@@ -130,9 +137,9 @@ export function getBlockSvgContent(
   }
 
   if (!isThumb && el) {
-    const axialTransform = computePipeAxialSvgTransform(def, el, scaleCtx, blockMetadata);
-    if (axialTransform) {
-      finalSvg = `<g transform="${axialTransform}" class="pipe-axial-stretch">${finalSvg}</g>`;
+    const axialParams = computePipeAxialStretchParams(def, el, scaleCtx, blockMetadata);
+    if (axialParams) {
+      finalSvg = applyPipeAxialStretchToSvg(finalSvg, axialParams);
     }
   }
 
