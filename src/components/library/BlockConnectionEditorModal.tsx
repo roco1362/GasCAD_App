@@ -29,6 +29,7 @@ import {
   BlockBasicAttributesForm,
   BlockObjectAttributesForm,
   BlockTextAttributesForm,
+  type BlockAttributesModalTarget,
 } from './BlockAttributesModal';
 import {
   extractBlockEditorGeometryPoints,
@@ -67,6 +68,7 @@ import type {
   LibraryCategoryId,
 } from '../../types/block';
 import type { Point } from '../../types/element';
+import { isImeComposingEvent } from '../../utils/inputGuards';
 
 type EditorToolMode = 'PICK' | 'MIDPOINT_2PT' | 'TRI_AXIS' | 'POLARITY' | 'GUIDE' | 'PAN';
 
@@ -157,6 +159,11 @@ export function BlockConnectionEditorModal({
     if (!base) return null;
     return resolveEffectiveBlockDef(base, blockMetadata, blockGroups);
   }, [defId, customBlocks, blockMetadata, blockGroups]);
+
+  const basicAttributesTarget = useMemo<BlockAttributesModalTarget | null>(
+    () => (resolvedBlock ? { kind: 'block', defId: resolvedBlock.id } : null),
+    [resolvedBlock?.id]
+  );
 
   const svgMarkup = useMemo(() => {
     if (!resolvedBlock) return '';
@@ -500,6 +507,8 @@ export function BlockConnectionEditorModal({
   useEffect(() => {
     if (!defId) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposingEvent(e)) return;
+
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       const isTyping =
@@ -514,6 +523,7 @@ export function BlockConnectionEditorModal({
       }
 
       if (e.key === 'Escape') {
+        if (isTyping) return;
         e.preventDefault();
         e.stopPropagation();
         if (triAxisRefPt) {
@@ -1190,10 +1200,12 @@ export function BlockConnectionEditorModal({
 
         {activeTab === 'attributes' ? (
           <div className="p-4 overflow-y-auto flex-1">
-            <BlockBasicAttributesForm
-              target={{ kind: 'block', defId: resolvedBlock.id }}
-              onSaved={onSaved}
-            />
+            {basicAttributesTarget && (
+              <BlockBasicAttributesForm
+                target={basicAttributesTarget}
+                onSaved={onSaved}
+              />
+            )}
           </div>
         ) : activeTab === 'object' ? (
           <div className="p-4 overflow-y-auto flex-1">

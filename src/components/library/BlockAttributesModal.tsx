@@ -32,6 +32,7 @@ import {
   useLibraryStore,
 } from '../../store/useLibraryStore';
 import type { BlockMeasureMode, LibraryCategoryId } from '../../types/block';
+import { isImeComposingEvent, shouldSyncDraftFromExternal } from '../../utils/inputGuards';
 import {
   FavoriteColorQueue,
   useCommittedColorPicker,
@@ -102,16 +103,23 @@ export function BlockBasicAttributesForm({ target, onSaved }: BlockBasicAttribut
 
   const storedNameRef = useRef('');
   const storedPrefixRef = useRef('');
+  const lastTargetKeyRef = useRef<string | null>(null);
+  const nameFocusedRef = useRef(false);
+  const prefixFocusedRef = useRef(false);
+  const nameComposingRef = useRef(false);
+  const prefixComposingRef = useRef(false);
+  const skipNameBlurRef = useRef(false);
+  const skipPrefixBlurRef = useRef(false);
+  const prefixErrorRef = useRef(false);
+  prefixErrorRef.current = Boolean(prefixError);
 
-  useEffect(() => {
+  const targetKey = target.kind === 'group' ? `group:${target.groupId}` : `block:${target.defId}`;
+
+  const externalValues = useMemo(() => {
     if (target.kind === 'group') {
-      if (!ownerGroup) return;
-
+      if (!ownerGroup) return null;
       const nextName =
         ownerGroup.name !== undefined ? ownerGroup.name.trim() : resolvedBlock?.name || '';
-      setName(nextName);
-      storedNameRef.current = nextName;
-
       const legacy = splitLegacyPartCode(resolvedBlock?.partCode);
       const nextPrefix = sanitizePartCodePrefixInput(
         normalizePartCodeSegment(
@@ -120,61 +128,110 @@ export function BlockBasicAttributesForm({ target, onSaved }: BlockBasicAttribut
             : resolvedBlock?.partCodePrefix || legacy.prefix
         )
       );
-      setPartCodePrefix(nextPrefix);
-      storedPrefixRef.current = nextPrefix;
-      setPrefixError(null);
-
       const validCat: Exclude<LibraryCategoryId, 'FAVORITES'> | '' =
         ownerGroup.baseCategory !== undefined
           ? ownerGroup.baseCategory
           : ownerGroup.category && ownerGroup.category !== 'FAVORITES'
             ? (ownerGroup.category as Exclude<LibraryCategoryId, 'FAVORITES'>)
             : '';
-      setCategory(validCat);
-      setMeasureMode(
+      const nextMeasureMode: BlockMeasureMode =
         ownerGroup.measureMode ||
-          resolvedBlock?.measureMode ||
-          (resolvedBlock?.isResizablePipe || resolvedBlock?.isScalablePipe ? 'METER' : 'UNIT')
-      );
-      return;
+        resolvedBlock?.measureMode ||
+        (resolvedBlock?.isResizablePipe || resolvedBlock?.isScalablePipe ? 'METER' : 'UNIT');
+      return {
+        name: nextName,
+        partCodePrefix: nextPrefix,
+        category: validCat,
+        measureMode: nextMeasureMode,
+      };
     }
 
-    if (resolvedBlock) {
-      const meta = blockMetadata[resolvedBlock.id];
+    if (!resolvedBlock) return null;
+    const meta = blockMetadata[resolvedBlock.id];
+    const nextName = resolvedBlock.name || '';
+    const legacy = splitLegacyPartCode(resolvedBlock.partCode);
+    const nextPrefix = sanitizePartCodePrefixInput(
+      normalizePartCodeSegment(resolvedBlock.partCodePrefix || legacy.prefix)
+    );
+    let validCat: Exclude<LibraryCategoryId, 'FAVORITES'> | '' = '';
+    if (meta?.baseCategory !== undefined) {
+      validCat = meta.baseCategory;
+    } else if (meta?.category !== undefined) {
+      validCat = meta.category;
+    } else if (ownerGroup?.baseCategory !== undefined) {
+      validCat = ownerGroup.baseCategory;
+    } else if (
+      resolvedBlock.category &&
+      resolvedBlock.category !== '_DRAW_' &&
+      resolvedBlock.category !== 'FAVORITES'
+    ) {
+      validCat = resolvedBlock.category as Exclude<LibraryCategoryId, 'FAVORITES'>;
+    }
+    const nextMeasureMode: BlockMeasureMode =
+      resolvedBlock.measureMode ||
+      (resolvedBlock.isResizablePipe || resolvedBlock.isScalablePipe ? 'METER' : 'UNIT');
+    return {
+      name: nextName,
+      partCodePrefix: nextPrefix,
+      category: validCat,
+      measureMode: nextMeasureMode,
+    };
+  }, [target.kind, ownerGroup, resolvedBlock, blockMetadata]);
 
-      const nextName = resolvedBlock.name || '';
-      setName(nextName);
-      storedNameRef.current = nextName;
+  useEffect(() => {
+    if (!externalValues) return;
 
-      const legacy = splitLegacyPartCode(resolvedBlock.partCode);
-      const nextPrefix = sanitizePartCodePrefixInput(
-        normalizePartCodeSegment(resolvedBlock.partCodePrefix || legacy.prefix)
-      );
-      setPartCodePrefix(nextPrefix);
-      storedPrefixRef.current = nextPrefix;
+    const targetChanged = lastTargetKeyRef.current !== targetKey;
+    if (targetChanged) {
+      lastTargetKeyRef.current = targetKey;
+      nameFocusedRef.current = false;
+      prefixFocusedRef.current = false;
+      nameComposingRef.current = false;
+      prefixComposingRef.current = false;
       setPrefixError(null);
-
-      let validCat: Exclude<LibraryCategoryId, 'FAVORITES'> | '' = '';
-      if (meta?.baseCategory !== undefined) {
-        validCat = meta.baseCategory;
-      } else if (meta?.category !== undefined) {
-        validCat = meta.category;
-      } else if (ownerGroup?.baseCategory !== undefined) {
-        validCat = ownerGroup.baseCategory;
-      } else if (
-        resolvedBlock.category &&
-        resolvedBlock.category !== '_DRAW_' &&
-        resolvedBlock.category !== 'FAVORITES'
-      ) {
-        validCat = resolvedBlock.category as Exclude<LibraryCategoryId, 'FAVORITES'>;
-      }
-      setCategory(validCat);
-      setMeasureMode(
-        resolvedBlock.measureMode ||
-          (resolvedBlock.isResizablePipe || resolvedBlock.isScalablePipe ? 'METER' : 'UNIT')
-      );
+      prefixErrorRef.current = false;
     }
-  }, [target, ownerGroup, resolvedBlock, blockGroups, blockMetadata, categoryOptions]);
+
+    if (
+      shouldSyncDraftFromExternal({
+        targetChanged,
+        isFocused: nameFocusedRef.current,
+        isComposing: nameComposingRef.current,
+        externalValue: externalValues.name,
+        lastSyncedValue: storedNameRef.current,
+      })
+    ) {
+      setName(externalValues.name);
+      storedNameRef.current = externalValues.name;
+    }
+
+    if (
+      shouldSyncDraftFromExternal({
+        targetChanged,
+        isFocused: prefixFocusedRef.current,
+        isComposing: prefixComposingRef.current,
+        hasValidationError: prefixErrorRef.current,
+        externalValue: externalValues.partCodePrefix,
+        lastSyncedValue: storedPrefixRef.current,
+      })
+    ) {
+      setPartCodePrefix(externalValues.partCodePrefix);
+      storedPrefixRef.current = externalValues.partCodePrefix;
+      if (prefixErrorRef.current) {
+        setPrefixError(null);
+        prefixErrorRef.current = false;
+      }
+    }
+
+    setCategory(externalValues.category);
+    setMeasureMode(externalValues.measureMode);
+  }, [
+    targetKey,
+    externalValues?.name,
+    externalValues?.partCodePrefix,
+    externalValues?.category,
+    externalValues?.measureMode,
+  ]);
 
   if (target.kind === 'group' && !ownerGroup) return null;
   if (target.kind === 'block' && !resolvedBlock) return null;
@@ -272,15 +329,38 @@ export function BlockBasicAttributesForm({ target, onSaved }: BlockBasicAttribut
                 <input
                   type="text"
                   value={name}
+                  onFocus={() => {
+                    nameFocusedRef.current = true;
+                  }}
+                  onCompositionStart={() => {
+                    nameComposingRef.current = true;
+                  }}
+                  onCompositionEnd={(e) => {
+                    nameComposingRef.current = false;
+                    setName(e.currentTarget.value);
+                  }}
                   onChange={(e) => setName(e.target.value)}
-                  onBlur={commitName}
+                  onBlur={() => {
+                    nameFocusedRef.current = false;
+                    nameComposingRef.current = false;
+                    if (skipNameBlurRef.current) {
+                      skipNameBlurRef.current = false;
+                      return;
+                    }
+                    commitName();
+                  }}
                   onKeyDown={(e) => {
+                    if (isImeComposingEvent(e, nameComposingRef.current)) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
+                      nameFocusedRef.current = false;
+                      skipNameBlurRef.current = true;
                       commitName();
                       e.currentTarget.blur();
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
+                      nameFocusedRef.current = false;
+                      skipNameBlurRef.current = true;
                       setName(storedNameRef.current);
                       e.currentTarget.blur();
                     }
@@ -297,21 +377,55 @@ export function BlockBasicAttributesForm({ target, onSaved }: BlockBasicAttribut
                   type="text"
                   maxLength={3}
                   value={partCodePrefix}
+                  onFocus={() => {
+                    prefixFocusedRef.current = true;
+                  }}
+                  onCompositionStart={() => {
+                    prefixComposingRef.current = true;
+                  }}
+                  onCompositionEnd={(e) => {
+                    prefixComposingRef.current = false;
+                    const next = sanitizePartCodePrefixInput(e.currentTarget.value);
+                    setPartCodePrefix(next);
+                    if (prefixError && (!next || isValidPartCodePrefix(next))) {
+                      setPrefixError(null);
+                    }
+                  }}
                   onChange={(e) => {
+                    if (
+                      prefixComposingRef.current ||
+                      Boolean((e.nativeEvent as InputEvent).isComposing)
+                    ) {
+                      setPartCodePrefix(e.target.value);
+                      return;
+                    }
                     const next = sanitizePartCodePrefixInput(e.target.value);
                     setPartCodePrefix(next);
                     if (prefixError && (!next || isValidPartCodePrefix(next))) {
                       setPrefixError(null);
                     }
                   }}
-                  onBlur={commitPrefix}
+                  onBlur={() => {
+                    prefixFocusedRef.current = false;
+                    prefixComposingRef.current = false;
+                    if (skipPrefixBlurRef.current) {
+                      skipPrefixBlurRef.current = false;
+                      return;
+                    }
+                    commitPrefix();
+                  }}
                   onKeyDown={(e) => {
+                    if (isImeComposingEvent(e, prefixComposingRef.current)) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
+                      prefixFocusedRef.current = false;
+                      skipPrefixBlurRef.current = true;
                       commitPrefix();
                       e.currentTarget.blur();
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
+                      prefixFocusedRef.current = false;
+                      skipPrefixBlurRef.current = true;
                       setPartCodePrefix(storedPrefixRef.current);
                       setPrefixError(null);
                       e.currentTarget.blur();
@@ -800,10 +914,11 @@ export function BlockTextAttributesForm({
   const [textDraft, setTextDraft] = useState('');
   const [fontSizeDraft, setFontSizeDraft] = useState('');
   const textFocusedRef = useRef(false);
+  const textComposingRef = useRef(false);
   const fontSizeFocusedRef = useRef(false);
 
   useEffect(() => {
-    if (!textFocusedRef.current) {
+    if (!textFocusedRef.current && !textComposingRef.current) {
       setTextDraft(activeText);
     }
   }, [activeText, defId, groupId]);
@@ -851,11 +966,20 @@ export function BlockTextAttributesForm({
               textFocusedRef.current = true;
               e.currentTarget.select();
             }}
+            onCompositionStart={() => {
+              textComposingRef.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              textComposingRef.current = false;
+              setTextDraft(e.currentTarget.value);
+            }}
             onBlur={() => {
               textFocusedRef.current = false;
+              textComposingRef.current = false;
               commitTextDraft();
             }}
             onKeyDown={(e) => {
+              if (isImeComposingEvent(e, textComposingRef.current)) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 textFocusedRef.current = false;
