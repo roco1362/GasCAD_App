@@ -7,6 +7,7 @@ import {
 } from '../constants/canvas';
 import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type { CustomBlockRecord, ScaleContext } from '../types/block';
+import { isCaseInfoFrameBinding } from '../types/caseInfo';
 import type { CanvasElement, FrameData, WorldBounds } from '../types/element';
 import type {
   OutputDynamicFieldBinding,
@@ -707,6 +708,14 @@ export function resolveDynamicFieldDisplayValue(
       break;
     default:
       break;
+  }
+
+  if (isCaseInfoFrameBinding(field.binding)) {
+    return {
+      text: autoText,
+      isManual: false,
+      autoText,
+    };
   }
 
   const tplKey = config.templateId || '__blank__';

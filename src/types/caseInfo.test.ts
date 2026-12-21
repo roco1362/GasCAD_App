@@ -92,7 +92,7 @@ describe('CaseBasicInfo 案件基本資料（單一資料源）與出圖表單�
     );
   });
 
-  it('方案 A 單向同步：出圖表手動改字不會回寫主資料，更新主資料時保留手動改字欄位並支援一鍵帶回', () => {
+  it('三方連動（1A/2B）：出圖表或動態欄位修改綁定專案資料時即時回寫 caseInfo，並依檔名是否為自動命名決定是否同步檔名', () => {
     const initialCase: CaseBasicInfo = {
       fileName: '工-115-01 西屯路二段10號',
       projectCode: '工-115-01',
@@ -114,41 +114,55 @@ describe('CaseBasicInfo 案件基本資料（單一資料源）與出圖表單�
 
     useEditorStore.getState().loadProject(proj, []);
 
-    // 1. 在出圖表手動修改「工程位置」字樣 -> 絕不回寫 caseInfo
-    useEditorStore.getState().updateOutputFrameField('address', '西屯路二段10號（出圖簡寫）');
-    expect(useEditorStore.getState().outputConfig.frameData.address).toBe(
-      '西屯路二段10號（出圖簡寫）'
-    );
-    expect(useEditorStore.getState().caseInfo.projectLocation).toBe('西屯路二段10號');
+    // 1. 在出圖表修改「工程位置」-> 同步回寫 caseInfo.projectLocation，且因檔名原本為自動組合名稱，跟著更新檔名
+    useEditorStore.getState().updateOutputFrameField('address', '西屯路二段20號');
+    expect(useEditorStore.getState().outputConfig.frameData.address).toBe('西屯路二段20號');
+    expect(useEditorStore.getState().caseInfo.projectLocation).toBe('西屯路二段20號');
+    expect(useEditorStore.getState().caseInfo.fileName).toBe('工-115-01 西屯路二段20號');
+    expect(useEditorStore.getState().projectName).toBe('工-115-01 西屯路二段20號');
     expect(
       countFrameManualOverrides(useEditorStore.getState().outputConfig.frameManualOverrides)
-    ).toBe(1);
+    ).toBe(0);
 
-    // 2. 回頭修改案件基本資料（改圖區與工程位置）
+    // 2. 在表格動態欄位修改綁定欄位（即使傳入同表兩個綁 address 的欄位也即時連動）
+    useEditorStore.getState().upsertOutputDynamicField({
+      id: 'dyn_addr_1',
+      label: '工程位置A',
+      x: 0,
+      y: 0,
+      width: 120,
+      height: 24,
+      binding: 'address',
+    });
+    useEditorStore.getState().setOutputDynamicFieldValue('dyn_addr_1', '文心路三段88號', 'address');
+    expect(useEditorStore.getState().caseInfo.projectLocation).toBe('文心路三段88號');
+    expect(useEditorStore.getState().outputConfig.frameData.address).toBe('文心路三段88號');
+    expect(useEditorStore.getState().projectName).toBe('工-115-01 文心路三段88號');
+
+    // 3. 若使用者已自訂專案檔名，透過動態欄位修改 address / jobNo 時保留自訂檔名
     useEditorStore.getState().updateCaseInfo({
       ...useEditorStore.getState().caseInfo,
-      fileName: buildDefaultFileName('工-115-01', '西屯路二段99號'),
+      fileName: '自訂重要案件名稱',
+    });
+    useEditorStore.getState().setOutputDynamicFieldValue('dyn_addr_1', '公益路二段50號', 'address');
+    expect(useEditorStore.getState().caseInfo.projectLocation).toBe('公益路二段50號');
+    expect(useEditorStore.getState().caseInfo.fileName).toBe('自訂重要案件名稱');
+    expect(useEditorStore.getState().projectName).toBe('自訂重要案件名稱');
+
+    // 4. 回頭修改案件基本資料 -> 出圖表與動態欄位同步更新
+    useEditorStore.getState().updateCaseInfo({
+      ...useEditorStore.getState().caseInfo,
       drawingZone: '711區',
       projectLocation: '西屯路二段99號',
     });
 
     const afterUpdate = useEditorStore.getState();
-    // 主資料與檔名即時更新
-    expect(afterUpdate.projectName).toBe('工-115-01 西屯路二段99號');
     expect(afterUpdate.caseInfo.drawingZone).toBe('711區');
-    expect(afterUpdate.caseInfo.projectLocation).toBe('西屯路二段99號');
-    // 未手動覆寫的「圖區」自動同步為 711區；已手動改字的「工程位置」保留出圖表微調
     expect(afterUpdate.outputConfig.frameData.zone).toBe('711區');
-    expect(afterUpdate.outputConfig.frameData.address).toBe('西屯路二段10號（出圖簡寫）');
+    expect(afterUpdate.outputConfig.frameData.address).toBe('西屯路二段99號');
 
-    // 3. 在出圖區點擊「帶回案件資料」後，全部欄位重新對齊主資料並清除覆寫標記
-    useEditorStore.getState().syncOutputFrameFromCaseInfo();
-    const afterSync = useEditorStore.getState();
-    expect(afterSync.outputConfig.frameData.address).toBe('西屯路二段99號');
-    expect(countFrameManualOverrides(afterSync.outputConfig.frameManualOverrides)).toBe(0);
-
-    // 4. buildPayload 完整保留 caseInfo
-    const savedPayload = afterSync.buildPayload();
+    // 5. buildPayload 完整保留 caseInfo
+    const savedPayload = afterUpdate.buildPayload();
     expect(savedPayload.caseInfo?.projectLocation).toBe('西屯路二段99號');
     expect(savedPayload.caseInfo?.drawingZone).toBe('711區');
   });

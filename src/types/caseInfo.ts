@@ -231,6 +231,47 @@ export function applyCaseInfoToFrameData(
   };
 }
 
+/** 判斷動態欄位綁定來源是否對應專案基本資料（排除 none 與 scale） */
+export function isCaseInfoFrameBinding(binding?: string | null): binding is keyof FrameData {
+  if (!binding || binding === 'none' || binding === 'scale') return false;
+  return Object.prototype.hasOwnProperty.call(FRAME_FIELD_TO_CASE_FIELD, binding);
+}
+
+/**
+ * 反向同步（三方連動）：當使用者在出圖區或表格內修改綁定專案基本資料的欄位時，
+ * 回寫對應的 CaseBasicInfo 欄位；若修改的是工程編號（jobNo）或工程位置（address），
+ * 且原本的檔名等於自動組合的「工程編號 + 工程位置」（或為空白），則同步自動更新檔名。
+ */
+export function applyFrameFieldToCaseInfo(
+  currentCaseInfo: CaseBasicInfo,
+  currentProjectName: string,
+  frameField: keyof FrameData,
+  value: string
+): { caseInfo: CaseBasicInfo; projectName: string } {
+  const caseKey = FRAME_FIELD_TO_CASE_FIELD[frameField];
+  const prevAutoName = buildDefaultFileName(
+    currentCaseInfo.projectCode,
+    currentCaseInfo.projectLocation
+  );
+  const nextInfo: CaseBasicInfo = {
+    ...currentCaseInfo,
+    [caseKey]: value,
+  };
+  let nextFileName = currentCaseInfo.fileName;
+  if (caseKey === 'projectCode' || caseKey === 'projectLocation') {
+    const curTrimmed = currentCaseInfo.fileName.trim();
+    if (!curTrimmed || curTrimmed === prevAutoName) {
+      const nextAutoName = buildDefaultFileName(nextInfo.projectCode, nextInfo.projectLocation);
+      nextFileName = nextAutoName || currentCaseInfo.fileName;
+    }
+  }
+  nextInfo.fileName = nextFileName;
+  return {
+    caseInfo: nextInfo,
+    projectName: nextFileName || currentProjectName,
+  };
+}
+
 /** 判斷出圖表是否至少有一個欄位被手動改字覆寫 */
 export function hasAnyFrameManualOverride(manualOverrides?: FrameManualOverrides): boolean {
   if (!manualOverrides) return false;
