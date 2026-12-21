@@ -72,6 +72,15 @@ export function formatPxInUnit(
   return formatMetersInUnit(pxToMeters(px, scaleCtx), unit);
 }
 
+/** 將畫布 px 依比例尺與顯示單位格式化為完整數值＋單位字串（例：50 mm / 5.0 cm / 0.05 M） */
+export function formatPxWithUnit(
+  px: number,
+  unit: DimensionUnit,
+  scaleCtx: ScaleContext
+): string {
+  return formatMetersWithUnit(pxToMeters(px, scaleCtx), unit);
+}
+
 export function escXml(str: unknown): string {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
