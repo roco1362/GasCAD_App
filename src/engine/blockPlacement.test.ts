@@ -424,6 +424,11 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
       },
     };
 
+    useEditorStore.setState({
+      scaleCm: scaleCtx.scaleCm,
+      scaleM: scaleCtx.scaleM,
+      workspaceMode: 'STAMP',
+    });
     const st = useEditorStore.getState();
     const fittingEl = st.createAndAddElement(
       fitting.id,
