@@ -22,8 +22,9 @@ import {
   collectDownstreamElementsBFS,
   findTransformPivotForElement,
   getElementConnectionWorldPoints,
-  getInitialPipeLengthM,
   isBlockResizablePipe,
+  resolveInitialBlockAngle,
+  resolveInitialBlockLengthM,
   resolveNearestSixWayAngleForElement,
   snapDragRotationAngle,
 } from '../../engine/connectionTopology';
@@ -1530,20 +1531,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     pt: Point,
     sc: { scaleCm: number; scaleM: number },
     cBlocks: ReturnType<typeof useLibraryStore.getState>['customBlocks'],
-    bMeta: Record<string, BlockAttributesConfig>
+    bMeta: Record<string, BlockAttributesConfig>,
+    extra?: Partial<CanvasElement>
   ): CanvasElement | null => {
     const def = getDefById(defId, cBlocks);
     if (!def) return null;
-    const isResizable = isBlockResizablePipe(def, bMeta);
-    const defaultLenM = isResizable
-      ? getInitialPipeLengthM(def, sc, bMeta)
-      : def.defaultLengthM || 1;
+    const defaultLenM = resolveInitialBlockLengthM(def, sc, bMeta, extra?.lengthM);
+    const defaultAngle = resolveInitialBlockAngle(def, bMeta, extra?.angle);
     return {
       id: '__drop_preview__',
       defId,
       x: pt.x,
       y: pt.y,
-      angle: def.defaultAngle || 0,
+      angle: defaultAngle,
       flipX: false,
       flipY: false,
       locked: false,
@@ -1570,7 +1570,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const pt = getWorldFromClient(e.clientX, e.clientY);
     const sc = { scaleCm: st.scaleCm, scaleM: st.scaleM };
 
-    const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta);
+    const defaultExtra = libState.getBlockEffectiveDefaults(defId);
+    const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta, defaultExtra);
     if (!previewEl) return;
 
     const effectiveConns = buildEffectiveConnectionsForTopology(
@@ -1657,7 +1658,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     };
 
     // 以新置入圖塊自身的自製接續點（connectionPoints）與畫布既有圖塊接續點進行點對點重合對接（不自動改角度／翻轉）
-    const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta)!;
+    const defaultExtra = libState.getBlockEffectiveDefaults(defId);
+    const previewEl = buildLibraryDropPreviewEl(defId, pt, sc, cBlocks, bMeta, defaultExtra)!;
 
     const effectiveConns = buildEffectiveConnectionsForTopology(
       st.elements,
@@ -1712,7 +1714,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    const defaultExtra = libState.getBlockEffectiveDefaults(defId);
     const added = st.createAndAddElement(
       defId,
       finalPos.x,

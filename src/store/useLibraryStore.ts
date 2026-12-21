@@ -1573,6 +1573,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       measureMode: resolvedMeasureMode,
       hasMaterialAttrs: true,
       installStatus: 'EXISTING',
+      ...(resolved.defaultLengthM !== undefined ? { lengthM: resolved.defaultLengthM } : {}),
+      ...(resolved.defaultAngle !== undefined ? { angle: resolved.defaultAngle } : {}),
       ...(autoCustomText !== undefined
         ? { customText: autoCustomText, isLabelManuallyEdited: false }
         : {}),
