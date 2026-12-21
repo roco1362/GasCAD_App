@@ -2043,107 +2043,108 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
             )}
           </div>
 
-          {/* 頂部左側浮動模式切換列：「出圖填寫（點擊改字／拖移作品）」 vs 「版型配置（拖拉大小遮罩與動態文字框）」 */}
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            className="no-print absolute top-3 left-3 z-20 flex flex-wrap items-center gap-1.5 max-w-[92vw]"
-          >
-            <div className="inline-flex items-center p-0.5 rounded-xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-lg text-xs">
-              <button
-                type="button"
-                onClick={() => setEditMode('fill')}
-                className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 transition ${
-                  editMode === 'fill'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <Type className="w-3.5 h-3.5" />
-                <span>出圖填寫</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditMode('layout');
-                  setPanelOpen(true);
-                }}
-                className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 transition ${
-                  editMode === 'layout'
-                    ? 'bg-amber-500 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                <span>版型配置</span>
-              </button>
-            </div>
-
-            {editMode === 'fill' && (
-              <button
-                type="button"
-                id="output-mask-lock-btn"
-                onClick={toggleMaskLock}
-                aria-pressed={maskLocked}
-                aria-label={maskLocked ? '解鎖遮罩' : '鎖住遮罩'}
-                data-tooltip={
-                  maskLocked
-                    ? '遮罩已鎖定：雙指縮放與拖曳將操作整張紙張（點擊解鎖）'
-                    : '鎖住遮罩，避免雙指縮放誤觸遮罩內物件'
-                }
-                className={`px-2.5 py-1.5 rounded-xl border font-bold flex items-center gap-1 shadow-lg text-xs transition ${
-                  maskLocked
-                    ? 'bg-amber-500 text-white border-amber-600 hover:bg-amber-600'
-                    : 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {maskLocked ? (
-                  <>
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>已鎖遮罩</span>
-                  </>
-                ) : (
-                  <>
-                    <Unlock className="w-3.5 h-3.5 text-slate-500" />
-                    <span>鎖住遮罩</span>
-                  </>
-                )}
-              </button>
-            )}
-
-            {editMode === 'layout' && (
-              <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-white/95 backdrop-blur-md border border-amber-200 shadow-lg text-xs">
-                <button
-                  type="button"
-                  onClick={handleAddDynamicField}
-                  className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold flex items-center gap-1 transition"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>新增文字框</span>
-                </button>
-                {activeCustomBlock && (
-                  <span className="px-2 py-1 text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
-                    <Check className="w-3.5 h-3.5" />
-                    <span>版型自動同步</span>
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* 遮罩區或地圖小遮罩啟用／雙指縮放時浮動顯示目前比例與快速新增／編輯標記列 */}
-          {editMode === 'fill' && (activeMaskZone === 'main' || (isPinchingArtwork && activeMaskZone !== 'map')) && (
-            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-blue-600/85 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg z-20 flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-              <span>{Math.round((outputConfig.artworkScale || 1) * 100)}%</span>
-            </div>
-          )}
-          {editMode === 'fill' && showMapMask && (activeMaskZone === 'map' || selectedMapPin) && (
+          {/* 頂部浮動操作列容器：模式切換／鎖住遮罩／縮放比例／地圖標記列統一排版，避免窄螢幕互相遮擋 */}
+          <div className="no-print pointer-events-none absolute top-3 left-3 right-3 z-20 flex flex-col items-start gap-1.5 md:flex-row md:flex-wrap md:items-center">
             <div
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
-              className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-1.5 max-w-[94vw] px-2.5 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-emerald-300 shadow-lg text-xs"
+              className="pointer-events-auto flex flex-wrap items-center gap-1.5 max-w-full"
             >
+              <div className="inline-flex items-center p-0.5 rounded-xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-lg text-xs">
+                <button
+                  type="button"
+                  onClick={() => setEditMode('fill')}
+                  className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 transition ${
+                    editMode === 'fill'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Type className="w-3.5 h-3.5" />
+                  <span>出圖填寫</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditMode('layout');
+                    setPanelOpen(true);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 transition ${
+                    editMode === 'layout'
+                      ? 'bg-amber-500 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>版型配置</span>
+                </button>
+              </div>
+
+              {editMode === 'fill' && (
+                <button
+                  type="button"
+                  id="output-mask-lock-btn"
+                  onClick={toggleMaskLock}
+                  aria-pressed={maskLocked}
+                  aria-label={maskLocked ? '解鎖遮罩' : '鎖住遮罩'}
+                  data-tooltip={
+                    maskLocked
+                      ? '遮罩已鎖定：雙指縮放與拖曳將操作整張紙張（點擊解鎖）'
+                      : '鎖住遮罩，避免雙指縮放誤觸遮罩內物件'
+                  }
+                  className={`px-2.5 py-1.5 rounded-xl border font-bold flex items-center gap-1 shadow-lg text-xs transition ${
+                    maskLocked
+                      ? 'bg-amber-500 text-white border-amber-600 hover:bg-amber-600'
+                      : 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {maskLocked ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>已鎖遮罩</span>
+                    </>
+                  ) : (
+                    <>
+                      <Unlock className="w-3.5 h-3.5 text-slate-500" />
+                      <span>鎖住遮罩</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {editMode === 'layout' && (
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-white/95 backdrop-blur-md border border-amber-200 shadow-lg text-xs">
+                  <button
+                    type="button"
+                    onClick={handleAddDynamicField}
+                    className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold flex items-center gap-1 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>新增文字框</span>
+                  </button>
+                  {activeCustomBlock && (
+                    <span className="px-2 py-1 text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>版型自動同步</span>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 遮罩區或地圖小遮罩啟用／雙指縮放時顯示目前比例與快速新增／編輯標記列（自動換行／並排絕不重疊） */}
+            {editMode === 'fill' && (activeMaskZone === 'main' || (isPinchingArtwork && activeMaskZone !== 'map')) && (
+              <div className="pointer-events-none px-3 py-1 rounded-full bg-blue-600/85 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                <span>{Math.round((outputConfig.artworkScale || 1) * 100)}%</span>
+              </div>
+            )}
+            {editMode === 'fill' && showMapMask && (activeMaskZone === 'map' || selectedMapPin) && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto flex flex-wrap items-center gap-1.5 max-w-full px-2.5 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-emerald-300 shadow-lg text-xs"
+              >
               <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono text-[11px] font-bold">
                 {mapWidthCmText}×{mapHeightCmText}cm
                 {mapPhoto ? ` · ${Math.round((mapPhoto.scale || 1) * 100)}%` : ''}
@@ -2226,6 +2227,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
               )}
             </div>
           )}
+          </div>
 
           {/* 隱藏狀態下，於右側邊緣顯示極簡純圖標拉把，需要時一點即開 */}
           {!panelOpen && (
