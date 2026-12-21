@@ -384,6 +384,13 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
   });
 
   it('可伸縮管段設定自訂預設管長（短於或長於原始圖塊長度）時，點擊置入與換接點位皆精準貼合目標出口不懸空', () => {
+    const upstreamBlock = makeCustomBlock(
+      'blk_upstream_male',
+      '上游管段',
+      [{ id: 'cp_top', x: 0, y: -20, gender: 'male', guideAngle: 270 }],
+      20,
+      40
+    );
     const fitting = makeCustomBlock(
       'blk_elbow_up',
       '上向彎頭',
@@ -409,7 +416,7 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
       isResizablePipe: true,
     };
 
-    const customBlocks = [fitting, pipe];
+    const customBlocks = [upstreamBlock, fitting, pipe];
     const blockMetadata: Record<string, BlockAttributesConfig> = {
       [pipe.id]: {
         isResizablePipe: true,
@@ -428,8 +435,8 @@ describe('圖塊放置三大分類規則（computeBlockPlacement）', () => {
       true,
       blockMetadata
     );
-    // 模擬 cp_in 已被佔用，只剩上方出口 cp_out (0, -20) 空閒
-    const upstreamEl = makeEl('el_up', fitting.id, 0, 40);
+    // 上游公接頭對接於 (0, 20) 佔用 cp_in，使彎頭僅剩上方母出口 cp_out (0, -20) 空閒
+    const upstreamEl = makeEl('el_up', upstreamBlock.id, 0, 40);
 
     const placement = computeBlockPlacement({
       defId: pipe.id,
