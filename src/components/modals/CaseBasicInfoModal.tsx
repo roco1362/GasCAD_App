@@ -1,5 +1,5 @@
-import { Calendar, CalendarRange, RotateCcw, Sparkles, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Calendar, CalendarRange, Check, RotateCcw, Sparkles, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   applyPickedRocDate,
   buildDefaultFileName,
@@ -9,6 +9,7 @@ import {
   rocDateToIsoDate,
   type CaseBasicInfo,
 } from '../../types/caseInfo';
+import { isImeComposingEvent } from '../../utils/inputGuards';
 import { BrandLogo } from '../common/BrandLogo';
 
 export interface CaseBasicInfoModalProps {
@@ -18,7 +19,10 @@ export interface CaseBasicInfoModalProps {
   /** 出圖區目前被手動改字覆寫的欄位數（僅編輯模式提示用） */
   manualOverrideCount?: number;
   onClose: () => void;
-  onSubmit: (value: CaseBasicInfo) => void;
+  /** 建立模式按下「建立案件」時觸發（編輯模式若未提供 onAutoSave 則退回此回呼） */
+  onSubmit?: (value: CaseBasicInfo) => void;
+  /** 編輯模式即時自動儲存回呼（防抖寫入，關閉前同步沖刷，不關閉彈窗） */
+  onAutoSave?: (value: CaseBasicInfo) => void;
   /** 建立模式限定：略過填寫直接建立空白檔案並開始繪圖 */
   onSkipCreate?: () => void;
 }
@@ -31,6 +35,26 @@ function shouldStartAutoLinked(mode: 'create' | 'edit', info: CaseBasicInfo): bo
   return built.length > 0 && trimmed === built;
 }
 
+function normalizeCaseBasicInfoDraft(draft: CaseBasicInfo, autoLinked: boolean): CaseBasicInfo {
+  const autoBuiltName = buildDefaultFileName(draft.projectCode, draft.projectLocation);
+  const resolvedFileName = autoLinked
+    ? autoBuiltName || draft.fileName.trim()
+    : draft.fileName.trim() || autoBuiltName;
+  return {
+    ...draft,
+    fileName: resolvedFileName,
+    projectCode: draft.projectCode.trim(),
+    drawingZone: draft.drawingZone.trim(),
+    projectLocation: draft.projectLocation.trim(),
+    contractor: draft.contractor.trim(),
+    excavationPermitNo: (draft.excavationPermitNo || '').trim(),
+    dispatchNo: (draft.dispatchNo || '').trim(),
+    constructionDate: draft.constructionDate.trim(),
+    projectCategory: draft.projectCategory.trim() || DEFAULT_PROJECT_CATEGORIES[0],
+    notes: (draft.notes || '').trim(),
+  };
+}
+
 export function CaseBasicInfoModal({
   open,
   mode,
@@ -38,42 +62,121 @@ export function CaseBasicInfoModal({
   manualOverrideCount = 0,
   onClose,
   onSubmit,
+  onAutoSave,
   onSkipCreate,
 }: CaseBasicInfoModalProps) {
   const [draft, setDraft] = useState<CaseBasicInfo>(initialValue);
   const [autoLinked, setAutoLinked] = useState<boolean>(() =>
     shouldStartAutoLinked(mode, initialValue)
   );
+  const [editSaveState, setEditSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const singleDateInputRef = useRef<HTMLInputElement>(null);
   const rangeEndDateInputRef = useRef<HTMLInputElement>(null);
   const projectCodeInputRef = useRef<HTMLInputElement>(null);
 
+  const wasOpenRef = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const autoLinkedRef = useRef(autoLinked);
+  autoLinkedRef.current = autoLinked;
+  const lastSavedJsonRef = useRef<string>('');
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onAutoSaveRef = useRef(onAutoSave);
+  onAutoSaveRef.current = onAutoSave;
+  const onSubmitRef = useRef(onSubmit);
+  onSubmitRef.current = onSubmit;
+
+  const flushAutoSave = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (mode !== 'edit') return;
+    const normalized = normalizeCaseBasicInfoDraft(draftRef.current, autoLinkedRef.current);
+    const serialized = JSON.stringify(normalized);
+    if (serialized === lastSavedJsonRef.current) {
+      return;
+    }
+    lastSavedJsonRef.current = serialized;
+    const handler = onAutoSaveRef.current ?? onSubmitRef.current;
+    handler?.(normalized);
+    setEditSaveState('saved');
+  }, [mode]);
+
+  const handleClose = useCallback(() => {
+    flushAutoSave();
+    onClose();
+  }, [flushAutoSave, onClose]);
+
   useEffect(() => {
-    if (!open) return;
-    setDraft({
+    if (!open) {
+      wasOpenRef.current = false;
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    const nextDraft: CaseBasicInfo = {
       ...initialValue,
       excavationPermitNo: initialValue.excavationPermitNo ?? '',
       dispatchNo: initialValue.dispatchNo ?? '',
       notes: initialValue.notes ?? '',
-    });
-    setAutoLinked(shouldStartAutoLinked(mode, initialValue));
+    };
+    const nextAutoLinked = shouldStartAutoLinked(mode, nextDraft);
+    setDraft(nextDraft);
+    setAutoLinked(nextAutoLinked);
+    draftRef.current = nextDraft;
+    autoLinkedRef.current = nextAutoLinked;
+    lastSavedJsonRef.current = JSON.stringify(
+      normalizeCaseBasicInfoDraft(nextDraft, nextAutoLinked)
+    );
+    setEditSaveState('idle');
+
     const timer = window.setTimeout(() => {
       projectCodeInputRef.current?.focus();
     }, 30);
     return () => window.clearTimeout(timer);
   }, [open, mode, initialValue]);
 
+  // 編輯模式：任一欄位異動後 250ms 防抖動自動回存
+  useEffect(() => {
+    if (!open || mode !== 'edit' || !wasOpenRef.current) return;
+    if (draft !== draftRef.current || autoLinked !== autoLinkedRef.current) return;
+    const normalized = normalizeCaseBasicInfoDraft(draft, autoLinked);
+    const serialized = JSON.stringify(normalized);
+    if (serialized === lastSavedJsonRef.current) return;
+
+    setEditSaveState('saving');
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      flushAutoSave();
+    }, 250);
+
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [open, mode, draft, autoLinked, flushAutoSave]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposingEvent(e)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        handleClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, handleClose]);
 
   if (!open) return null;
 
@@ -131,22 +234,11 @@ export function CaseBasicInfoModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const resolvedFileName = autoLinked
-      ? autoBuiltName || draft.fileName.trim()
-      : draft.fileName.trim() || autoBuiltName;
-    onSubmit({
-      ...draft,
-      fileName: resolvedFileName,
-      projectCode: draft.projectCode.trim(),
-      drawingZone: draft.drawingZone.trim(),
-      projectLocation: draft.projectLocation.trim(),
-      contractor: draft.contractor.trim(),
-      excavationPermitNo: (draft.excavationPermitNo || '').trim(),
-      dispatchNo: (draft.dispatchNo || '').trim(),
-      constructionDate: draft.constructionDate.trim(),
-      projectCategory: draft.projectCategory.trim() || DEFAULT_PROJECT_CATEGORIES[0],
-      notes: (draft.notes || '').trim(),
-    });
+    if (mode === 'edit') {
+      flushAutoSave();
+      return;
+    }
+    onSubmit?.(normalizeCaseBasicInfoDraft(draft, autoLinked));
   };
 
   const hasStartDate = draft.constructionDate.trim().length > 0;
@@ -156,7 +248,7 @@ export function CaseBasicInfoModal({
     <div
       className="fixed inset-0 z-[70] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 no-print"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
     >
       <form
@@ -172,13 +264,15 @@ export function CaseBasicInfoModal({
                 {mode === 'create' ? '新增案件檔案' : '案件基本資料'}
               </h3>
               <p className="text-[11px] text-slate-500 truncate">
-                單一資料源 · 修改後同步檔名與未手動改字的出圖表欄位
+                {mode === 'create'
+                  ? '單一資料源 · 建立後自動同步檔名與出圖表欄位'
+                  : '單一資料源 · 變更即時自動儲存，同步檔名與未手動改字的出圖表欄位'}
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="關閉視窗"
             className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 flex items-center justify-center transition shrink-0"
           >
@@ -482,7 +576,7 @@ export function CaseBasicInfoModal({
             <div className="rounded-xl bg-amber-50/90 border border-amber-200 px-3 py-2 text-[11px] text-amber-800 flex items-start gap-2">
               <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
               <span>
-                此案出圖表已有 <strong>{manualOverrideCount}</strong> 個欄位手動改字，儲存後將保留您的手動排版微調；若需整份對齊案件資料，可於出圖區點擊「帶回案件資料」。
+                此案出圖表已有 <strong>{manualOverrideCount}</strong> 個欄位手動改字，自動儲存時將保留您的手動排版微調；若需整份對齊案件資料，可於出圖區點擊「帶回案件資料」。
               </span>
             </div>
           )}
@@ -490,34 +584,63 @@ export function CaseBasicInfoModal({
 
         {/* 底部操作列 */}
         <div className="px-4 sm:px-5 py-3 border-t border-slate-200 bg-slate-50/80 flex items-center justify-between gap-2 shrink-0">
-          {mode === 'create' && onSkipCreate ? (
-            <button
-              type="button"
-              onClick={onSkipCreate}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
-            >
-              略過直接建立
-            </button>
+          {mode === 'create' ? (
+            <>
+              {onSkipCreate ? (
+                <button
+                  type="button"
+                  onClick={onSkipCreate}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+                >
+                  略過直接建立
+                </button>
+              ) : (
+                <span className="text-[10.5px] text-slate-400 hidden sm:inline">
+                  可於建立後隨時修改案件資料
+                </span>
+              )}
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-slate-600 transition"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition"
+                >
+                  建立案件
+                </button>
+              </div>
+            </>
           ) : (
-            <span className="text-[10.5px] text-slate-400 hidden sm:inline">
-              出圖表手動改字不會回寫此處
-            </span>
+            <>
+              <div className="flex items-center gap-1.5 min-w-0 text-[11px]">
+                <span
+                  className={`inline-flex items-center gap-1 font-semibold shrink-0 ${
+                    editSaveState === 'saving' ? 'text-amber-600' : 'text-emerald-700'
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    {editSaveState === 'saving' ? '自動儲存中...' : '變更已即時自動儲存'}
+                  </span>
+                </span>
+                <span className="text-[10.5px] text-slate-400 hidden sm:inline truncate">
+                  · 出圖表手動改字不會回寫此處
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleClose}
+                className="px-4 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition shrink-0 ml-auto"
+              >
+                關閉
+              </button>
+            </>
           )}
-          <div className="flex items-center gap-2 ml-auto">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-slate-600 transition"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition"
-            >
-              {mode === 'create' ? '建立案件' : '儲存案件資料'}
-            </button>
-          </div>
         </div>
       </form>
     </div>

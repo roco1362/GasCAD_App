@@ -1,11 +1,11 @@
 import {
+  Check,
   Crosshair,
   GitCommitHorizontal,
   Hand,
   Minus,
   RotateCcw,
   RotateCw,
-  Save,
   SlidersHorizontal,
   Tag,
   Trash2,
@@ -179,23 +179,6 @@ export function BlockConnectionEditorModal({
   const [activeTab, setActiveTab] = useState<'attributes' | 'object' | 'text' | 'connections'>('attributes');
   const [blockNameInput, setBlockNameInput] = useState('');
   const [blockCategoryInput, setBlockCategoryInput] = useState<Exclude<LibraryCategoryId, 'FAVORITES'>>('PE');
-
-  useEffect(() => {
-    if (defId) {
-      setActiveTab('attributes');
-    }
-  }, [defId]);
-
-  const handleSelectConnectionsTab = () => {
-    if (resolvedBlock) {
-      setBlockNameInput(resolvedBlock.name || '');
-      const cat = resolvedBlock.category;
-      if (cat && cat !== '_DRAW_' && cat !== 'FAVORITES') {
-        setBlockCategoryInput(cat as Exclude<LibraryCategoryId, 'FAVORITES'>);
-      }
-    }
-    setActiveTab('connections');
-  };
   const [points, setPoints] = useState<ConnectionPoint[]>([]);
   const [isResizablePipe, setIsResizablePipe] = useState(false);
   const [blockAngle, setBlockAngle] = useState(0);
@@ -210,6 +193,99 @@ export function BlockConnectionEditorModal({
   const [hoveredCpId, setHoveredCpId] = useState<string | null>(null);
   const [hoveredRefCpId, setHoveredRefCpId] = useState<string | null>(null);
   const [selectedCpId, setSelectedCpId] = useState<string | null>(null);
+  const [connectionSaveState, setConnectionSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+
+  const loadedBlockIdRef = useRef<string | null>(null);
+  const lastAutoSavedSnapshotRef = useRef<string>('');
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resolvedBlockRef = useRef(resolvedBlock);
+  resolvedBlockRef.current = resolvedBlock;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const pointsRef = useRef(points);
+  pointsRef.current = points;
+  const isResizablePipeRef = useRef(isResizablePipe);
+  isResizablePipeRef.current = isResizablePipe;
+  const blockAngleRef = useRef(blockAngle);
+  blockAngleRef.current = blockAngle;
+  const blockNameInputRef = useRef(blockNameInput);
+  blockNameInputRef.current = blockNameInput;
+  const blockCategoryInputRef = useRef(blockCategoryInput);
+  blockCategoryInputRef.current = blockCategoryInput;
+
+  const flushConnectionAutoSave = useCallback(() => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const block = resolvedBlockRef.current;
+    if (!block || loadedBlockIdRef.current !== block.id) return;
+    const curPoints = pointsRef.current;
+    const curPipe = isResizablePipeRef.current;
+    if (curPipe && curPoints.length !== 2) return;
+
+    const trimmedName = blockNameInputRef.current.trim() || block.name;
+    const snapshot = {
+      name: trimmedName,
+      category: blockCategoryInputRef.current,
+      connectionPoints: curPoints,
+      isResizablePipe: curPipe,
+      defaultAngle: blockAngleRef.current,
+    };
+    const serialized = JSON.stringify(snapshot);
+    if (serialized === lastAutoSavedSnapshotRef.current) return;
+
+    lastAutoSavedSnapshotRef.current = serialized;
+    updateBlockMetadata(block.id, {
+      ...snapshot,
+      ...(curPipe ? { measureMode: 'METER' as const } : {}),
+    });
+    setConnectionSaveState('saved');
+  }, [updateBlockMetadata]);
+
+  const handleClose = useCallback(() => {
+    if (activeTabRef.current === 'connections') {
+      flushConnectionAutoSave();
+    }
+    onClose();
+  }, [flushConnectionAutoSave, onClose]);
+
+  const handleSwitchTab = useCallback(
+    (nextTab: 'attributes' | 'object' | 'text' | 'connections') => {
+      if (activeTabRef.current === 'connections' && nextTab !== 'connections') {
+        flushConnectionAutoSave();
+      }
+      if (nextTab === 'connections' && resolvedBlockRef.current) {
+        const blk = resolvedBlockRef.current;
+        const syncedName = blk.name || '';
+        const cat = blk.category;
+        const syncedCategory =
+          cat && cat !== '_DRAW_' && cat !== 'FAVORITES'
+            ? (cat as Exclude<LibraryCategoryId, 'FAVORITES'>)
+            : blockCategoryInputRef.current;
+        setBlockNameInput(syncedName);
+        setBlockCategoryInput(syncedCategory);
+        blockNameInputRef.current = syncedName;
+        blockCategoryInputRef.current = syncedCategory;
+        lastAutoSavedSnapshotRef.current = JSON.stringify({
+          name: syncedName.trim() || blk.name,
+          category: syncedCategory,
+          connectionPoints: pointsRef.current,
+          isResizablePipe: isResizablePipeRef.current,
+          defaultAngle: blockAngleRef.current,
+        });
+        setConnectionSaveState('idle');
+      }
+      setActiveTab(nextTab);
+    },
+    [flushConnectionAutoSave]
+  );
+
+  useEffect(() => {
+    if (defId) {
+      setActiveTab('attributes');
+    }
+  }, [defId]);
 
   const applyBlockAngle = useCallback((nextRawDeg: number) => {
     const normalized = normalizeAngleDeg(nextRawDeg);
@@ -272,9 +348,20 @@ export function BlockConnectionEditorModal({
     zoom: 3.2,
   });
 
-  // 每次切換編輯圖塊時載入既有的 connectionPoints 與 isResizablePipe，並自動補齊缺漏的公／母極性
+  // 僅於開啟或切換不同圖塊時初始化既有的 connectionPoints 與 isResizablePipe，避免自動回存重繪打斷操作狀態
   useEffect(() => {
-    if (!resolvedBlock) return;
+    if (!resolvedBlock) {
+      loadedBlockIdRef.current = null;
+      lastAutoSavedSnapshotRef.current = '';
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      return;
+    }
+    if (loadedBlockIdRef.current === resolvedBlock.id) return;
+    loadedBlockIdRef.current = resolvedBlock.id;
+
     const rawPoints = Array.isArray(resolvedBlock.connectionPoints)
       ? resolvedBlock.connectionPoints.map((p) => ({ ...p }))
       : [];
@@ -288,13 +375,15 @@ export function BlockConnectionEditorModal({
       isResizablePipe: Boolean(resolvedBlock.isResizablePipe),
     });
     const initialAngle = normalizeAngleDeg(resolvedBlock.defaultAngle || 0);
+    const initialCat =
+      (resolvedBlock.category as Exclude<LibraryCategoryId, 'FAVORITES'>) || 'PE';
+    const initialResizable = Boolean(resolvedBlock.isResizablePipe);
+
     setBlockNameInput(resolvedBlock.name);
-    setBlockCategoryInput(
-      (resolvedBlock.category as Exclude<LibraryCategoryId, 'FAVORITES'>) || 'PE'
-    );
+    setBlockCategoryInput(initialCat);
     setPoints(initialPoints);
     setSelectedCpId(initialPoints[0]?.id ?? null);
-    setIsResizablePipe(Boolean(resolvedBlock.isResizablePipe));
+    setIsResizablePipe(initialResizable);
     setBlockAngle(initialAngle);
     setAngleDraft(String(initialAngle));
     setToolMode('PICK');
@@ -305,9 +394,75 @@ export function BlockConnectionEditorModal({
     setHoveredRefCpId(null);
     setCursorScreen(null);
     lastTriAxisCursorRef.current = null;
-    setSelectedCpId(initialPoints[0]?.id ?? null);
     setSnappedGeom(null);
+    setConnectionSaveState('idle');
+
+    pointsRef.current = initialPoints;
+    isResizablePipeRef.current = initialResizable;
+    blockAngleRef.current = initialAngle;
+    blockNameInputRef.current = resolvedBlock.name;
+    blockCategoryInputRef.current = initialCat;
+    lastAutoSavedSnapshotRef.current = JSON.stringify({
+      name: resolvedBlock.name.trim() || resolvedBlock.name,
+      category: initialCat,
+      connectionPoints: initialPoints,
+      isResizablePipe: initialResizable,
+      defaultAngle: initialAngle,
+    });
   }, [resolvedBlock]);
+
+  // 吸附設定頁籤任一變更於 200ms 防抖後即時自動回存
+  useEffect(() => {
+    if (!resolvedBlock || loadedBlockIdRef.current !== resolvedBlock.id) return;
+    if (activeTab !== 'connections') return;
+    if (
+      points !== pointsRef.current ||
+      blockNameInput !== blockNameInputRef.current ||
+      blockCategoryInput !== blockCategoryInputRef.current
+    ) {
+      return;
+    }
+    if (isResizablePipe && points.length !== 2) {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      return;
+    }
+
+    const trimmedName = blockNameInput.trim() || resolvedBlock.name;
+    const serialized = JSON.stringify({
+      name: trimmedName,
+      category: blockCategoryInput,
+      connectionPoints: points,
+      isResizablePipe,
+      defaultAngle: blockAngle,
+    });
+    if (serialized === lastAutoSavedSnapshotRef.current) return;
+
+    setConnectionSaveState('saving');
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      flushConnectionAutoSave();
+    }, 200);
+
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    resolvedBlock,
+    activeTab,
+    points,
+    isResizablePipe,
+    blockAngle,
+    blockNameInput,
+    blockCategoryInput,
+    flushConnectionAutoSave,
+  ]);
 
   // 計算圖塊 SVG 包圍盒並自動置中縮放至最佳編輯倍率
   useLayoutEffect(() => {
@@ -532,7 +687,7 @@ export function BlockConnectionEditorModal({
         } else if (midpointFirstPt) {
           setMidpointFirstPt(null);
         } else {
-          onClose();
+          handleClose();
         }
         return;
       }
@@ -603,7 +758,7 @@ export function BlockConnectionEditorModal({
   }, [
     defId,
     midpointFirstPt,
-    onClose,
+    handleClose,
     nudgeSelectedPoint,
     toolMode,
     triAxisRefPt,
@@ -1069,25 +1224,6 @@ export function BlockConnectionEditorModal({
     }
   };
 
-  const handleSave = () => {
-    if (pipeRuleInvalid) return;
-    const trimmedName = blockNameInput.trim() || resolvedBlock.name;
-    updateBlockMetadata(resolvedBlock.id, {
-      name: trimmedName,
-      category: blockCategoryInput,
-      connectionPoints: points,
-      isResizablePipe,
-      defaultAngle: blockAngle,
-      ...(isResizablePipe ? { measureMode: 'METER' } : {}),
-    });
-    onSaved?.(
-      `已儲存「${trimmedName}」${points.length} 個接續點${isResizablePipe ? '（可伸縮管段）' : ''}${
-        blockAngle ? `（預設角度 ${blockAngle}°）` : ''
-      }`
-    );
-    onClose();
-  };
-
   const activeTargetPt: Point | null = snappedGeom
     ? { x: snappedGeom.x, y: snappedGeom.y }
     : cursorLocal;
@@ -1114,7 +1250,7 @@ export function BlockConnectionEditorModal({
     <div
       className="fixed inset-0 bg-slate-900/55 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 no-print"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
     >
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden flex flex-col max-h-[90dvh] sm:max-h-[92vh]">
@@ -1127,13 +1263,14 @@ export function BlockConnectionEditorModal({
                 圖塊編輯與接續點設定 — {resolvedBlock.name}
               </h3>
               <p className="text-[11px] text-slate-500">
-                可修改名稱／分類、設定接續點公母極性，或刪除此圖塊
+                變更即時自動儲存 · 可修改名稱／分類、設定接續點公母極性，或刪除此圖塊
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
+            aria-label="關閉視窗"
             className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
           >
             <X className="w-4 h-4" />
@@ -1145,7 +1282,7 @@ export function BlockConnectionEditorModal({
           <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80">
             <button
               type="button"
-              onClick={() => setActiveTab('attributes')}
+              onClick={() => handleSwitchTab('attributes')}
               aria-selected={activeTab === 'attributes'}
               className={`py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
                 activeTab === 'attributes'
@@ -1158,7 +1295,7 @@ export function BlockConnectionEditorModal({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('object')}
+              onClick={() => handleSwitchTab('object')}
               aria-selected={activeTab === 'object'}
               className={`py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
                 activeTab === 'object'
@@ -1171,7 +1308,7 @@ export function BlockConnectionEditorModal({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('text')}
+              onClick={() => handleSwitchTab('text')}
               aria-selected={activeTab === 'text'}
               className={`py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
                 activeTab === 'text'
@@ -1184,7 +1321,7 @@ export function BlockConnectionEditorModal({
             </button>
             <button
               type="button"
-              onClick={handleSelectConnectionsTab}
+              onClick={() => handleSwitchTab('connections')}
               aria-selected={activeTab === 'connections'}
               className={`py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
                 activeTab === 'connections'
@@ -2332,7 +2469,7 @@ export function BlockConnectionEditorModal({
 
         {/* Footer */}
         <div className="sticky bottom-0 z-10 shrink-0 px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -2341,33 +2478,42 @@ export function BlockConnectionEditorModal({
                 onSaved?.(`已刪除圖塊「${resolvedBlock.name}」`);
                 onClose();
               }}
-              className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1 shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>刪除圖塊</span>
             </button>
-            <span className="hidden sm:inline text-[11px] text-slate-500">
-              {geomSnapPoints.length > 0
-                ? `已偵測 ${geomSnapPoints.length} 個臨時幾何鎖點`
-                : '可直接點擊畫布定位接續點'}
+            <span
+              className={`text-[11px] font-semibold inline-flex items-center gap-1 truncate ${
+                pipeRuleInvalid
+                  ? 'text-rose-600'
+                  : connectionSaveState === 'saving'
+                    ? 'text-amber-600'
+                    : 'text-emerald-700'
+              }`}
+            >
+              {!pipeRuleInvalid && <Check className="w-3.5 h-3.5 shrink-0" />}
+              <span className="truncate">
+                {pipeRuleInvalid
+                  ? '可伸縮管段須設滿 2 個接續點才會自動儲存'
+                  : connectionSaveState === 'saving'
+                    ? '自動儲存中...'
+                    : '吸附設定已即時自動儲存'}
+              </span>
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0 ml-auto">
+            {geomSnapPoints.length > 0 && (
+              <span className="hidden md:inline text-[11px] text-slate-400">
+                已偵測 {geomSnapPoints.length} 個臨時幾何鎖點
+              </span>
+            )}
             <button
               type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50"
+              onClick={handleClose}
+              className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-100 transition"
             >
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={pipeRuleInvalid}
-              onClick={handleSave}
-              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-40 flex items-center gap-1.5 shadow-xs"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>完成儲存</span>
+              關閉
             </button>
           </div>
         </div>
