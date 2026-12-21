@@ -168,6 +168,8 @@ export interface OutputTableConfig {
   maskInsetLeft?: number;
   /** 出圖區編輯時是否半透明顯示遮罩外的貼圖區作品以利對位 */
   showOverflowGhost?: boolean;
+  /** 鎖住大／小遮罩內容，避免雙指縮放或拖曳畫布時誤觸遮罩內物件（隨專案保存） */
+  maskLocked?: boolean;
   /** 是否顯示位置略圖小遮罩（預設 true，隱藏時仍保留已匯入相片） */
   showMapMask?: boolean;
   /** 位置略圖小遮罩資料 */

@@ -588,13 +588,54 @@ export function TopToolbar({
                 <button
                   type="button"
                   onClick={() => {
+                    const nextLocked = !Boolean(outputConfig.maskLocked);
+                    updateOutputConfig({ maskLocked: nextLocked });
+                    showToast(
+                      nextLocked
+                        ? '已鎖住遮罩，雙指縮放與拖曳將操作整張紙張'
+                        : '已解鎖遮罩，可點擊調整遮罩內物件'
+                    );
+                  }}
+                  data-tooltip={
+                    outputConfig.maskLocked
+                      ? '遮罩已鎖定：點擊解鎖遮罩內容'
+                      : '鎖住遮罩，避免雙指縮放誤觸遮罩內物件'
+                  }
+                  data-tooltip-pos="bottom"
+                  aria-label={outputConfig.maskLocked ? '解鎖遮罩' : '鎖住遮罩'}
+                  aria-pressed={Boolean(outputConfig.maskLocked)}
+                  className={`${btnStdSize} border flex items-center justify-center transition shrink-0 ${
+                    outputConfig.maskLocked
+                      ? 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600'
+                      : 'border-transparent text-slate-600 hover:border-amber-200 hover:bg-amber-50 hover:text-amber-700'
+                  }`}
+                >
+                  {outputConfig.maskLocked ? (
+                    <Lock className={iconStdSize} />
+                  ) : (
+                    <Unlock className={iconStdSize} />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Boolean(outputConfig.maskLocked)}
+                  onClick={() => {
+                    if (outputConfig.maskLocked) {
+                      showToast('遮罩已鎖定，請先解鎖');
+                      return;
+                    }
                     autoFitOutputArtwork(customBlocks);
                     showToast('已自動將貼圖作品置中適配表格遮罩視窗');
                   }}
-                  data-tooltip="自動置中適配表格視窗"
+                  data-tooltip={
+                    outputConfig.maskLocked
+                      ? '遮罩已鎖定，請先解鎖再自動適配'
+                      : '自動置中適配表格視窗'
+                  }
                   data-tooltip-pos="bottom"
                   aria-label="自動適配"
-                  className={`${btnStdSize} border border-transparent hover:border-blue-200 hover:bg-blue-50 text-blue-600 flex items-center justify-center transition shrink-0`}
+                  className={`${btnStdSize} border border-transparent hover:border-blue-200 hover:bg-blue-50 disabled:opacity-40 disabled:pointer-events-none text-blue-600 flex items-center justify-center transition shrink-0`}
                 >
                   <Sparkles className={iconStdSize} />
                 </button>

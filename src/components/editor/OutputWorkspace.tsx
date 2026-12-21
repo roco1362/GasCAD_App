@@ -9,6 +9,7 @@ import {
   FileText,
   ImagePlus,
   LayoutGrid,
+  Lock,
   MapPin,
   PanelRightOpen,
   PenTool,
@@ -21,6 +22,7 @@ import {
   Table2,
   Trash2,
   Type,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
@@ -284,6 +286,30 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   const mapHeightCmText = (mapClipRect.height / PX_PER_CM).toFixed(1).replace(/\.0$/, '');
   const showMapMask = outputConfig.showMapMask !== false;
   const mapPhoto = outputConfig.mapPhoto || null;
+  const maskLocked = Boolean(outputConfig.maskLocked);
+
+  const toggleMaskLock = useCallback(() => {
+    const nextLocked = !Boolean(useEditorStore.getState().outputConfig.maskLocked);
+    useEditorStore.getState().updateOutputConfig({ maskLocked: nextLocked });
+    if (nextLocked) {
+      setActiveMaskZone('none');
+      setSelectedMapPinId(null);
+      setIsDraggingArtwork(false);
+      setIsPinchingArtwork(false);
+      showToast('已鎖住遮罩，雙指縮放與拖曳將操作整張紙張');
+    } else {
+      showToast('已解鎖遮罩，可點擊調整遮罩內物件');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (maskLocked) {
+      setActiveMaskZone('none');
+      setSelectedMapPinId(null);
+      setIsDraggingArtwork(false);
+      setIsPinchingArtwork(false);
+    }
+  }, [maskLocked]);
   const mapCompassAngle = normalizeCompassAngle(outputConfig.mapCompassAngle || 0);
   const mapAnnotations = outputConfig.mapAnnotations || [];
   const selectedMapPin = useMemo(
@@ -663,7 +689,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       const curPaper = paperSizeRef.current;
       const paperRect = paperRef.current?.getBoundingClientRect();
 
-      if (zone === 'map' && cfg.showMapMask !== false && cfg.mapPhoto) {
+      if (!cfg.maskLocked && zone === 'map' && cfg.showMapMask !== false && cfg.mapPhoto) {
         const curMapClip = mapClipRectRef.current;
         const mcx = curMapClip.x + curMapClip.width / 2;
         const mcy = curMapClip.y + curMapClip.height / 2;
@@ -708,7 +734,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
         return;
       }
 
-      if (zone === 'main' || e.shiftKey) {
+      if (!cfg.maskLocked && (zone === 'main' || e.shiftKey)) {
         const curScale = cfg.artworkScale || 1;
         const curOffsetX = cfg.artworkOffsetX || 0;
         const curOffsetY = cfg.artworkOffsetY || 0;
@@ -824,8 +850,9 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
           ? clientToPaperPoint(midX, midY, paperRect, paper.width, paper.height)
           : null;
 
-        // 1. 若已啟用地圖小遮罩：雙指縮放與平移地圖相片（含指北針旋轉反變換）
+        // 1. 若未鎖定且已啟用地圖小遮罩：雙指縮放與平移地圖相片（含指北針旋轉反變換）
         if (
+          !maskLocked &&
           showMapMask &&
           touchSessionZoneRef.current === 'map' &&
           dragTarget !== 'view' &&
@@ -852,10 +879,11 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
           return;
         }
 
-        // 2. 若已啟用主遮罩區：雙指縮放與平移主畫布作品
+        // 2. 若未鎖定且已啟用主遮罩區：雙指縮放與平移主畫布作品；若已鎖定一律縮放預覽紙張
         const pinchTarget = resolveOutputPinchTarget(
           touchSessionZoneRef.current === 'main',
-          dragTarget
+          dragTarget,
+          maskLocked
         );
 
         if (pinchTarget === 'artwork' && midPaper) {
@@ -975,6 +1003,23 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     // 出圖填寫模式：若點擊畫布其他處則先關閉正在輸入的動態框
     if (editingFieldId && !targetEl?.closest?.('[data-dyn-inline-editor="true"]')) {
       setEditingFieldId(null);
+    }
+
+    // 已鎖住遮罩：填寫模式下直接平移整張預覽紙張，避免誤觸指北針、標記與遮罩內物件
+    if (maskLocked) {
+      setActiveMaskZone('none');
+      setSelectedMapPinId(null);
+      setIsDraggingArtwork(false);
+      dragRef.current = {
+        mode: 'view',
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origOffsetX: outputConfig.artworkOffsetX || 0,
+        origOffsetY: outputConfig.artworkOffsetY || 0,
+        origPanX: viewPan.x,
+        origPanY: viewPan.y,
+      };
+      return;
     }
 
     // 優先級 1：拖曳位置略圖左下角「360° 連動指北針」
@@ -2034,6 +2079,38 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
               </button>
             </div>
 
+            {editMode === 'fill' && (
+              <button
+                type="button"
+                id="output-mask-lock-btn"
+                onClick={toggleMaskLock}
+                aria-pressed={maskLocked}
+                aria-label={maskLocked ? '解鎖遮罩' : '鎖住遮罩'}
+                data-tooltip={
+                  maskLocked
+                    ? '遮罩已鎖定：雙指縮放與拖曳將操作整張紙張（點擊解鎖）'
+                    : '鎖住遮罩，避免雙指縮放誤觸遮罩內物件'
+                }
+                className={`px-2.5 py-1.5 rounded-xl border font-bold flex items-center gap-1 shadow-lg text-xs transition ${
+                  maskLocked
+                    ? 'bg-amber-500 text-white border-amber-600 hover:bg-amber-600'
+                    : 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {maskLocked ? (
+                  <>
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>已鎖遮罩</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="w-3.5 h-3.5 text-slate-500" />
+                    <span>鎖住遮罩</span>
+                  </>
+                )}
+              </button>
+            )}
+
             {editMode === 'layout' && (
               <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-white/95 backdrop-blur-md border border-amber-200 shadow-lg text-xs">
                 <button
@@ -2846,33 +2923,54 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
           {/* ============ TAB 3：貼圖作品遮罩對位與裁切微調 ============ */}
           {panelTab === 'align' && (
             <div className="space-y-4">
+              {maskLocked && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px]">
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>遮罩已鎖定，請先解鎖再調整作品位置與比例</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleMaskLock}
+                    className="shrink-0 px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold transition"
+                  >
+                    解鎖
+                  </button>
+                </div>
+              )}
+
               <div>
                 <div className="text-[11px] font-bold text-slate-600 mb-1.5">快速對位</div>
                 <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
+                    disabled={maskLocked}
                     onClick={() => {
+                      if (maskLocked) return;
                       autoFitOutputArtwork(customBlocks);
                       showToast('已自動適配貼圖作品至表格遮罩視窗');
                     }}
-                    className="px-2 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 font-bold text-[11px] transition"
+                    className="px-2 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-45 disabled:pointer-events-none font-bold text-[11px] transition"
                   >
                     自動適配
                   </button>
                   <button
                     type="button"
+                    disabled={maskLocked}
                     onClick={() => updateOutputConfig({ artworkScale: 1 })}
-                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-[11px]"
+                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-45 disabled:pointer-events-none text-slate-700 font-semibold text-[11px]"
                   >
                     1:1 原比例
                   </button>
                   <button
                     type="button"
+                    disabled={maskLocked}
                     onClick={() => {
+                      if (maskLocked) return;
                       resetOutputArtworkTransform();
                       showToast('已重設貼圖作品位置與比例');
                     }}
-                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-[11px]"
+                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-45 disabled:pointer-events-none text-slate-700 font-semibold text-[11px]"
                   >
                     歸零置中
                   </button>
@@ -2891,13 +2989,14 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   min={15}
                   max={400}
                   step={1}
+                  disabled={maskLocked}
                   value={Math.round((outputConfig.artworkScale || 1) * 100)}
                   onChange={(e) =>
                     updateOutputConfig({
                       artworkScale: Number((Number(e.target.value) / 100).toFixed(3)),
                     })
                   }
-                  className="w-full accent-blue-600 cursor-pointer"
+                  className="w-full accent-blue-600 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 />
               </div>
 
