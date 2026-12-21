@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { ELEMENT_COLOR_EXISTING, ELEMENT_COLOR_NEW } from '../constants/canvas';
 import { getDefById } from '../data/blocks';
+import { useEditorStore } from '../store/useEditorStore';
 import type { LibraryBlockGroup, LibraryStoragePayload, SpecSuffixCatalog } from '../types/block';
 import type { CanvasElement } from '../types/element';
 import { generateBomSummary } from './bom';
+import { getElementLabelColor } from './geometry';
 import {
   combinePartCode,
   COMMON_SPEC_PRESETS,
@@ -25,6 +28,7 @@ import {
   resolveElementMaterialState,
   resolvePartCodeSuffixSegmentInput,
   resolveSpecQuickPickApply,
+  resolveStampElementRenderStrokeColor,
   sanitizePartCodePrefixInput,
   sanitizePartCodeSuffixInput,
   sanitizePartCodeSuffixPartInput,
@@ -33,6 +37,7 @@ import {
   splitPartCodeSuffixParts,
   upsertSpecSuffixMemory,
 } from './materialCatalog';
+import { renderElementsToSvgString } from './outputComposer';
 
 function makeEl(defId: string, patch: Partial<CanvasElement> = {}): CanvasElement {
   return {
@@ -575,5 +580,55 @@ describe('圖塊物料屬性與「集齊 6 屬性＝新設零件」引擎 (mater
     const bomRestored = generateBomSummary([restoredEl]);
     expect(bomRestored.totalFittingCount).toBe(1);
     expect(bomRestored.fittings[0]?.partCode).toBe('B02-050000');
+  });
+
+  it('集齊 6 屬性時物件以新設紅渲染，轉為不計 BOM 後物件變為既設藍且標註文字顏色不變', () => {
+    const def = getDefById('pe_ball_valve');
+    const completeEl = makeEl('pe_ball_valve', {
+      id: 'bom_color_valve',
+      strokeColor: '#16a34a',
+      diameter: 'Ø100',
+      partCodePrefix: 'G01',
+      partCodeSuffix: '100000',
+      showLabel: true,
+      excludeFromBom: false,
+    });
+
+    // 計入 BOM：物件強制渲染為新設紅，文字保留原本 #16a34a
+    expect(resolveStampElementRenderStrokeColor(completeEl, def)).toBe(ELEMENT_COLOR_NEW);
+    expect(getElementLabelColor(completeEl)).toBe('#16a34a');
+
+    // 透過 store 執行「轉為不計 BOM」：物件切為既設藍，文字鎖定維持 #16a34a 不變
+    useEditorStore.setState({
+      elements: [completeEl],
+      selectedIds: [completeEl.id],
+      workspaceMode: 'STAMP',
+    });
+    useEditorStore.getState().setSelectedExcludeFromBom(true, false);
+
+    const afterExclude = useEditorStore.getState().elements[0];
+    expect(afterExclude.excludeFromBom).toBe(true);
+    expect(afterExclude.strokeColor).toBe(ELEMENT_COLOR_EXISTING);
+    expect(afterExclude.labelColor).toBe('#16a34a');
+    expect(getElementLabelColor(afterExclude)).toBe('#16a34a');
+    expect(resolveStampElementRenderStrokeColor(afterExclude, def)).toBe(ELEMENT_COLOR_EXISTING);
+
+    // 出圖 SVG 渲染：物件線色為既設藍，文字顏色維持原本 #16a34a
+    const excludedSvg = renderElementsToSvgString([afterExclude], { scaleCm: 1, scaleM: 1 });
+    expect(excludedSvg).toContain(ELEMENT_COLOR_EXISTING);
+    expect(excludedSvg).toContain('fill="#16a34a"');
+
+    // 再次「恢復計入 BOM」：物件回到新設紅，文字仍維持 #16a34a 不變
+    useEditorStore.getState().setSelectedExcludeFromBom(false, false);
+    const afterRestore = useEditorStore.getState().elements[0];
+    expect(afterRestore.excludeFromBom).toBe(false);
+    expect(afterRestore.strokeColor).toBe(ELEMENT_COLOR_NEW);
+    expect(afterRestore.labelColor).toBe('#16a34a');
+    expect(getElementLabelColor(afterRestore)).toBe('#16a34a');
+    expect(resolveStampElementRenderStrokeColor(afterRestore, def)).toBe(ELEMENT_COLOR_NEW);
+
+    const restoredSvg = renderElementsToSvgString([afterRestore], { scaleCm: 1, scaleM: 1 });
+    expect(restoredSvg).toContain(ELEMENT_COLOR_NEW);
+    expect(restoredSvg).toContain('fill="#16a34a"');
   });
 });

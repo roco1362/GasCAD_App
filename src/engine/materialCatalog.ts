@@ -1,3 +1,4 @@
+import { ELEMENT_COLOR_EXISTING, ELEMENT_COLOR_NEW } from '../constants/canvas';
 import { LIBRARY_CATEGORIES } from '../constants/categories';
 import { getBlockSvgContent, getDefById } from '../data/blocks';
 import type {
@@ -638,6 +639,29 @@ export function resolveElementMaterialState(
     excludeFromBom,
     showIncompleteHint,
   };
+}
+
+/**
+ * 解析貼圖區物件（不含標註文字）渲染時應套用的物件線色：
+ * - 完整集齊 6 項物料屬性且計入 BOM（countsInBom === true）→ 強制以新設紅（#dc2626）渲染物件
+ * - 已手動轉為不計 BOM（excludeFromBom === true）→ 保留物件自身 strokeColor（預設既設藍 #1d4ed8）
+ * - 未集齊 6 項屬性 → 維持物件自身原色（不強制覆寫）
+ * 注意：僅套用於物件圖形本身，標註文字仍讀取原始 `el` 以維持文字顏色不變。
+ */
+export function resolveStampElementRenderStrokeColor(
+  el: CanvasElement,
+  def: BlockDef | null | undefined,
+  options: MaterialResolveOptions = {}
+): string | undefined {
+  if (!def || def.isFrame || def.isDrawShape) return el.strokeColor;
+  const matState = resolveElementMaterialState(el, def, options);
+  if (matState.countsInBom) {
+    return ELEMENT_COLOR_NEW;
+  }
+  if (matState.excludeFromBom) {
+    return el.strokeColor && el.strokeColor.trim() ? el.strokeColor : ELEMENT_COLOR_EXISTING;
+  }
+  return el.strokeColor;
 }
 
 // ==================== 規格 ↔ 物料編號-後5碼 雙向對照記憶引擎 ====================

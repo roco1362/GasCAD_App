@@ -68,7 +68,7 @@ import {
   selectElementsByMarquee,
   type MarqueeRect,
 } from '../../engine/marquee';
-import { resolveElementMaterialState } from '../../engine/materialCatalog';
+import { resolveStampElementRenderStrokeColor } from '../../engine/materialCatalog';
 import {
   createMultiFingerTapState,
   disqualifyMultiFingerTap,
@@ -5051,19 +5051,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               const isSelected = selectedIds.includes(el.id);
               const isHovered = hoveredElId === el.id && !isSelected;
               const isInlineEditing = inlineTextEdit?.elId === el.id;
-              const isStampCompleteNewPart =
-                workspaceMode === 'STAMP' &&
-                !def.isFrame &&
-                !def.isDrawShape &&
-                resolveElementMaterialState(el, def, {
-                  customBlocks,
-                  blockMetadata,
-                  blockGroups,
-                  customCategories,
-                }).isCompletePart;
-              const renderEl = isStampCompleteNewPart
-                ? { ...el, strokeColor: ELEMENT_COLOR_NEW }
-                : el;
+              const resolvedStrokeColor =
+                workspaceMode === 'STAMP'
+                  ? resolveStampElementRenderStrokeColor(el, def, {
+                      customBlocks,
+                      blockMetadata,
+                      blockGroups,
+                      customCategories,
+                    })
+                  : el.strokeColor;
+              const renderEl =
+                resolvedStrokeColor !== el.strokeColor
+                  ? { ...el, strokeColor: resolvedStrokeColor }
+                  : el;
               const svgMarkup = getBlockSvgContent(def, renderEl, false, scaleCtx, blockMetadata);
               const labelText =
                 el.showLabel === true
