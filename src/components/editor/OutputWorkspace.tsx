@@ -528,8 +528,13 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   }, [flushPendingTableLayoutSync]);
 
   const elementsSvgMarkup = useMemo(
-    () => renderElementsToSvgString(stampElements, scaleCtx, customBlocks),
-    [stampElements, scaleCtx, customBlocks]
+    () =>
+      renderElementsToSvgString(stampElements, scaleCtx, customBlocks, blockMetadata, {
+        blockGroups,
+        blockMetadata,
+        customCategories,
+      }),
+    [stampElements, scaleCtx, customBlocks, blockGroups, blockMetadata, customCategories]
   );
 
   const tableMaskSvgMarkup = useMemo(

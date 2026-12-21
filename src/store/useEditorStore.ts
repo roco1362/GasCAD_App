@@ -45,6 +45,7 @@ import {
   computeAutoLabelTextForElement,
   computeResizedDrawCurvePatch,
   computeResizedDrawLinePatch,
+  getElementLabelColor,
   getElementLabelPose,
   getUnionBounds,
   type LineResizeAnchor,
@@ -2248,11 +2249,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       elements: s.elements.map((el) => {
         if (!selSet.has(el.id) || el.locked) return el;
         if (getDefById(el.defId)?.isFrame) return el;
-        // 轉為不計入 BOM 零件時，保留全部 6 項物料屬性，並同步將顏色切為既設藍（恢復計入時切回新設紅）
+        // 轉為不計入 BOM 零件時，保留全部 6 項物料屬性並將物件切為既設藍（恢復計入時切回新設紅）；
+        // 若文字尚未獨立指定顏色，先鎖定切換前的文字色，確保標註文字顏色不隨之改變
+        const preservedLabelColor =
+          el.labelColor && el.labelColor.trim() ? el.labelColor : getElementLabelColor(el);
         return {
           ...el,
           excludeFromBom: exclude,
           strokeColor: nextColor,
+          labelColor: preservedLabelColor,
           installStatus: nextStatus,
         };
       }),

@@ -32,6 +32,7 @@ import {
   renderMapCompassSvg,
   renderMapInsetAnnotationsSvg,
 } from './mapInsetTransform';
+import { resolveStampElementRenderStrokeColor } from './materialCatalog';
 import { escXml, getScaleRatioText } from './scale';
 import { normalizeTextAlign } from './textMetrics';
 
@@ -943,7 +944,8 @@ export function renderElementsToSvgString(
   elements: CanvasElement[],
   scaleCtx: ScaleContext,
   customBlocks: CustomBlockRecord[] = [],
-  blockMetadata: Record<string, import('../types/block').BlockAttributesConfig> = {}
+  blockMetadata: Record<string, import('../types/block').BlockAttributesConfig> = {},
+  bomOptions?: BomResolveOptions
 ): string {
   const layerRank = (el: CanvasElement) => {
     const def = getDefById(el.defId, customBlocks);
@@ -953,13 +955,24 @@ export function renderElementsToSvgString(
   };
 
   const sorted = [...elements].sort((a, b) => layerRank(a) - layerRank(b));
+  const effectiveMetadata = bomOptions?.blockMetadata ?? blockMetadata;
 
   return sorted
     .map((el) => {
       const def = getDefById(el.defId, customBlocks);
       if (!def) return '';
-      const inner = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
-      const labelSvg = renderElementLabelAndLeaderSvg(el, def, scaleCtx, blockMetadata);
+      const resolvedStrokeColor = resolveStampElementRenderStrokeColor(el, def, {
+        customBlocks,
+        blockMetadata: effectiveMetadata,
+        blockGroups: bomOptions?.blockGroups,
+        customCategories: bomOptions?.customCategories,
+      });
+      const renderEl =
+        resolvedStrokeColor !== el.strokeColor
+          ? { ...el, strokeColor: resolvedStrokeColor }
+          : el;
+      const inner = getBlockSvgContent(def, renderEl, false, scaleCtx, effectiveMetadata);
+      const labelSvg = renderElementLabelAndLeaderSvg(el, def, scaleCtx, effectiveMetadata);
       return `<g transform="${getElementTransformAttr(el)}">${inner}</g>${labelSvg}`;
     })
     .join('\n');
@@ -1266,7 +1279,8 @@ export function buildOutputCompositionSvg(
     stampElements,
     scaleCtx,
     customBlocks,
-    options.bomOptions?.blockMetadata
+    options.bomOptions?.blockMetadata,
+    options.bomOptions
   );
   const tableMaskSvg = renderOutputTableMaskSvg(
     outputConfig,
