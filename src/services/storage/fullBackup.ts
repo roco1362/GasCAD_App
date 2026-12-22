@@ -1,6 +1,11 @@
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import type { LibraryStoragePayload } from '../../types/block';
+import {
+  exportCaseInfoQuickPresets,
+  importCaseInfoQuickPresets,
+  type CaseInfoQuickPresetsBackup,
+} from '../../types/caseInfo';
 import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
 import {
   markFoldersAutoMigrated,
@@ -21,6 +26,7 @@ export interface FullWorkspaceBackupPayload {
   galleryNote: string;
   gallerySort: GallerySort;
   galleryViewMode?: 'preview' | 'list';
+  caseInfoPresets?: CaseInfoQuickPresetsBackup;
   library: LibraryStoragePayload;
 }
 
@@ -32,7 +38,7 @@ export interface FullBackupRestoreSummary {
   blockGroupCount: number;
 }
 
-/** 打包目前整站所有資料（資料夾、圖檔、排序、備註、檢視模式、自訂圖塊、自訂類別、圖塊群與順序） */
+/** 打包目前整站所有資料（資料夾、圖檔、排序、備註、檢視模式、常用下拉選單、自訂圖塊、自訂類別、圖塊群與順序） */
 export function buildFullWorkspaceBackup(): FullWorkspaceBackupPayload {
   const projState = useProjectStore.getState();
   const libPayload = useLibraryStore.getState().exportPayload();
@@ -56,6 +62,7 @@ export function buildFullWorkspaceBackup(): FullWorkspaceBackupPayload {
     galleryNote: projState.galleryNote,
     gallerySort: projState.sort,
     galleryViewMode,
+    caseInfoPresets: exportCaseInfoQuickPresets(),
     library: libPayload,
   };
 }
@@ -126,6 +133,9 @@ export async function restoreFullWorkspaceBackup(
     } catch {
       // ignore
     }
+  }
+  if (raw.caseInfoPresets) {
+    importCaseInfoQuickPresets(raw.caseInfoPresets);
   }
 
   useProjectStore.setState({

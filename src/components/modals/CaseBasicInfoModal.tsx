@@ -1,16 +1,24 @@
 import { Calendar, CalendarRange, Check, Sparkles, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useProjectStore } from '../../store/useProjectStore';
 import {
+  addCaseInfoPreset,
   applyPickedRocDate,
   buildDefaultFileName,
   DEFAULT_PROJECT_CATEGORIES,
   formatRocDate,
   isoDateToRocDate,
+  loadCaseInfoPresetStore,
+  removeCaseInfoPreset,
+  resolveCaseInfoPresetOptions,
   rocDateToIsoDate,
   type CaseBasicInfo,
+  type CaseInfoPresetStore,
 } from '../../types/caseInfo';
 import { isImeComposingEvent } from '../../utils/inputGuards';
+import { getProjectCategory, getProjectContractor } from '../../utils/projectCardHelpers';
 import { BrandLogo } from '../common/BrandLogo';
+import { QuickSelectDropdown } from '../common/QuickSelectDropdown';
 
 export interface CaseBasicInfoModalProps {
   open: boolean;
@@ -65,6 +73,13 @@ export function CaseBasicInfoModal({
   onAutoSave,
   onSkipCreate,
 }: CaseBasicInfoModalProps) {
+  const projects = useProjectStore((s) => s.projects);
+  const [contractorPresetStore, setContractorPresetStore] = useState<CaseInfoPresetStore>(() =>
+    loadCaseInfoPresetStore('contractor')
+  );
+  const [projectNamePresetStore, setProjectNamePresetStore] = useState<CaseInfoPresetStore>(() =>
+    loadCaseInfoPresetStore('projectName')
+  );
   const [draft, setDraft] = useState<CaseBasicInfo>(() => ({
     ...initialValue,
     fileName: resolveInitialDraftFileName(mode, initialValue),
@@ -83,6 +98,16 @@ export function CaseBasicInfoModal({
   onAutoSaveRef.current = onAutoSave;
   const onSubmitRef = useRef(onSubmit);
   onSubmitRef.current = onSubmit;
+
+  const contractorOptions = useMemo(() => {
+    const projectValues = projects.map((p) => getProjectContractor(p));
+    return resolveCaseInfoPresetOptions('contractor', contractorPresetStore, projectValues);
+  }, [projects, contractorPresetStore]);
+
+  const projectNameOptions = useMemo(() => {
+    const projectValues = projects.map((p) => getProjectCategory(p));
+    return resolveCaseInfoPresetOptions('projectName', projectNamePresetStore, projectValues);
+  }, [projects, projectNamePresetStore]);
 
   const flushAutoSave = useCallback(() => {
     if (saveTimerRef.current) {
@@ -117,6 +142,9 @@ export function CaseBasicInfoModal({
     }
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
+
+    setContractorPresetStore(loadCaseInfoPresetStore('contractor'));
+    setProjectNamePresetStore(loadCaseInfoPresetStore('projectName'));
 
     const nextDraft: CaseBasicInfo = {
       ...initialValue,
@@ -162,7 +190,7 @@ export function CaseBasicInfoModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isImeComposingEvent(e)) return;
+      if (e.defaultPrevented || isImeComposingEvent(e)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         handleClose();
@@ -336,23 +364,21 @@ export function CaseBasicInfoModal({
             />
           </div>
 
-          {/* 承裝商 */}
-          <div>
-            <label
-              htmlFor="case-info-contractor"
-              className="block text-[11px] font-bold text-slate-700 mb-1"
-            >
-              承裝商
-            </label>
-            <input
-              id="case-info-contractor"
-              type="text"
-              value={draft.contractor}
-              onChange={(e) => setDraft((prev) => ({ ...prev, contractor: e.target.value }))}
-              placeholder="例：欣中燃氣工程有限公司、相互關懷"
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            />
-          </div>
+          {/* 承裝商（常用下拉快速選單＋可新增） */}
+          <QuickSelectDropdown
+            id="case-info-contractor"
+            label="承裝商"
+            value={draft.contractor}
+            options={contractorOptions}
+            placeholder="點擊選擇或輸入承裝商（例：相互關懷）"
+            addPlaceholder="新增常用承裝商..."
+            menuPlacement="bottom"
+            onChange={(contractor) => setDraft((prev) => ({ ...prev, contractor }))}
+            onAddOption={(val) => setContractorPresetStore(addCaseInfoPreset('contractor', val))}
+            onRemoveOption={(val) =>
+              setContractorPresetStore(removeCaseInfoPreset('contractor', val))
+            }
+          />
 
           {/* 挖路許可證號 + 派工編號 */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -479,46 +505,23 @@ export function CaseBasicInfoModal({
             </div>
           </div>
 
-          {/* 工程類別（自由輸入 + 常用快選標籤） */}
-          <div>
-            <label
-              htmlFor="case-info-category"
-              className="block text-[11px] font-bold text-slate-700 mb-1"
-            >
-              工程類別
-            </label>
-            <input
-              id="case-info-category"
-              type="text"
-              value={draft.projectCategory}
-              onChange={(e) =>
-                setDraft((prev) => ({ ...prev, projectCategory: e.target.value }))
-              }
-              placeholder="例：欣中天然氣公司管線竣工圖"
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            />
-            <div className="flex flex-wrap gap-1.5 mt-1.5">
-              {DEFAULT_PROJECT_CATEGORIES.map((category) => {
-                const active = draft.projectCategory.trim() === category;
-                return (
-                  <button
-                    key={category}
-                    type="button"
-                    onClick={() =>
-                      setDraft((prev) => ({ ...prev, projectCategory: category }))
-                    }
-                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border transition ${
-                      active
-                        ? 'bg-blue-600 border-blue-600 text-white shadow-2xs'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200'
-                    }`}
-                  >
-                    {category}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          {/* 工程名稱（常用下拉快速選單＋可新增） */}
+          <QuickSelectDropdown
+            id="case-info-category"
+            label="工程名稱"
+            value={draft.projectCategory}
+            options={projectNameOptions}
+            placeholder="點擊選擇或輸入工程名稱（例：中壓C接氣工程）"
+            addPlaceholder="新增常用工程名稱..."
+            menuPlacement="top"
+            onChange={(projectCategory) => setDraft((prev) => ({ ...prev, projectCategory }))}
+            onAddOption={(val) =>
+              setProjectNamePresetStore(addCaseInfoPreset('projectName', val))
+            }
+            onRemoveOption={(val) =>
+              setProjectNamePresetStore(removeCaseInfoPreset('projectName', val))
+            }
+          />
 
           {/* 備註 */}
           <div>
