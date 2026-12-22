@@ -1,3 +1,7 @@
+import {
+  exportCustomCompasses,
+  importCustomCompasses,
+} from '../../engine/compassLibrary';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import type { LibraryStoragePayload } from '../../types/block';
@@ -6,7 +10,12 @@ import {
   importCaseInfoQuickPresets,
   type CaseInfoQuickPresetsBackup,
 } from '../../types/caseInfo';
-import type { GallerySort, ProjectFolder, SavedProject } from '../../types/project';
+import type {
+  CustomCompassItem,
+  GallerySort,
+  ProjectFolder,
+  SavedProject,
+} from '../../types/project';
 import {
   markFoldersAutoMigrated,
   saveFoldersToStorage,
@@ -27,6 +36,7 @@ export interface FullWorkspaceBackupPayload {
   gallerySort: GallerySort;
   galleryViewMode?: 'preview' | 'list';
   caseInfoPresets?: CaseInfoQuickPresetsBackup;
+  customCompasses?: CustomCompassItem[];
   library: LibraryStoragePayload;
 }
 
@@ -38,7 +48,7 @@ export interface FullBackupRestoreSummary {
   blockGroupCount: number;
 }
 
-/** 打包目前整站所有資料（資料夾、圖檔、排序、備註、檢視模式、常用下拉選單、自訂圖塊、自訂類別、圖塊群與順序） */
+/** 打包目前整站所有資料（資料夾、圖檔、排序、備註、檢視模式、常用下拉選單、自訂指北針、自訂圖塊、自訂類別、圖塊群與順序） */
 export function buildFullWorkspaceBackup(): FullWorkspaceBackupPayload {
   const projState = useProjectStore.getState();
   const libPayload = useLibraryStore.getState().exportPayload();
@@ -63,6 +73,7 @@ export function buildFullWorkspaceBackup(): FullWorkspaceBackupPayload {
     gallerySort: projState.sort,
     galleryViewMode,
     caseInfoPresets: exportCaseInfoQuickPresets(),
+    customCompasses: exportCustomCompasses(),
     library: libPayload,
   };
 }
@@ -136,6 +147,9 @@ export async function restoreFullWorkspaceBackup(
   }
   if (raw.caseInfoPresets) {
     importCaseInfoQuickPresets(raw.caseInfoPresets);
+  }
+  if (Array.isArray(raw.customCompasses)) {
+    importCustomCompasses(raw.customCompasses);
   }
 
   useProjectStore.setState({

@@ -44,6 +44,21 @@ import {
   TEXT_FONT_WEIGHT_OPTIONS,
 } from '../../constants/canvas';
 import {
+  addCustomCompass,
+  BUILTIN_COMPASS_STYLES,
+  buildCompassStyleThumbSvg,
+  DEFAULT_COMPASS_DIAMETER_CM,
+  DEFAULT_COMPASS_STYLE_ID,
+  getCompassRadiusPx,
+  loadCustomCompasses,
+  MAX_COMPASS_DIAMETER_CM,
+  MIN_COMPASS_DIAMETER_CM,
+  normalizeCompassDiameterCm,
+  readCompassImageFile,
+  removeCustomCompass,
+  renderCompassGraphicSvg,
+} from '../../engine/compassLibrary';
+import {
   computeCompassAngleFromPointer,
   createDefaultMapAnnotationPin,
   formatOfDpLine,
@@ -85,6 +100,8 @@ import { useUiStore } from '../../store/useUiStore';
 import { isCaseInfoFrameBinding } from '../../types/caseInfo';
 import type { TextAlignMode } from '../../types/element';
 import type {
+  CustomCompassItem,
+  OutputCompassStyleId,
   OutputDynamicFieldBinding,
   OutputDynamicFieldDef,
   OutputMapAnnotationPin,
@@ -245,6 +262,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       | 'map_label'
       | 'layout_main_mask'
       | 'layout_map_mask'
+      | 'layout_map_compass'
       | 'layout_dyn_field'
       | null;
     startClientX: number;
@@ -313,7 +331,36 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       setIsPinchingArtwork(false);
     }
   }, [maskLocked]);
+
   const mapCompassAngle = normalizeCompassAngle(outputConfig.mapCompassAngle || 0);
+  const mapCompassStyleId: OutputCompassStyleId =
+    outputConfig.mapCompassStyleId || DEFAULT_COMPASS_STYLE_ID;
+  const mapCompassDiameterCm = normalizeCompassDiameterCm(outputConfig.mapCompassDiameterCm);
+  const mapCompassRadiusPx = getCompassRadiusPx(mapCompassDiameterCm);
+  const mapCompassShowAngleLabel = Boolean(outputConfig.mapCompassShowAngleLabel);
+  const hasCustomCompassPosition =
+    typeof outputConfig.mapCompassOffsetX === 'number' &&
+    Number.isFinite(outputConfig.mapCompassOffsetX) &&
+    typeof outputConfig.mapCompassOffsetY === 'number' &&
+    Number.isFinite(outputConfig.mapCompassOffsetY);
+
+  const [customCompasses, setCustomCompasses] = useState<CustomCompassItem[]>(() =>
+    loadCustomCompasses()
+  );
+  const compassFileInputRef = useRef<HTMLInputElement>(null);
+  const [compassAngleDraft, setCompassAngleDraft] = useState(() =>
+    Number.isInteger(mapCompassAngle) ? String(mapCompassAngle) : mapCompassAngle.toFixed(1)
+  );
+  const compassAngleFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!compassAngleFocusedRef.current) {
+      setCompassAngleDraft(
+        Number.isInteger(mapCompassAngle) ? String(mapCompassAngle) : mapCompassAngle.toFixed(1)
+      );
+    }
+  }, [mapCompassAngle]);
+
   const mapAnnotations = outputConfig.mapAnnotations || [];
   const selectedMapPin = useMemo(
     () => mapAnnotations.find((p) => p.id === selectedMapPinId) || null,
@@ -326,7 +373,36 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     }),
     [mapClipRect]
   );
-  const mapCompassCenter = useMemo(() => getMapCompassCenter(mapClipRect), [mapClipRect]);
+  const mapCompassCenter = useMemo(
+    () =>
+      getMapCompassCenter(mapClipRect, mapCompassDiameterCm, {
+        x: outputConfig.mapCompassOffsetX,
+        y: outputConfig.mapCompassOffsetY,
+      }),
+    [
+      mapClipRect,
+      mapCompassDiameterCm,
+      outputConfig.mapCompassOffsetX,
+      outputConfig.mapCompassOffsetY,
+    ]
+  );
+  const liveCompassInnerSvg = useMemo(
+    () =>
+      renderCompassGraphicSvg({
+        styleId: mapCompassStyleId,
+        customDataUrl: outputConfig.mapCompassCustomDataUrl,
+        diameterCm: mapCompassDiameterCm,
+        angleDeg: mapCompassAngle,
+        highlightActive: activeMaskZone === 'map',
+      }),
+    [
+      mapCompassStyleId,
+      outputConfig.mapCompassCustomDataUrl,
+      mapCompassDiameterCm,
+      mapCompassAngle,
+      activeMaskZone,
+    ]
+  );
 
   const mapPhotoDraw = useMemo(
     () => (mapPhoto ? computeMapPhotoDrawSize(mapPhoto, mapClipRect) : null),
@@ -352,6 +428,68 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       updateOutputConfig({ mapCompassAngle: normalizeCompassAngle(deg) });
     },
     [updateOutputConfig]
+  );
+
+  const commitCompassAngleDraft = useCallback(
+    (raw: string) => {
+      const parsed = Number(raw.trim());
+      if (Number.isFinite(parsed)) {
+        const next = normalizeCompassAngle(parsed);
+        setMapCompassAngle(next);
+        setCompassAngleDraft(Number.isInteger(next) ? String(next) : next.toFixed(1));
+      } else {
+        setCompassAngleDraft(
+          Number.isInteger(mapCompassAngle) ? String(mapCompassAngle) : mapCompassAngle.toFixed(1)
+        );
+      }
+    },
+    [mapCompassAngle, setMapCompassAngle]
+  );
+
+  const handleSelectCompassStyle = useCallback(
+    (styleId: OutputCompassStyleId, customDataUrl: string | null = null) => {
+      updateOutputConfig({
+        mapCompassStyleId: styleId,
+        mapCompassCustomDataUrl: customDataUrl,
+      });
+    },
+    [updateOutputConfig]
+  );
+
+  const handleImportCompassFile = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const imported = await readCompassImageFile(file);
+        const { item, list } = addCustomCompass(imported.name, imported.dataUrl);
+        setCustomCompasses(list);
+        updateOutputConfig({
+          mapCompassStyleId: item.id,
+          mapCompassCustomDataUrl: item.dataUrl,
+        });
+        showToast(`已匯入並套用指北針「${item.name}」`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '指北針匯入失敗');
+      }
+    },
+    [updateOutputConfig, showToast]
+  );
+
+  const handleDeleteCustomCompass = useCallback(
+    (item: CustomCompassItem) => {
+      const next = removeCustomCompass(item.id);
+      setCustomCompasses(next);
+      if (outputConfig.mapCompassStyleId === item.id) {
+        updateOutputConfig({
+          mapCompassStyleId: DEFAULT_COMPASS_STYLE_ID,
+          mapCompassCustomDataUrl: null,
+        });
+      }
+      showToast(`已刪除自訂指北針「${item.name}」`);
+    },
+    [outputConfig.mapCompassStyleId, updateOutputConfig, showToast]
   );
 
   const addMapAnnotationPin = useCallback(() => {
@@ -965,6 +1103,20 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
           setIsDraggingArtwork(false);
           return;
         }
+        if (targetType === 'map_compass' && showMapMask) {
+          setSelectedFieldId(null);
+          dragRef.current = {
+            mode: 'layout_map_compass',
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origOffsetX: mapCompassCenter.x,
+            origOffsetY: mapCompassCenter.y,
+            origPanX: viewPan.x,
+            origPanY: viewPan.y,
+          };
+          setIsDraggingArtwork(false);
+          return;
+        }
         if (targetType === 'dyn_field') {
           const fid = layoutEl.getAttribute('data-layout-field-id') || '';
           const field = dynamicFields.find((f) => f.id === fid);
@@ -1275,6 +1427,18 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
         48
       );
       updateOutputConfig({ mapMaskRect: nextRect });
+      return;
+    }
+
+    if (d.mode === 'layout_map_compass') {
+      const halfW = paper.width / 2;
+      const halfH = paper.height / 2;
+      const nextX = Math.max(-halfW + 12, Math.min(halfW - 12, d.origOffsetX + worldDx));
+      const nextY = Math.max(-halfH + 12, Math.min(halfH - 12, d.origOffsetY + worldDy));
+      updateOutputConfig({
+        mapCompassOffsetX: Number(nextX.toFixed(1)),
+        mapCompassOffsetY: Number(nextY.toFixed(1)),
+      });
       return;
     }
 
@@ -1718,7 +1882,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
               {/* 動態文字輸入框向量輸出圖層 */}
               <g dangerouslySetInnerHTML={{ __html: dynamicFieldsSvgMarkup }} />
 
-              {/* 位置略圖外框「左下方」360° 可拖曳連動指北針（同步旋轉底圖與所有定位／支距標註） */}
+              {/* 位置略圖 360° 可拖曳連動指北針（預設直徑 4 cm，同步旋轉底圖與所有定位／支距標註） */}
               {showMapMask && (
                 <g
                   id="output-live-map-compass"
@@ -1731,57 +1895,31 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   }}
                   className="cursor-grab active:cursor-grabbing"
                 >
-                  <circle cx={0} cy={0} r={28} fill="transparent" data-map-compass="true" />
                   <circle
                     cx={0}
                     cy={0}
-                    r={22}
-                    fill="#ffffff"
-                    fillOpacity={0.96}
-                    stroke={activeMaskZone === 'map' ? '#dc2626' : '#334155'}
-                    strokeWidth={1.6}
-                    className="pointer-events-none"
+                    r={mapCompassRadiusPx + 6}
+                    fill="transparent"
+                    data-map-compass="true"
                   />
-                  <circle
-                    cx={0}
-                    cy={0}
-                    r={18.5}
-                    fill="none"
-                    stroke="#cbd5e1"
-                    strokeWidth={0.9}
-                    strokeDasharray="2 2"
+                  <g
                     className="pointer-events-none"
+                    dangerouslySetInnerHTML={{ __html: liveCompassInnerSvg }}
                   />
-                  <g transform={`rotate(${mapCompassAngle.toFixed(1)})`} className="pointer-events-none">
-                    <polygon points="0,-16 -5.2,1 0,-2.5 5.2,1" fill="#dc2626" />
-                    <polygon points="0,16 -5.2,-1 0,2.5 5.2,-1" fill="#94a3b8" />
-                    <circle cx={0} cy={0} r={2.2} fill="#0f172a" />
+                  {editMode !== 'fill' && (
                     <text
                       x={0}
-                      y={-17.5}
+                      y={mapCompassRadiusPx + 14}
                       textAnchor="middle"
-                      fontSize={8.5}
-                      fontWeight={800}
-                      fill="#dc2626"
-                      stroke="#ffffff"
-                      strokeWidth={2}
-                      paintOrder="stroke"
+                      fontSize={11}
+                      fontWeight={700}
+                      fill="#64748b"
+                      fontFamily="monospace"
+                      className="pointer-events-none"
                     >
-                      N
+                      {`${Number.isInteger(mapCompassAngle) ? mapCompassAngle : mapCompassAngle.toFixed(1)}°`}
                     </text>
-                  </g>
-                  <text
-                    x={0}
-                    y={32}
-                    textAnchor="middle"
-                    fontSize={9.5}
-                    fontWeight={700}
-                    fill="#334155"
-                    fontFamily="monospace"
-                    className="pointer-events-none"
-                  >
-                    {`${Math.round(mapCompassAngle)}°`}
-                  </text>
+                  )}
                 </g>
               )}
 
@@ -1852,6 +1990,68 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                     <span>新增 OF/DP 標記</span>
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* 出圖填寫模式：指北針下方角度數字（點擊即可直接輸入精準度數微調） */}
+            {editMode === 'fill' && showMapMask && (
+              <div
+                style={{
+                  left: mapCompassCenter.x + paper.width / 2,
+                  top: mapCompassCenter.y + paper.height / 2 + mapCompassRadiusPx + 4,
+                  transform: 'translateX(-50%)',
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className="no-print absolute z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white/92 border border-slate-300/90 hover:border-rose-400 focus-within:border-rose-500 focus-within:ring-2 focus-within:ring-rose-200 shadow-xs transition"
+              >
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step={0.5}
+                  aria-label="直接輸入指北針角度（度）"
+                  title="點擊輸入精準角度（0～359.9°）"
+                  value={compassAngleDraft}
+                  onFocus={(e) => {
+                    compassAngleFocusedRef.current = true;
+                    e.currentTarget.select();
+                  }}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setCompassAngleDraft(raw);
+                    const parsed = Number(raw.trim());
+                    if (raw.trim() !== '' && Number.isFinite(parsed)) {
+                      setMapCompassAngle(parsed);
+                    }
+                  }}
+                  onBlur={(e) => {
+                    compassAngleFocusedRef.current = false;
+                    commitCompassAngleDraft(e.currentTarget.value);
+                  }}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (isImeComposingEvent(e)) return;
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      compassAngleFocusedRef.current = false;
+                      commitCompassAngleDraft(e.currentTarget.value);
+                      e.currentTarget.blur();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      compassAngleFocusedRef.current = false;
+                      setCompassAngleDraft(
+                        Number.isInteger(mapCompassAngle)
+                          ? String(mapCompassAngle)
+                          : mapCompassAngle.toFixed(1)
+                      );
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  className="w-11 bg-transparent text-center font-mono text-[11px] font-bold text-slate-700 focus:text-rose-600 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                />
+                <span className="font-mono text-[10.5px] font-bold text-slate-500 select-none">
+                  °
+                </span>
               </div>
             )}
 
@@ -2004,6 +2204,25 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                         className={`absolute ${h.posClass} w-3.5 h-3.5 rounded-full bg-white border-2 border-purple-600 shadow-xs ${h.cursorClass}`}
                       />
                     ))}
+                  </div>
+                )}
+
+                {/* 2.5 指北針（版型配置模式下可自由拖移紙張位置） */}
+                {showMapMask && (
+                  <div
+                    data-layout-target="map_compass"
+                    data-layout-handle="move"
+                    style={{
+                      left: mapCompassCenter.x + paper.width / 2 - mapCompassRadiusPx,
+                      top: mapCompassCenter.y + paper.height / 2 - mapCompassRadiusPx,
+                      width: mapCompassRadiusPx * 2,
+                      height: mapCompassRadiusPx * 2,
+                    }}
+                    className="absolute rounded-full border-2 border-dashed border-rose-500 bg-rose-500/10 hover:bg-rose-500/18 cursor-move select-none z-10"
+                  >
+                    <div className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10.5px] font-bold whitespace-nowrap shadow-xs">
+                      指北針 · Ø{mapCompassDiameterCm.toFixed(1)}cm（可拖移）
+                    </div>
                   </div>
                 )}
 
@@ -3200,23 +3419,65 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   </div>
                 )}
 
-                {/* 360° 連動指北針旋轉控制（同步旋轉略圖底圖與所有標註） */}
-                <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                  <div className="flex items-center justify-between">
+                {/* 360° 連動指北針控制（直接輸入精準角度、滑桿、4 cm 尺寸微調、多款樣式與自訂匯入） */}
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-[10.5px] font-bold text-slate-600 flex items-center gap-1">
                       <Compass className="w-3.5 h-3.5 text-rose-600" />
                       <span>360° 連動指北針</span>
                     </span>
-                    <span className="font-mono text-[11px] font-bold text-rose-600">
-                      {Math.round(mapCompassAngle)}°
-                    </span>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step={0.5}
+                        aria-label="指北針角度（度）"
+                        value={compassAngleDraft}
+                        onFocus={(e) => {
+                          compassAngleFocusedRef.current = true;
+                          e.currentTarget.select();
+                        }}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setCompassAngleDraft(raw);
+                          const parsed = Number(raw.trim());
+                          if (raw.trim() !== '' && Number.isFinite(parsed)) {
+                            setMapCompassAngle(parsed);
+                          }
+                        }}
+                        onBlur={(e) => {
+                          compassAngleFocusedRef.current = false;
+                          commitCompassAngleDraft(e.currentTarget.value);
+                        }}
+                        onKeyDown={(e) => {
+                          if (isImeComposingEvent(e)) return;
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            compassAngleFocusedRef.current = false;
+                            commitCompassAngleDraft(e.currentTarget.value);
+                            e.currentTarget.blur();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            compassAngleFocusedRef.current = false;
+                            setCompassAngleDraft(
+                              Number.isInteger(mapCompassAngle)
+                                ? String(mapCompassAngle)
+                                : mapCompassAngle.toFixed(1)
+                            );
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className="w-16 px-1.5 py-0.5 rounded-md border border-rose-200 bg-white text-right font-mono text-[11px] font-bold text-rose-600 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-200"
+                      />
+                      <span className="font-mono text-[11px] font-bold text-rose-600">°</span>
+                    </div>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={359}
                     step={1}
-                    value={Math.round(mapCompassAngle)}
+                    value={Math.round(mapCompassAngle) % 360}
                     onChange={(e) => setMapCompassAngle(Number(e.target.value))}
                     className="w-full accent-rose-600 cursor-pointer"
                   />
@@ -3227,7 +3488,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                         type="button"
                         onClick={() => setMapCompassAngle(deg)}
                         className={`py-1 rounded-md text-[10.5px] font-mono font-semibold border transition ${
-                          Math.round(mapCompassAngle) === deg
+                          Math.round(mapCompassAngle) % 360 === deg
                             ? 'border-rose-500 bg-rose-50 text-rose-700'
                             : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-600'
                         }`}
@@ -3235,6 +3496,180 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                         {deg}°
                       </button>
                     ))}
+                  </div>
+
+                  {/* 直徑尺寸（預設 4.0 cm） */}
+                  <div className="pt-1 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        指北針直徑
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10.5px] font-bold text-slate-700">
+                          {mapCompassDiameterCm.toFixed(1)} cm
+                        </span>
+                        {mapCompassDiameterCm !== DEFAULT_COMPASS_DIAMETER_CM && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateOutputConfig({
+                                mapCompassDiameterCm: DEFAULT_COMPASS_DIAMETER_CM,
+                              })
+                            }
+                            className="text-[9.5px] font-semibold text-blue-600 hover:underline"
+                          >
+                            重設 4cm
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={MIN_COMPASS_DIAMETER_CM}
+                      max={MAX_COMPASS_DIAMETER_CM}
+                      step={0.5}
+                      value={mapCompassDiameterCm}
+                      onChange={(e) =>
+                        updateOutputConfig({
+                          mapCompassDiameterCm: normalizeCompassDiameterCm(Number(e.target.value)),
+                        })
+                      }
+                      className="w-full accent-slate-600 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* 匯出角度文字顯示切換 ＋ 還原拖移位置 */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <label className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-600 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={mapCompassShowAngleLabel}
+                        onChange={(e) =>
+                          updateOutputConfig({ mapCompassShowAngleLabel: e.target.checked })
+                        }
+                        className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                      />
+                      <span>匯出顯示角度文字</span>
+                    </label>
+                    {hasCustomCompassPosition && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateOutputConfig({
+                            mapCompassOffsetX: null,
+                            mapCompassOffsetY: null,
+                          });
+                          showToast('指北針已還原至略圖左下方預設位置');
+                        }}
+                        className="text-[10px] font-semibold text-blue-600 hover:underline shrink-0"
+                      >
+                        還原位置
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 指北針樣式選擇（5 款內建 ＋ 自訂匯入收藏庫） */}
+                  <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        指北針樣式（版型模式可拖移位置）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => compassFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-bold transition shrink-0"
+                      >
+                        <ImagePlus className="w-3 h-3" />
+                        <span>匯入指北針</span>
+                      </button>
+                      <input
+                        ref={compassFileInputRef}
+                        type="file"
+                        accept=".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp"
+                        onChange={handleImportCompassFile}
+                        className="hidden"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {BUILTIN_COMPASS_STYLES.map((st) => {
+                        const active = mapCompassStyleId === st.id;
+                        return (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => handleSelectCompassStyle(st.id, null)}
+                            title={st.desc}
+                            className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border transition ${
+                              active
+                                ? 'border-rose-500 bg-rose-50/70 ring-1 ring-rose-300'
+                                : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div
+                              className="w-10 h-10 pointer-events-none"
+                              dangerouslySetInnerHTML={{
+                                __html: buildCompassStyleThumbSvg(st.id),
+                              }}
+                            />
+                            <span
+                              className={`text-[9.5px] font-semibold truncate max-w-full ${
+                                active ? 'text-rose-700' : 'text-slate-600'
+                              }`}
+                            >
+                              {st.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+
+                      {customCompasses.map((item) => {
+                        const active = mapCompassStyleId === item.id;
+                        return (
+                          <div
+                            key={item.id}
+                            className={`relative flex flex-col items-center gap-1 p-1.5 rounded-lg border transition ${
+                              active
+                                ? 'border-rose-500 bg-rose-50/70 ring-1 ring-rose-300'
+                                : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleSelectCompassStyle(item.id, item.dataUrl)}
+                              title={`套用自訂指北針：${item.name}`}
+                              className="flex flex-col items-center gap-1 w-full"
+                            >
+                              <div
+                                className="w-10 h-10 pointer-events-none"
+                                dangerouslySetInnerHTML={{
+                                  __html: buildCompassStyleThumbSvg(item.id, item.dataUrl),
+                                }}
+                              />
+                              <span
+                                className={`text-[9.5px] font-semibold truncate max-w-full ${
+                                  active ? 'text-rose-700' : 'text-slate-600'
+                                }`}
+                              >
+                                {item.name}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteCustomCompass(item);
+                              }}
+                              aria-label={`刪除自訂指北針 ${item.name}`}
+                              title="刪除自訂指北針"
+                              className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-700 hover:bg-rose-600 text-white flex items-center justify-center shadow-xs transition"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 

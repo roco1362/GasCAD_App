@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { addCustomCompass, loadCustomCompasses } from '../../engine/compassLibrary';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import type { CustomBlockRecord } from '../../types/block';
@@ -79,6 +80,7 @@ describe('整站資料一鍵備份與還原 (fullBackup)', () => {
     addCaseInfoPreset('contractor', '相互關懷');
     addCaseInfoPreset('projectName', '中壓C接氣工程');
     removeCaseInfoPreset('projectName', '改管工程');
+    addCustomCompass('自製指北針', 'data:image/png;base64,BBBB');
 
     const cat = useLibraryStore.getState().addCustomCategory('特殊閥類')!;
     const b1: CustomBlockRecord = {
@@ -143,6 +145,8 @@ describe('整站資料一鍵備份與還原 (fullBackup)', () => {
     expect(loadCaseInfoPresetStore('contractor').items).toEqual(['相互關懷']);
     expect(loadCaseInfoPresetStore('projectName').items).toEqual(['中壓C接氣工程']);
     expect(loadCaseInfoPresetStore('projectName').hidden).toEqual(['改管工程']);
+    expect(loadCustomCompasses()).toHaveLength(1);
+    expect(loadCustomCompasses()[0].name).toBe('自製指北針');
 
     const lAfter = useLibraryStore.getState();
     expect(lAfter.customCategories).toHaveLength(1);

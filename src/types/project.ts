@@ -132,6 +132,26 @@ export interface OutputMapAnnotationPin {
   dpValue: string;
 }
 
+/** 內建工程指北針樣式 ID */
+export type BuiltinCompassStyleId =
+  | 'classic'
+  | 'cad_black'
+  | 'compass_rose'
+  | 'minimal_arrow'
+  | 'double_ring';
+
+/** 指北針樣式 ID（內建 5 款或使用者自行匯入 ID） */
+export type OutputCompassStyleId = BuiltinCompassStyleId | string;
+
+/** 使用者自行匯入的自訂指北針（支援 PNG / JPG / WebP / SVG） */
+export interface CustomCompassItem {
+  id: string;
+  name: string;
+  /** 圖片或向量 SVG Data URL */
+  dataUrl: string;
+  createdAt: string;
+}
+
 export interface OutputTableConfig {
   /** 選用的表格圖塊 ID（圖塊庫「圖表」分類之自訂圖塊 ID；舊專案相容保留舊值） */
   templateId: string;
@@ -176,6 +196,17 @@ export interface OutputTableConfig {
   mapPhoto?: OutputMapPhotoConfig | null;
   /** 位置略圖遮罩 360° 連動指北針旋轉角度（度，0 = 正北朝上，順時針為正） */
   mapCompassAngle?: number;
+  /** 指北針樣式 ID（預設 classic；可選內建 5 款或自訂匯入 ID） */
+  mapCompassStyleId?: OutputCompassStyleId;
+  /** 若選用自訂匯入指北針，將 Data URL 隨專案內嵌，跨裝置開啟與匯出不遺失 */
+  mapCompassCustomDataUrl?: string | null;
+  /** 指北針實體直徑（公分，預設 4.0 cm，範圍 2.0～6.0 cm） */
+  mapCompassDiameterCm?: number;
+  /** 出圖匯出（PNG／SVG／PDF）時是否一併印出指北針下方角度文字（預設 false） */
+  mapCompassShowAngleLabel?: boolean;
+  /** 版型配置模式自訂指北針紙張中心座標（null／未設時自動位於小遮罩左下方） */
+  mapCompassOffsetX?: number | null;
+  mapCompassOffsetY?: number | null;
   /** 位置略圖遮罩內之多組紅色定位標記與 OF/DP 支距標註 */
   mapAnnotations?: OutputMapAnnotationPin[];
 }
