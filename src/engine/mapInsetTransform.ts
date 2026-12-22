@@ -1,3 +1,4 @@
+import { PX_PER_CM } from '../constants/canvas';
 import type { Point } from '../types/element';
 import type { OutputCompassStyleId, OutputMapAnnotationPin } from '../types/project';
 import {
@@ -111,16 +112,18 @@ export function getMapCompassCenter(
   };
 }
 
-export const DEFAULT_PIN_STEM_LENGTH = 18;
-export const MIN_PIN_STEM_LENGTH = 4;
-export const MAX_PIN_STEM_LENGTH = 240;
+export const DEFAULT_PIN_STEM_LENGTH = 26;
+export const MIN_PIN_STEM_LENGTH = 6;
+export const MAX_PIN_STEM_LENGTH = 320;
 export const DEFAULT_PIN_SCALE = 1;
 export const MIN_PIN_SCALE = 0.5;
 export const MAX_PIN_SCALE = 2.0;
-export const DEFAULT_PIN_BAR_WIDTH = 28;
-export const MIN_PIN_BAR_WIDTH = 14;
-export const MAX_PIN_BAR_WIDTH = 80;
-export const PIN_BASE_CIRCLE_RADIUS = 7.5;
+/** 預設紅色空心圓半徑 = 1.0 cm（直徑 = 2.0 cm） */
+export const PIN_BASE_CIRCLE_RADIUS = Number((1.0 * PX_PER_CM).toFixed(2));
+/** 預設藍色基準線長度 = 2.0 cm */
+export const DEFAULT_PIN_BAR_WIDTH = Number((2.0 * PX_PER_CM).toFixed(2));
+export const MIN_PIN_BAR_WIDTH = Number((1.0 * PX_PER_CM).toFixed(1));
+export const MAX_PIN_BAR_WIDTH = Number((4.0 * PX_PER_CM).toFixed(1));
 
 export interface ResolvedMapPinGeometry {
   scale: number;
@@ -150,11 +153,11 @@ export function normalizePinScale(raw?: number | null): number {
 
 export function normalizePinBarWidth(raw?: number | null): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_PIN_BAR_WIDTH;
-  return Number(Math.max(MIN_PIN_BAR_WIDTH, Math.min(MAX_PIN_BAR_WIDTH, raw)).toFixed(1));
+  return Number(Math.max(MIN_PIN_BAR_WIDTH, Math.min(MAX_PIN_BAR_WIDTH, raw)).toFixed(2));
 }
 
 /**
- * 計算一體化定位標記（紅色空心圓 + 可拉伸紅線 + 藍色水平基準線 + 自動正向文字）的精準幾何尺寸：
+ * 計算一體化定位標記（直徑 2cm 紅色空心圓 + 可拉伸紅線 + 2cm 藍色水平基準線 + 自動正向文字）的精準幾何尺寸：
  * - 拉伸 stemLength 時，circleR / circleStroke / barHalfWidth / barStroke / fontSize 完全維持不變。
  * - 整組依 angleDeg 旋轉時，底下 OF/DP 文字跟隨至藍線外側並依總旋轉角自動避讓藍線且維持水平正向。
  */
@@ -164,20 +167,30 @@ export function resolveMapPinGeometry(
 ): ResolvedMapPinGeometry {
   const scale = normalizePinScale(pin.scale);
   const circleR = PIN_BASE_CIRCLE_RADIUS * scale;
-  const circleStroke = 2.6 * scale;
+  const circleStroke = 5.2 * scale;
   const stemLength = normalizePinStemLength(pin.stemLength);
   const barY = circleR + stemLength;
   const barHalfWidth = (normalizePinBarWidth(pin.barWidth) * scale) / 2;
-  const barStroke = 3.2 * scale;
+  const barStroke = 6.4 * scale;
   const angleDeg = normalizeCompassAngle(pin.angle || 0);
-  const rotateHandleY = -(circleR + 18 * scale);
+  const rotateHandleY = -(circleR + 22 * scale);
 
   const totalRad = ((angleDeg + normalizeCompassAngle(compassAngleDeg)) * Math.PI) / 180;
-  const radialLabelOffset = barY + (18 + Math.abs(Math.sin(totalRad)) * 12) * scale;
+  const radialLabelOffset = barY + (26 + Math.abs(Math.sin(totalRad)) * 18) * scale;
   const baseLabelLocal = rotatePoint2D({ x: 0, y: radialLabelOffset }, angleDeg);
   const labelPos: Point = {
-    x: pin.x + baseLabelLocal.x + (typeof pin.labelOffsetX === 'number' && Number.isFinite(pin.labelOffsetX) ? pin.labelOffsetX : 0),
-    y: pin.y + baseLabelLocal.y + (typeof pin.labelOffsetY === 'number' && Number.isFinite(pin.labelOffsetY) ? pin.labelOffsetY : 0),
+    x:
+      pin.x +
+      baseLabelLocal.x +
+      (typeof pin.labelOffsetX === 'number' && Number.isFinite(pin.labelOffsetX)
+        ? pin.labelOffsetX
+        : 0),
+    y:
+      pin.y +
+      baseLabelLocal.y +
+      (typeof pin.labelOffsetY === 'number' && Number.isFinite(pin.labelOffsetY)
+        ? pin.labelOffsetY
+        : 0),
   };
 
   return {
@@ -191,13 +204,42 @@ export function resolveMapPinGeometry(
     angleDeg,
     rotateHandleY,
     labelPos,
-    fontSize: 11.5 * scale,
-    line1Y: -2.5 * scale,
-    line2Y: 10.5 * scale,
+    fontSize: 18 * scale,
+    line1Y: -4 * scale,
+    line2Y: 16.5 * scale,
   };
 }
 
-/** 依略圖本地座標指標位置，沿定位標記軸向投影計算紅線拉伸長度（不影響角度與上下圖形） */
+/**
+ * 拖曳「紅圓上的伸拉點（圓底與紅線交接處）」時，保持下方藍色基準線固定不動，
+ * 沿軸向平移紅圓並伸長／縮短紅線長度（不改變角度、紅圓直徑與藍線長度）。
+ */
+export function computePinStretchAnchoredAtBar(
+  origPin: OutputMapAnnotationPin,
+  mapPt: Point
+): { x: number; y: number; stemLength: number } {
+  const scale = normalizePinScale(origPin.scale);
+  const circleR = PIN_BASE_CIRCLE_RADIUS * scale;
+  const origStem = normalizePinStemLength(origPin.stemLength);
+  const rad = (normalizeCompassAngle(origPin.angle || 0) * Math.PI) / 180;
+  // 標記本地 +Y 軸（圓心 → 藍線方向）單位向量
+  const ux = -Math.sin(rad);
+  const uy = Math.cos(rad);
+  // 固定不動的藍線中心座標
+  const barX = origPin.x + (circleR + origStem) * ux;
+  const barY = origPin.y + (circleR + origStem) * uy;
+  // 指標相對於藍線中心沿「藍線 → 紅圓」方向 (-u) 的投影即為新紅線長度
+  const projFromBar = (barX - mapPt.x) * ux + (barY - mapPt.y) * uy;
+  const nextStem = normalizePinStemLength(projFromBar);
+  const deltaL = nextStem - origStem;
+  return {
+    x: Number((origPin.x - deltaL * ux).toFixed(1)),
+    y: Number((origPin.y - deltaL * uy).toFixed(1)),
+    stemLength: nextStem,
+  };
+}
+
+/** 依略圖本地座標指標位置，沿定位標記軸向投影計算紅線拉伸長度（固定紅圓時使用） */
 export function computePinStemLengthFromMapPoint(
   pin: OutputMapAnnotationPin,
   mapPt: Point
@@ -205,7 +247,6 @@ export function computePinStemLengthFromMapPoint(
   const scale = normalizePinScale(pin.scale);
   const circleR = PIN_BASE_CIRCLE_RADIUS * scale;
   const rad = (normalizeCompassAngle(pin.angle || 0) * Math.PI) / 180;
-  // 標記本地 +Y 軸旋轉 angleDeg 後的單位方向向量 = (-sin(rad), cos(rad))
   const ux = -Math.sin(rad);
   const uy = Math.cos(rad);
   const proj = (mapPt.x - pin.x) * ux + (mapPt.y - pin.y) * uy;
