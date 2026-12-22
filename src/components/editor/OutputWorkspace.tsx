@@ -60,12 +60,27 @@ import {
 } from '../../engine/compassLibrary';
 import {
   computeCompassAngleFromPointer,
+  computePinAngleFromMapPoint,
+  computePinStemLengthFromMapPoint,
   createDefaultMapAnnotationPin,
+  DEFAULT_PIN_BAR_WIDTH,
+  DEFAULT_PIN_SCALE,
+  DEFAULT_PIN_STEM_LENGTH,
   formatOfDpLine,
   getMapCompassCenter,
+  MAX_PIN_BAR_WIDTH,
+  MAX_PIN_SCALE,
+  MAX_PIN_STEM_LENGTH,
+  MIN_PIN_BAR_WIDTH,
+  MIN_PIN_SCALE,
+  MIN_PIN_STEM_LENGTH,
   normalizeCompassAngle,
+  normalizePinBarWidth,
+  normalizePinScale,
+  normalizePinStemLength,
   paperDeltaToMapLocalDelta,
   paperToMapLocalPoint,
+  resolveMapPinGeometry,
 } from '../../engine/mapInsetTransform';
 import {
   buildTableLayoutSnapshotFromConfig,
@@ -256,6 +271,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       | 'view'
       | 'compass'
       | 'map_pin'
+      | 'map_pin_stem'
+      | 'map_pin_rotate'
       | 'map_leader_end'
       | 'map_ref_p1'
       | 'map_ref_p2'
@@ -528,7 +545,9 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     });
     setActiveMaskZone('map');
     setSelectedMapPinId(created.id);
-    showToast(`已新增位置略圖標記 #${curList.length + 1}（可拖曳水滴、藍線與 OF/DP 文字）`);
+    showToast(
+      `已新增定位標記 #${curList.length + 1}（拖紅圓平移、拉藍線端伸縮紅線、拖頂端把手旋轉）`
+    );
   }, [updateOutputConfig, showToast]);
 
   const updateMapAnnotationPin = useCallback(
@@ -1234,6 +1253,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
         setActiveMaskZone('map');
         const modeMap: Record<string, typeof dragRef.current.mode> = {
           pin: 'map_pin',
+          stem: 'map_pin_stem',
+          rotate: 'map_pin_rotate',
           leader: 'map_leader_end',
           ref1: 'map_ref_p1',
           ref2: 'map_ref_p2',
@@ -1501,6 +1522,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
 
     if (
       (d.mode === 'map_pin' ||
+        d.mode === 'map_pin_stem' ||
+        d.mode === 'map_pin_rotate' ||
         d.mode === 'map_leader_end' ||
         d.mode === 'map_ref_p1' ||
         d.mode === 'map_ref_p2' ||
@@ -1508,8 +1531,26 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       d.pinId &&
       d.origPin
     ) {
-      const localDelta = paperDeltaToMapLocalDelta({ x: worldDx, y: worldDy }, mapCompassAngle);
       const r1 = (v: number) => Number(v.toFixed(1));
+      if (d.mode === 'map_pin_stem' || d.mode === 'map_pin_rotate') {
+        const paperRect = paperRef.current?.getBoundingClientRect();
+        if (paperRect) {
+          const curPaper = clientToPaperPoint(e.clientX, e.clientY, paperRect, paper.width, paper.height);
+          const mapLocalPt = paperToMapLocalPoint(curPaper, mapCenter, mapCompassAngle);
+          if (d.mode === 'map_pin_stem') {
+            updateMapAnnotationPin(d.pinId, {
+              stemLength: computePinStemLengthFromMapPoint(d.origPin, mapLocalPt),
+            });
+          } else {
+            updateMapAnnotationPin(d.pinId, {
+              angle: computePinAngleFromMapPoint(d.origPin, mapLocalPt),
+            });
+          }
+        }
+        return;
+      }
+
+      const localDelta = paperDeltaToMapLocalDelta({ x: worldDx, y: worldDy }, mapCompassAngle);
       if (d.mode === 'map_pin') {
         updateMapAnnotationPin(d.pinId, {
           x: r1(d.origPin.x + localDelta.x),
@@ -1536,10 +1577,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
         });
       } else if (d.mode === 'map_label') {
         updateMapAnnotationPin(d.pinId, {
-          labelX: r1(d.origPin.labelX + localDelta.x),
-          labelY: r1(d.origPin.labelY + localDelta.y),
-          leaderEndX: r1(d.origPin.leaderEndX + localDelta.x),
-          leaderEndY: r1(d.origPin.leaderEndY + localDelta.y),
+          labelOffsetX: r1((d.origPin.labelOffsetX || 0) + localDelta.x),
+          labelOffsetY: r1((d.origPin.labelOffsetY || 0) + localDelta.y),
         });
       }
       return;
@@ -1706,155 +1745,173 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                           </g>
                         )}
 
-                        {/* 多組紅色定位標記（水滴點 + 紅色引線 + 藍色基準線 + 反向補償正向 OF/DP 支距文字） */}
+                        {/* 多組一體化定位標記（紅空心圓 + 可拉伸紅線 + 藍水平基準線 + 整體旋轉把手 + 自動正向 OF/DP 文字） */}
                         {mapAnnotations.map((pin) => {
                           const isSel = pin.id === selectedMapPinId;
+                          const g = resolveMapPinGeometry(pin, mapCompassAngle);
                           const ofText = formatOfDpLine('OF', pin.ofValue);
                           const dpText = formatOfDpLine('DP', pin.dpValue);
                           const counterDeg = -mapCompassAngle;
                           return (
                             <g key={pin.id} className="map-annotation-pin">
-                              {pin.showRefLine !== false && (
-                                <g>
-                                  <line
-                                    x1={pin.refLineP1.x}
-                                    y1={pin.refLineP1.y}
-                                    x2={pin.refLineP2.x}
-                                    y2={pin.refLineP2.y}
-                                    stroke="#2563eb"
-                                    strokeWidth={2.2}
-                                    strokeLinecap="round"
-                                    className="pointer-events-none"
-                                  />
-                                  <circle
-                                    cx={pin.refLineP1.x}
-                                    cy={pin.refLineP1.y}
-                                    r={11}
-                                    fill="transparent"
-                                    data-map-pin-id={pin.id}
-                                    data-map-pin-part="ref1"
-                                    className="cursor-move"
-                                  />
-                                  <circle
-                                    cx={pin.refLineP1.x}
-                                    cy={pin.refLineP1.y}
-                                    r={isSel ? 4 : 2.6}
-                                    fill={isSel ? '#ffffff' : '#2563eb'}
-                                    stroke="#2563eb"
-                                    strokeWidth={1.6}
-                                    className="pointer-events-none"
-                                  />
-                                  <circle
-                                    cx={pin.refLineP2.x}
-                                    cy={pin.refLineP2.y}
-                                    r={11}
-                                    fill="transparent"
-                                    data-map-pin-id={pin.id}
-                                    data-map-pin-part="ref2"
-                                    className="cursor-move"
-                                  />
-                                  <circle
-                                    cx={pin.refLineP2.x}
-                                    cy={pin.refLineP2.y}
-                                    r={isSel ? 4 : 2.6}
-                                    fill={isSel ? '#ffffff' : '#2563eb'}
-                                    stroke="#2563eb"
-                                    strokeWidth={1.6}
-                                    className="pointer-events-none"
-                                  />
-                                </g>
-                              )}
-
-                              {/* 紅色引線 */}
-                              <line
-                                x1={pin.x}
-                                y1={pin.y}
-                                x2={pin.leaderEndX}
-                                y2={pin.leaderEndY}
-                                stroke="#dc2626"
-                                strokeWidth={1.6}
-                                strokeLinecap="round"
-                                className="pointer-events-none"
-                              />
-                              {isSel && (
-                                <>
-                                  <circle
-                                    cx={pin.leaderEndX}
-                                    cy={pin.leaderEndY}
-                                    r={11}
-                                    fill="transparent"
-                                    data-map-pin-id={pin.id}
-                                    data-map-pin-part="leader"
-                                    className="cursor-move"
-                                  />
-                                  <circle
-                                    cx={pin.leaderEndX}
-                                    cy={pin.leaderEndY}
-                                    r={3.6}
-                                    fill="#ffffff"
-                                    stroke="#dc2626"
-                                    strokeWidth={1.5}
-                                    className="pointer-events-none"
-                                  />
-                                </>
-                              )}
-
-                              {/* 紅色水滴定位點（尖端精準對準 pin.x, pin.y） */}
+                              {/* 一體化圖形群組（紅圓、紅線、藍基準線隨 angle 整體旋轉） */}
                               <g
                                 transform={`translate(${pin.x.toFixed(1)}, ${pin.y.toFixed(
                                   1
-                                )}) rotate(${counterDeg.toFixed(1)})`}
+                                )}) rotate(${g.angleDeg.toFixed(1)})`}
                               >
+                                {/* 選中光暈 */}
+                                {isSel && (
+                                  <circle
+                                    cx={0}
+                                    cy={0}
+                                    r={g.circleR + 5}
+                                    fill="#dc2626"
+                                    fillOpacity={0.12}
+                                    stroke="#dc2626"
+                                    strokeWidth={0.8}
+                                    strokeDasharray="3 2"
+                                    className="pointer-events-none"
+                                  />
+                                )}
+
+                                {/* 紅線拖移熱區（拖動紅圓或紅線本體可平移整組） */}
+                                <line
+                                  x1={0}
+                                  y1={g.circleR}
+                                  x2={0}
+                                  y2={g.barY}
+                                  stroke="transparent"
+                                  strokeWidth={14}
+                                  data-map-pin-id={pin.id}
+                                  data-map-pin-part="pin"
+                                  className="cursor-move"
+                                />
+                                {/* 圓下可拉伸紅色直線（拉伸時不改變圓與藍線大小） */}
+                                <line
+                                  x1={0}
+                                  y1={g.circleR}
+                                  x2={0}
+                                  y2={g.barY}
+                                  stroke="#dc2626"
+                                  strokeWidth={g.circleStroke}
+                                  strokeLinecap="butt"
+                                  className="pointer-events-none"
+                                />
+
+                                {/* 上方紅色空心圓（拖曳平移整組定位標記） */}
                                 <circle
                                   cx={0}
-                                  cy={-10}
-                                  r={15}
+                                  cy={0}
+                                  r={Math.max(13, g.circleR + 5)}
                                   fill="transparent"
                                   data-map-pin-id={pin.id}
                                   data-map-pin-part="pin"
                                   className="cursor-move"
                                 />
-                                {isSel && (
-                                  <circle
-                                    cx={0}
-                                    cy={-14.5}
-                                    r={11}
-                                    fill="#dc2626"
-                                    fillOpacity={0.2}
+                                <circle
+                                  cx={0}
+                                  cy={0}
+                                  r={g.circleR}
+                                  fill="none"
+                                  stroke="#dc2626"
+                                  strokeWidth={g.circleStroke}
+                                  className="pointer-events-none"
+                                />
+
+                                {/* 下方藍色圓頭水平基準線 */}
+                                {pin.showRefLine !== false && (
+                                  <line
+                                    x1={-g.barHalfWidth}
+                                    y1={g.barY}
+                                    x2={g.barHalfWidth}
+                                    y2={g.barY}
+                                    stroke="#2563eb"
+                                    strokeWidth={g.barStroke}
+                                    strokeLinecap="round"
                                     className="pointer-events-none"
                                   />
                                 )}
-                                <path
-                                  d="M 0 0 C -5 -6 -8 -10.5 -8 -14.5 A 8 8 0 1 1 8 -14.5 C 8 -10.5 5 -6 0 0 Z"
-                                  fill="#dc2626"
-                                  stroke="#ffffff"
-                                  strokeWidth={1.3}
-                                  className="pointer-events-none"
-                                />
+
+                                {/* 藍線端紅線軸向拉伸控點（拉長／縮短紅線，上下圖形不變形） */}
                                 <circle
                                   cx={0}
-                                  cy={-14.5}
-                                  r={3}
-                                  fill="#ffffff"
-                                  className="pointer-events-none"
+                                  cy={g.barY}
+                                  r={13}
+                                  fill="transparent"
+                                  data-map-pin-id={pin.id}
+                                  data-map-pin-part="stem"
+                                  className="cursor-ns-resize"
                                 />
+                                {isSel && (
+                                  <circle
+                                    cx={0}
+                                    cy={g.barY}
+                                    r={4.2}
+                                    fill="#ffffff"
+                                    stroke="#2563eb"
+                                    strokeWidth={1.8}
+                                    className="pointer-events-none"
+                                  />
+                                )}
+
+                                {/* 頂端整體旋轉控點（選中時顯示，360° 旋轉整組定位標記） */}
+                                {isSel && (
+                                  <g>
+                                    <line
+                                      x1={0}
+                                      y1={-g.circleR}
+                                      x2={0}
+                                      y2={g.rotateHandleY + 4.5}
+                                      stroke="#e11d48"
+                                      strokeWidth={1.1}
+                                      strokeDasharray="2.5 2"
+                                      className="pointer-events-none"
+                                    />
+                                    <circle
+                                      cx={0}
+                                      cy={g.rotateHandleY}
+                                      r={13}
+                                      fill="transparent"
+                                      data-map-pin-id={pin.id}
+                                      data-map-pin-part="rotate"
+                                      className="cursor-grab active:cursor-grabbing"
+                                    />
+                                    <circle
+                                      cx={0}
+                                      cy={g.rotateHandleY}
+                                      r={4.8}
+                                      fill="#ffffff"
+                                      stroke="#e11d48"
+                                      strokeWidth={1.8}
+                                      className="pointer-events-none"
+                                    />
+                                    <circle
+                                      cx={0}
+                                      cy={g.rotateHandleY}
+                                      r={1.6}
+                                      fill="#e11d48"
+                                      className="pointer-events-none"
+                                    />
+                                  </g>
+                                )}
                               </g>
 
-                              {/* 紅色 OF / DP 支距文字（反向補償旋轉保持水平正向可讀，可自由拖曳與點擊編輯） */}
+                              {/* 底下紅色 OF / DP 文字（跟隨旋轉至藍線外側，自動維持水平正向不倒字，亦可拖移微調） */}
                               <g
-                                transform={`translate(${pin.labelX.toFixed(1)}, ${pin.labelY.toFixed(
+                                transform={`translate(${g.labelPos.x.toFixed(1)}, ${g.labelPos.y.toFixed(
                                   1
                                 )}) rotate(${counterDeg.toFixed(1)})`}
                               >
                                 <rect
-                                  x={-6}
-                                  y={-16}
-                                  width={64}
-                                  height={34}
+                                  x={-34 * g.scale}
+                                  y={-15 * g.scale}
+                                  width={68 * g.scale}
+                                  height={32 * g.scale}
                                   rx={4}
-                                  fill={isSel ? 'rgba(220, 38, 38, 0.1)' : 'transparent'}
+                                  fill={isSel ? 'rgba(220, 38, 38, 0.08)' : 'transparent'}
                                   stroke={isSel ? '#dc2626' : 'none'}
-                                  strokeWidth={1}
+                                  strokeWidth={0.9}
                                   strokeDasharray="3 2"
                                   data-map-pin-id={pin.id}
                                   data-map-pin-part="label"
@@ -1862,8 +1919,9 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                 />
                                 <text
                                   x={0}
-                                  y={-2}
-                                  fontSize={11.5}
+                                  y={g.line1Y}
+                                  textAnchor="middle"
+                                  fontSize={g.fontSize}
                                   fontWeight={700}
                                   fill="#dc2626"
                                   stroke="#ffffff"
@@ -1877,8 +1935,9 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                 </text>
                                 <text
                                   x={0}
-                                  y={11}
-                                  fontSize={11.5}
+                                  y={g.line2Y}
+                                  textAnchor="middle"
+                                  fontSize={g.fontSize}
                                   fontWeight={700}
                                   fill="#dc2626"
                                   stroke="#ffffff"
@@ -2522,6 +2581,25 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                       }
                       className="w-12 bg-transparent font-mono text-[11px] font-bold text-slate-800 focus:outline-none"
                     />
+                  </label>
+                  <label className="flex items-center gap-0.5 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-0.5">
+                    <span className="text-[10px] font-bold text-slate-500">角度</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step={5}
+                      value={Math.round(normalizeCompassAngle(selectedMapPin.angle || 0))}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (Number.isFinite(val)) {
+                          updateMapAnnotationPin(selectedMapPin.id, {
+                            angle: normalizeCompassAngle(val),
+                          });
+                        }
+                      }}
+                      className="w-10 bg-transparent text-right font-mono text-[11px] font-bold text-slate-800 focus:outline-none"
+                    />
+                    <span className="text-[10px] font-mono text-slate-500">°</span>
                   </label>
                   <button
                     type="button"
@@ -3859,7 +3937,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   onChange={(e) =>
                                     updateMapAnnotationPin(pin.id, { ofValue: e.target.value })
                                   }
-                                  placeholder="1.1"
+                                  placeholder="3.1"
                                   className="w-full min-w-0 text-[11px] font-mono text-slate-800 focus:outline-none"
                                 />
                               </label>
@@ -3872,11 +3950,153 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   onChange={(e) =>
                                     updateMapAnnotationPin(pin.id, { dpValue: e.target.value })
                                   }
-                                  placeholder="0.2"
+                                  placeholder="1.55"
                                   className="w-full min-w-0 text-[11px] font-mono text-slate-800 focus:outline-none"
                                 />
                               </label>
                             </div>
+
+                            {/* 旋轉角度與紅線長度微調 */}
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="grid grid-cols-2 gap-1.5 pt-0.5"
+                            >
+                              <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-0.5">
+                                <span className="text-[10px] font-semibold text-slate-500 shrink-0">
+                                  角度
+                                </span>
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  step={1}
+                                  value={Math.round(normalizeCompassAngle(pin.angle || 0))}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value);
+                                    if (Number.isFinite(val)) {
+                                      updateMapAnnotationPin(pin.id, {
+                                        angle: normalizeCompassAngle(val),
+                                      });
+                                    }
+                                  }}
+                                  className="w-full min-w-0 text-right text-[11px] font-mono text-slate-800 focus:outline-none"
+                                />
+                                <span className="text-[10px] font-mono text-slate-400">°</span>
+                              </label>
+                              <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-0.5">
+                                <span className="text-[10px] font-semibold text-slate-500 shrink-0">
+                                  紅線
+                                </span>
+                                <input
+                                  type="number"
+                                  min={MIN_PIN_STEM_LENGTH}
+                                  max={MAX_PIN_STEM_LENGTH}
+                                  step={2}
+                                  value={Math.round(normalizePinStemLength(pin.stemLength))}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value);
+                                    if (Number.isFinite(val)) {
+                                      updateMapAnnotationPin(pin.id, {
+                                        stemLength: normalizePinStemLength(val),
+                                      });
+                                    }
+                                  }}
+                                  className="w-full min-w-0 text-right text-[11px] font-mono text-slate-800 focus:outline-none"
+                                />
+                                <span className="text-[9.5px] font-mono text-slate-400">px</span>
+                              </label>
+                            </div>
+
+                            {isSel && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="pt-1 border-t border-rose-200/70 space-y-1.5"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[9.5px] font-semibold text-slate-500 w-10 shrink-0">
+                                    比例
+                                  </span>
+                                  <input
+                                    type="range"
+                                    min={MIN_PIN_SCALE}
+                                    max={MAX_PIN_SCALE}
+                                    step={0.1}
+                                    value={normalizePinScale(pin.scale)}
+                                    onChange={(e) =>
+                                      updateMapAnnotationPin(pin.id, {
+                                        scale: normalizePinScale(Number(e.target.value)),
+                                      })
+                                    }
+                                    className="flex-1 accent-rose-600 cursor-pointer"
+                                  />
+                                  <span className="font-mono text-[10px] font-semibold text-slate-700 w-9 text-right">
+                                    {Math.round(normalizePinScale(pin.scale) * 100)}%
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[9.5px] font-semibold text-slate-500 w-10 shrink-0">
+                                    藍線寬
+                                  </span>
+                                  <input
+                                    type="range"
+                                    min={MIN_PIN_BAR_WIDTH}
+                                    max={MAX_PIN_BAR_WIDTH}
+                                    step={2}
+                                    value={normalizePinBarWidth(pin.barWidth)}
+                                    onChange={(e) =>
+                                      updateMapAnnotationPin(pin.id, {
+                                        barWidth: normalizePinBarWidth(Number(e.target.value)),
+                                      })
+                                    }
+                                    className="flex-1 accent-blue-600 cursor-pointer"
+                                  />
+                                  <span className="font-mono text-[10px] font-semibold text-slate-700 w-9 text-right">
+                                    {Math.round(normalizePinBarWidth(pin.barWidth))}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 pt-0.5">
+                                  {(pin.scale !== undefined &&
+                                    normalizePinScale(pin.scale) !== DEFAULT_PIN_SCALE) ||
+                                  (pin.barWidth !== undefined &&
+                                    normalizePinBarWidth(pin.barWidth) !== DEFAULT_PIN_BAR_WIDTH) ||
+                                  (pin.stemLength !== undefined &&
+                                    normalizePinStemLength(pin.stemLength) !==
+                                      DEFAULT_PIN_STEM_LENGTH) ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateMapAnnotationPin(pin.id, {
+                                          stemLength: DEFAULT_PIN_STEM_LENGTH,
+                                          scale: DEFAULT_PIN_SCALE,
+                                          barWidth: DEFAULT_PIN_BAR_WIDTH,
+                                        })
+                                      }
+                                      className="text-[9.5px] font-semibold text-blue-600 hover:underline"
+                                    >
+                                      重設預設比例
+                                    </button>
+                                  ) : (
+                                    <span className="text-[9.5px] text-slate-400">
+                                      拖藍線點伸縮紅線 · 拖頂點旋轉
+                                    </span>
+                                  )}
+                                  {((pin.labelOffsetX || 0) !== 0 ||
+                                    (pin.labelOffsetY || 0) !== 0) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateMapAnnotationPin(pin.id, {
+                                          labelOffsetX: 0,
+                                          labelOffsetY: 0,
+                                        })
+                                      }
+                                      className="text-[9.5px] font-semibold text-blue-600 hover:underline shrink-0"
+                                    >
+                                      歸位文字
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })}

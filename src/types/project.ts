@@ -109,27 +109,37 @@ export interface OutputMapPhotoConfig {
   scale: number;
 }
 
-/** 出圖區位置略圖遮罩內單組紅色定位標記與住／支距（OF/DP）標註 */
+/** 出圖區位置略圖遮罩內單組一體化定位標記（紅色空心圓 + 可拉伸紅線 + 藍色基準線 + OF/DP 文字） */
 export interface OutputMapAnnotationPin {
   id: string;
-  /** 紅色圓圈水滴定位點（略圖本地座標，相對於遮罩中心 px） */
+  /** 紅色空心圓中心（略圖本地座標，相對於遮罩中心 px） */
   x: number;
   y: number;
-  /** 紅色引線末端位置（略圖本地座標 px） */
+  /** 舊版相容欄位（新版一體化樣式改由 stemLength + angle 決定） */
   leaderEndX: number;
   leaderEndY: number;
-  /** 藍色基準線端點（略圖本地座標 px） */
   refLineP1: { x: number; y: number };
   refLineP2: { x: number; y: number };
   /** 是否顯示藍色基準線（預設 true） */
   showRefLine?: boolean;
-  /** 紅色 OF/DP 支距文字位置（略圖本地座標 px） */
+  /** 舊版相容欄位（新版預設自動跟隨藍線外側，可用 labelOffsetX/Y 微調） */
   labelX: number;
   labelY: number;
-  /** OF 支距數值文字（例：'1.1'） */
+  /** OF 支距數值文字（例：'3.1'） */
   ofValue: string;
-  /** DP 深度數值文字（例：'0.2'） */
+  /** DP 深度數值文字（例：'1.55'） */
   dpValue: string;
+  /** 紅圓下方紅色直線長度 (px，預設 18，拉伸時上下圖形不變形) */
+  stemLength?: number;
+  /** 整組定位標記旋轉角度 (deg，0 = 紅線朝下、藍線水平，順時針為正) */
+  angle?: number;
+  /** 上下圖形與字體的整體縮放倍率（預設 1，範圍 0.5～2.0） */
+  scale?: number;
+  /** 下方藍色基準線寬度 (px，未乘 scale 前預設 28) */
+  barWidth?: number;
+  /** 文字相對預設位置的手動微調偏移（略圖本地座標 dx, dy） */
+  labelOffsetX?: number;
+  labelOffsetY?: number;
 }
 
 /** 內建工程指北針樣式 ID */

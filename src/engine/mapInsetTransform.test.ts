@@ -9,6 +9,8 @@ import {
 } from './compassLibrary';
 import {
   computeCompassAngleFromPointer,
+  computePinAngleFromMapPoint,
+  computePinStemLengthFromMapPoint,
   createDefaultMapAnnotationPin,
   formatOfDpLine,
   getMapCompassCenter,
@@ -18,6 +20,7 @@ import {
   paperToMapLocalPoint,
   renderMapCompassSvg,
   renderMapInsetAnnotationsSvg,
+  resolveMapPinGeometry,
 } from './mapInsetTransform';
 
 describe('出圖區位置略圖 360° 旋轉矩陣、指北針與多組 OF/DP 標註', () => {
@@ -45,6 +48,49 @@ describe('出圖區位置略圖 360° 旋轉矩陣、指北針與多組 OF/DP �
     const dLocal = paperDeltaToMapLocalDelta({ x: 10, y: 0 }, 90);
     expect(dLocal.x).toBeCloseTo(0, 4);
     expect(dLocal.y).toBeCloseTo(-10, 4);
+  });
+
+  it('一體化定位標記（紅空心圓 + 可拉伸紅線 + 藍基準線）拉伸紅線時上下圖形不變形、整體可 360° 旋轉且文字維持正向', () => {
+    const pin = {
+      ...createDefaultMapAnnotationPin(0),
+      x: 10,
+      y: 20,
+      ofValue: '3.1',
+      dpValue: '1.55',
+      stemLength: 18,
+      angle: 0,
+    };
+
+    const gShort = resolveMapPinGeometry(pin, 0);
+    const gLong = resolveMapPinGeometry({ ...pin, stemLength: 60 }, 0);
+    // 拉伸紅線後，上方紅圓半徑與線寬、下方藍線寬度與線寬、文字字級皆完全不變
+    expect(gLong.circleR).toBe(gShort.circleR);
+    expect(gLong.circleStroke).toBe(gShort.circleStroke);
+    expect(gLong.barHalfWidth).toBe(gShort.barHalfWidth);
+    expect(gLong.barStroke).toBe(gShort.barStroke);
+    expect(gLong.fontSize).toBe(gShort.fontSize);
+    expect(gLong.barY - gShort.barY).toBeCloseTo(42, 4);
+
+    // 沿軸向投影計算紅線拉伸長度（0° 向下、90° 向左）
+    expect(computePinStemLengthFromMapPoint(pin, { x: 10, y: 20 + 7.5 + 45 })).toBeCloseTo(45, 1);
+    const pin90 = { ...pin, angle: 90 };
+    expect(computePinStemLengthFromMapPoint(pin90, { x: 10 - (7.5 + 32), y: 20 })).toBeCloseTo(32, 1);
+
+    // 頂端旋轉把手計算角度
+    expect(computePinAngleFromMapPoint(pin, { x: 10, y: 0 })).toBe(0);
+    expect(computePinAngleFromMapPoint(pin, { x: 30, y: 20 })).toBe(90);
+    expect(computePinAngleFromMapPoint(pin, { x: 10, y: 40 })).toBe(180);
+    expect(computePinAngleFromMapPoint(pin, { x: -10, y: 20 })).toBe(270);
+
+    // SVG 輸出包含空心紅圓（fill="none"）、藍基準線、整體旋轉與反向正向文字
+    const svg = renderMapInsetAnnotationsSvg([{ ...pin, angle: 45, stemLength: 50 }], 180);
+    expect(svg).toContain('fill="none"');
+    expect(svg).toContain('#dc2626');
+    expect(svg).toContain('#2563eb');
+    expect(svg).toContain('rotate(45.0)');
+    expect(svg).toContain('rotate(-180.0)');
+    expect(svg).toContain('OF:3.1');
+    expect(svg).toContain('DP:1.55');
   });
 
   it('指北針預設放大至直徑 4 cm、支援 5 款內建樣式、自訂圖檔匯入、自訂拖移位置與選填匯出角度字', () => {

@@ -111,7 +111,120 @@ export function getMapCompassCenter(
   };
 }
 
-/** 產生一組全新的位置略圖紅色定位標記（圓圈水滴定位點 + 紅色引線 + 藍色基準線 + OF/DP 支距） */
+export const DEFAULT_PIN_STEM_LENGTH = 18;
+export const MIN_PIN_STEM_LENGTH = 4;
+export const MAX_PIN_STEM_LENGTH = 240;
+export const DEFAULT_PIN_SCALE = 1;
+export const MIN_PIN_SCALE = 0.5;
+export const MAX_PIN_SCALE = 2.0;
+export const DEFAULT_PIN_BAR_WIDTH = 28;
+export const MIN_PIN_BAR_WIDTH = 14;
+export const MAX_PIN_BAR_WIDTH = 80;
+export const PIN_BASE_CIRCLE_RADIUS = 7.5;
+
+export interface ResolvedMapPinGeometry {
+  scale: number;
+  circleR: number;
+  circleStroke: number;
+  stemLength: number;
+  barY: number;
+  barHalfWidth: number;
+  barStroke: number;
+  angleDeg: number;
+  rotateHandleY: number;
+  labelPos: Point;
+  fontSize: number;
+  line1Y: number;
+  line2Y: number;
+}
+
+export function normalizePinStemLength(raw?: number | null): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_PIN_STEM_LENGTH;
+  return Number(Math.max(MIN_PIN_STEM_LENGTH, Math.min(MAX_PIN_STEM_LENGTH, raw)).toFixed(1));
+}
+
+export function normalizePinScale(raw?: number | null): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_PIN_SCALE;
+  return Number(Math.max(MIN_PIN_SCALE, Math.min(MAX_PIN_SCALE, raw)).toFixed(2));
+}
+
+export function normalizePinBarWidth(raw?: number | null): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_PIN_BAR_WIDTH;
+  return Number(Math.max(MIN_PIN_BAR_WIDTH, Math.min(MAX_PIN_BAR_WIDTH, raw)).toFixed(1));
+}
+
+/**
+ * 計算一體化定位標記（紅色空心圓 + 可拉伸紅線 + 藍色水平基準線 + 自動正向文字）的精準幾何尺寸：
+ * - 拉伸 stemLength 時，circleR / circleStroke / barHalfWidth / barStroke / fontSize 完全維持不變。
+ * - 整組依 angleDeg 旋轉時，底下 OF/DP 文字跟隨至藍線外側並依總旋轉角自動避讓藍線且維持水平正向。
+ */
+export function resolveMapPinGeometry(
+  pin: OutputMapAnnotationPin,
+  compassAngleDeg = 0
+): ResolvedMapPinGeometry {
+  const scale = normalizePinScale(pin.scale);
+  const circleR = PIN_BASE_CIRCLE_RADIUS * scale;
+  const circleStroke = 2.6 * scale;
+  const stemLength = normalizePinStemLength(pin.stemLength);
+  const barY = circleR + stemLength;
+  const barHalfWidth = (normalizePinBarWidth(pin.barWidth) * scale) / 2;
+  const barStroke = 3.2 * scale;
+  const angleDeg = normalizeCompassAngle(pin.angle || 0);
+  const rotateHandleY = -(circleR + 18 * scale);
+
+  const totalRad = ((angleDeg + normalizeCompassAngle(compassAngleDeg)) * Math.PI) / 180;
+  const radialLabelOffset = barY + (18 + Math.abs(Math.sin(totalRad)) * 12) * scale;
+  const baseLabelLocal = rotatePoint2D({ x: 0, y: radialLabelOffset }, angleDeg);
+  const labelPos: Point = {
+    x: pin.x + baseLabelLocal.x + (typeof pin.labelOffsetX === 'number' && Number.isFinite(pin.labelOffsetX) ? pin.labelOffsetX : 0),
+    y: pin.y + baseLabelLocal.y + (typeof pin.labelOffsetY === 'number' && Number.isFinite(pin.labelOffsetY) ? pin.labelOffsetY : 0),
+  };
+
+  return {
+    scale,
+    circleR,
+    circleStroke,
+    stemLength,
+    barY,
+    barHalfWidth,
+    barStroke,
+    angleDeg,
+    rotateHandleY,
+    labelPos,
+    fontSize: 11.5 * scale,
+    line1Y: -2.5 * scale,
+    line2Y: 10.5 * scale,
+  };
+}
+
+/** 依略圖本地座標指標位置，沿定位標記軸向投影計算紅線拉伸長度（不影響角度與上下圖形） */
+export function computePinStemLengthFromMapPoint(
+  pin: OutputMapAnnotationPin,
+  mapPt: Point
+): number {
+  const scale = normalizePinScale(pin.scale);
+  const circleR = PIN_BASE_CIRCLE_RADIUS * scale;
+  const rad = (normalizeCompassAngle(pin.angle || 0) * Math.PI) / 180;
+  // 標記本地 +Y 軸旋轉 angleDeg 後的單位方向向量 = (-sin(rad), cos(rad))
+  const ux = -Math.sin(rad);
+  const uy = Math.cos(rad);
+  const proj = (mapPt.x - pin.x) * ux + (mapPt.y - pin.y) * uy;
+  return normalizePinStemLength(proj - circleR);
+}
+
+/** 依略圖本地座標指標位置計算定位標記整組旋轉角度（正上方旋轉把手為 0°） */
+export function computePinAngleFromMapPoint(
+  pin: OutputMapAnnotationPin,
+  mapPt: Point
+): number {
+  const dx = mapPt.x - pin.x;
+  const dy = mapPt.y - pin.y;
+  if (Math.hypot(dx, dy) < 1e-4) return normalizeCompassAngle(pin.angle || 0);
+  const rawDeg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+  return normalizeCompassAngle(rawDeg);
+}
+
+/** 產生一組全新的位置略圖一體化定位標記（紅色空心圓 + 可拉伸紅線 + 藍色基準線 + OF/DP 文字） */
 export function createDefaultMapAnnotationPin(
   existingCount: number,
   idPrefix = 'map_pin'
@@ -123,15 +236,21 @@ export function createDefaultMapAnnotationPin(
     id: `${idPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     x: ox,
     y: oy,
-    leaderEndX: ox + 46,
-    leaderEndY: oy - 34,
-    refLineP1: { x: ox - 56, y: oy + 26 },
-    refLineP2: { x: ox + 56, y: oy + 26 },
+    leaderEndX: ox,
+    leaderEndY: oy + PIN_BASE_CIRCLE_RADIUS + DEFAULT_PIN_STEM_LENGTH,
+    refLineP1: { x: ox - DEFAULT_PIN_BAR_WIDTH / 2, y: oy + PIN_BASE_CIRCLE_RADIUS + DEFAULT_PIN_STEM_LENGTH },
+    refLineP2: { x: ox + DEFAULT_PIN_BAR_WIDTH / 2, y: oy + PIN_BASE_CIRCLE_RADIUS + DEFAULT_PIN_STEM_LENGTH },
     showRefLine: true,
-    labelX: ox + 52,
-    labelY: oy - 36,
+    labelX: ox,
+    labelY: oy + PIN_BASE_CIRCLE_RADIUS + DEFAULT_PIN_STEM_LENGTH + 18,
     ofValue: '1.1',
     dpValue: '0.2',
+    stemLength: DEFAULT_PIN_STEM_LENGTH,
+    angle: 0,
+    scale: DEFAULT_PIN_SCALE,
+    barWidth: DEFAULT_PIN_BAR_WIDTH,
+    labelOffsetX: 0,
+    labelOffsetY: 0,
   };
 }
 
@@ -145,7 +264,7 @@ export function formatOfDpLine(prefix: 'OF' | 'DP', raw: string): string {
   return `${prefix}:${trimmed}`;
 }
 
-/** 渲染位置略圖遮罩內所有紅色定位標記、藍色基準線與正向 OF/DP 支距文字（供出圖與匯出共用） */
+/** 渲染位置略圖遮罩內所有一體化定位標記（紅空心圓 + 可拉伸紅線 + 藍基準線 + 正向 OF/DP 文字，供出圖與匯出共用） */
 export function renderMapInsetAnnotationsSvg(
   annotations: OutputMapAnnotationPin[] | undefined,
   compassAngleDeg = 0
@@ -155,29 +274,23 @@ export function renderMapInsetAnnotationsSvg(
 
   return annotations
     .map((pin) => {
+      const g = resolveMapPinGeometry(pin, compassAngleDeg);
       const ofText = formatOfDpLine('OF', pin.ofValue);
       const dpText = formatOfDpLine('DP', pin.dpValue);
-      const refLineSvg =
+      const barSvg =
         pin.showRefLine !== false
-          ? `<g class="map-ref-line">
-              <line x1="${pin.refLineP1.x.toFixed(1)}" y1="${pin.refLineP1.y.toFixed(1)}" x2="${pin.refLineP2.x.toFixed(1)}" y2="${pin.refLineP2.y.toFixed(1)}" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" />
-              <circle cx="${pin.refLineP1.x.toFixed(1)}" cy="${pin.refLineP1.y.toFixed(1)}" r="2.5" fill="#2563eb" />
-              <circle cx="${pin.refLineP2.x.toFixed(1)}" cy="${pin.refLineP2.y.toFixed(1)}" r="2.5" fill="#2563eb" />
-            </g>`
+          ? `<line x1="${(-g.barHalfWidth).toFixed(1)}" y1="${g.barY.toFixed(1)}" x2="${g.barHalfWidth.toFixed(1)}" y2="${g.barY.toFixed(1)}" stroke="#2563eb" stroke-width="${g.barStroke.toFixed(2)}" stroke-linecap="round" />`
           : '';
-      // 水滴形紅色定位標記（尖端精準對齊 pin.x, pin.y）
-      const teardropPath = `M 0 0 C -5 -6 -8 -10.5 -8 -14.5 A 8 8 0 1 1 8 -14.5 C 8 -10.5 5 -6 0 0 Z`;
 
       return `<g class="map-annotation-pin">
-        ${refLineSvg}
-        <line x1="${pin.x.toFixed(1)}" y1="${pin.y.toFixed(1)}" x2="${pin.leaderEndX.toFixed(1)}" y2="${pin.leaderEndY.toFixed(1)}" stroke="#dc2626" stroke-width="1.6" stroke-linecap="round" />
-        <g transform="translate(${pin.x.toFixed(1)}, ${pin.y.toFixed(1)}) rotate(${counterDeg.toFixed(1)})">
-          <path d="${teardropPath}" fill="#dc2626" stroke="#ffffff" stroke-width="1.2" />
-          <circle cx="0" cy="-14.5" r="3" fill="#ffffff" />
+        <g transform="translate(${pin.x.toFixed(1)}, ${pin.y.toFixed(1)}) rotate(${g.angleDeg.toFixed(1)})">
+          <line x1="0" y1="${g.circleR.toFixed(1)}" x2="0" y2="${g.barY.toFixed(1)}" stroke="#dc2626" stroke-width="${g.circleStroke.toFixed(2)}" stroke-linecap="butt" />
+          <circle cx="0" cy="0" r="${g.circleR.toFixed(1)}" fill="none" stroke="#dc2626" stroke-width="${g.circleStroke.toFixed(2)}" />
+          ${barSvg}
         </g>
-        <g transform="translate(${pin.labelX.toFixed(1)}, ${pin.labelY.toFixed(1)}) rotate(${counterDeg.toFixed(1)})">
-          <text x="0" y="-2" font-size="11.5" font-weight="700" fill="#dc2626" stroke="#ffffff" stroke-width="3" paint-order="stroke" font-family="'Noto Sans TC','Inter',sans-serif">${escXml(ofText)}</text>
-          <text x="0" y="11" font-size="11.5" font-weight="700" fill="#dc2626" stroke="#ffffff" stroke-width="3" paint-order="stroke" font-family="'Noto Sans TC','Inter',sans-serif">${escXml(dpText)}</text>
+        <g transform="translate(${g.labelPos.x.toFixed(1)}, ${g.labelPos.y.toFixed(1)}) rotate(${counterDeg.toFixed(1)})">
+          <text x="0" y="${g.line1Y.toFixed(1)}" text-anchor="middle" font-size="${g.fontSize.toFixed(1)}" font-weight="700" fill="#dc2626" stroke="#ffffff" stroke-width="3" paint-order="stroke" font-family="'Noto Sans TC','Inter',sans-serif">${escXml(ofText)}</text>
+          <text x="0" y="${g.line2Y.toFixed(1)}" text-anchor="middle" font-size="${g.fontSize.toFixed(1)}" font-weight="700" fill="#dc2626" stroke="#ffffff" stroke-width="3" paint-order="stroke" font-family="'Noto Sans TC','Inter',sans-serif">${escXml(dpText)}</text>
         </g>
       </g>`;
     })
