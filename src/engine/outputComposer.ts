@@ -35,7 +35,7 @@ import {
 } from './mapInsetTransform';
 import { resolveStampElementRenderStrokeColor } from './materialCatalog';
 import { escXml, getScaleRatioText } from './scale';
-import { normalizeTextAlign } from './textMetrics';
+import { normalizeTextAlign, wrapTextLinesToWidth } from './textMetrics';
 
 export interface OutputTableTemplateMeta {
   id: string;
@@ -765,10 +765,15 @@ export function renderOutputDynamicFieldsSvg(
           ? f.x + f.width - padX
           : f.x + f.width / 2;
 
-    const lines = text.split('\n');
+    const availWidth = Math.max(fs, f.width - padX * 2);
+    const lines = wrapTextLinesToWidth(text, availWidth, fs);
     const lineH = fs * 1.25;
+    const totalTextH = lines.length * lineH;
     const centerY = f.y + f.height / 2;
-    const startY = centerY - ((lines.length - 1) * lineH) / 2 + fs * 0.35;
+    const startY =
+      totalTextH >= f.height - 4
+        ? f.y + fs * 1.05
+        : centerY - ((lines.length - 1) * lineH) / 2 + fs * 0.35;
     const fieldClipId = `${clipPrefix}_${idx}`;
 
     const tspans =
@@ -781,7 +786,7 @@ export function renderOutputDynamicFieldsSvg(
                 )}</tspan>`
             )
             .join('')
-        : escXml(text);
+        : escXml(lines[0] ?? text);
 
     parts.push(`
       <clipPath id="${fieldClipId}">

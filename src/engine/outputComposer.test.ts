@@ -24,11 +24,13 @@ import {
   getTableMaskClipRect,
   isPointInClipRect,
   normalizeOutputPaperSize,
+  renderOutputDynamicFieldsSvg,
   resolveDynamicFieldDisplayValue,
   OUTPUT_MIN_SCALE,
   resolveOutputPinchTarget,
   resolveProjectLayers,
 } from './outputComposer';
+import { wrapTextLinesToWidth } from './textMetrics';
 import { buildProjectThumbnailSvg } from './thumbnail';
 
 function makeEl(id: string, defId: string, x: number, y: number, extra: Partial<CanvasElement> = {}): CanvasElement {
@@ -658,5 +660,40 @@ describe('v2 三大工作區（繪圖區／貼圖區／出圖區）與表格遮�
     } finally {
       useLibraryStore.setState({ customBlocks: prevCustomBlocks });
     }
+  });
+
+  it('出圖區動態文字框支援手動換行與依寬度自動折行（SVG 輸出多行 tspan 不裁切）', () => {
+    expect(wrapTextLinesToWidth('第一行\n\n第三行', 200, 12)).toEqual(['第一行', '', '第三行']);
+    // 10 個全形字 @ 12px = 120px，上限 60px -> 自動拆為兩行各 5 字
+    expect(wrapTextLinesToWidth('一二三四五六七八九十', 60, 12)).toEqual([
+      '一二三四五',
+      '六七八九十',
+    ]);
+
+    const cfg = createDefaultOutputConfig({
+      templateId: '__blank__',
+      dynamicFields: [
+        {
+          id: 'dyn_note_wrap',
+          label: '備註',
+          x: 100,
+          y: -200,
+          width: 72, // availWidth = 64px, 約 5 個全形字/行
+          height: 60,
+          fontSize: 12,
+          binding: 'none',
+        },
+      ],
+      dynamicValuesByTemplate: {
+        __blank__: {
+          dyn_note_wrap: '整壓器由內管安裝\n12345678901234567890',
+        },
+      },
+    });
+    const svg = renderOutputDynamicFieldsSvg(cfg, { scaleCm: 1, scaleM: 1 });
+    expect(svg).toContain('<tspan');
+    expect(svg).toContain('整壓器由內');
+    expect(svg).toContain('管安裝');
+    expect(svg).toContain('123456789');
   });
 });
