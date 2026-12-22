@@ -352,6 +352,33 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     Number.isInteger(mapCompassAngle) ? String(mapCompassAngle) : mapCompassAngle.toFixed(1)
   );
   const compassAngleFocusedRef = useRef(false);
+  const compassSliderDraggingRef = useRef(false);
+  const [isAdjustingMapAngle, setIsAdjustingMapAngle] = useState(false);
+
+  useEffect(() => {
+    if (!isAdjustingMapAngle) return;
+    const handleGlobalPointerEnd = () => {
+      if (compassSliderDraggingRef.current) {
+        compassSliderDraggingRef.current = false;
+        if (!compassAngleFocusedRef.current) {
+          setIsAdjustingMapAngle(false);
+        }
+      }
+    };
+    window.addEventListener('pointerup', handleGlobalPointerEnd);
+    window.addEventListener('pointercancel', handleGlobalPointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalPointerEnd);
+      window.removeEventListener('pointercancel', handleGlobalPointerEnd);
+    };
+  }, [isAdjustingMapAngle]);
+
+  useEffect(() => {
+    if (maskLocked || editMode !== 'fill') {
+      compassSliderDraggingRef.current = false;
+      setIsAdjustingMapAngle(false);
+    }
+  }, [maskLocked, editMode]);
 
   useEffect(() => {
     if (!compassAngleFocusedRef.current) {
@@ -1180,6 +1207,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     // 優先級 1：拖曳位置略圖左下角「360° 連動指北針」
     if (showMapMask && e.button !== 1 && downPaper && targetEl?.closest?.('[data-map-compass="true"]')) {
       setActiveMaskZone('map');
+      setIsAdjustingMapAngle(true);
       const nextAngle = computeCompassAngleFromPointer(mapCompassCenter, downPaper);
       setMapCompassAngle(nextAngle);
       dragRef.current = {
@@ -1547,8 +1575,12 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     } catch {
       // ignore
     }
+    const endedMode = dragRef.current.mode;
     dragRef.current.mode = null;
     setIsDraggingArtwork(false);
+    if (endedMode === 'compass' && !compassAngleFocusedRef.current) {
+      setIsAdjustingMapAngle(false);
+    }
   };
 
   const artTransform = `translate(${(outputConfig.artworkOffsetX || 0).toFixed(2)}, ${(
@@ -1938,6 +1970,60 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                 />
               )}
 
+              {/* 調整地圖角度時於遮罩內顯示不動的淺灰細線九宮格（供水平／垂直校準，結束後自動消失，不列入匯出） */}
+              {showMapMask && isAdjustingMapAngle && (
+                <g
+                  id="output-live-map-calibration-grid"
+                  clipPath="url(#output-live-map-clip)"
+                  pointerEvents="none"
+                >
+                  {[1 / 3, 2 / 3].map((ratio) => {
+                    const gx = mapClipRect.x + mapClipRect.width * ratio;
+                    const gy = mapClipRect.y + mapClipRect.height * ratio;
+                    return (
+                      <g key={ratio}>
+                        <line
+                          x1={gx}
+                          y1={mapClipRect.y}
+                          x2={gx}
+                          y2={mapClipRect.y + mapClipRect.height}
+                          stroke="#ffffff"
+                          strokeOpacity={0.55}
+                          strokeWidth={2}
+                        />
+                        <line
+                          x1={gx}
+                          y1={mapClipRect.y}
+                          x2={gx}
+                          y2={mapClipRect.y + mapClipRect.height}
+                          stroke="#94a3b8"
+                          strokeOpacity={0.85}
+                          strokeWidth={0.9}
+                        />
+                        <line
+                          x1={mapClipRect.x}
+                          y1={gy}
+                          x2={mapClipRect.x + mapClipRect.width}
+                          y2={gy}
+                          stroke="#ffffff"
+                          strokeOpacity={0.55}
+                          strokeWidth={2}
+                        />
+                        <line
+                          x1={mapClipRect.x}
+                          y1={gy}
+                          x2={mapClipRect.x + mapClipRect.width}
+                          y2={gy}
+                          stroke="#94a3b8"
+                          strokeOpacity={0.85}
+                          strokeWidth={0.9}
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+
               {/* 點擊地圖小遮罩啟用時，於最上層清晰顯示地圖遮罩虛線框 */}
               {editMode === 'fill' && showMapMask && activeMaskZone === 'map' && (
                 <rect
@@ -2014,6 +2100,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   value={compassAngleDraft}
                   onFocus={(e) => {
                     compassAngleFocusedRef.current = true;
+                    setIsAdjustingMapAngle(true);
                     e.currentTarget.select();
                   }}
                   onChange={(e) => {
@@ -2026,6 +2113,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   }}
                   onBlur={(e) => {
                     compassAngleFocusedRef.current = false;
+                    setIsAdjustingMapAngle(false);
                     commitCompassAngleDraft(e.currentTarget.value);
                   }}
                   onKeyDown={(e) => {
@@ -3435,6 +3523,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                         value={compassAngleDraft}
                         onFocus={(e) => {
                           compassAngleFocusedRef.current = true;
+                          setIsAdjustingMapAngle(true);
                           e.currentTarget.select();
                         }}
                         onChange={(e) => {
@@ -3447,6 +3536,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                         }}
                         onBlur={(e) => {
                           compassAngleFocusedRef.current = false;
+                          setIsAdjustingMapAngle(false);
                           commitCompassAngleDraft(e.currentTarget.value);
                         }}
                         onKeyDown={(e) => {
@@ -3454,11 +3544,13 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                           if (e.key === 'Enter') {
                             e.preventDefault();
                             compassAngleFocusedRef.current = false;
+                            setIsAdjustingMapAngle(false);
                             commitCompassAngleDraft(e.currentTarget.value);
                             e.currentTarget.blur();
                           } else if (e.key === 'Escape') {
                             e.preventDefault();
                             compassAngleFocusedRef.current = false;
+                            setIsAdjustingMapAngle(false);
                             setCompassAngleDraft(
                               Number.isInteger(mapCompassAngle)
                                 ? String(mapCompassAngle)
@@ -3478,6 +3570,22 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                     max={359}
                     step={1}
                     value={Math.round(mapCompassAngle) % 360}
+                    onPointerDown={() => {
+                      compassSliderDraggingRef.current = true;
+                      setIsAdjustingMapAngle(true);
+                    }}
+                    onPointerUp={() => {
+                      compassSliderDraggingRef.current = false;
+                      if (!compassAngleFocusedRef.current) setIsAdjustingMapAngle(false);
+                    }}
+                    onPointerCancel={() => {
+                      compassSliderDraggingRef.current = false;
+                      if (!compassAngleFocusedRef.current) setIsAdjustingMapAngle(false);
+                    }}
+                    onBlur={() => {
+                      compassSliderDraggingRef.current = false;
+                      if (!compassAngleFocusedRef.current) setIsAdjustingMapAngle(false);
+                    }}
                     onChange={(e) => setMapCompassAngle(Number(e.target.value))}
                     className="w-full accent-rose-600 cursor-pointer"
                   />
