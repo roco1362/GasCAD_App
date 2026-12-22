@@ -336,7 +336,7 @@ export function HomeGalleryView({ onOpenProject, onCreateBlankProject }: HomeGal
         {renderSortIcon('constructionDate')}
       </button>
 
-      <div className="hidden md:block">工程類別</div>
+      <div className="hidden md:block">工程名稱</div>
       <div className="hidden md:block">承裝商</div>
       <div className="text-right">操作</div>
     </div>

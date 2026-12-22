@@ -3,6 +3,7 @@ import { createDefaultOutputConfig } from '../engine/outputComposer';
 import { useEditorStore } from '../store/useEditorStore';
 import { useProjectStore } from '../store/useProjectStore';
 import {
+  addCaseInfoPreset,
   applyCaseInfoToFrameData,
   applyPickedRocDate,
   buildDefaultFileName,
@@ -11,9 +12,14 @@ import {
   createBlankCaseInfo,
   DEFAULT_PROJECT_CATEGORIES,
   deriveCaseInfoFromLegacy,
+  exportCaseInfoQuickPresets,
   formatRocDate,
+  importCaseInfoQuickPresets,
   isoDateToRocDate,
+  loadCaseInfoPresetStore,
   loadLastContractor,
+  removeCaseInfoPreset,
+  resolveCaseInfoPresetOptions,
   rocDateToIsoDate,
   saveLastContractor,
   type CaseBasicInfo,
@@ -265,5 +271,57 @@ describe('CaseBasicInfo 案件基本資料（單一資料源）與出圖表單�
     );
     expect(nextFrame.note).toBe('出圖限定備註');
     expect(nextFrame.zone).toBe('Z-99');
+  });
+
+  it('承裝商與工程名稱常用下拉選單支援預設彙整、新增、移除隱藏與重新加回', () => {
+    const initialNames = resolveCaseInfoPresetOptions(
+      'projectName',
+      loadCaseInfoPresetStore('projectName'),
+      ['中壓C接氣工程', '改管工程']
+    );
+    expect(initialNames).toEqual([
+      '欣中天然氣公司管線竣工圖',
+      '新設管線工程',
+      '改管工程',
+      '中壓C接氣工程',
+    ]);
+
+    // 新增常用項目並移除一筆預設項與一筆專案彙整項
+    addCaseInfoPreset('projectName', '低壓表外管工程');
+    removeCaseInfoPreset('projectName', '改管工程');
+    removeCaseInfoPreset('projectName', '中壓C接氣工程');
+    const afterRemove = resolveCaseInfoPresetOptions(
+      'projectName',
+      loadCaseInfoPresetStore('projectName'),
+      ['中壓C接氣工程']
+    );
+    expect(afterRemove).toEqual([
+      '欣中天然氣公司管線竣工圖',
+      '新設管線工程',
+      '低壓表外管工程',
+    ]);
+
+    // 重新新增先前移除的項目應恢復顯示
+    addCaseInfoPreset('projectName', '改管工程');
+    expect(
+      resolveCaseInfoPresetOptions('projectName', loadCaseInfoPresetStore('projectName'), [])
+    ).toContain('改管工程');
+
+    // 承裝商支援專案彙整、新增、移除與備份匯出／還原
+    addCaseInfoPreset('contractor', '相互關懷');
+    removeCaseInfoPreset('contractor', '舊承裝商');
+    expect(
+      resolveCaseInfoPresetOptions('contractor', loadCaseInfoPresetStore('contractor'), [
+        '舊承裝商',
+        '欣中工程',
+      ])
+    ).toEqual(['相互關懷', '欣中工程']);
+
+    const exported = exportCaseInfoQuickPresets();
+    localStorage.clear();
+    expect(loadCaseInfoPresetStore('contractor').items).toEqual([]);
+    importCaseInfoQuickPresets(exported);
+    expect(loadCaseInfoPresetStore('contractor').items).toEqual(['相互關懷']);
+    expect(loadCaseInfoPresetStore('contractor').hidden).toEqual(['舊承裝商']);
   });
 });

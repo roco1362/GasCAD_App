@@ -3,6 +3,11 @@ import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import type { CustomBlockRecord } from '../../types/block';
 import {
+  addCaseInfoPreset,
+  loadCaseInfoPresetStore,
+  removeCaseInfoPreset,
+} from '../../types/caseInfo';
+import {
   buildFullWorkspaceBackup,
   GALLERY_VIEW_MODE_KEY,
   restoreFullWorkspaceBackup,
@@ -71,6 +76,9 @@ describe('整站資料一鍵備份與還原 (fullBackup)', () => {
     useProjectStore.getState().setGalleryNote('現場施工備忘');
     useProjectStore.getState().setSort('manual');
     localStorage.setItem(GALLERY_VIEW_MODE_KEY, 'list');
+    addCaseInfoPreset('contractor', '相互關懷');
+    addCaseInfoPreset('projectName', '中壓C接氣工程');
+    removeCaseInfoPreset('projectName', '改管工程');
 
     const cat = useLibraryStore.getState().addCustomCategory('特殊閥類')!;
     const b1: CustomBlockRecord = {
@@ -132,6 +140,9 @@ describe('整站資料一鍵備份與還原 (fullBackup)', () => {
     expect(pAfter.galleryNote).toBe('現場施工備忘');
     expect(pAfter.sort).toBe('manual');
     expect(localStorage.getItem(GALLERY_VIEW_MODE_KEY)).toBe('list');
+    expect(loadCaseInfoPresetStore('contractor').items).toEqual(['相互關懷']);
+    expect(loadCaseInfoPresetStore('projectName').items).toEqual(['中壓C接氣工程']);
+    expect(loadCaseInfoPresetStore('projectName').hidden).toEqual(['改管工程']);
 
     const lAfter = useLibraryStore.getState();
     expect(lAfter.customCategories).toHaveLength(1);

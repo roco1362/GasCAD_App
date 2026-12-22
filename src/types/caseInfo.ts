@@ -341,3 +341,157 @@ export function applyPickedRocDate(
   if (!startPart || startPart === picked) return picked;
   return `${startPart}~${picked}`;
 }
+
+export type CaseInfoPresetKind = 'contractor' | 'projectName';
+
+export interface CaseInfoPresetStore {
+  /** 使用者新增的常用選項 */
+  items: string[];
+  /** 使用者明確移除（×）的項目，避免預設值或舊專案彙整後再次出現 */
+  hidden: string[];
+}
+
+export interface CaseInfoQuickPresetsBackup {
+  contractors: CaseInfoPresetStore;
+  projectNames: CaseInfoPresetStore;
+}
+
+const CONTRACTOR_PRESETS_STORAGE_KEY = 'giso_contractor_presets_v1';
+const PROJECT_NAME_PRESETS_STORAGE_KEY = 'giso_project_name_presets_v1';
+
+function getPresetStorageKey(kind: CaseInfoPresetKind): string {
+  return kind === 'contractor' ? CONTRACTOR_PRESETS_STORAGE_KEY : PROJECT_NAME_PRESETS_STORAGE_KEY;
+}
+
+function dedupeStrings(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of values) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+export function normalizePresetStore(raw: unknown): CaseInfoPresetStore {
+  if (!raw || typeof raw !== 'object') {
+    return { items: [], hidden: [] };
+  }
+  const obj = raw as Partial<CaseInfoPresetStore>;
+  const items = dedupeStrings(obj.items);
+  const itemSet = new Set(items);
+  const hidden = dedupeStrings(obj.hidden).filter((h) => !itemSet.has(h));
+  return { items, hidden };
+}
+
+/** 讀取指定欄位（承裝商／工程名稱）的常用下拉選單設定 */
+export function loadCaseInfoPresetStore(kind: CaseInfoPresetKind): CaseInfoPresetStore {
+  if (typeof localStorage === 'undefined') return { items: [], hidden: [] };
+  try {
+    const raw = localStorage.getItem(getPresetStorageKey(kind));
+    if (!raw) return { items: [], hidden: [] };
+    return normalizePresetStore(JSON.parse(raw));
+  } catch {
+    return { items: [], hidden: [] };
+  }
+}
+
+/** 儲存指定欄位（承裝商／工程名稱）的常用下拉選單設定 */
+export function saveCaseInfoPresetStore(
+  kind: CaseInfoPresetKind,
+  store: CaseInfoPresetStore
+): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const normalized = normalizePresetStore(store);
+    localStorage.setItem(getPresetStorageKey(kind), JSON.stringify(normalized));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** 新增一筆常用選項（若曾被移除會同步解除隱藏）並寫入 localStorage */
+export function addCaseInfoPreset(kind: CaseInfoPresetKind, value: string): CaseInfoPresetStore {
+  const trimmed = value.trim();
+  const current = loadCaseInfoPresetStore(kind);
+  if (!trimmed) return current;
+  const next: CaseInfoPresetStore = {
+    items: current.items.includes(trimmed) ? current.items : [...current.items, trimmed],
+    hidden: current.hidden.filter((h) => h !== trimmed),
+  };
+  saveCaseInfoPresetStore(kind, next);
+  return next;
+}
+
+/** 移除一筆常用選項（同時記錄於 hidden，避免預設值或舊專案彙整再次帶回） */
+export function removeCaseInfoPreset(kind: CaseInfoPresetKind, value: string): CaseInfoPresetStore {
+  const trimmed = value.trim();
+  const current = loadCaseInfoPresetStore(kind);
+  if (!trimmed) return current;
+  const next: CaseInfoPresetStore = {
+    items: current.items.filter((i) => i !== trimmed),
+    hidden: current.hidden.includes(trimmed) ? current.hidden : [...current.hidden, trimmed],
+  };
+  saveCaseInfoPresetStore(kind, next);
+  return next;
+}
+
+/**
+ * 合併產出下拉選單顯示項目：
+ * 預設項目（未隱藏） → 使用者新增項目 → 現有專案曾出現的值（未隱藏），自動去重。
+ */
+export function resolveCaseInfoPresetOptions(
+  kind: CaseInfoPresetKind,
+  store: CaseInfoPresetStore,
+  projectValues: string[] = []
+): string[] {
+  const hiddenSet = new Set(store.hidden);
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  const pushIfVisible = (raw: string, respectHidden: boolean) => {
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    if (respectHidden && hiddenSet.has(trimmed)) return;
+    seen.add(trimmed);
+    result.push(trimmed);
+  };
+
+  if (kind === 'projectName') {
+    for (const def of DEFAULT_PROJECT_CATEGORIES) {
+      pushIfVisible(def, true);
+    }
+  }
+  for (const item of store.items) {
+    pushIfVisible(item, false);
+  }
+  for (const pv of projectValues) {
+    pushIfVisible(pv, true);
+  }
+  return result;
+}
+
+/** 匯出承裝商與工程名稱常用選單（供整站備份使用） */
+export function exportCaseInfoQuickPresets(): CaseInfoQuickPresetsBackup {
+  return {
+    contractors: loadCaseInfoPresetStore('contractor'),
+    projectNames: loadCaseInfoPresetStore('projectName'),
+  };
+}
+
+/** 還原承裝商與工程名稱常用選單（供整站還原使用） */
+export function importCaseInfoQuickPresets(raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return;
+  const obj = raw as Partial<CaseInfoQuickPresetsBackup>;
+  if (obj.contractors !== undefined) {
+    saveCaseInfoPresetStore('contractor', normalizePresetStore(obj.contractors));
+  }
+  if (obj.projectNames !== undefined) {
+    saveCaseInfoPresetStore('projectName', normalizePresetStore(obj.projectNames));
+  }
+}
+
