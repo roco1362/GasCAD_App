@@ -29,6 +29,7 @@ import {
 import { renderElementLabelAndLeaderSvg } from './labelLayout';
 import {
   getMapCompassCenter,
+  MIN_PIN_BAR_WIDTH,
   normalizeCompassAngle,
   renderMapCompassSvg,
   renderMapInsetAnnotationsSvg,
@@ -383,7 +384,9 @@ function cloneMapAnnotations(
         ...(typeof pin.scale === 'number' && Number.isFinite(pin.scale)
           ? { scale: pin.scale }
           : {}),
-        ...(typeof pin.barWidth === 'number' && Number.isFinite(pin.barWidth)
+        ...(typeof pin.barWidth === 'number' &&
+        Number.isFinite(pin.barWidth) &&
+        pin.barWidth >= MIN_PIN_BAR_WIDTH
           ? { barWidth: pin.barWidth }
           : {}),
         ...(typeof pin.labelOffsetX === 'number' && Number.isFinite(pin.labelOffsetX)

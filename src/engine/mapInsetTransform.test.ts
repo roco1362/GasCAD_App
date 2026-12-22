@@ -9,6 +9,7 @@ import {
 } from './compassLibrary';
 import {
   DEFAULT_PIN_BAR_WIDTH,
+  MIN_PIN_BAR_WIDTH,
   PIN_BASE_CIRCLE_RADIUS,
   computeCompassAngleFromPointer,
   computePinAngleFromMapPoint,
@@ -19,6 +20,7 @@ import {
   getMapCompassCenter,
   mapLocalToPaperPoint,
   normalizeCompassAngle,
+  normalizePinBarWidth,
   paperDeltaToMapLocalDelta,
   paperToMapLocalPoint,
   renderMapCompassSvg,
@@ -71,6 +73,14 @@ describe('出圖區位置略圖 360° 旋轉矩陣、指北針與多組 OF/DP �
     expect(DEFAULT_PIN_BAR_WIDTH).toBeCloseTo(2 * PX_PER_CM, 1);
     expect(gShort.circleR * 2).toBeCloseTo(2 * PX_PER_CM, 1);
     expect(gShort.barHalfWidth * 2).toBeCloseTo(2 * PX_PER_CM, 1);
+
+    // 舊專案儲存的舊預設藍線寬度（28px）應自動升級為 2.0 cm，而非被壓縮為 1.0 cm；明確調至 1.0 cm 則正常保留
+    expect(normalizePinBarWidth(28)).toBe(DEFAULT_PIN_BAR_WIDTH);
+    expect(resolveMapPinGeometry({ ...pin, barWidth: 28 }, 0).barHalfWidth * 2).toBeCloseTo(
+      2 * PX_PER_CM,
+      1
+    );
+    expect(normalizePinBarWidth(MIN_PIN_BAR_WIDTH)).toBe(MIN_PIN_BAR_WIDTH);
 
     // 拉伸紅線後，上方紅圓半徑與線寬、下方藍線寬度與線寬、文字字級皆完全不變
     expect(gLong.circleR).toBe(gShort.circleR);
