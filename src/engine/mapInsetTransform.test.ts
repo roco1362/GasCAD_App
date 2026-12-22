@@ -8,9 +8,12 @@ import {
   normalizeCompassDiameterCm,
 } from './compassLibrary';
 import {
+  DEFAULT_PIN_BAR_WIDTH,
+  PIN_BASE_CIRCLE_RADIUS,
   computeCompassAngleFromPointer,
   computePinAngleFromMapPoint,
   computePinStemLengthFromMapPoint,
+  computePinStretchAnchoredAtBar,
   createDefaultMapAnnotationPin,
   formatOfDpLine,
   getMapCompassCenter,
@@ -50,19 +53,25 @@ describe('出圖區位置略圖 360° 旋轉矩陣、指北針與多組 OF/DP �
     expect(dLocal.y).toBeCloseTo(-10, 4);
   });
 
-  it('一體化定位標記（紅空心圓 + 可拉伸紅線 + 藍基準線）拉伸紅線時上下圖形不變形、整體可 360° 旋轉且文字維持正向', () => {
+  it('一體化定位標記預設圓直徑 2cm、藍線長 2cm；從圓上伸拉點拉伸時藍線不動、紅圓移動且上下圖形不變形', () => {
     const pin = {
       ...createDefaultMapAnnotationPin(0),
       x: 10,
       y: 20,
       ofValue: '3.1',
       dpValue: '1.55',
-      stemLength: 18,
+      stemLength: 26,
       angle: 0,
     };
 
     const gShort = resolveMapPinGeometry(pin, 0);
-    const gLong = resolveMapPinGeometry({ ...pin, stemLength: 60 }, 0);
+    const gLong = resolveMapPinGeometry({ ...pin, stemLength: 68 }, 0);
+    // 預設圓直徑 = 2.0 cm，藍線長 = 2.0 cm
+    expect(PIN_BASE_CIRCLE_RADIUS).toBeCloseTo(PX_PER_CM, 1);
+    expect(DEFAULT_PIN_BAR_WIDTH).toBeCloseTo(2 * PX_PER_CM, 1);
+    expect(gShort.circleR * 2).toBeCloseTo(2 * PX_PER_CM, 1);
+    expect(gShort.barHalfWidth * 2).toBeCloseTo(2 * PX_PER_CM, 1);
+
     // 拉伸紅線後，上方紅圓半徑與線寬、下方藍線寬度與線寬、文字字級皆完全不變
     expect(gLong.circleR).toBe(gShort.circleR);
     expect(gLong.circleStroke).toBe(gShort.circleStroke);
@@ -71,10 +80,37 @@ describe('出圖區位置略圖 360° 旋轉矩陣、指北針與多組 OF/DP �
     expect(gLong.fontSize).toBe(gShort.fontSize);
     expect(gLong.barY - gShort.barY).toBeCloseTo(42, 4);
 
-    // 沿軸向投影計算紅線拉伸長度（0° 向下、90° 向左）
-    expect(computePinStemLengthFromMapPoint(pin, { x: 10, y: 20 + 7.5 + 45 })).toBeCloseTo(45, 1);
+    // 固定藍線、拖曳紅圓底緣伸拉點（0°）：紅線由 26 拉長至 70 時，藍線中心與文字位置維持不動，紅圓向上平移 44px
+    const origBarY0 = pin.y + gShort.barY;
+    const stretched0 = computePinStretchAnchoredAtBar(pin, { x: pin.x, y: origBarY0 - 70 });
+    expect(stretched0.stemLength).toBeCloseTo(70, 1);
+    expect(stretched0.x).toBeCloseTo(pin.x, 1);
+    expect(stretched0.y).toBeCloseTo(pin.y - 44, 1);
+    const gStretched0 = resolveMapPinGeometry({ ...pin, ...stretched0 }, 0);
+    expect(stretched0.y + gStretched0.barY).toBeCloseTo(origBarY0, 1);
+    expect(gStretched0.labelPos.x).toBeCloseTo(gShort.labelPos.x, 1);
+    expect(gStretched0.labelPos.y).toBeCloseTo(gShort.labelPos.y, 1);
+
+    // 固定藍線、拖曳紅圓底緣伸拉點（90°，圓在右、藍線在左）：紅線由 26 拉長至 60 時，藍線中心固定，紅圓向右平移 34px
     const pin90 = { ...pin, angle: 90 };
-    expect(computePinStemLengthFromMapPoint(pin90, { x: 10 - (7.5 + 32), y: 20 })).toBeCloseTo(32, 1);
+    const g90 = resolveMapPinGeometry(pin90, 0);
+    const origBarX90 = pin90.x - g90.barY;
+    const stretched90 = computePinStretchAnchoredAtBar(pin90, { x: origBarX90 + 60, y: pin90.y });
+    expect(stretched90.stemLength).toBeCloseTo(60, 1);
+    expect(stretched90.x).toBeCloseTo(pin90.x + 34, 1);
+    expect(stretched90.y).toBeCloseTo(pin90.y, 1);
+    const gStretched90 = resolveMapPinGeometry({ ...pin90, ...stretched90 }, 0);
+    expect(stretched90.x - gStretched90.barY).toBeCloseTo(origBarX90, 1);
+    expect(gStretched90.labelPos.x).toBeCloseTo(g90.labelPos.x, 1);
+    expect(gStretched90.labelPos.y).toBeCloseTo(g90.labelPos.y, 1);
+
+    // 沿軸向投影計算紅線拉伸長度（固定紅圓輔助函式相容性驗證）
+    expect(
+      computePinStemLengthFromMapPoint(pin, { x: 10, y: 20 + PIN_BASE_CIRCLE_RADIUS + 45 })
+    ).toBeCloseTo(45, 1);
+    expect(
+      computePinStemLengthFromMapPoint(pin90, { x: 10 - (PIN_BASE_CIRCLE_RADIUS + 32), y: 20 })
+    ).toBeCloseTo(32, 1);
 
     // 頂端旋轉把手計算角度
     expect(computePinAngleFromMapPoint(pin, { x: 10, y: 0 })).toBe(0);

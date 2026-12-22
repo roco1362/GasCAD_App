@@ -61,7 +61,7 @@ import {
 import {
   computeCompassAngleFromPointer,
   computePinAngleFromMapPoint,
-  computePinStemLengthFromMapPoint,
+  computePinStretchAnchoredAtBar,
   createDefaultMapAnnotationPin,
   DEFAULT_PIN_BAR_WIDTH,
   DEFAULT_PIN_SCALE,
@@ -331,21 +331,22 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
     useEditorStore.getState().updateOutputConfig({ maskLocked: nextLocked });
     if (nextLocked) {
       setActiveMaskZone('none');
-      setSelectedMapPinId(null);
       setIsDraggingArtwork(false);
       setIsPinchingArtwork(false);
-      showToast('已鎖住遮罩，雙指縮放與拖曳將操作整張紙張');
+      showToast('已鎖住遮罩：底圖與作品已固定，現在可新增與調整定位標');
     } else {
-      showToast('已解鎖遮罩，可點擊調整遮罩內物件');
+      setSelectedMapPinId(null);
+      showToast('已解鎖遮罩：可縮放拖曳底圖與作品（定位標已鎖定防誤觸）');
     }
   }, [showToast]);
 
   useEffect(() => {
     if (maskLocked) {
       setActiveMaskZone('none');
-      setSelectedMapPinId(null);
       setIsDraggingArtwork(false);
       setIsPinchingArtwork(false);
+    } else {
+      setSelectedMapPinId(null);
     }
   }, [maskLocked]);
 
@@ -537,16 +538,20 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
   );
 
   const addMapAnnotationPin = useCallback(() => {
-    const curList = useEditorStore.getState().outputConfig.mapAnnotations || [];
+    const st = useEditorStore.getState();
+    if (!st.outputConfig.maskLocked) {
+      showToast('請先點擊上方「鎖住遮罩」後，再新增與設定定位標');
+      return;
+    }
+    const curList = st.outputConfig.mapAnnotations || [];
     const created = createDefaultMapAnnotationPin(curList.length);
     updateOutputConfig({
       showMapMask: true,
       mapAnnotations: [...curList, created],
     });
-    setActiveMaskZone('map');
     setSelectedMapPinId(created.id);
     showToast(
-      `已新增定位標記 #${curList.length + 1}（拖紅圓平移、拉藍線端伸縮紅線、拖頂端把手旋轉）`
+      `已新增定位標 #${curList.length + 1}（拖紅圓／藍線平移、拉圓底伸拉點伸縮紅線、拖頂端把手旋轉）`
     );
   }, [updateOutputConfig, showToast]);
 
@@ -1206,9 +1211,45 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       setEditingFieldId(null);
     }
 
-    // 已鎖住遮罩：填寫模式下直接平移整張預覽紙張，避免誤觸指北針、標記與遮罩內物件
+    // 已鎖住遮罩：底圖與作品鎖定不動，此時才允許點選／平移／伸拉／旋轉定位標；點空白處則平移整張紙張
     if (maskLocked) {
       setActiveMaskZone('none');
+      const pinHandleEl = targetEl?.closest?.('[data-map-pin-id]');
+      if (showMapMask && e.button !== 1 && pinHandleEl) {
+        const pinId = pinHandleEl.getAttribute('data-map-pin-id') || '';
+        const pinPart = pinHandleEl.getAttribute('data-map-pin-part') || 'pin';
+        const origPin = mapAnnotations.find((p) => p.id === pinId);
+        if (origPin) {
+          setSelectedMapPinId(pinId);
+          const modeMap: Record<string, typeof dragRef.current.mode> = {
+            pin: 'map_pin',
+            stem: 'map_pin_stem',
+            rotate: 'map_pin_rotate',
+            leader: 'map_leader_end',
+            ref1: 'map_ref_p1',
+            ref2: 'map_ref_p2',
+            label: 'map_label',
+          };
+          dragRef.current = {
+            mode: modeMap[pinPart] || 'map_pin',
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origOffsetX: 0,
+            origOffsetY: 0,
+            origPanX: viewPan.x,
+            origPanY: viewPan.y,
+            pinId,
+            origPin: {
+              ...origPin,
+              refLineP1: { ...origPin.refLineP1 },
+              refLineP2: { ...origPin.refLineP2 },
+            },
+          };
+          setIsDraggingArtwork(false);
+          return;
+        }
+      }
+
       setSelectedMapPinId(null);
       setIsDraggingArtwork(false);
       dragRef.current = {
@@ -1223,7 +1264,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       return;
     }
 
-    // 優先級 1：拖曳位置略圖左下角「360° 連動指北針」
+    // 優先級 1：拖曳位置略圖左下角「360° 連動指北針」（遮罩未鎖定時調整地圖角度）
     if (showMapMask && e.button !== 1 && downPaper && targetEl?.closest?.('[data-map-compass="true"]')) {
       setActiveMaskZone('map');
       setIsAdjustingMapAngle(true);
@@ -1242,45 +1283,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
       return;
     }
 
-    // 優先級 2：拖曳位置略圖內之「紅色定位標記 / 紅色引線 / 藍色基準線 / OF-DP 支距文字」
-    const pinHandleEl = targetEl?.closest?.('[data-map-pin-id]');
-    if (showMapMask && e.button !== 1 && pinHandleEl) {
-      const pinId = pinHandleEl.getAttribute('data-map-pin-id') || '';
-      const pinPart = pinHandleEl.getAttribute('data-map-pin-part') || 'pin';
-      const origPin = mapAnnotations.find((p) => p.id === pinId);
-      if (origPin) {
-        setSelectedMapPinId(pinId);
-        setActiveMaskZone('map');
-        const modeMap: Record<string, typeof dragRef.current.mode> = {
-          pin: 'map_pin',
-          stem: 'map_pin_stem',
-          rotate: 'map_pin_rotate',
-          leader: 'map_leader_end',
-          ref1: 'map_ref_p1',
-          ref2: 'map_ref_p2',
-          label: 'map_label',
-        };
-        dragRef.current = {
-          mode: modeMap[pinPart] || 'map_pin',
-          startClientX: e.clientX,
-          startClientY: e.clientY,
-          origOffsetX: 0,
-          origOffsetY: 0,
-          origPanX: viewPan.x,
-          origPanY: viewPan.y,
-          pinId,
-          origPin: {
-            ...origPin,
-            refLineP1: { ...origPin.refLineP1 },
-            refLineP2: { ...origPin.refLineP2 },
-          },
-        };
-        setIsDraggingArtwork(false);
-        return;
-      }
-    }
-
-    // 優先級 3：點擊「位置略圖遮罩」→ 其次「主遮罩區」→ 其餘視為遮罩區外恢復正常
+    // 優先級 2（遮罩未鎖定）：點擊「位置略圖遮罩」→ 其次「主遮罩區」→ 其餘視為遮罩區外恢復正常（不攔截定位標以免誤判）
     const canEditMask = e.button !== 1 && dragTarget !== 'view' && downPaper !== null;
     const clickedMapMask = Boolean(
       canEditMask && showMapMask && downPaper && isPointInClipRect(downPaper, mapClipRect)
@@ -1538,9 +1541,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
           const curPaper = clientToPaperPoint(e.clientX, e.clientY, paperRect, paper.width, paper.height);
           const mapLocalPt = paperToMapLocalPoint(curPaper, mapCenter, mapCompassAngle);
           if (d.mode === 'map_pin_stem') {
-            updateMapAnnotationPin(d.pinId, {
-              stemLength: computePinStemLengthFromMapPoint(d.origPin, mapLocalPt),
-            });
+            const stretched = computePinStretchAnchoredAtBar(d.origPin, mapLocalPt);
+            updateMapAnnotationPin(d.pinId, stretched);
           } else {
             updateMapAnnotationPin(d.pinId, {
               angle: computePinAngleFromMapPoint(d.origPin, mapLocalPt),
@@ -1745,15 +1747,19 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                           </g>
                         )}
 
-                        {/* 多組一體化定位標記（紅空心圓 + 可拉伸紅線 + 藍水平基準線 + 整體旋轉把手 + 自動正向 OF/DP 文字） */}
+                        {/* 多組一體化定位標記（直徑 2cm 紅空心圓 + 圓上伸拉點 + 2cm 藍基準線 + 整體旋轉把手 + 正向 OF/DP 文字；僅鎖住遮罩後可操作） */}
                         {mapAnnotations.map((pin) => {
-                          const isSel = pin.id === selectedMapPinId;
+                          const isSel = maskLocked && pin.id === selectedMapPinId;
                           const g = resolveMapPinGeometry(pin, mapCompassAngle);
                           const ofText = formatOfDpLine('OF', pin.ofValue);
                           const dpText = formatOfDpLine('DP', pin.dpValue);
                           const counterDeg = -mapCompassAngle;
                           return (
-                            <g key={pin.id} className="map-annotation-pin">
+                            <g
+                              key={pin.id}
+                              className="map-annotation-pin"
+                              pointerEvents={maskLocked ? undefined : 'none'}
+                            >
                               {/* 一體化圖形群組（紅圓、紅線、藍基準線隨 angle 整體旋轉） */}
                               <g
                                 transform={`translate(${pin.x.toFixed(1)}, ${pin.y.toFixed(
@@ -1765,27 +1771,27 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   <circle
                                     cx={0}
                                     cy={0}
-                                    r={g.circleR + 5}
+                                    r={g.circleR + 6}
                                     fill="#dc2626"
-                                    fillOpacity={0.12}
+                                    fillOpacity={0.08}
                                     stroke="#dc2626"
-                                    strokeWidth={0.8}
-                                    strokeDasharray="3 2"
+                                    strokeWidth={1}
+                                    strokeDasharray="4 3"
                                     className="pointer-events-none"
                                   />
                                 )}
 
-                                {/* 紅線拖移熱區（拖動紅圓或紅線本體可平移整組） */}
+                                {/* 紅線拖移熱區（拖動紅圓、紅線或藍線本體可平移整組） */}
                                 <line
                                   x1={0}
                                   y1={g.circleR}
                                   x2={0}
                                   y2={g.barY}
                                   stroke="transparent"
-                                  strokeWidth={14}
+                                  strokeWidth={Math.max(16, g.circleStroke + 10)}
                                   data-map-pin-id={pin.id}
                                   data-map-pin-part="pin"
-                                  className="cursor-move"
+                                  className={maskLocked ? 'cursor-move' : 'pointer-events-none'}
                                 />
                                 {/* 圓下可拉伸紅色直線（拉伸時不改變圓與藍線大小） */}
                                 <line
@@ -1799,15 +1805,15 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   className="pointer-events-none"
                                 />
 
-                                {/* 上方紅色空心圓（拖曳平移整組定位標記） */}
+                                {/* 上方直徑 2cm 紅色空心圓（拖曳平移整組定位標記） */}
                                 <circle
                                   cx={0}
                                   cy={0}
-                                  r={Math.max(13, g.circleR + 5)}
+                                  r={g.circleR + 4}
                                   fill="transparent"
                                   data-map-pin-id={pin.id}
                                   data-map-pin-part="pin"
-                                  className="cursor-move"
+                                  className={maskLocked ? 'cursor-move' : 'pointer-events-none'}
                                 />
                                 <circle
                                   cx={0}
@@ -1819,40 +1825,63 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   className="pointer-events-none"
                                 />
 
-                                {/* 下方藍色圓頭水平基準線 */}
+                                {/* 下方 2cm 藍色圓頭水平基準線（本體可拖曳平移，無伸拉點） */}
                                 {pin.showRefLine !== false && (
-                                  <line
-                                    x1={-g.barHalfWidth}
-                                    y1={g.barY}
-                                    x2={g.barHalfWidth}
-                                    y2={g.barY}
-                                    stroke="#2563eb"
-                                    strokeWidth={g.barStroke}
-                                    strokeLinecap="round"
-                                    className="pointer-events-none"
-                                  />
+                                  <>
+                                    <line
+                                      x1={-g.barHalfWidth}
+                                      y1={g.barY}
+                                      x2={g.barHalfWidth}
+                                      y2={g.barY}
+                                      stroke="transparent"
+                                      strokeWidth={Math.max(18, g.barStroke + 10)}
+                                      strokeLinecap="round"
+                                      data-map-pin-id={pin.id}
+                                      data-map-pin-part="pin"
+                                      className={maskLocked ? 'cursor-move' : 'pointer-events-none'}
+                                    />
+                                    <line
+                                      x1={-g.barHalfWidth}
+                                      y1={g.barY}
+                                      x2={g.barHalfWidth}
+                                      y2={g.barY}
+                                      stroke="#2563eb"
+                                      strokeWidth={g.barStroke}
+                                      strokeLinecap="round"
+                                      className="pointer-events-none"
+                                    />
+                                  </>
                                 )}
 
-                                {/* 藍線端紅線軸向拉伸控點（拉長／縮短紅線，上下圖形不變形） */}
+                                {/* 紅圓底緣伸拉控點（伸拉點在圓上，拉動時藍線不動、紅圓沿軸移動伸縮紅線，上下圖形不變形） */}
                                 <circle
                                   cx={0}
-                                  cy={g.barY}
-                                  r={13}
+                                  cy={g.circleR}
+                                  r={15}
                                   fill="transparent"
                                   data-map-pin-id={pin.id}
                                   data-map-pin-part="stem"
-                                  className="cursor-ns-resize"
+                                  className={maskLocked ? 'cursor-ns-resize' : 'pointer-events-none'}
                                 />
                                 {isSel && (
-                                  <circle
-                                    cx={0}
-                                    cy={g.barY}
-                                    r={4.2}
-                                    fill="#ffffff"
-                                    stroke="#2563eb"
-                                    strokeWidth={1.8}
-                                    className="pointer-events-none"
-                                  />
+                                  <>
+                                    <circle
+                                      cx={0}
+                                      cy={g.circleR}
+                                      r={6.5}
+                                      fill="#ffffff"
+                                      stroke="#dc2626"
+                                      strokeWidth={2.2}
+                                      className="pointer-events-none"
+                                    />
+                                    <circle
+                                      cx={0}
+                                      cy={g.circleR}
+                                      r={2.2}
+                                      fill="#dc2626"
+                                      className="pointer-events-none"
+                                    />
+                                  </>
                                 )}
 
                                 {/* 頂端整體旋轉控點（選中時顯示，360° 旋轉整組定位標記） */}
@@ -1862,16 +1891,16 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                       x1={0}
                                       y1={-g.circleR}
                                       x2={0}
-                                      y2={g.rotateHandleY + 4.5}
+                                      y2={g.rotateHandleY + 6}
                                       stroke="#e11d48"
-                                      strokeWidth={1.1}
-                                      strokeDasharray="2.5 2"
+                                      strokeWidth={1.4}
+                                      strokeDasharray="3 2.5"
                                       className="pointer-events-none"
                                     />
                                     <circle
                                       cx={0}
                                       cy={g.rotateHandleY}
-                                      r={13}
+                                      r={16}
                                       fill="transparent"
                                       data-map-pin-id={pin.id}
                                       data-map-pin-part="rotate"
@@ -1880,16 +1909,16 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                     <circle
                                       cx={0}
                                       cy={g.rotateHandleY}
-                                      r={4.8}
+                                      r={6.5}
                                       fill="#ffffff"
                                       stroke="#e11d48"
-                                      strokeWidth={1.8}
+                                      strokeWidth={2.2}
                                       className="pointer-events-none"
                                     />
                                     <circle
                                       cx={0}
                                       cy={g.rotateHandleY}
-                                      r={1.6}
+                                      r={2.2}
                                       fill="#e11d48"
                                       className="pointer-events-none"
                                     />
@@ -1897,25 +1926,25 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                 )}
                               </g>
 
-                              {/* 底下紅色 OF / DP 文字（跟隨旋轉至藍線外側，自動維持水平正向不倒字，亦可拖移微調） */}
+                              {/* 底下紅色 OF / DP 文字（跟隨旋轉至藍線外側，自動維持水平正向不倒字，鎖罩時亦可拖移微調） */}
                               <g
                                 transform={`translate(${g.labelPos.x.toFixed(1)}, ${g.labelPos.y.toFixed(
                                   1
                                 )}) rotate(${counterDeg.toFixed(1)})`}
                               >
                                 <rect
-                                  x={-34 * g.scale}
-                                  y={-15 * g.scale}
-                                  width={68 * g.scale}
-                                  height={32 * g.scale}
-                                  rx={4}
+                                  x={-52 * g.scale}
+                                  y={-22 * g.scale}
+                                  width={104 * g.scale}
+                                  height={46 * g.scale}
+                                  rx={5}
                                   fill={isSel ? 'rgba(220, 38, 38, 0.08)' : 'transparent'}
                                   stroke={isSel ? '#dc2626' : 'none'}
-                                  strokeWidth={0.9}
-                                  strokeDasharray="3 2"
+                                  strokeWidth={1}
+                                  strokeDasharray="4 3"
                                   data-map-pin-id={pin.id}
                                   data-map-pin-part="label"
-                                  className="cursor-move"
+                                  className={maskLocked ? 'cursor-move' : 'pointer-events-none'}
                                 />
                                 <text
                                   x={0}
@@ -1925,11 +1954,13 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   fontWeight={700}
                                   fill="#dc2626"
                                   stroke="#ffffff"
-                                  strokeWidth={3}
+                                  strokeWidth={3.5}
                                   paintOrder="stroke"
                                   data-map-pin-id={pin.id}
                                   data-map-pin-part="label"
-                                  className="cursor-move select-none"
+                                  className={
+                                    maskLocked ? 'cursor-move select-none' : 'pointer-events-none select-none'
+                                  }
                                 >
                                   {ofText}
                                 </text>
@@ -1941,11 +1972,13 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   fontWeight={700}
                                   fill="#dc2626"
                                   stroke="#ffffff"
-                                  strokeWidth={3}
+                                  strokeWidth={3.5}
                                   paintOrder="stroke"
                                   data-map-pin-id={pin.id}
                                   data-map-pin-part="label"
-                                  className="cursor-move select-none"
+                                  className={
+                                    maskLocked ? 'cursor-move select-none' : 'pointer-events-none select-none'
+                                  }
                                 >
                                   {dpText}
                                 </text>
@@ -2129,10 +2162,23 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                     type="button"
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={addMapAnnotationPin}
-                    className="px-2.5 py-1 rounded-full bg-rose-600/90 hover:bg-rose-700 text-white text-[11px] font-bold shadow-sm flex items-center gap-1 transition"
+                    data-tooltip={
+                      maskLocked
+                        ? '於位置略圖新增定位標'
+                        : '需先點擊上方「鎖住遮罩」後才能新增定位標'
+                    }
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold shadow-sm flex items-center gap-1 transition ${
+                      maskLocked
+                        ? 'bg-rose-600/90 hover:bg-rose-700 text-white'
+                        : 'bg-slate-200/95 hover:bg-slate-300 text-slate-600 border border-slate-300'
+                    }`}
                   >
-                    <MapPin className="w-3 h-3" />
-                    <span>新增 OF/DP 標記</span>
+                    {maskLocked ? (
+                      <MapPin className="w-3 h-3" />
+                    ) : (
+                      <Lock className="w-3 h-3" />
+                    )}
+                    <span>{maskLocked ? '新增定位標' : '鎖罩後新增定位標'}</span>
                   </button>
                 </div>
               </div>
@@ -2479,8 +2525,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   aria-label={maskLocked ? '解鎖遮罩' : '鎖住遮罩'}
                   data-tooltip={
                     maskLocked
-                      ? '遮罩已鎖定：雙指縮放與拖曳將操作整張紙張（點擊解鎖）'
-                      : '鎖住遮罩，避免雙指縮放誤觸遮罩內物件'
+                      ? '遮罩已鎖定：底圖與作品固定，可新增與設定定位標、雙指縮放整張紙張（點擊解鎖）'
+                      : '鎖住遮罩，避免雙指縮放誤觸底圖／作品，並啟用定位標設定'
                   }
                   className={`px-2.5 py-1.5 rounded-xl border font-bold flex items-center gap-1 shadow-lg text-xs transition ${
                     maskLocked
@@ -2522,33 +2568,51 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
               )}
             </div>
 
-            {/* 遮罩區或地圖小遮罩啟用／雙指縮放時顯示目前比例與快速新增／編輯標記列（自動換行／並排絕不重疊） */}
+            {/* 遮罩區或地圖小遮罩啟用／鎖住遮罩定位標模式時顯示目前比例與快速新增／編輯標記列（自動換行／並排絕不重疊） */}
             {editMode === 'fill' && (activeMaskZone === 'main' || (isPinchingArtwork && activeMaskZone !== 'map')) && (
               <div className="pointer-events-none px-3 py-1 rounded-full bg-blue-600/85 backdrop-blur-md text-white font-mono text-xs font-semibold shadow-lg flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                 <span>{Math.round((outputConfig.artworkScale || 1) * 100)}%</span>
               </div>
             )}
-            {editMode === 'fill' && showMapMask && (activeMaskZone === 'map' || selectedMapPin) && (
+            {editMode === 'fill' && showMapMask && (maskLocked || activeMaskZone === 'map') && (
               <div
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
-                className="pointer-events-auto flex flex-wrap items-center gap-1.5 max-w-full px-2.5 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-emerald-300 shadow-lg text-xs"
+                className={`pointer-events-auto flex flex-wrap items-center gap-1.5 max-w-full px-2.5 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md border shadow-lg text-xs ${
+                  maskLocked ? 'border-rose-300' : 'border-emerald-300'
+                }`}
               >
-              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono text-[11px] font-bold">
-                {mapWidthCmText}×{mapHeightCmText}cm
-                {mapPhoto ? ` · ${Math.round((mapPhoto.scale || 1) * 100)}%` : ''}
-                {` · ${Math.round(mapCompassAngle)}°`}
-              </span>
+              {maskLocked ? (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-bold flex items-center gap-1">
+                  <MapPin className="w-3 h-3" />
+                  <span>定位標模式</span>
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono text-[11px] font-bold">
+                  {mapWidthCmText}×{mapHeightCmText}cm
+                  {mapPhoto ? ` · ${Math.round((mapPhoto.scale || 1) * 100)}%` : ''}
+                  {` · ${Math.round(mapCompassAngle)}°`}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={addMapAnnotationPin}
-                className="px-2 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center gap-1 transition"
+                data-tooltip={
+                  maskLocked
+                    ? '新增直徑 2cm 定位標（拖圓底紅點伸縮、拖頂點旋轉）'
+                    : '需先點擊上方「鎖住遮罩」後才能新增定位標'
+                }
+                className={`px-2 py-0.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition ${
+                  maskLocked
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+                }`}
               >
-                <Plus className="w-3 h-3" />
-                <span>新增 OF/DP</span>
+                {maskLocked ? <Plus className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                <span>{maskLocked ? '新增定位標' : '鎖罩後新增定位標'}</span>
               </button>
-              {mapCompassAngle !== 0 && (
+              {!maskLocked && mapCompassAngle !== 0 && (
                 <button
                   type="button"
                   onClick={() => setMapCompassAngle(0)}
@@ -2557,7 +2621,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   指北 0°
                 </button>
               )}
-              {selectedMapPin && (
+              {maskLocked && selectedMapPin && (
                 <>
                   <div className="h-4 w-px bg-slate-200 mx-0.5" />
                   <label className="flex items-center gap-1 bg-rose-50/70 border border-rose-200 rounded-lg px-1.5 py-0.5">
@@ -3859,7 +3923,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                   </div>
                 </div>
 
-                {/* 多組紅色定位標記與 OF / DP 支距標註管理 */}
+                {/* 多組紅色定位標記與 OF / DP 支距標註管理（需先鎖住遮罩才可新增與調整，以免操作底圖時誤觸） */}
                 <div className="pt-2 border-t border-slate-100 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10.5px] font-bold text-slate-600 flex items-center gap-1">
@@ -3869,28 +3933,53 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                     <button
                       type="button"
                       onClick={addMapAnnotationPin}
-                      className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-bold flex items-center gap-1 transition"
+                      className={`px-2 py-1 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition ${
+                        maskLocked
+                          ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                          : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+                      }`}
                     >
-                      <Plus className="w-3 h-3" />
+                      {maskLocked ? <Plus className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
                       <span>新增標記</span>
                     </button>
                   </div>
 
+                  {!maskLocked && (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px]">
+                      <span className="flex items-center gap-1 font-semibold leading-snug">
+                        <Lock className="w-3 h-3 shrink-0" />
+                        <span>需先鎖住遮罩，才可新增或設定定位標（避免操作底圖時誤觸）</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={toggleMaskLock}
+                        className="shrink-0 px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold transition"
+                      >
+                        鎖住遮罩
+                      </button>
+                    </div>
+                  )}
+
                   {mapAnnotations.length > 0 && (
                     <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
                       {mapAnnotations.map((pin, idx) => {
-                        const isSel = pin.id === selectedMapPinId;
+                        const isSel = maskLocked && pin.id === selectedMapPinId;
                         return (
                           <div
                             key={pin.id}
                             onClick={() => {
+                              if (!maskLocked) {
+                                showToast('請先點擊「鎖住遮罩」後，再設定定位標');
+                                return;
+                              }
                               setSelectedMapPinId(pin.id);
-                              setActiveMaskZone('map');
                             }}
-                            className={`p-2 rounded-xl border space-y-1.5 transition cursor-pointer ${
-                              isSel
-                                ? 'border-rose-400 bg-rose-50/50 ring-1 ring-rose-200'
-                                : 'border-slate-200 bg-white hover:bg-slate-50'
+                            className={`p-2 rounded-xl border space-y-1.5 transition ${
+                              !maskLocked
+                                ? 'border-slate-200 bg-slate-50/70 opacity-65 cursor-not-allowed'
+                                : isSel
+                                  ? 'border-rose-400 bg-rose-50/50 ring-1 ring-rose-200 cursor-pointer'
+                                  : 'border-slate-200 bg-white hover:bg-slate-50 cursor-pointer'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
@@ -3900,13 +3989,15 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
+                                  disabled={!maskLocked}
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    if (!maskLocked) return;
                                     updateMapAnnotationPin(pin.id, {
                                       showRefLine: pin.showRefLine === false,
                                     });
                                   }}
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border disabled:pointer-events-none ${
                                     pin.showRefLine !== false
                                       ? 'border-blue-200 bg-blue-50 text-blue-700'
                                       : 'border-slate-200 bg-slate-100 text-slate-500'
@@ -3916,12 +4007,14 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={!maskLocked}
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    if (!maskLocked) return;
                                     deleteMapAnnotationPin(pin.id);
                                   }}
                                   aria-label={`刪除標記 #${idx + 1}`}
-                                  className="p-1 rounded hover:bg-rose-100 text-slate-400 hover:text-rose-600 transition"
+                                  className="p-1 rounded hover:bg-rose-100 text-slate-400 hover:text-rose-600 disabled:pointer-events-none transition"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>
@@ -3932,26 +4025,28 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                 <span className="text-[10px] font-bold text-rose-600 shrink-0">OF</span>
                                 <input
                                   type="text"
+                                  disabled={!maskLocked}
                                   value={pin.ofValue}
                                   onClick={(e) => e.stopPropagation()}
                                   onChange={(e) =>
                                     updateMapAnnotationPin(pin.id, { ofValue: e.target.value })
                                   }
                                   placeholder="3.1"
-                                  className="w-full min-w-0 text-[11px] font-mono text-slate-800 focus:outline-none"
+                                  className="w-full min-w-0 text-[11px] font-mono text-slate-800 focus:outline-none disabled:cursor-not-allowed"
                                 />
                               </label>
                               <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-0.5">
                                 <span className="text-[10px] font-bold text-rose-600 shrink-0">DP</span>
                                 <input
                                   type="text"
+                                  disabled={!maskLocked}
                                   value={pin.dpValue}
                                   onClick={(e) => e.stopPropagation()}
                                   onChange={(e) =>
                                     updateMapAnnotationPin(pin.id, { dpValue: e.target.value })
                                   }
                                   placeholder="1.55"
-                                  className="w-full min-w-0 text-[11px] font-mono text-slate-800 focus:outline-none"
+                                  className="w-full min-w-0 text-[11px] font-mono text-slate-800 focus:outline-none disabled:cursor-not-allowed"
                                 />
                               </label>
                             </div>
@@ -3969,6 +4064,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   type="number"
                                   inputMode="decimal"
                                   step={1}
+                                  disabled={!maskLocked}
                                   value={Math.round(normalizeCompassAngle(pin.angle || 0))}
                                   onChange={(e) => {
                                     const val = Number(e.target.value);
@@ -3978,7 +4074,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                       });
                                     }
                                   }}
-                                  className="w-full min-w-0 text-right text-[11px] font-mono text-slate-800 focus:outline-none"
+                                  className="w-full min-w-0 text-right text-[11px] font-mono text-slate-800 focus:outline-none disabled:cursor-not-allowed"
                                 />
                                 <span className="text-[10px] font-mono text-slate-400">°</span>
                               </label>
@@ -3991,6 +4087,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   min={MIN_PIN_STEM_LENGTH}
                                   max={MAX_PIN_STEM_LENGTH}
                                   step={2}
+                                  disabled={!maskLocked}
                                   value={Math.round(normalizePinStemLength(pin.stemLength))}
                                   onChange={(e) => {
                                     const val = Number(e.target.value);
@@ -4000,7 +4097,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                       });
                                     }
                                   }}
-                                  className="w-full min-w-0 text-right text-[11px] font-mono text-slate-800 focus:outline-none"
+                                  className="w-full min-w-0 text-right text-[11px] font-mono text-slate-800 focus:outline-none disabled:cursor-not-allowed"
                                 />
                                 <span className="text-[9.5px] font-mono text-slate-400">px</span>
                               </label>
@@ -4028,19 +4125,19 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                     }
                                     className="flex-1 accent-rose-600 cursor-pointer"
                                   />
-                                  <span className="font-mono text-[10px] font-semibold text-slate-700 w-9 text-right">
+                                  <span className="font-mono text-[10px] font-semibold text-slate-700 w-11 text-right">
                                     {Math.round(normalizePinScale(pin.scale) * 100)}%
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-2">
                                   <span className="text-[9.5px] font-semibold text-slate-500 w-10 shrink-0">
-                                    藍線寬
+                                    藍線長
                                   </span>
                                   <input
                                     type="range"
                                     min={MIN_PIN_BAR_WIDTH}
                                     max={MAX_PIN_BAR_WIDTH}
-                                    step={2}
+                                    step={Number((0.1 * PX_PER_CM).toFixed(2))}
                                     value={normalizePinBarWidth(pin.barWidth)}
                                     onChange={(e) =>
                                       updateMapAnnotationPin(pin.id, {
@@ -4049,8 +4146,8 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                     }
                                     className="flex-1 accent-blue-600 cursor-pointer"
                                   />
-                                  <span className="font-mono text-[10px] font-semibold text-slate-700 w-9 text-right">
-                                    {Math.round(normalizePinBarWidth(pin.barWidth))}
+                                  <span className="font-mono text-[10px] font-semibold text-slate-700 w-11 text-right">
+                                    {(normalizePinBarWidth(pin.barWidth) / PX_PER_CM).toFixed(1)}cm
                                   </span>
                                 </div>
                                 <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -4076,7 +4173,7 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                     </button>
                                   ) : (
                                     <span className="text-[9.5px] text-slate-400">
-                                      拖藍線點伸縮紅線 · 拖頂點旋轉
+                                      拖圓底紅點伸縮紅線 · 拖頂點旋轉
                                     </span>
                                   )}
                                   {((pin.labelOffsetX || 0) !== 0 ||
