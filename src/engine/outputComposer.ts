@@ -374,6 +374,24 @@ function cloneMapAnnotations(
         labelY,
         ofValue: typeof pin.ofValue === 'string' ? pin.ofValue : '',
         dpValue: typeof pin.dpValue === 'string' ? pin.dpValue : '',
+        ...(typeof pin.stemLength === 'number' && Number.isFinite(pin.stemLength)
+          ? { stemLength: pin.stemLength }
+          : {}),
+        ...(typeof pin.angle === 'number' && Number.isFinite(pin.angle)
+          ? { angle: pin.angle }
+          : {}),
+        ...(typeof pin.scale === 'number' && Number.isFinite(pin.scale)
+          ? { scale: pin.scale }
+          : {}),
+        ...(typeof pin.barWidth === 'number' && Number.isFinite(pin.barWidth)
+          ? { barWidth: pin.barWidth }
+          : {}),
+        ...(typeof pin.labelOffsetX === 'number' && Number.isFinite(pin.labelOffsetX)
+          ? { labelOffsetX: pin.labelOffsetX }
+          : {}),
+        ...(typeof pin.labelOffsetY === 'number' && Number.isFinite(pin.labelOffsetY)
+          ? { labelOffsetY: pin.labelOffsetY }
+          : {}),
       };
     });
 }
