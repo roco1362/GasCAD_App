@@ -1,4 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { PX_PER_CM } from '../constants/canvas';
+import {
+  BUILTIN_COMPASS_STYLES,
+  DEFAULT_COMPASS_DIAMETER_CM,
+  getCompassRadiusPx,
+  isAllowedCompassFile,
+  normalizeCompassDiameterCm,
+} from './compassLibrary';
 import {
   computeCompassAngleFromPointer,
   createDefaultMapAnnotationPin,
@@ -39,7 +47,7 @@ describe('出圖區位置略圖 360° 旋轉矩陣、指北針與多組 OF/DP �
     expect(dLocal.y).toBeCloseTo(-10, 4);
   });
 
-  it('支援建立多組定位標記並於出圖 SVG 產生紅色水滴點、藍色基準線與反向補償正向 OF/DP 文字', () => {
+  it('指北針預設放大至直徑 4 cm、支援 5 款內建樣式、自訂圖檔匯入、自訂拖移位置與選填匯出角度字', () => {
     const pin1 = createDefaultMapAnnotationPin(0);
     const pin2 = createDefaultMapAnnotationPin(1);
     expect(pin1.id).not.toBe(pin2.id);
@@ -53,10 +61,52 @@ describe('出圖區位置略圖 360° 旋轉矩陣、指北針與多組 OF/DP �
     expect(svg).toContain('DP:0.2');
     expect(svg).toContain('rotate(-180.0)');
 
-    const compassCenter = getMapCompassCenter({ x: -300, y: -400, width: 280, height: 280 });
-    expect(compassCenter).toEqual({ x: -272, y: -92 });
-    const compassSvg = renderMapCompassSvg(compassCenter, 135);
-    expect(compassSvg).toContain('rotate(135.0)');
-    expect(compassSvg).toContain('135°');
+    // 預設直徑 4.0 cm -> 半徑 2 * PX_PER_CM (~75.59 px)
+    expect(DEFAULT_COMPASS_DIAMETER_CM).toBe(4.0);
+    expect(getCompassRadiusPx()).toBeCloseTo(2 * PX_PER_CM, 4);
+    expect(normalizeCompassDiameterCm(1.0)).toBe(2.0);
+    expect(normalizeCompassDiameterCm(9.5)).toBe(6.0);
+
+    const mapClip = { x: -300, y: -400, width: 280, height: 280 };
+    const compassCenter = getMapCompassCenter(mapClip);
+    expect(compassCenter.x).toBeCloseTo(-300 + 2 * PX_PER_CM + 4, 1);
+    expect(compassCenter.y).toBeCloseTo(-120 + 2 * PX_PER_CM + 8, 1);
+
+    // 版型自訂位置優先採用
+    expect(getMapCompassCenter(mapClip, 4, { x: 120, y: -50 })).toEqual({ x: 120, y: -50 });
+
+    // 匯出預設不印出角度文字，開啟 showAngleLabel 才印出
+    const compassSvgNoLabel = renderMapCompassSvg(compassCenter, 135);
+    expect(compassSvgNoLabel).toContain('rotate(135.0)');
+    expect(compassSvgNoLabel).not.toContain('135°');
+
+    const compassSvgWithLabel = renderMapCompassSvg(compassCenter, 135, {
+      styleId: 'cad_black',
+      showAngleLabel: true,
+    });
+    expect(compassSvgWithLabel).toContain('rotate(135.0)');
+    expect(compassSvgWithLabel).toContain('135°');
+
+    // 全部 5 款內建指北針皆可正常渲染
+    expect(BUILTIN_COMPASS_STYLES).toHaveLength(5);
+    for (const style of BUILTIN_COMPASS_STYLES) {
+      const rendered = renderMapCompassSvg(compassCenter, 45, { styleId: style.id });
+      expect(rendered).toContain('rotate(45.0)');
+    }
+
+    // 自訂匯入圖檔依 4 cm 直徑渲染並旋轉
+    const customSvg = renderMapCompassSvg(compassCenter, 67.5, {
+      styleId: 'custom_compass_demo',
+      customDataUrl: 'data:image/png;base64,AAAA',
+    });
+    expect(customSvg).toContain('data:image/png;base64,AAAA');
+    expect(customSvg).toContain('rotate(67.5)');
+    expect(customSvg).toContain(`width="${(4 * PX_PER_CM).toFixed(2)}"`);
+
+    // 允許 SVG/PNG/JPG/WebP 匯入，拒絕不支援格式
+    expect(isAllowedCompassFile({ name: 'north.svg', type: 'image/svg+xml' })).toBe(true);
+    expect(isAllowedCompassFile({ name: 'north.png', type: 'image/png' })).toBe(true);
+    expect(isAllowedCompassFile({ name: 'north.webp', type: 'image/webp' })).toBe(true);
+    expect(isAllowedCompassFile({ name: 'north.pdf', type: 'application/pdf' })).toBe(false);
   });
 });

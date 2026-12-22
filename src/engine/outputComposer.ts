@@ -415,6 +415,24 @@ export function createDefaultOutputConfig(
     showMapMask: override?.showMapMask ?? true,
     mapPhoto: override?.mapPhoto ?? null,
     mapCompassAngle: normalizeCompassAngle(override?.mapCompassAngle ?? 0),
+    ...(override?.mapCompassStyleId !== undefined
+      ? { mapCompassStyleId: override.mapCompassStyleId }
+      : {}),
+    ...(override?.mapCompassCustomDataUrl !== undefined
+      ? { mapCompassCustomDataUrl: override.mapCompassCustomDataUrl }
+      : {}),
+    ...(override?.mapCompassDiameterCm !== undefined
+      ? { mapCompassDiameterCm: override.mapCompassDiameterCm }
+      : {}),
+    ...(override?.mapCompassShowAngleLabel !== undefined
+      ? { mapCompassShowAngleLabel: override.mapCompassShowAngleLabel }
+      : {}),
+    ...(override?.mapCompassOffsetX !== undefined
+      ? { mapCompassOffsetX: override.mapCompassOffsetX }
+      : {}),
+    ...(override?.mapCompassOffsetY !== undefined
+      ? { mapCompassOffsetY: override.mapCompassOffsetY }
+      : {}),
     mapAnnotations: cloneMapAnnotations(override?.mapAnnotations),
   };
 }
@@ -1360,9 +1378,19 @@ export function buildOutputCompositionSvg(
         })()
       : '';
 
+  const compassDiameterCm = outputConfig.mapCompassDiameterCm ?? null;
+  const compassCenter = getMapCompassCenter(mapClip, compassDiameterCm, {
+    x: outputConfig.mapCompassOffsetX,
+    y: outputConfig.mapCompassOffsetY,
+  });
   const mapCompassGroup =
     outputConfig.showMapMask !== false && (hasMapContent || mapCompassAngle !== 0)
-      ? renderMapCompassSvg(getMapCompassCenter(mapClip), mapCompassAngle)
+      ? renderMapCompassSvg(compassCenter, mapCompassAngle, {
+          styleId: outputConfig.mapCompassStyleId,
+          customDataUrl: outputConfig.mapCompassCustomDataUrl,
+          diameterCm: compassDiameterCm,
+          showAngleLabel: outputConfig.mapCompassShowAngleLabel === true,
+        })
       : '';
 
   if (options.forThumbnail) {

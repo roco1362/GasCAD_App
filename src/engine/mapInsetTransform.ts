@@ -1,5 +1,10 @@
 import type { Point } from '../types/element';
-import type { OutputMapAnnotationPin } from '../types/project';
+import type { OutputCompassStyleId, OutputMapAnnotationPin } from '../types/project';
+import {
+  DEFAULT_COMPASS_DIAMETER_CM,
+  getCompassRadiusPx,
+  renderCompassGraphicSvg,
+} from './compassLibrary';
 import { escXml } from './scale';
 
 export interface MapClipRectLike {
@@ -7,6 +12,15 @@ export interface MapClipRectLike {
   y: number;
   width: number;
   height: number;
+}
+
+export interface RenderMapCompassOptions {
+  styleId?: OutputCompassStyleId;
+  customDataUrl?: string | null;
+  diameterCm?: number | null;
+  /** 是否印出指北針下方角度數字（匯出預設 false，編輯畫面可獨立顯示） */
+  showAngleLabel?: boolean;
+  highlightActive?: boolean;
 }
 
 /** 將角度歸一化至 [0, 360) 度（0° = 正北朝上，順時針為正） */
@@ -76,11 +90,24 @@ export function paperDeltaToMapLocalDelta(
   return rotatePoint2D(deltaPaper, -compassAngleDeg);
 }
 
-/** 計算位置略圖外框「左下方」360° 連動指北針的紙張 SVG 中心座標 */
-export function getMapCompassCenter(mapClip: MapClipRectLike): Point {
+/** 計算位置略圖外框「左下方」360° 連動指北針的紙張 SVG 中心座標（支援自訂拖移位置與動態直徑） */
+export function getMapCompassCenter(
+  mapClip: MapClipRectLike,
+  diameterCm: number | null = DEFAULT_COMPASS_DIAMETER_CM,
+  customPos?: { x?: number | null; y?: number | null }
+): Point {
+  if (
+    typeof customPos?.x === 'number' &&
+    Number.isFinite(customPos.x) &&
+    typeof customPos?.y === 'number' &&
+    Number.isFinite(customPos.y)
+  ) {
+    return { x: customPos.x, y: customPos.y };
+  }
+  const radius = getCompassRadiusPx(diameterCm);
   return {
-    x: mapClip.x + 28,
-    y: mapClip.y + mapClip.height + 28,
+    x: Number((mapClip.x + radius + 4).toFixed(1)),
+    y: Number((mapClip.y + mapClip.height + radius + 8).toFixed(1)),
   };
 }
 
@@ -157,19 +184,29 @@ export function renderMapInsetAnnotationsSvg(
     .join('\n');
 }
 
-/** 渲染位置略圖左下方 360° 連動指北針 SVG（供出圖 PNG／SVG／PDF 與縮圖使用） */
-export function renderMapCompassSvg(compassCenter: Point, compassAngleDeg = 0): string {
+/** 渲染位置略圖 360° 連動指北針 SVG（預設直徑 4 cm、支援多款樣式與自訂圖檔；匯出預設不印角度數字） */
+export function renderMapCompassSvg(
+  compassCenter: Point,
+  compassAngleDeg = 0,
+  options: RenderMapCompassOptions = {}
+): string {
   const deg = normalizeCompassAngle(compassAngleDeg);
-  const labelDeg = `${Math.round(deg)}°`;
+  const diameterCm = options.diameterCm ?? DEFAULT_COMPASS_DIAMETER_CM;
+  const radiusPx = getCompassRadiusPx(diameterCm);
+  const innerGraphic = renderCompassGraphicSvg({
+    styleId: options.styleId,
+    customDataUrl: options.customDataUrl,
+    diameterCm,
+    angleDeg: deg,
+    highlightActive: options.highlightActive,
+  });
+  const labelText = options.showAngleLabel
+    ? `<text x="0" y="${(radiusPx + 14).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#334155" font-family="monospace">${escXml(
+        `${Number.isInteger(deg) ? deg : deg.toFixed(1)}°`
+      )}</text>`
+    : '';
   return `<g id="output-map-compass" transform="translate(${compassCenter.x.toFixed(1)}, ${compassCenter.y.toFixed(1)})">
-    <circle cx="0" cy="0" r="22" fill="#ffffff" fill-opacity="0.95" stroke="#334155" stroke-width="1.6" />
-    <circle cx="0" cy="0" r="19" fill="none" stroke="#cbd5e1" stroke-width="0.9" stroke-dasharray="2 2" />
-    <g transform="rotate(${deg.toFixed(1)})">
-      <polygon points="0,-16 -5.2,1 0,-2.5 5.2,1" fill="#dc2626" />
-      <polygon points="0,16 -5.2,-1 0,2.5 5.2,-1" fill="#94a3b8" />
-      <circle cx="0" cy="0" r="2.2" fill="#0f172a" />
-      <text x="0" y="-17.5" text-anchor="middle" font-size="8.5" font-weight="800" fill="#dc2626" stroke="#ffffff" stroke-width="2" paint-order="stroke">N</text>
-    </g>
-    <text x="0" y="32" text-anchor="middle" font-size="9" font-weight="700" fill="#334155" font-family="monospace">${escXml(labelDeg)}</text>
+    ${innerGraphic}
+    ${labelText}
   </g>`;
 }
