@@ -67,6 +67,47 @@ export function measureTextLineWidth(line: string, fontSize: number): number {
 }
 
 /**
+ * 依指定最大寬度（px）將文字拆分為多行：
+ * - 保留使用者手動輸入的換行符（\n）與空行；
+ * - 單行估算寬度超出 maxWidthPx 時自動依字元折行（支援中英數混排與表情符號），
+ *   讓出圖區動態文字框的 SVG 渲染與匯出符合所見即所得。
+ */
+export function wrapTextLinesToWidth(
+  text: string,
+  maxWidthPx: number,
+  fontSize: number
+): string[] {
+  const fs = Math.max(7, Number(fontSize) || 12);
+  const paragraphs = text.replace(/\r\n?/g, '\n').split('\n');
+  if (!Number.isFinite(maxWidthPx) || maxWidthPx <= 0) {
+    return paragraphs;
+  }
+
+  const wrapped: string[] = [];
+  for (const para of paragraphs) {
+    if (para.length === 0) {
+      wrapped.push('');
+      continue;
+    }
+    let currentLine = '';
+    let currentWidth = 0;
+    for (const ch of Array.from(para)) {
+      const chW = measureTextLineWidth(ch, fs);
+      if (currentLine.length > 0 && currentWidth + chW > maxWidthPx) {
+        wrapped.push(currentLine);
+        currentLine = ch;
+        currentWidth = chW;
+      } else {
+        currentLine += ch;
+        currentWidth += chW;
+      }
+    }
+    wrapped.push(currentLine);
+  }
+  return wrapped;
+}
+
+/**
  * 計算獨立文字物件（draw_text）的局部內容包絡盒尺寸（支援單行與多行 \n 文字）。
  */
 export function measureDrawTextBox(

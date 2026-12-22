@@ -536,7 +536,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     setPolyDrawHud({ text: dimText, clientX, clientY });
   };
 
-  const inlineTextInputRef = useRef<HTMLInputElement | null>(null);
+  const inlineTextInputRef = useRef<HTMLTextAreaElement | null>(null);
   const inlineTextEditRef = useRef<InlineTextEditState | null>(null);
   const inlineTextComposingRef = useRef(false);
   const inlineTextDoneRef = useRef(false);
@@ -6515,48 +6515,59 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           onPointerUp={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
-          <input
-            ref={inlineTextInputRef}
-            type="text"
-            value={inlineTextEdit.value}
-            placeholder="輸入文字…"
-            aria-label="畫布文字輸入"
-            style={{
-              color: inlineTextEdit.color,
-              fontFamily: resolveTextFontFamily(inlineTextEdit.fontFamily),
-              fontWeight: inlineTextEdit.fontWeight || 600,
-              textAlign: inlineTextEdit.textAlign || 'center',
-              fontSize: `${Math.max(16, Math.min(28, Math.round(inlineTextEdit.fontSize * zoom)))}px`,
-              width: `${Math.max(96, Math.min(260, (inlineTextEdit.value.length + 3) * 15))}px`,
-            }}
-            onCompositionStart={() => {
-              inlineTextComposingRef.current = true;
-            }}
-            onCompositionEnd={() => {
-              inlineTextComposingRef.current = false;
-            }}
-            onChange={(e) => {
-              const nextVal = e.target.value;
-              setInlineTextEdit((prev) => (prev ? { ...prev, value: nextVal } : null));
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (inlineTextComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
-                return;
-              }
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                commitInlineTextEdit(e.currentTarget.value);
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelInlineTextEdit();
-              }
-            }}
-            onBlur={(e) => {
-              commitInlineTextEdit(e.currentTarget.value);
-            }}
-            className="bg-transparent leading-tight focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
-          />
+          {(() => {
+            const inlineLines = inlineTextEdit.value.split('\n');
+            const longestLineLen = Math.max(...inlineLines.map((l) => l.length), 1);
+            const inlineRows = Math.min(6, Math.max(1, inlineLines.length));
+            return (
+              <textarea
+                ref={inlineTextInputRef}
+                rows={inlineRows}
+                value={inlineTextEdit.value}
+                placeholder="輸入文字（Enter 換行）…"
+                aria-label="畫布文字輸入"
+                style={{
+                  color: inlineTextEdit.color,
+                  fontFamily: resolveTextFontFamily(inlineTextEdit.fontFamily),
+                  fontWeight: inlineTextEdit.fontWeight || 600,
+                  textAlign: inlineTextEdit.textAlign || 'center',
+                  fontSize: `${Math.max(16, Math.min(28, Math.round(inlineTextEdit.fontSize * zoom)))}px`,
+                  width: `${Math.max(112, Math.min(280, (longestLineLen + 3) * 15))}px`,
+                }}
+                onCompositionStart={() => {
+                  inlineTextComposingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  inlineTextComposingRef.current = false;
+                }}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setInlineTextEdit((prev) => (prev ? { ...prev, value: nextVal } : null));
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (
+                    inlineTextComposingRef.current ||
+                    e.nativeEvent.isComposing ||
+                    e.keyCode === 229
+                  ) {
+                    return;
+                  }
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    commitInlineTextEdit(e.currentTarget.value);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    cancelInlineTextEdit();
+                  }
+                }}
+                onBlur={(e) => {
+                  commitInlineTextEdit(e.currentTarget.value);
+                }}
+                className="bg-transparent leading-snug resize-none focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
+              />
+            );
+          })()}
           <button
             type="button"
             onPointerDown={(e) => {
@@ -6568,7 +6579,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               commitInlineTextEdit();
             }}
             aria-label="完成文字輸入"
-            title="完成 (Enter)"
+            title="完成 (Ctrl+Enter 或點擊框外)"
             className="w-6 h-6 rounded-md bg-blue-600 text-white hover:bg-blue-700 flex items-center justify-center text-xs font-bold shrink-0 transition"
           >
             ✓
@@ -6608,8 +6619,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
           <textarea
             ref={floatingTextInputRef}
             value={floatingTextEdit.value}
-            rows={Math.min(4, Math.max(1, floatingTextEdit.value.split('\n').length))}
-            placeholder="輸入文字…"
+            rows={Math.min(6, Math.max(2, floatingTextEdit.value.split('\n').length))}
+            placeholder="輸入文字（Enter 換行）…"
             aria-label={floatingTextEdit.title}
             style={{ fontSize: '16px' }}
             onCompositionStart={() => {
@@ -6630,16 +6641,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
               ) {
                 return;
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.shiftKey) {
-                // 桌機版按 Enter 直接完成，Shift+Enter 換行；手機端可透過「完成」按鈕或點擊外部儲存
-                const isCoarsePointer =
-                  typeof window !== 'undefined' &&
-                  typeof window.matchMedia === 'function' &&
-                  window.matchMedia('(pointer: coarse)').matches;
-                if (!isCoarsePointer) {
-                  e.preventDefault();
-                  commitFloatingTextEdit(e.currentTarget.value);
-                }
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                commitFloatingTextEdit(e.currentTarget.value);
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 cancelFloatingTextEdit();

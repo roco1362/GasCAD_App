@@ -93,6 +93,7 @@ import type {
   OutputPaperSize,
 } from '../../types/project';
 import { formatHexDisplay, normalizeHexColor } from '../../utils/favoriteColors';
+import { isImeComposingEvent } from '../../utils/inputGuards';
 import { readMapImageFile } from '../../utils/mapImageImport';
 import {
   FavoriteColorQueue,
@@ -1874,34 +1875,53 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                     onPointerDown={(e) => e.stopPropagation()}
                   >
                     {isEditing ? (
-                      <textarea
-                        autoFocus
-                        value={resolved.text}
-                        placeholder={field.label}
-                        onChange={(e) =>
-                          setOutputDynamicFieldValue(field.id, e.target.value, field.binding)
-                        }
-                        onKeyDown={(e) => {
-                          e.stopPropagation();
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            setEditingFieldId(null);
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault();
-                            setEditingFieldId(null);
+                      <div className="relative w-full h-full">
+                        <textarea
+                          autoFocus
+                          value={resolved.text}
+                          placeholder={`${field.label}（Enter 換行）`}
+                          onChange={(e) =>
+                            setOutputDynamicFieldValue(field.id, e.target.value, field.binding)
                           }
-                        }}
-                        onBlur={() => setEditingFieldId(null)}
-                        style={{
-                          fontSize: `${field.fontSize || 12}px`,
-                          fontFamily: resolveTextFontFamily(field.fontFamily),
-                          fontWeight: field.fontWeight || 600,
-                          color: field.color || TEXT_DEFAULT_COLOR,
-                          textAlign: align,
-                          lineHeight: 1.25,
-                        }}
-                        className="w-full h-full px-1 py-0.5 bg-white/95 border-2 border-blue-500 rounded-sm shadow-md resize-none focus:outline-none overflow-hidden"
-                      />
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (isImeComposingEvent(e)) return;
+                            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                              e.preventDefault();
+                              setEditingFieldId(null);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setEditingFieldId(null);
+                            }
+                          }}
+                          onBlur={() => setEditingFieldId(null)}
+                          style={{
+                            fontSize: `${field.fontSize || 12}px`,
+                            fontFamily: resolveTextFontFamily(field.fontFamily),
+                            fontWeight: field.fontWeight || 600,
+                            color: field.color || TEXT_DEFAULT_COLOR,
+                            textAlign: align,
+                            lineHeight: 1.25,
+                          }}
+                          className="w-full h-full px-1 py-0.5 bg-white/95 border-2 border-blue-500 rounded-sm shadow-md resize-none focus:outline-none overflow-y-auto"
+                        />
+                        <button
+                          type="button"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingFieldId(null);
+                          }}
+                          aria-label={`完成編輯 ${field.label}`}
+                          title="完成 (Ctrl+Enter 或點擊框外)"
+                          className="no-print absolute -top-6 right-0 z-20 px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold shadow-md flex items-center gap-0.5 transition"
+                        >
+                          <span>✓ 完成</span>
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"
