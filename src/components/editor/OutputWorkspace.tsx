@@ -68,10 +68,10 @@ import {
   DEFAULT_PIN_STEM_LENGTH,
   formatOfDpLine,
   getMapCompassCenter,
-  MAX_PIN_BAR_WIDTH,
+  MAX_PIN_BAR_WIDTH_CM,
   MAX_PIN_SCALE,
   MAX_PIN_STEM_LENGTH,
-  MIN_PIN_BAR_WIDTH,
+  MIN_PIN_BAR_WIDTH_CM,
   MIN_PIN_SCALE,
   MIN_PIN_STEM_LENGTH,
   normalizeCompassAngle,
@@ -4135,13 +4135,15 @@ export const OutputWorkspace = forwardRef<OutputWorkspaceHandle, OutputWorkspace
                                   </span>
                                   <input
                                     type="range"
-                                    min={MIN_PIN_BAR_WIDTH}
-                                    max={MAX_PIN_BAR_WIDTH}
-                                    step={Number((0.1 * PX_PER_CM).toFixed(2))}
-                                    value={normalizePinBarWidth(pin.barWidth)}
+                                    min={MIN_PIN_BAR_WIDTH_CM}
+                                    max={MAX_PIN_BAR_WIDTH_CM}
+                                    step={0.1}
+                                    value={Number((normalizePinBarWidth(pin.barWidth) / PX_PER_CM).toFixed(1))}
                                     onChange={(e) =>
                                       updateMapAnnotationPin(pin.id, {
-                                        barWidth: normalizePinBarWidth(Number(e.target.value)),
+                                        barWidth: normalizePinBarWidth(
+                                          Number((Number(e.target.value) * PX_PER_CM).toFixed(2))
+                                        ),
                                       })
                                     }
                                     className="flex-1 accent-blue-600 cursor-pointer"

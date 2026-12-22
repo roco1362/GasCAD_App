@@ -121,9 +121,12 @@ export const MAX_PIN_SCALE = 2.0;
 /** 預設紅色空心圓半徑 = 1.0 cm（直徑 = 2.0 cm） */
 export const PIN_BASE_CIRCLE_RADIUS = Number((1.0 * PX_PER_CM).toFixed(2));
 /** 預設藍色基準線長度 = 2.0 cm */
-export const DEFAULT_PIN_BAR_WIDTH = Number((2.0 * PX_PER_CM).toFixed(2));
-export const MIN_PIN_BAR_WIDTH = Number((1.0 * PX_PER_CM).toFixed(1));
-export const MAX_PIN_BAR_WIDTH = Number((4.0 * PX_PER_CM).toFixed(1));
+export const DEFAULT_PIN_BAR_WIDTH_CM = 2.0;
+export const MIN_PIN_BAR_WIDTH_CM = 1.0;
+export const MAX_PIN_BAR_WIDTH_CM = 4.0;
+export const DEFAULT_PIN_BAR_WIDTH = Number((DEFAULT_PIN_BAR_WIDTH_CM * PX_PER_CM).toFixed(2));
+export const MIN_PIN_BAR_WIDTH = Number((MIN_PIN_BAR_WIDTH_CM * PX_PER_CM).toFixed(2));
+export const MAX_PIN_BAR_WIDTH = Number((MAX_PIN_BAR_WIDTH_CM * PX_PER_CM).toFixed(2));
 
 export interface ResolvedMapPinGeometry {
   scale: number;
@@ -151,9 +154,15 @@ export function normalizePinScale(raw?: number | null): number {
   return Number(Math.max(MIN_PIN_SCALE, Math.min(MAX_PIN_SCALE, raw)).toFixed(2));
 }
 
+/**
+ * 規範化藍色基準線長度（px）：
+ * 若讀到舊版儲存的低於 1.0cm（例如舊版預設 28px ≈ 0.74cm）數值，自動升級為預設 2.0cm，避免舊標記藍線縮成 1.0cm。
+ */
 export function normalizePinBarWidth(raw?: number | null): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_PIN_BAR_WIDTH;
-  return Number(Math.max(MIN_PIN_BAR_WIDTH, Math.min(MAX_PIN_BAR_WIDTH, raw)).toFixed(2));
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < MIN_PIN_BAR_WIDTH) {
+    return DEFAULT_PIN_BAR_WIDTH;
+  }
+  return Number(Math.min(MAX_PIN_BAR_WIDTH, raw).toFixed(2));
 }
 
 /**
