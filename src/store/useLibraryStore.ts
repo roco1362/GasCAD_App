@@ -1864,10 +1864,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const genderMigrated = migrateLibraryConnectionGenders(partMigrated, BUILTIN_BLOCK_DEFS).payload;
     const data = migrateLibraryConnectionGuides(genderMigrated, BUILTIN_BLOCK_DEFS).payload;
     const s = get();
-    const existingIds = new Set(s.customBlocks.map((b) => b.id));
     const incomingCustom = Array.isArray(data.customBlocks) ? data.customBlocks : [];
+    const incomingCustomById = new Map(incomingCustom.map((b) => [b.id, b] as const));
+    const existingIds = new Set(s.customBlocks.map((b) => b.id));
     const nextCustomBlocks = merge
-      ? [...incomingCustom.filter((b) => !existingIds.has(b.id)), ...s.customBlocks]
+      ? [
+          ...incomingCustom.filter((b) => !existingIds.has(b.id)),
+          ...s.customBlocks.map((b) => incomingCustomById.get(b.id) ?? b),
+        ]
       : incomingCustom;
 
     const nextFavorites = merge
@@ -1892,15 +1896,23 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       : incomingCatListOrder;
 
     const incomingGroups = Array.isArray(data.blockGroups) ? data.blockGroups : [];
+    const incomingGroupById = new Map(incomingGroups.map((g) => [g.id, g] as const));
     const existingGroupIds = new Set(s.blockGroups.map((g) => g.id));
     const nextBlockGroups = merge
-      ? [...s.blockGroups, ...incomingGroups.filter((g) => !existingGroupIds.has(g.id))]
+      ? [
+          ...s.blockGroups.map((g) => incomingGroupById.get(g.id) ?? g),
+          ...incomingGroups.filter((g) => !existingGroupIds.has(g.id)),
+        ]
       : incomingGroups;
 
     const incomingCats = Array.isArray(data.customCategories) ? data.customCategories : [];
+    const incomingCatById = new Map(incomingCats.map((c) => [c.id, c] as const));
     const existingCatIds = new Set(s.customCategories.map((c) => c.id));
     const nextCustomCategories = merge
-      ? [...s.customCategories, ...incomingCats.filter((c) => !existingCatIds.has(c.id))]
+      ? [
+          ...s.customCategories.map((c) => incomingCatById.get(c.id) ?? c),
+          ...incomingCats.filter((c) => !existingCatIds.has(c.id)),
+        ]
       : incomingCats;
 
     const nextDeletedBuiltinCats = merge
@@ -1911,9 +1923,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     const incomingMetadata =
       data.blockMetadata && typeof data.blockMetadata === 'object' ? data.blockMetadata : {};
-    const nextBlockMetadata = merge
-      ? { ...incomingMetadata, ...s.blockMetadata }
-      : incomingMetadata;
+    let nextBlockMetadata = incomingMetadata;
+    if (merge) {
+      nextBlockMetadata = { ...s.blockMetadata };
+      for (const [metaId, metaVal] of Object.entries(incomingMetadata)) {
+        nextBlockMetadata[metaId] = {
+          ...(s.blockMetadata[metaId] || {}),
+          ...metaVal,
+        };
+      }
+    }
 
     const incomingCatalog =
       data.specSuffixCatalog && typeof data.specSuffixCatalog === 'object'
