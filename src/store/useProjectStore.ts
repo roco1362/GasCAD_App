@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { createBlankProjectPayload } from '../data/demoProjects';
 import { createDefaultOutputConfig } from '../engine/outputComposer';
+import { parseAnyGisoProjectText } from '../engine/studioProjectInterop';
 import {
   hasFoldersAutoMigrated,
   loadDeletedTombstonesFromStorage,
@@ -752,30 +753,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       }
       try {
         const text = await file.text();
-        const parsed = JSON.parse(text) as Partial<ProjectPayload> & {
-          name?: string;
-          status?: ProjectStatus;
-          payload?: ProjectPayload;
-        };
-        const payload: ProjectPayload | null =
-          parsed.format === 'GISO_PROJECT' && Array.isArray(parsed.elements)
-            ? (parsed as ProjectPayload)
-            : parsed.payload && Array.isArray(parsed.payload.elements)
-              ? parsed.payload
-              : null;
-
-        if (!payload) continue;
-
-        imported.push({
-          id: createUniqueId('proj'),
-          name: parsed.name || file.name.replace(/\.(giso|json)$/i, ''),
-          status: parsed.status === 'DONE' ? 'DONE' : 'PENDING',
-          folderId: resolvedFolderId,
-          updatedAt: new Date(file.lastModified || Date.now()).toISOString(),
-          payload,
-        });
-      } catch {
-        // skip invalid json
+        const fallbackName = file.name.replace(/\.(giso|json)$/i, '');
+        const project = parseAnyGisoProjectText(
+          text,
+          fallbackName,
+          resolvedFolderId,
+          file.lastModified
+        );
+        if (!project) continue;
+        imported.push(project);
+      } catch (err) {
+        console.warn('[importGisoFiles] skip invalid .giso file:', file.name, err);
       }
     }
 

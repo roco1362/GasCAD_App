@@ -274,6 +274,8 @@ export interface ProjectPayload {
   photos?: ProjectPhotoItem[];
   /** v7：案件基本資料屬性（單一資料源 Single Source of Truth） */
   caseInfo?: CaseBasicInfo;
+  /** 跨版本雙向相容保留區：無損保存 GasCAD_Studio 專屬欄位與未知欄位（向下相容，舊版自動忽略） */
+  studioInterop?: Record<string, unknown>;
 }
 
 export interface SavedProject {

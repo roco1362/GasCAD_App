@@ -131,6 +131,8 @@ export interface CanvasElement {
 
   /** 圖塊置入繪圖區或炸開後保留之專屬連接點（相對於物件中心 el.x, el.y 的局部座標） */
   snapPoints?: Array<{ id: string; x: number; y: number; gender?: ConnectionGender; guideAngle?: GuideDirectionAngle }>;
+  /** 跨版本雙向相容保留區：無損保存 GasCAD_Studio 單物件專屬欄位（如 textNotes/slideAnchors/blockSnapshot/ellipse/group） */
+  studioRaw?: Record<string, unknown>;
 }
 
 export interface SnapNode {
