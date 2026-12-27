@@ -31,7 +31,6 @@ import type {
   GallerySort,
   ProjectFolder,
   ProjectPayload,
-  ProjectStatus,
   SavedProject,
 } from '../types/project';
 import { createUniqueId } from '../utils/id';
