@@ -150,7 +150,6 @@ function convertStudioEntityToAppElement(rawEnt: Record<string, unknown>): Canva
     angle: rotation,
     flipX: false,
     flipY: false,
-    locked: Boolean(rawEnt.locked),
     groupId: null,
     material: '',
     diameter: readStr(rawEnt.spec) ?? '',
@@ -399,8 +398,6 @@ function convertStudioInstanceToAppElement(rawInst: Record<string, unknown>): Ca
           : undefined;
 
   return {
-    flipX: false,
-    flipY: false,
     locked: false,
     groupId: null,
     material: '',
