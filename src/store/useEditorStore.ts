@@ -322,6 +322,10 @@ export interface EditorState {
 
   // 載入 / 序列化
   lastLibraryCategory?: LibraryCategoryId;
+  /** 跨版本雙向相容保留區：無損保存 GasCAD_Studio 專屬欄位 */
+  studioInterop?: Record<string, unknown>;
+  /** 未知頂層欄位保留區：避免靜默丟棄未來或他版新增的專案欄位 */
+  unknownPayloadExtras?: Record<string, unknown>;
   loadProject: (
     project: SavedProject,
     customBlocks?: CustomBlockRecord[],
@@ -683,6 +687,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   past: [],
   future: [],
   lastLibraryCategory: undefined,
+  studioInterop: undefined,
+  unknownPayloadExtras: undefined,
 
   loadProject: (project, customBlocks = [], initialModeOverride) => {
     const p = project.payload;
@@ -695,6 +701,41 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const resolvedCaseInfo = p.caseInfo
       ? normalizeCaseBasicInfo(p.caseInfo, project.name)
       : deriveCaseInfoFromLegacy(project.name, outputConfig.frameData);
+
+    const KNOWN_PAYLOAD_KEYS = new Set([
+      'format',
+      'version',
+      'canvasSize',
+      'scaleCm',
+      'scaleM',
+      'nextId',
+      'nextGroupId',
+      'elements',
+      'workspaceMode',
+      'lastLibraryCategory',
+      'drawElements',
+      'stampElements',
+      'outputConfig',
+      'connections',
+      'drawConnections',
+      'stampConnections',
+      'photos',
+      'caseInfo',
+      'studioInterop',
+      'name',
+      'status',
+      'exportedAt',
+    ]);
+    const unknownPayloadExtras: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(p as unknown as Record<string, unknown>)) {
+      if (!KNOWN_PAYLOAD_KEYS.has(k) && v !== undefined) {
+        unknownPayloadExtras[k] = JSON.parse(JSON.stringify(v));
+      }
+    }
+    const preservedStudioInterop =
+      p.studioInterop && typeof p.studioInterop === 'object' && !Array.isArray(p.studioInterop)
+        ? (JSON.parse(JSON.stringify(p.studioInterop)) as Record<string, unknown>)
+        : undefined;
 
     const savedMode = p.workspaceMode;
     const initialMode: WorkspaceMode =
@@ -719,6 +760,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       canvasSize: p.canvasSize || 'INFINITE',
       workspaceMode: initialMode,
       lastLibraryCategory: p.lastLibraryCategory,
+      studioInterop: preservedStudioInterop,
+      unknownPayloadExtras:
+        Object.keys(unknownPayloadExtras).length > 0 ? unknownPayloadExtras : undefined,
       scaleCm: p.scaleCm || DEFAULT_SCALE_CM,
       scaleM: p.scaleM || DEFAULT_SCALE_M,
       elements: activeElements,
@@ -757,6 +801,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       s.workspaceMode === 'STAMP' ? cloneConnections(s.connections) : cloneConnections(s.stampConnections);
     const resolvedCategory = lastLibraryCategory ?? s.lastLibraryCategory;
     return {
+      ...(s.unknownPayloadExtras
+        ? (JSON.parse(JSON.stringify(s.unknownPayloadExtras)) as Record<string, unknown>)
+        : {}),
       format: 'GISO_PROJECT',
       version: '4.0',
       canvasSize: s.canvasSize,
@@ -775,6 +822,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       outputConfig: JSON.parse(JSON.stringify(s.outputConfig)) as OutputTableConfig,
       caseInfo: { ...s.caseInfo, fileName: s.caseInfo.fileName || s.projectName },
       photos: s.photos.map((photo) => ({ ...photo })),
+      ...(s.studioInterop
+        ? {
+            studioInterop: JSON.parse(JSON.stringify(s.studioInterop)) as Record<string, unknown>,
+          }
+        : {}),
     };
   },
 
