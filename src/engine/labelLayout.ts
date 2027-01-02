@@ -1,12 +1,15 @@
-import type { BlockAttributesConfig, BlockDef, ScaleContext } from '../types/block';
-import type { CanvasElement, Point } from '../types/element';
+import { getDefById } from '../data/blocks';
+import type { BlockAttributesConfig, BlockDef, CustomBlockRecord, ScaleContext } from '../types/block';
+import type { CanvasElement, Point, WorldBounds } from '../types/element';
 import { getPipeAxisGeometry, isBlockResizablePipe } from './connectionTopology';
 import {
   getElementLabelColor,
   getElementLabelText,
+  getElementWorldBounds,
   localToWorld,
   normalizeReadableLineAngle,
 } from './geometry';
+import { computeMinTouchWorldSize, MIN_LABEL_TOUCH_TARGET_PX } from './labelMoveMode';
 import { escXml, getPipeHalfPx } from './scale';
 
 /** 線型圖塊標示文字沿線滑動之相對比例範圍（允許自由滑出端點之外以避開管件與控制點） */
@@ -441,6 +444,80 @@ export function projectPointerOntoLinearLabel(
   };
 }
 
+export interface LinearLabelHitBox {
+  /** 緊貼文字的視覺外框寬度（世界座標） */
+  frameW: number;
+  /** 緊貼文字的視覺外框高度（世界座標） */
+  frameH: number;
+  /** 互動觸控熱區寬度（世界座標，已保底螢幕 >= 44px） */
+  hitW: number;
+  /** 互動觸控熱區高度（世界座標，已保底螢幕 >= 44px） */
+  hitH: number;
+}
+
+function ceil2(v: number): number {
+  return Math.ceil(v * 100) / 100;
+}
+
+/** 計算線型平行標註之視覺外框與保底 >= 44px 螢幕觸控熱區尺寸 */
+export function computeLinearLabelHitBox(
+  labelText: string,
+  layout: Pick<LinearLabelLayout, 'fontSize'>,
+  options?: { zoom?: number; enforceMinTouch?: boolean }
+): LinearLabelHitBox {
+  const estW = estimateLabelTextWidthPx(labelText, layout.fontSize);
+  const frameW = Math.max(36, round2(estW + 14));
+  const frameH = Math.max(22, round2(layout.fontSize + 8));
+  const baseHitW = Math.max(48, estW + 18);
+  const baseHitH = Math.max(24, layout.fontSize + 10);
+  if (options?.enforceMinTouch === false) {
+    return { frameW, frameH, hitW: baseHitW, hitH: baseHitH };
+  }
+  const zoom = options?.zoom ?? 1;
+  return {
+    frameW,
+    frameH,
+    hitW: ceil2(computeMinTouchWorldSize(baseHitW, zoom, MIN_LABEL_TOUCH_TARGET_PX)),
+    hitH: ceil2(computeMinTouchWorldSize(baseHitH, zoom, MIN_LABEL_TOUCH_TARGET_PX)),
+  };
+}
+
+/** 檢測世界座標點是否命中線型平行標註之觸控熱區 */
+export function isWorldPointInLinearLabelTouchBox(
+  worldPt: Point,
+  labelText: string,
+  layout: LinearLabelLayout,
+  zoom = 1,
+  enforceMinTouch = true
+): boolean {
+  const { hitW, hitH } = computeLinearLabelHitBox(labelText, layout, { zoom, enforceMinTouch });
+  const dx = worldPt.x - layout.x;
+  const dy = worldPt.y - layout.y;
+  const localX = dx * layout.unitTangent.x + dy * layout.unitTangent.y;
+  const localY = dx * layout.unitNormal.x + dy * layout.unitNormal.y;
+  return Math.abs(localX) <= hitW / 2 && Math.abs(localY - layout.localCenterY) <= hitH / 2;
+}
+
+/** 計算線型平行標註於世界座標下之軸向包圍盒（供引線自動避開鄰近標註使用） */
+export function computeLinearLabelWorldBounds(
+  labelText: string,
+  layout: LinearLabelLayout
+): WorldBounds {
+  const { frameW, frameH } = computeLinearLabelHitBox(labelText, layout, { enforceMinTouch: false });
+  const halfW = frameW / 2;
+  const halfH = frameH / 2;
+  const cx = layout.textCenterWorld.x;
+  const cy = layout.textCenterWorld.y;
+  const extX = Math.abs(layout.unitTangent.x) * halfW + Math.abs(layout.unitNormal.x) * halfH;
+  const extY = Math.abs(layout.unitTangent.y) * halfW + Math.abs(layout.unitNormal.y) * halfH;
+  return {
+    minX: cx - extX,
+    minY: cy - extY,
+    maxX: cx + extX,
+    maxY: cy + extY,
+  };
+}
+
 export interface LeaderLabelLayout {
   anchorWorld: Point;
   elbowOffset: Point;
@@ -455,16 +532,53 @@ export interface LeaderLabelLayout {
   textAnchor: 'start' | 'end';
   fontSize: number;
   estimatedTextWidth: number;
-  /** 文字與底線區域的點擊包圍盒（世界座標，供拖曳熱區使用） */
+  /** 文字與底線區域的緊貼視覺包圍盒（世界座標） */
   textHitRect: { x: number; y: number; width: number; height: number };
 }
 
+export interface ComputeLeaderLayoutOptions {
+  /** 圖塊本體的世界座標包圍盒；傳入時引線起點自動貼附於面向折點之圖塊外框邊界，避免引線穿過圖塊符號 */
+  blockBounds?: WorldBounds;
+}
+
+/** 計算由圖塊中心射向折點時與圖塊外框邊界之交點（折點落於框內時退回中心點） */
+export function computeLeaderBorderAnchor(
+  fallbackCenter: Point,
+  targetWorld: Point,
+  bounds?: WorldBounds
+): Point {
+  if (!bounds) return { x: fallbackCenter.x, y: fallbackCenter.y };
+  const halfW = (bounds.maxX - bounds.minX) / 2;
+  const halfH = (bounds.maxY - bounds.minY) / 2;
+  if (!Number.isFinite(halfW) || !Number.isFinite(halfH) || (halfW < 1 && halfH < 1)) {
+    return { x: fallbackCenter.x, y: fallbackCenter.y };
+  }
+  const cx = (bounds.minX + bounds.maxX) / 2;
+  const cy = (bounds.minY + bounds.maxY) / 2;
+  const dx = targetWorld.x - cx;
+  const dy = targetWorld.y - cy;
+  if (Math.abs(dx) <= halfW && Math.abs(dy) <= halfH) {
+    return { x: round2(cx), y: round2(cy) };
+  }
+  const tx = Math.abs(dx) > 1e-6 ? halfW / Math.abs(dx) : Infinity;
+  const ty = Math.abs(dy) > 1e-6 ? halfH / Math.abs(dy) : Infinity;
+  const t = Math.min(tx, ty);
+  if (!Number.isFinite(t) || t <= 0) {
+    return { x: round2(cx), y: round2(cy) };
+  }
+  return {
+    x: round2(cx + dx * t),
+    y: round2(cy + dy * t),
+  };
+}
+
 /**
- * 計算非線性圖塊的兩段式折線引線幾何（固定起點 O → 斜線至折點 K → 嚴格水平線至末端 E，文字置於水平線正上方）
+ * 計算非線性圖塊的兩段式折線引線幾何（起點 O → 斜線至折點 K → 嚴格水平線至末端 E，文字置於水平線正上方）
  */
 export function computeLeaderLabelLayout(
   el: Pick<CanvasElement, 'x' | 'y' | 'fontSize' | 'labelLeaderElbow' | 'labelLeaderText'>,
-  labelText: string
+  labelText: string,
+  options?: ComputeLeaderLayoutOptions
 ): LeaderLabelLayout {
   const fontSize = el.fontSize || 12.5;
   const estimatedTextWidth = estimateLabelTextWidthPx(labelText, fontSize);
@@ -489,7 +603,6 @@ export function computeLeaderLabelLayout(
     y: round2(elbowOffset.y),
   };
 
-  const anchorWorld: Point = { x: el.x, y: el.y };
   const elbowWorld: Point = {
     x: round2(el.x + elbowOffset.x),
     y: round2(el.y + elbowOffset.y),
@@ -498,8 +611,11 @@ export function computeLeaderLabelLayout(
     x: round2(el.x + shelfEndOffset.x),
     y: round2(el.y + shelfEndOffset.y),
   };
+  const anchorWorld: Point = options?.blockBounds
+    ? computeLeaderBorderAnchor({ x: el.x, y: el.y }, elbowWorld, options.blockBounds)
+    : { x: el.x, y: el.y };
 
-  // 文字對齊於水平底線正上方（向右延伸時末端靠右對齊、向左延伸時末端靠左對齊，拖曳末端手把時文字 1:1 跟手）
+  // 文字對齊於水平底線正上方（向右延伸時末端靠右對齊、向左延伸時末端靠左對齊，拖曳時文字 1:1 跟手）
   const textX = direction === 1 ? round2(shelfEndWorld.x - 3) : round2(shelfEndWorld.x + 3);
   const textAnchor: 'start' | 'end' = direction === 1 ? 'end' : 'start';
   const textBaselineY = round2(elbowWorld.y - LEADER_TEXT_ABOVE_GAP_PX);
@@ -531,6 +647,258 @@ export function computeLeaderLabelLayout(
   };
 }
 
+/** 計算引線標註文字保底 >= 44px 螢幕尺寸之世界座標觸控框（以 textHitRect 中心向外對稱擴展） */
+export function computeLeaderLabelTouchRect(
+  layout: Pick<LeaderLabelLayout, 'textHitRect'>,
+  zoom = 1,
+  enforceMinTouch = true
+): { x: number; y: number; width: number; height: number } {
+  const base = layout.textHitRect;
+  if (!enforceMinTouch) return { ...base };
+  const width = ceil2(computeMinTouchWorldSize(base.width, zoom, MIN_LABEL_TOUCH_TARGET_PX));
+  const height = ceil2(computeMinTouchWorldSize(base.height, zoom, MIN_LABEL_TOUCH_TARGET_PX));
+  const cx = base.x + base.width / 2;
+  const cy = base.y + base.height / 2;
+  return {
+    x: round2(cx - width / 2),
+    y: round2(cy - height / 2),
+    width,
+    height,
+  };
+}
+
+/** 計算引線把手圓形觸控半徑（世界座標，直徑保底螢幕 >= 44px） */
+export function computeLeaderHandleTouchRadiusWorld(zoom = 1, minWorldRadius = 13): number {
+  return ceil2(computeMinTouchWorldSize(minWorldRadius * 2, zoom, MIN_LABEL_TOUCH_TARGET_PX) / 2);
+}
+
+/** 檢測世界座標點是否命中引線文字觸控熱區（含末端把手） */
+export function isWorldPointInLeaderLabelTouchBox(
+  worldPt: Point,
+  layout: LeaderLabelLayout,
+  zoom = 1,
+  enforceMinTouch = true
+): boolean {
+  const rect = computeLeaderLabelTouchRect(layout, zoom, enforceMinTouch);
+  if (
+    worldPt.x >= rect.x &&
+    worldPt.x <= rect.x + rect.width &&
+    worldPt.y >= rect.y &&
+    worldPt.y <= rect.y + rect.height
+  ) {
+    return true;
+  }
+  const r = enforceMinTouch ? computeLeaderHandleTouchRadiusWorld(zoom) : 13;
+  return Math.hypot(worldPt.x - layout.shelfEndWorld.x, worldPt.y - layout.shelfEndWorld.y) <= r;
+}
+
+/** 第 95 項引線自動避障之障礙物描述（僅於手勢起點建立一次快取，拖曳幀內 O(1)/局部查表無全量 DOM 重算） */
+export interface LeaderObstacle {
+  id: string;
+  bounds: WorldBounds;
+  segment?: {
+    p1: Point;
+    p2: Point;
+    clearancePx: number;
+  };
+}
+
+function pointToSegmentDistSq(p: Point, a: Point, b: Point): number {
+  const vx = b.x - a.x;
+  const vy = b.y - a.y;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq <= 1e-6) {
+    const dx = p.x - a.x;
+    const dy = p.y - a.y;
+    return dx * dx + dy * dy;
+  }
+  const t = clamp(((p.x - a.x) * vx + (p.y - a.y) * vy) / lenSq, 0, 1);
+  const px = a.x + t * vx;
+  const py = a.y + t * vy;
+  const dx = p.x - px;
+  const dy = p.y - py;
+  return dx * dx + dy * dy;
+}
+
+function segmentsProperlyOrCloselyIntersect(
+  a1: Point,
+  a2: Point,
+  b1: Point,
+  b2: Point,
+  clearancePx: number
+): boolean {
+  const ccw = (p1: Point, p2: Point, p3: Point) =>
+    (p3.y - p1.y) * (p2.x - p1.x) - (p2.y - p1.y) * (p3.x - p1.x);
+  const d1 = ccw(a1, a2, b1);
+  const d2 = ccw(a1, a2, b2);
+  const d3 = ccw(b1, b2, a1);
+  const d4 = ccw(b1, b2, a2);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+  const tolSq = clearancePx * clearancePx;
+  return (
+    pointToSegmentDistSq(a1, b1, b2) <= tolSq ||
+    pointToSegmentDistSq(a2, b1, b2) <= tolSq ||
+    pointToSegmentDistSq(b1, a1, a2) <= tolSq ||
+    pointToSegmentDistSq(b2, a1, a2) <= tolSq
+  );
+}
+
+function segmentIntersectsBounds(p1: Point, p2: Point, box: WorldBounds, padPx = 0): boolean {
+  const minX = box.minX - padPx;
+  const minY = box.minY - padPx;
+  const maxX = box.maxX + padPx;
+  const maxY = box.maxY + padPx;
+  if (Math.max(p1.x, p2.x) < minX || Math.min(p1.x, p2.x) > maxX) return false;
+  if (Math.max(p1.y, p2.y) < minY || Math.min(p1.y, p2.y) > maxY) return false;
+  const inside = (p: Point) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
+  if (inside(p1) || inside(p2)) return true;
+  const tl: Point = { x: minX, y: minY };
+  const tr: Point = { x: maxX, y: minY };
+  const br: Point = { x: maxX, y: maxY };
+  const bl: Point = { x: minX, y: maxY };
+  return (
+    segmentsProperlyOrCloselyIntersect(p1, p2, tl, tr, 0.5) ||
+    segmentsProperlyOrCloselyIntersect(p1, p2, tr, br, 0.5) ||
+    segmentsProperlyOrCloselyIntersect(p1, p2, br, bl, 0.5) ||
+    segmentsProperlyOrCloselyIntersect(p1, p2, bl, tl, 0.5)
+  );
+}
+
+function boxesOverlap(a: WorldBounds, b: WorldBounds, padPx = 0): boolean {
+  return (
+    a.minX - padPx <= b.maxX &&
+    a.maxX + padPx >= b.minX &&
+    a.minY - padPx <= b.maxY &&
+    a.maxY + padPx >= b.minY
+  );
+}
+
+/**
+ * 建立第 95 項引線自動避障之畫布障礙物清單（包含鄰近管線線段、零件包圍盒與其他可見標註文字包圍盒）。
+ * 於拖曳開始（`pointerDown`）或切換顯示標註時建立一次並快取，拖曳過程中不重複全量掃描。
+ */
+export function buildLeaderObstacles(
+  elements: readonly CanvasElement[],
+  excludeElId: string,
+  scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 },
+  customBlocks: CustomBlockRecord[] = [],
+  blockMetadata: Record<string, BlockAttributesConfig> = {}
+): LeaderObstacle[] {
+  const obstacles: LeaderObstacle[] = [];
+  for (const el of elements) {
+    if (el.id === excludeElId || el.defId === 'draw_fill_region') continue;
+    const def = getDefById(el.defId, customBlocks);
+    if (def?.isFrame) continue;
+
+    const bounds = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
+    if (isLinearLabelElement(el, def, blockMetadata)) {
+      const seg = getLinearElementSegment(el, def, scaleCtx, blockMetadata);
+      const sw = getEffectiveLinearStrokeWidth(el, def, blockMetadata);
+      obstacles.push({
+        id: el.id,
+        bounds,
+        segment: {
+          p1: seg.p1,
+          p2: seg.p2,
+          clearancePx: Math.max(4, sw / 2 + 3),
+        },
+      });
+    } else {
+      obstacles.push({ id: el.id, bounds });
+    }
+
+    if (el.showLabel === true) {
+      const labelText = getElementLabelText(el, def, scaleCtx, { blockMetadata });
+      if (labelText) {
+        if (isNonLinearLeaderElement(el, def, blockMetadata)) {
+          const ld = computeLeaderLabelLayout(el, labelText, { blockBounds: bounds });
+          obstacles.push({
+            id: `${el.id}::label`,
+            bounds: {
+              minX: ld.textHitRect.x,
+              minY: ld.textHitRect.y,
+              maxX: ld.textHitRect.x + ld.textHitRect.width,
+              maxY: ld.textHitRect.y + ld.textHitRect.height,
+            },
+          });
+        } else {
+          const lin = computeLinearLabelLayout(el, def, scaleCtx, blockMetadata);
+          obstacles.push({
+            id: `${el.id}::label`,
+            bounds: computeLinearLabelWorldBounds(labelText, lin),
+          });
+        }
+      }
+    }
+  }
+  return obstacles;
+}
+
+/** 計算引線斜線段與水平延伸段碰觸之障礙物數量 */
+export function countLeaderPathCollisions(
+  anchorWorld: Point,
+  elbowWorld: Point,
+  shelfEndWorld: Point,
+  obstacles: readonly LeaderObstacle[]
+): number {
+  if (obstacles.length === 0) return 0;
+  // 退縮起點 3px，避免與直接接在同一個管件接續點上的管線端點誤判相交
+  const stemVecX = elbowWorld.x - anchorWorld.x;
+  const stemVecY = elbowWorld.y - anchorWorld.y;
+  const stemLen = Math.hypot(stemVecX, stemVecY);
+  const trimmedStart: Point =
+    stemLen > 6
+      ? {
+          x: anchorWorld.x + (stemVecX / stemLen) * 3.5,
+          y: anchorWorld.y + (stemVecY / stemLen) * 3.5,
+        }
+      : anchorWorld;
+
+  let hits = 0;
+  for (const obs of obstacles) {
+    if (obs.segment) {
+      const hitStem = segmentsProperlyOrCloselyIntersect(
+        trimmedStart,
+        elbowWorld,
+        obs.segment.p1,
+        obs.segment.p2,
+        obs.segment.clearancePx
+      );
+      const hitShelf = segmentsProperlyOrCloselyIntersect(
+        elbowWorld,
+        shelfEndWorld,
+        obs.segment.p1,
+        obs.segment.p2,
+        obs.segment.clearancePx
+      );
+      if (hitStem || hitShelf) hits += 1;
+    } else {
+      const hitStem = segmentIntersectsBounds(trimmedStart, elbowWorld, obs.bounds, 2);
+      const hitShelf = segmentIntersectsBounds(elbowWorld, shelfEndWorld, obs.bounds, 2);
+      if (hitStem || hitShelf) hits += 1;
+    }
+  }
+  return hits;
+}
+
+/** 計算引線文字拖曳起點與水平底線中心點之 2D 抓握偏移（確保按下任意處起拖 0 跳動） */
+export function computeLeaderTextGrabOffset(
+  pointerWorld: Point,
+  el: Pick<CanvasElement, 'x' | 'y' | 'fontSize' | 'labelLeaderElbow' | 'labelLeaderText'>,
+  labelText: string,
+  ownerBounds?: WorldBounds
+): Point {
+  const layout = computeLeaderLabelLayout(el, labelText, { blockBounds: ownerBounds });
+  const shelfCenterX = (layout.elbowWorld.x + layout.shelfEndWorld.x) / 2;
+  const shelfY = layout.elbowWorld.y;
+  return {
+    x: round2(pointerWorld.x - shelfCenterX),
+    y: round2(pointerWorld.y - shelfY),
+  };
+}
+
 /** 拖曳中間「折點」控制點：自由移動斜線折點，並同步水平段 Y 軸以維持第二段嚴格水平 */
 export function updateLeaderElbowFromPointer(
   pointerWorld: Point,
@@ -552,25 +920,218 @@ export function updateLeaderElbowFromPointer(
   };
 }
 
-/** 拖曳末端「文字位置」控制點：自由左右翻轉延伸方向並同步折點 Y 軸維持水平 */
+export interface UpdateLeaderTextOptions {
+  /** 2D 抓握偏移（相對水平底線中心）；傳入時文字 1:1 跟隨手指移動不跳動 */
+  grabOffset?: Point;
+  /** 所屬零件外框世界包圍盒（供計算外框邊界錨點） */
+  ownerBounds?: WorldBounds;
+  /** 第 95 項：鄰近管線、零件與其他標註障礙物清單，自動選擇不穿越障礙物之折點與延伸側 */
+  obstacles?: readonly LeaderObstacle[];
+}
+
+/**
+ * 拖曳引線「文字位置」：
+ * - 未傳 `options` 時維持相容既有末端座標直指模式；
+ * - 傳入 `grabOffset`／`obstacles` 時，文字水平底線 1:1 跟隨手指移動，並依第 95 項自動選擇折點連接側與外繞裕度以避開障礙物。
+ */
 export function updateLeaderTextFromPointer(
   pointerWorld: Point,
   el: Pick<CanvasElement, 'x' | 'y' | 'fontSize' | 'labelLeaderElbow' | 'labelLeaderText'>,
-  labelText: string
+  labelText: string,
+  options?: UpdateLeaderTextOptions
 ): { labelLeaderElbow: Point; labelLeaderText: Point } {
-  const prev = computeLeaderLabelLayout(el, labelText);
-  const nextText: Point = {
-    x: round2(pointerWorld.x - el.x),
-    y: round2(pointerWorld.y - el.y),
-  };
-  const nextElbow: Point = {
-    x: round2(prev.elbowOffset.x),
-    y: nextText.y,
-  };
+  const prev = computeLeaderLabelLayout(el, labelText, { blockBounds: options?.ownerBounds });
+
+  if (!options?.grabOffset && !options?.obstacles) {
+    const nextText: Point = {
+      x: round2(pointerWorld.x - el.x),
+      y: round2(pointerWorld.y - el.y),
+    };
+    const nextElbow: Point = {
+      x: round2(prev.elbowOffset.x),
+      y: nextText.y,
+    };
+    return {
+      labelLeaderElbow: nextElbow,
+      labelLeaderText: nextText,
+    };
+  }
+
+  const fontSize = el.fontSize || 12.5;
+  const estimatedTextWidth = estimateLabelTextWidthPx(labelText, fontSize);
+  const shelfLen = Math.max(LEADER_MIN_SHELF_PX, estimatedTextWidth + 10);
+  const desiredCenterX = options.grabOffset
+    ? pointerWorld.x - options.grabOffset.x
+    : pointerWorld.x - prev.direction * (shelfLen / 2);
+  const desiredShelfY = options.grabOffset ? pointerWorld.y - options.grabOffset.y : pointerWorld.y;
+
+  const textLeftWorldX = desiredCenterX - shelfLen / 2;
+  const textRightWorldX = desiredCenterX + shelfLen / 2;
+  const obstacles = options.obstacles ?? [];
+
+  interface StemCandidate {
+    elbowWorldX: number;
+    shelfEndWorldX: number;
+    direction: 1 | -1;
+    outsetPenalty: number;
+  }
+
+  const candidates: StemCandidate[] = [
+    // 右延伸（折點接在文字底線左端）
+    {
+      elbowWorldX: textLeftWorldX,
+      shelfEndWorldX: textRightWorldX,
+      direction: 1,
+      outsetPenalty: 0,
+    },
+    // 左延伸（折點接在文字底線右端）
+    {
+      elbowWorldX: textRightWorldX,
+      shelfEndWorldX: textLeftWorldX,
+      direction: -1,
+      outsetPenalty: 0,
+    },
+    // 外繞左折點（若直接斜線被垂直／斜向管線擋住時，水平線向左多探出 18px 繞過障礙物）
+    {
+      elbowWorldX: textLeftWorldX - 18,
+      shelfEndWorldX: textRightWorldX,
+      direction: 1,
+      outsetPenalty: 10,
+    },
+    // 外繞右折點（水平線向右多探出 18px 繞過障礙物）
+    {
+      elbowWorldX: textRightWorldX + 18,
+      shelfEndWorldX: textLeftWorldX,
+      direction: -1,
+      outsetPenalty: 10,
+    },
+  ];
+
+  let best = candidates[0];
+  let bestScore = Infinity;
+
+  for (const cand of candidates) {
+    const elbowWorld: Point = { x: cand.elbowWorldX, y: desiredShelfY };
+    const shelfEndWorld: Point = { x: cand.shelfEndWorldX, y: desiredShelfY };
+    const anchorWorld = options.ownerBounds
+      ? computeLeaderBorderAnchor({ x: el.x, y: el.y }, elbowWorld, options.ownerBounds)
+      : { x: el.x, y: el.y };
+
+    // 防止斜線從文字正下方橫越整個文字底線回折
+    const crossesUnderOwnText =
+      (cand.direction === 1 && anchorWorld.x > textLeftWorldX + 4) ||
+      (cand.direction === -1 && anchorWorld.x < textRightWorldX - 4);
+    const selfCrossPenalty = crossesUnderOwnText ? 900 : 0;
+
+    const collisionCount = countLeaderPathCollisions(
+      anchorWorld,
+      elbowWorld,
+      shelfEndWorld,
+      obstacles
+    );
+    const stemLen = Math.hypot(elbowWorld.x - anchorWorld.x, elbowWorld.y - anchorWorld.y);
+    const hysteresisBonus = cand.direction === prev.direction ? -1.5 : 0;
+    const score =
+      collisionCount * 600 +
+      selfCrossPenalty +
+      cand.outsetPenalty +
+      stemLen * 0.08 +
+      hysteresisBonus;
+
+    if (score < bestScore) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+
+  const nextShelfOffsetY = round2(desiredShelfY - el.y);
   return {
-    labelLeaderElbow: nextElbow,
-    labelLeaderText: nextText,
+    labelLeaderElbow: {
+      x: round2(best.elbowWorldX - el.x),
+      y: nextShelfOffsetY,
+    },
+    labelLeaderText: {
+      x: round2(best.shelfEndWorldX - el.x),
+      y: nextShelfOffsetY,
+    },
   };
+}
+
+/**
+ * 第 95 項：首次開啟零件引線標註（尚未手動指定位置）時，從 8 個候選方位自動挑選不壓管線與鄰近標註的位置。
+ */
+export function resolveAutoAvoidInitialLeaderOffsets(
+  el: Pick<CanvasElement, 'x' | 'y' | 'fontSize'>,
+  labelText: string,
+  ownerBounds: WorldBounds | undefined,
+  obstacles: readonly LeaderObstacle[]
+): { labelLeaderElbow: Point; labelLeaderText: Point } {
+  const fontSize = el.fontSize || 12.5;
+  const estW = estimateLabelTextWidthPx(labelText, fontSize);
+  const shelfLen = Math.max(LEADER_MIN_SHELF_PX, estW + 10);
+  const candidates: Array<{ elbow: Point; dir: 1 | -1 }> = [
+    { elbow: { x: 24, y: -24 }, dir: 1 },
+    { elbow: { x: -24, y: -24 }, dir: -1 },
+    { elbow: { x: 24, y: 28 }, dir: 1 },
+    { elbow: { x: -24, y: 28 }, dir: -1 },
+    { elbow: { x: 34, y: -12 }, dir: 1 },
+    { elbow: { x: -34, y: -12 }, dir: -1 },
+    { elbow: { x: 14, y: -38 }, dir: 1 },
+    { elbow: { x: 14, y: 42 }, dir: 1 },
+  ];
+
+  let bestPatch = {
+    labelLeaderElbow: { ...DEFAULT_LEADER_ELBOW_OFFSET },
+    labelLeaderText: {
+      x: round2(DEFAULT_LEADER_ELBOW_OFFSET.x + shelfLen),
+      y: DEFAULT_LEADER_ELBOW_OFFSET.y,
+    },
+  };
+  let bestScore = Infinity;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    const patch = {
+      labelLeaderElbow: { x: c.elbow.x, y: c.elbow.y },
+      labelLeaderText: { x: round2(c.elbow.x + c.dir * shelfLen), y: c.elbow.y },
+    };
+    const ld = computeLeaderLabelLayout({ ...el, ...patch }, labelText, {
+      blockBounds: ownerBounds,
+    });
+    const pathHits = countLeaderPathCollisions(
+      ld.anchorWorld,
+      ld.elbowWorld,
+      ld.shelfEndWorld,
+      obstacles
+    );
+    const textBox: WorldBounds = {
+      minX: ld.textHitRect.x,
+      minY: ld.textHitRect.y,
+      maxX: ld.textHitRect.x + ld.textHitRect.width,
+      maxY: ld.textHitRect.y + ld.textHitRect.height,
+    };
+    let boxHits = 0;
+    if (ownerBounds && boxesOverlap(textBox, ownerBounds, 2)) {
+      boxHits += 1;
+    }
+    for (const obs of obstacles) {
+      if (obs.segment) {
+        if (segmentIntersectsBounds(obs.segment.p1, obs.segment.p2, textBox, obs.segment.clearancePx)) {
+          boxHits += 1;
+        }
+      } else if (boxesOverlap(textBox, obs.bounds, 2)) {
+        boxHits += 1;
+      }
+    }
+    const score = pathHits * 500 + boxHits * 600 + i * 2;
+    if (score < bestScore) {
+      bestScore = score;
+      bestPatch = patch;
+      if (score === 0) break;
+    }
+  }
+
+  return bestPatch;
 }
 
 /**
@@ -581,7 +1142,8 @@ export function renderElementLabelAndLeaderSvg(
   el: CanvasElement,
   def: BlockDef | undefined,
   scaleCtx: ScaleContext = { scaleCm: 1, scaleM: 1 },
-  blockMetadata: Record<string, BlockAttributesConfig> = {}
+  blockMetadata: Record<string, BlockAttributesConfig> = {},
+  customBlocks: CustomBlockRecord[] = []
 ): string {
   if (el.showLabel !== true || !def) return '';
   const label = getElementLabelText(el, def, scaleCtx);
@@ -591,7 +1153,8 @@ export function renderElementLabelAndLeaderSvg(
   const fontFamily = "'Noto Sans TC','Inter',sans-serif";
 
   if (isNonLinearLeaderElement(el, def, blockMetadata)) {
-    const ld = computeLeaderLabelLayout(el, label);
+    const ownerBounds = getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata);
+    const ld = computeLeaderLabelLayout(el, label, { blockBounds: ownerBounds });
     const pts = `${ld.anchorWorld.x.toFixed(1)},${ld.anchorWorld.y.toFixed(1)} ${ld.elbowWorld.x.toFixed(1)},${ld.elbowWorld.y.toFixed(1)} ${ld.shelfEndWorld.x.toFixed(1)},${ld.shelfEndWorld.y.toFixed(1)}`;
     return `<g class="el-label-leader">
             <circle cx="${ld.anchorWorld.x.toFixed(1)}" cy="${ld.anchorWorld.y.toFixed(1)}" r="2.2" fill="${color}" />

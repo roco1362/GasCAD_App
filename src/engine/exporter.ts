@@ -69,7 +69,7 @@ export function buildStandaloneSvgString(
       const def = getDefById(el.defId, customBlocks);
       if (!def) return '';
       const inner = getBlockSvgContent(def, el, false, scaleCtx, blockMetadata);
-      const labelSvg = renderElementLabelAndLeaderSvg(el, def, scaleCtx, blockMetadata);
+      const labelSvg = renderElementLabelAndLeaderSvg(el, def, scaleCtx, blockMetadata, customBlocks);
       return `<g transform="${getElementTransformAttr(el)}">${inner}</g>${labelSvg}`;
     })
     .join('\n');

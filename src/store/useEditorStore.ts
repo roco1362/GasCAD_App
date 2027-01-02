@@ -48,9 +48,16 @@ import {
   computeResizedDrawLinePatch,
   getElementLabelColor,
   getElementLabelPose,
+  getElementLabelText,
+  getElementWorldBounds,
   getUnionBounds,
   type LineResizeAnchor,
 } from '../engine/geometry';
+import {
+  buildLeaderObstacles,
+  isNonLinearLeaderElement,
+  resolveAutoAvoidInitialLeaderOffsets,
+} from '../engine/labelLayout';
 import { applyAndBakeTransform, bakeElementGeometry } from '../engine/transformBake';
 import { cutElementsAtPoint, cutElementsWithLine } from '../engine/lineCutter';
 import {
@@ -2225,12 +2232,45 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
     if (!hasEditable) return;
     if (recordHistory) s.pushHistory();
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
+    const nextElements: CanvasElement[] = [];
+    for (let idx = 0; idx < s.elements.length; idx += 1) {
+      const el = s.elements[idx];
+      if (!selSet.has(el.id) || el.locked || getDefById(el.defId)?.isFrame) {
+        nextElements.push(el);
+        continue;
+      }
+      let nextEl = applyAnchoredTextPatch(el, patch);
+      if (
+        patch.showLabel === true &&
+        !nextEl.labelLeaderElbow &&
+        !nextEl.labelLeaderText
+      ) {
+        const def = getDefById(nextEl.defId);
+        if (isNonLinearLeaderElement(nextEl, def)) {
+          const labelText = getElementLabelText(nextEl, def, scaleCtx);
+          if (labelText) {
+            const workingAll = [
+              ...nextElements,
+              nextEl,
+              ...s.elements.slice(idx + 1),
+            ];
+            const ownerBounds = getElementWorldBounds(nextEl, scaleCtx);
+            const obstacles = buildLeaderObstacles(workingAll, nextEl.id, scaleCtx);
+            const autoOffsets = resolveAutoAvoidInitialLeaderOffsets(
+              nextEl,
+              labelText,
+              ownerBounds,
+              obstacles
+            );
+            nextEl = { ...nextEl, ...autoOffsets };
+          }
+        }
+      }
+      nextElements.push(nextEl);
+    }
     set({
-      elements: s.elements.map((el) => {
-        if (!selSet.has(el.id) || el.locked) return el;
-        if (getDefById(el.defId)?.isFrame) return el;
-        return applyAnchoredTextPatch(el, patch);
-      }),
+      elements: nextElements,
       renderVersion: s.renderVersion + 1,
     });
   },
@@ -2392,8 +2432,30 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (s.selectedIds.length !== 1) return;
     s.pushHistory();
     const id = s.selectedIds[0];
+    const scaleCtx: ScaleContext = { scaleCm: s.scaleCm, scaleM: s.scaleM };
     set({
-      elements: s.elements.map((el) => (el.id === id ? { ...el, showLabel: el.showLabel === false } : el)),
+      elements: s.elements.map((el) => {
+        if (el.id !== id) return el;
+        const nextShow = el.showLabel !== true;
+        if (nextShow && !el.labelLeaderElbow && !el.labelLeaderText) {
+          const def = getDefById(el.defId);
+          if (isNonLinearLeaderElement(el, def)) {
+            const labelText = getElementLabelText({ ...el, showLabel: true }, def, scaleCtx);
+            if (labelText) {
+              const ownerBounds = getElementWorldBounds(el, scaleCtx);
+              const obstacles = buildLeaderObstacles(s.elements, el.id, scaleCtx);
+              const autoOffsets = resolveAutoAvoidInitialLeaderOffsets(
+                el,
+                labelText,
+                ownerBounds,
+                obstacles
+              );
+              return { ...el, showLabel: true, ...autoOffsets };
+            }
+          }
+        }
+        return { ...el, showLabel: nextShow };
+      }),
     });
   },
 
