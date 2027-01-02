@@ -567,7 +567,7 @@ describe('第 160 項：兩段式移文字模式、第 106 項未選不啟動選
       drawConnections: [],
       stampConnections: [],
       outputConfig: createDefaultOutputConfig(),
-      caseInfo: createBlankCaseInfo('文字位置存檔測試'),
+      caseInfo: createBlankCaseInfo({ fileName: '文字位置存檔測試' }),
       photos: [],
     };
 
@@ -578,6 +578,7 @@ describe('第 160 項：兩段式移文字模式、第 106 項未選不啟動選
     });
     const reopened = parseAnyGisoProjectText(serialized);
     expect(reopened).not.toBeNull();
+    expect(reopened!.payload.caseInfo?.fileName).toBe('文字位置存檔測試');
     const layers = resolveProjectLayers(reopened!.payload);
 
     const reDrawLine = layers.drawElements[0];
