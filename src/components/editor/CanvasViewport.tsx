@@ -38,6 +38,7 @@ import {
   getElementLabelText,
   getElementScale,
   getElementTransformAttr,
+  getElementWorldBounds,
   getFreehandLocalBox,
   getFreehandStrokeHalfWidth,
   getUnionBounds,
@@ -52,16 +53,33 @@ import {
 } from '../../engine/elementScale';
 import { applyCutTouchScreenOffset, resolveCutCursorSnap } from '../../engine/cutCursorSnap';
 import {
+  buildLeaderObstacles,
+  computeLeaderHandleTouchRadiusWorld,
   computeLeaderLabelLayout,
+  computeLeaderLabelTouchRect,
+  computeLeaderTextGrabOffset,
   computeLinearLabelGrabOffset,
+  computeLinearLabelHitBox,
   computeLinearLabelLayout,
-  estimateLabelTextWidthPx,
   isNonLinearLeaderElement,
+  isWorldPointInLeaderLabelTouchBox,
+  isWorldPointInLinearLabelTouchBox,
+  type LeaderObstacle,
   type LinearLabelGrabOffset,
   projectPointerOntoLinearLabel,
   updateLeaderElbowFromPointer,
   updateLeaderTextFromPointer,
 } from '../../engine/labelLayout';
+import {
+  type AttachedLabelHandleKind,
+  reconcileLabelMoveElId,
+  resolveAttachedLabelPointerDown,
+  resolveTouchSelectionRollbackOnPinch,
+  resolveTwoFingerPinchTargetMode,
+  shouldAllowEmptySpaceObjectDrag,
+  shouldUndoSingleFingerHistoryOnPinch,
+  type TouchSelectionRollbackSnapshot,
+} from '../../engine/labelMoveMode';
 import { computeCutIntersections } from '../../engine/lineCutter';
 import {
   buildMarqueeRect,
@@ -137,7 +155,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
 import type { BlockAttributesConfig } from '../../types/block';
-import type { CanvasElement, Point, SnapNode, TextAlignMode } from '../../types/element';
+import type { CanvasElement, Point, SnapNode, TextAlignMode, WorldBounds } from '../../types/element';
 import type { DraftShape } from '../../types/interaction';
 import type { BlockConnectionEdge } from '../../types/project';
 import { getActiveLibraryDragDefId } from '../library/LibraryBlockCard';
@@ -178,6 +196,7 @@ type InteractionMode =
   | 'DRAG_LINEAR_LABEL'
   | 'DRAG_LEADER_ELBOW'
   | 'DRAG_LEADER_TEXT'
+  | 'TAP_EXIT_LABEL_MOVE'
   | 'DRAW_LINE'
   | 'DRAW_CURVE_END'
   | 'DRAW_CURVE_CTRL'
@@ -220,6 +239,10 @@ interface PointerInteractionRef {
   overLibrary: boolean;
   startedFromEmptySpace: boolean;
   labelGrabOffset: LinearLabelGrabOffset;
+  leaderTextGrabOffset: Point;
+  leaderObstaclesCache: LeaderObstacle[];
+  leaderOwnerBoundsCache: WorldBounds | undefined;
+  pendingEnterLabelMoveElId: string | null;
   relativeStartScreen: Point;
   dragPointerType: string;
   lastDragWorld: Point;
@@ -797,6 +820,43 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
   };
 
+  const [labelMoveElId, setLabelMoveElId] = useState<string | null>(null);
+  const labelMoveElIdRef = useRef<string | null>(null);
+  labelMoveElIdRef.current = labelMoveElId;
+  const applyLabelMoveElId = useCallback((nextId: string | null) => {
+    labelMoveElIdRef.current = nextId;
+    setLabelMoveElId((prev) => (prev === nextId ? prev : nextId));
+  }, []);
+  const touchSelectionRollbackRef = useRef<TouchSelectionRollbackSnapshot | null>(null);
+
+  useEffect(() => {
+    const reconciled = reconcileLabelMoveElId(labelMoveElId, {
+      selectedIds,
+      elements,
+      activeTool,
+      workspaceMode,
+    });
+    if (reconciled !== labelMoveElId) {
+      applyLabelMoveElId(reconciled);
+    }
+  }, [labelMoveElId, selectedIds, elements, activeTool, workspaceMode, applyLabelMoveElId]);
+
+  /** 穿透附屬標註文字層，查詢同螢幕座標下方是否有實際物件本體 `[data-el-id]`（不擋物件選取） */
+  const findUnderlyingBodyElementId = (clientX: number, clientY: number): string | null => {
+    if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') {
+      return null;
+    }
+    const svg = svgRef.current;
+    const stack = document.elementsFromPoint(clientX, clientY);
+    for (const node of stack) {
+      if (svg && !svg.contains(node)) continue;
+      const bodyMatch = (node as HTMLElement | SVGElement).closest?.('[data-el-id]');
+      const foundId = bodyMatch?.getAttribute('data-el-id');
+      if (foundId) return foundId;
+    }
+    return null;
+  };
+
   const interactionRef = useRef<PointerInteractionRef>({
     mode: null,
     startClient: { x: 0, y: 0 },
@@ -826,6 +886,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     overLibrary: false,
     startedFromEmptySpace: false,
     labelGrabOffset: { alongPx: 0, normalPx: 0 },
+    leaderTextGrabOffset: { x: 0, y: 0 },
+    leaderObstaclesCache: [],
+    leaderOwnerBoundsCache: undefined,
+    pendingEnterLabelMoveElId: null,
     relativeStartScreen: { x: 0, y: 0 },
     dragPointerType: '',
     lastDragWorld: { x: 0, y: 0 },
@@ -1753,7 +1817,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       zoom: st.zoom,
       canvasAngle: st.canvasAngle,
     });
-    const isObjectMode = st.workspaceMode === 'STAMP' && st.selectedIds.length > 0;
+    const resolvedPinchTarget = resolveTwoFingerPinchTargetMode(
+      st.workspaceMode,
+      st.selectedIds,
+      labelMoveElIdRef.current
+    );
+    const isObjectMode = (resolvedPinchTarget as 'VIEWPORT' | 'OBJECT') === 'OBJECT';
     const libState = useLibraryStore.getState();
     const baseConnections = isObjectMode
       ? buildLiveGeometricConnections(
@@ -1823,11 +1892,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     const target = e.target as Element | null;
     const inter = interactionRef.current;
 
-    // 追蹤多指觸控：第 2 指落下時立即進入「雙指捏合縮放（外撥放大／往內縮小）」並安全取消先前單指動作
+    // 追蹤多指觸控：第 2 指落下時立即進入「雙指捏合縮放（第 102 項：永遠縮放畫布視角）」並安全回滾先前單指動作
     if (e.pointerType === 'touch') {
       // 全新單指主觸控落下時，若目前不在雙指捏合中，先清空任何被系統鍵盤／焦點切換吞掉 pointerup 的殘留孤兒觸控點
       if (e.isPrimary && inter.mode !== 'PINCH' && inter.mode !== 'PINCH_SETTLE') {
         activeTouchesRef.current.clear();
+        touchSelectionRollbackRef.current = {
+          timestampMs: Date.now(),
+          prevSelectedIds: [...st.selectedIds],
+          prevLabelMoveElId: labelMoveElIdRef.current,
+          mutatedSelection: false,
+        };
       }
       activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try {
@@ -1846,13 +1921,20 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         if (floatingTextEditRef.current) {
           commitFloatingTextEdit(undefined, true);
         }
-        if (inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') {
-          if (inter.historyPushed) {
-            st.undo();
-          }
-          if (inter.overLibrary) {
-            onLibraryDragEnd();
-          }
+        if (shouldUndoSingleFingerHistoryOnPinch(inter.mode, inter.historyPushed)) {
+          st.undo();
+        }
+        if ((inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') && inter.overLibrary) {
+          onLibraryDragEnd();
+        }
+        const rollback = resolveTouchSelectionRollbackOnPinch(
+          touchSelectionRollbackRef.current,
+          Date.now()
+        );
+        touchSelectionRollbackRef.current = null;
+        if (rollback) {
+          st.setSelectedIds(rollback.selectedIds, false);
+          applyLabelMoveElId(rollback.labelMoveElId);
         }
         inter.mode = 'PINCH';
         inter.dragMoved = false;
@@ -1865,6 +1947,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         inter.startedFromEmptySpace = false;
         inter.anchorOffset = null;
         inter.resizeElId = null;
+        inter.pendingEnterLabelMoveElId = null;
+        inter.leaderObstaclesCache = [];
+        inter.leaderOwnerBoundsCache = undefined;
         setIsErasingActive(false);
         cutStartWorldRef.current = null;
         cutCursorRef.current = null;
@@ -1877,9 +1962,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         marqueeRectRef.current = null;
         setMarqueeRect(null);
         setDraftShape(null);
-    setPolyDrawHud(null);
-    setMeasureDraft(null);
-    setActiveIntersectionSnap(null);
+        setPolyDrawHud(null);
+        setMeasureDraft(null);
+        setActiveIntersectionSnap(null);
         setNearbyNodes([]);
         setMovingSnapNodes([]);
         setActiveSnapNode(null);
@@ -1899,9 +1984,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (inter.mode === 'DRAW_CURVE_CTRL' || inter.mode === 'DRAW_CURVE_END') {
         inter.curveStage2Pressed = false;
         setDraftShape(null);
-    setPolyDrawHud(null);
-    setMeasureDraft(null);
-    setActiveIntersectionSnap(null);
+        setPolyDrawHud(null);
+        setMeasureDraft(null);
+        setActiveIntersectionSnap(null);
         setHudText(null);
       }
       inter.mode = 'PAN';
@@ -1926,14 +2011,17 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 偵測畫布文字長按（500ms 且移動 < 8px）：涵蓋獨立文字與管線／引線／圖塊群上的標註文字
+    // 偵測畫布文字長按（500ms 且移動 < 8px）：獨立文字可直接長按編輯；附屬標註文字依第 106／160 項須已選取該物件才啟用
     clearTextLongPress();
     if ((st.activeTool === 'SELECT' || st.activeTool === 'TEXT') && !(e.ctrlKey || e.metaKey)) {
       const textHitNode = target?.closest?.('[data-text-edit-el-id], [data-text-edit-hit]');
+      const attachedEditElId = textHitNode?.getAttribute('data-text-edit-el-id') || null;
+      const standaloneTextElId = !attachedEditElId
+        ? textHitNode?.closest?.('[data-el-id]')?.getAttribute('data-el-id') || null
+        : null;
       const textElId =
-        textHitNode?.getAttribute('data-text-edit-el-id') ||
-        textHitNode?.closest?.('[data-el-id]')?.getAttribute('data-el-id') ||
-        null;
+        standaloneTextElId ||
+        (attachedEditElId && st.selectedIds.includes(attachedEditElId) ? attachedEditElId : null);
       if (textElId) {
         const pointerId = e.pointerId;
         const startClient = { x: e.clientX, y: e.clientY };
@@ -2287,57 +2375,22 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 0. 線型圖塊標示文字沿線平行滑動手把（選取狀態下按住文字直接沿管線滑動，拖曳期間隱藏浮動面板避免遮擋）
-    const linearLabelTarget = target?.closest?.('[data-linear-label-drag]');
-    if (linearLabelTarget && st.selectedIds.length === 1) {
-      const targetElId = linearLabelTarget.getAttribute('data-linear-label-drag');
-      const el = st.elements.find((item) => item.id === targetElId && item.id === st.selectedIds[0]);
-      if (el && !el.locked) {
-        const def = getDefById(el.defId, cBlocks);
-        const bMeta = useLibraryStore.getState().blockMetadata;
-        inter.mode = 'DRAG_LINEAR_LABEL';
-        inter.resizeElId = el.id;
-        inter.startClient = { x: e.clientX, y: e.clientY };
-        inter.startWorld = worldPt;
-        inter.dragMoved = false;
-        inter.historyPushed = false;
-        inter.labelGrabOffset = computeLinearLabelGrabOffset(worldPt, el, def, sc, bMeta);
-        if (!useUiStore.getState().isCanvasDraggingElement) {
-          useUiStore.getState().setCanvasDraggingElement(true);
-        }
-        try {
-          svg.setPointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
-        return;
-      }
-    }
+    inter.pendingEnterLabelMoveElId = null;
 
-    // 0b. 非線性圖塊兩段式折線引線控制點（中間折點 elbow ／ 末端文字位置 text）
-    const leaderTarget = target?.closest?.('[data-leader-handle]');
-    if (leaderTarget && st.selectedIds.length === 1) {
-      const handleKind = leaderTarget.getAttribute('data-leader-handle');
-      const targetElId = leaderTarget.getAttribute('data-leader-el-id');
-      const el = st.elements.find((item) => item.id === targetElId && item.id === st.selectedIds[0]);
-      if (el && !el.locked) {
-        inter.mode = handleKind === 'elbow' ? 'DRAG_LEADER_ELBOW' : 'DRAG_LEADER_TEXT';
-        inter.resizeElId = el.id;
-        inter.startClient = { x: e.clientX, y: e.clientY };
-        inter.startWorld = worldPt;
-        inter.dragMoved = false;
-        inter.historyPushed = false;
-        if (!useUiStore.getState().isCanvasDraggingElement) {
-          useUiStore.getState().setCanvasDraggingElement(true);
-        }
-        try {
-          svg.setPointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
-        return;
+    const findHandleInHitStack = (selector: string): Element | null => {
+      const direct = target?.closest?.(selector) ?? null;
+      if (direct) return direct;
+      if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') {
+        return null;
       }
-    }
+      const stack = document.elementsFromPoint(e.clientX, e.clientY);
+      for (const node of stack) {
+        if (!svg.contains(node)) continue;
+        const found = (node as HTMLElement | SVGElement).closest?.(selector) ?? null;
+        if (found) return found;
+      }
+      return null;
+    };
 
     const initEndpointRotateState = (targetEl: CanvasElement) => {
       const pivotInfo = findTransformPivotForElement(
@@ -2357,11 +2410,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       inter.rotateLastAppliedAngleDeg = startElAngle;
     };
 
-    // 0. 一般圖塊端點／接續點旋轉控制（未鎖定且旋轉未鎖定時顯示，優先於整體移動）
-    const blockRotateNode = target?.closest?.('[data-block-rotate-endpoint]');
+    // P1. 端點拉伸／旋轉手把永遠最高優先（確保 >= 44px 文字觸控熱區絕不阻擋端點拉伸與旋轉）
+    const blockRotateNode =
+      st.selectedIds.length === 1 ? findHandleInHitStack('[data-block-rotate-endpoint]') : null;
     if (blockRotateNode && st.selectedIds.length === 1) {
       const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
       if (targetEl && !targetEl.locked && !targetEl.rotationLocked) {
+        applyLabelMoveElId(null);
         initEndpointRotateState(targetEl);
         inter.mode = 'ROTATE_EL';
         inter.dragMoved = false;
@@ -2376,7 +2431,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     // A. 可伸縮管線端點手把（藍藍雙端皆支援拉伸；若未鎖定旋轉則依初期拖曳方向自動分流拉伸／旋轉）
-    const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
+    const pipeHandle =
+      st.selectedIds.length === 1 ? findHandleInHitStack('[data-pipe-resize-side]') : null;
     if (pipeHandle && st.selectedIds.length === 1) {
       const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
       if (targetEl && !targetEl.locked) {
@@ -2386,6 +2442,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         // 第28項：伸縮鎖鎖定時不可拉伸；可伸縮管段也須解鎖才可改長度，鎖定時拖端點只旋轉。
         const canStretch = Boolean(targetEl.stretchUnlocked) && isResizable;
         if (canRotate || canStretch) {
+          applyLabelMoveElId(null);
           const side: 1 | 2 = pipeHandle.getAttribute('data-pipe-resize-side') === '1' ? 1 : 2;
           inter.resizeElId = targetEl.id;
           inter.resizeSide = side;
@@ -2422,13 +2479,15 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     // B. 獨立直線端點手把（依 rotationLocked / stretchUnlocked 決定旋轉、拉伸或方向分流）
-    const lineHandle = target?.closest?.('[data-line-resize-side]');
+    const lineHandle =
+      st.selectedIds.length === 1 ? findHandleInHitStack('[data-line-resize-side]') : null;
     if (lineHandle && st.selectedIds.length === 1) {
       const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
       if (targetEl && !targetEl.locked) {
         const canRotate = !targetEl.rotationLocked;
         const canStretch = Boolean(targetEl.stretchUnlocked);
         if (canRotate || canStretch) {
+          applyLabelMoveElId(null);
           const side: 1 | 2 = lineHandle.getAttribute('data-line-resize-side') === '1' ? 1 : 2;
           inter.resizeElId = targetEl.id;
           inter.resizeSide = side;
@@ -2462,7 +2521,8 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     }
 
     // B2. 曲線端點與彎曲中點手把
-    const curveHandle = target?.closest?.('[data-curve-handle]');
+    const curveHandle =
+      st.selectedIds.length === 1 ? findHandleInHitStack('[data-curve-handle]') : null;
     if (curveHandle && st.selectedIds.length === 1) {
       const targetEl = st.elements.find((item) => item.id === st.selectedIds[0]);
       if (targetEl && !targetEl.locked) {
@@ -2472,6 +2532,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
         const canRotate = !targetEl.rotationLocked && handleKind !== 'ctrl';
         const canStretch = Boolean(targetEl.stretchUnlocked);
         if (canRotate || canStretch) {
+          applyLabelMoveElId(null);
           inter.resizeElId = targetEl.id;
           inter.resizeCurveHandle = handleKind;
           inter.dragMoved = false;
@@ -2502,29 +2563,155 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
-    // C. 優先判定：游標命中「目前已選取的物件／多選群組熱區／選取外框包圍盒內」
+    const startLabelDragInteraction = (
+      el: CanvasElement,
+      dragMode: 'DRAG_LINEAR_LABEL' | 'DRAG_LEADER_TEXT' | 'DRAG_LEADER_ELBOW'
+    ) => {
+      const def = getDefById(el.defId, cBlocks);
+      inter.mode = dragMode;
+      inter.resizeElId = el.id;
+      inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.startWorld = worldPt;
+      inter.dragMoved = false;
+      inter.historyPushed = false;
+      inter.pendingEnterLabelMoveElId = null;
+      if (dragMode === 'DRAG_LINEAR_LABEL') {
+        inter.labelGrabOffset = computeLinearLabelGrabOffset(worldPt, el, def, sc, bMeta);
+      } else {
+        const ownerBounds = getElementWorldBounds(el, sc, cBlocks, bMeta);
+        inter.leaderOwnerBoundsCache = ownerBounds;
+        if (dragMode === 'DRAG_LEADER_TEXT') {
+          const resolvedLabel = getElementLabelText(el, def, sc, {
+            blockMetadata: bMeta,
+            blockGroups: libState.blockGroups,
+            customCategories: libState.customCategories,
+          });
+          inter.leaderObstaclesCache = buildLeaderObstacles(st.elements, el.id, sc, cBlocks, bMeta);
+          inter.leaderTextGrabOffset = computeLeaderTextGrabOffset(
+            worldPt,
+            el,
+            resolvedLabel,
+            ownerBounds
+          );
+        } else {
+          inter.leaderObstaclesCache = [];
+        }
+      }
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    };
+
+    // P2. 已進入「移文字狀態」（labelMoveElId === selectedIds[0]）時，其 >= 44px 文字觸控區優先於其他重疊圖元（端點手把已於 P1 優先放行）
+    if (st.selectedIds.length === 1 && labelMoveElIdRef.current === st.selectedIds[0]) {
+      const activeEl = st.elements.find((item) => item.id === st.selectedIds[0]);
+      if (activeEl && !activeEl.locked && activeEl.showLabel === true) {
+        const activeDef = getDefById(activeEl.defId, cBlocks);
+        const activeText = getElementLabelText(activeEl, activeDef, sc, {
+          blockMetadata: bMeta,
+          blockGroups: libState.blockGroups,
+          customCategories: libState.customCategories,
+        });
+        if (activeText) {
+          if (isNonLinearLeaderElement(activeEl, activeDef, bMeta)) {
+            const ownerBounds = getElementWorldBounds(activeEl, sc, cBlocks, bMeta);
+            const ld = computeLeaderLabelLayout(activeEl, activeText, { blockBounds: ownerBounds });
+            const handleR = computeLeaderHandleTouchRadiusWorld(st.zoom);
+            if (Math.hypot(worldPt.x - ld.elbowWorld.x, worldPt.y - ld.elbowWorld.y) <= handleR) {
+              startLabelDragInteraction(activeEl, 'DRAG_LEADER_ELBOW');
+              return;
+            }
+            if (isWorldPointInLeaderLabelTouchBox(worldPt, ld, st.zoom, true)) {
+              startLabelDragInteraction(activeEl, 'DRAG_LEADER_TEXT');
+              return;
+            }
+          } else {
+            const lin = computeLinearLabelLayout(activeEl, activeDef, sc, bMeta);
+            if (isWorldPointInLinearLabelTouchBox(worldPt, activeText, lin, st.zoom, true)) {
+              startLabelDragInteraction(activeEl, 'DRAG_LINEAR_LABEL');
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    // P3. 第 160 項（選項 A）＋ 第 106 項：附屬標註文字命中分流
+    let fallthroughBodyElId: string | null = null;
+    const attachedLabelNode = target?.closest?.('[data-attached-label-el-id]');
+    if (attachedLabelNode && !(e.ctrlKey || e.metaKey)) {
+      const labelOwnerId = attachedLabelNode.getAttribute('data-attached-label-el-id') || '';
+      const rawKind = attachedLabelNode.getAttribute('data-attached-label-kind');
+      const handleKind: AttachedLabelHandleKind =
+        rawKind === 'leader-elbow'
+          ? 'leader-elbow'
+          : rawKind === 'leader-text'
+            ? 'leader-text'
+            : 'linear';
+      const ownerEl = st.elements.find((item) => item.id === labelOwnerId);
+      const underlyingBodyElId = findUnderlyingBodyElementId(e.clientX, e.clientY);
+      const decision = resolveAttachedLabelPointerDown({
+        labelOwnerId,
+        selectedIds: st.selectedIds,
+        isOwnerLocked: Boolean(ownerEl?.locked),
+        labelMoveElId: labelMoveElIdRef.current,
+        handleKind,
+        underlyingBodyElId,
+      });
+
+      if (decision.kind === 'DRAG_LABEL' || decision.kind === 'ENTER_AND_DRAG_LABEL') {
+        if (ownerEl) {
+          if (labelMoveElIdRef.current !== decision.nextLabelMoveElId) {
+            if (e.pointerType === 'touch' && touchSelectionRollbackRef.current) {
+              touchSelectionRollbackRef.current.mutatedSelection = true;
+            }
+            applyLabelMoveElId(decision.nextLabelMoveElId);
+          }
+          startLabelDragInteraction(ownerEl, decision.dragMode);
+          return;
+        }
+      } else if (decision.kind === 'ARM_BODY_DRAG_OR_TAP_ENTER_LABEL_MOVE') {
+        inter.pendingEnterLabelMoveElId = decision.ownerId;
+        fallthroughBodyElId = decision.ownerId;
+      } else if (decision.kind === 'PASS_TO_BODY') {
+        if (labelMoveElIdRef.current !== null) {
+          if (e.pointerType === 'touch' && touchSelectionRollbackRef.current) {
+            touchSelectionRollbackRef.current.mutatedSelection = true;
+          }
+          applyLabelMoveElId(null);
+        }
+        fallthroughBodyElId = decision.targetBodyElId;
+      } else {
+        // IGNORE_UNSELECTED_LABEL（第 106 項：未選物件只點文字不啟動選取、不移動任何物件）
+        clearTextLongPress();
+        if (labelMoveElIdRef.current !== null) {
+          if (e.pointerType === 'touch' && touchSelectionRollbackRef.current) {
+            touchSelectionRollbackRef.current.mutatedSelection = true;
+          }
+          applyLabelMoveElId(null);
+        }
+        return;
+      }
+    }
+
+    // C. 優先判定：游標命中「目前已選取的物件本體／多選群組熱區／選取外框包圍盒內」
     const selectedEls = st.elements.filter((el) => st.selectedIds.includes(el.id));
     const elNode = target?.closest?.('[data-el-id]');
-    const hitElId = elNode ? elNode.getAttribute('data-el-id') : null;
+    const hitElId = fallthroughBodyElId ?? (elNode ? elNode.getAttribute('data-el-id') : null);
 
     // C-Ctrl. 滑鼠按住 Ctrl（Mac 為 Cmd）+ 左鍵：逐一加選或再次點擊取消選取（支援穿透多選熱區並保護點擊空白不誤清既有選取）
     const ctrlMultiSelect = (e.ctrlKey || e.metaKey) && e.pointerType !== 'touch';
     if (ctrlMultiSelect) {
       e.preventDefault();
       let ctrlHitId = hitElId;
-      if (!ctrlHitId && typeof document !== 'undefined' && typeof document.elementsFromPoint === 'function') {
-        const stack = document.elementsFromPoint(e.clientX, e.clientY);
-        for (const node of stack) {
-          const match = (node as HTMLElement | SVGElement).closest?.('[data-el-id]');
-          const foundId = match?.getAttribute('data-el-id');
-          if (foundId) {
-            ctrlHitId = foundId;
-            break;
-          }
-        }
+      if (!ctrlHitId) {
+        ctrlHitId = findUnderlyingBodyElementId(e.clientX, e.clientY);
       }
       if (ctrlHitId) {
         blankDoubleTapRef.current = null;
+        applyLabelMoveElId(null);
         st.toggleSelectElement(ctrlHitId);
         st.setFloatDetailsOpen(false);
       }
@@ -2537,12 +2724,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       selectedEls.length > 0 &&
       (Boolean(groupZone && st.selectedIds.length >= 2) ||
         hitSelectedDom ||
-        ((shiftHeldOnDown || !hitElId) &&
+        (labelMoveElIdRef.current === null &&
+          (shiftHeldOnDown || !hitElId) &&
           isPointInsideSelectionBounds(worldPt, selectedEls, sc, st.zoom, cBlocks, bMeta)));
 
     if (hitSelectedArea) {
       const movable = selectedEls.filter((el) => !el.locked);
       if (movable.length === 0) return;
+      if (labelMoveElIdRef.current !== null) {
+        if (e.pointerType === 'touch' && touchSelectionRollbackRef.current) {
+          touchSelectionRollbackRef.current.mutatedSelection = true;
+        }
+        applyLabelMoveElId(null);
+      }
       const rect = svg.getBoundingClientRect();
       inter.mode = movable.length >= 2 ? 'DRAG_GROUP' : 'DRAG_EL';
       inter.startWorld = worldPt;
@@ -2580,8 +2774,12 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // D. 點選未選取的其他物件
+    // D. 點選未選取的其他物件本體（退出原移文字狀態並切換選取）
     if (hitElId) {
+      if (e.pointerType === 'touch' && touchSelectionRollbackRef.current) {
+        touchSelectionRollbackRef.current.mutatedSelection = true;
+      }
+      applyLabelMoveElId(null);
       st.setSelectedIds([hitElId], true);
       st.setFloatDetailsOpen(false);
 
@@ -2628,8 +2826,22 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // E. 已有選取物件且未按 Shift：於空白畫布拖曳可直接移動選取物件（純點擊不拖曳則取消選取）
-    if (st.selectedIds.length > 0) {
+    // E-LabelMove. 處於移文字狀態時點按空白處：禁止空白拖曳移動整個物件（防手指微偏帶動物件），放開即退出移文字狀態與選取
+    if (!shouldAllowEmptySpaceObjectDrag(st.selectedIds, labelMoveElIdRef.current) && labelMoveElIdRef.current !== null) {
+      inter.mode = 'TAP_EXIT_LABEL_MOVE';
+      inter.startClient = { x: e.clientX, y: e.clientY };
+      inter.startWorld = worldPt;
+      inter.dragMoved = false;
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    // E. 已有選取物件且未處於移文字狀態、未按 Shift：於空白畫布拖曳可直接移動選取物件（純點擊不拖曳則取消選取）
+    if (shouldAllowEmptySpaceObjectDrag(st.selectedIds, labelMoveElIdRef.current)) {
       const movable = st.elements.filter((el) => st.selectedIds.includes(el.id) && !el.locked);
       if (movable.length > 0) {
         const rect = svg.getBoundingClientRect();
@@ -2661,6 +2873,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     // - 貼圖區（無左側繪圖欄）維持空白處拖曳即可依 selectMode 框選或套索
     if (st.workspaceMode === 'DRAW') {
       if (st.selectedIds.length > 0) {
+        if (e.pointerType === 'touch' && touchSelectionRollbackRef.current) {
+          touchSelectionRollbackRef.current.mutatedSelection = true;
+        }
+        applyLabelMoveElId(null);
         st.clearSelection();
       }
       registerBlankDoubleTap(e);
@@ -2859,29 +3075,6 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
 
       const target = e.target as Element | null;
-      const linearLabelHandle = target?.closest?.('[data-linear-label-drag]');
-      if (linearLabelHandle) {
-        const elId = linearLabelHandle.getAttribute('data-linear-label-drag') || '';
-        const nextKey = `linear-label-${elId}`;
-        if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
-        if (hoveredElId !== null) setHoveredElId(null);
-        if (hoverNode) setHoverNode(null);
-        if (gridSnapPoint) setGridSnapPoint(null);
-        onCursorWorldChange(worldPt);
-        return;
-      }
-      const leaderHandle = target?.closest?.('[data-leader-handle]');
-      if (leaderHandle) {
-        const kind = leaderHandle.getAttribute('data-leader-handle') || 'text';
-        const elId = leaderHandle.getAttribute('data-leader-el-id') || '';
-        const nextKey = `leader-${kind}-${elId}`;
-        if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
-        if (hoveredElId !== null) setHoveredElId(null);
-        if (hoverNode) setHoverNode(null);
-        if (gridSnapPoint) setGridSnapPoint(null);
-        onCursorWorldChange(worldPt);
-        return;
-      }
       const curveHandle = target?.closest?.('[data-curve-handle]');
       const lineHandle = target?.closest?.('[data-line-resize-side]');
       const pipeHandle = target?.closest?.('[data-pipe-resize-side]');
@@ -2908,6 +3101,29 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (pipeHandle) {
         const side = pipeHandle.getAttribute('data-pipe-resize-side') || '';
         const nextKey = `pipe-${side}`;
+        if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
+        if (hoveredElId !== null) setHoveredElId(null);
+        if (hoverNode) setHoverNode(null);
+        if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+        return;
+      }
+      const linearLabelHandle = target?.closest?.('[data-linear-label-drag]');
+      if (linearLabelHandle) {
+        const elId = linearLabelHandle.getAttribute('data-linear-label-drag') || '';
+        const nextKey = `linear-label-${elId}`;
+        if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
+        if (hoveredElId !== null) setHoveredElId(null);
+        if (hoverNode) setHoverNode(null);
+        if (gridSnapPoint) setGridSnapPoint(null);
+        onCursorWorldChange(worldPt);
+        return;
+      }
+      const leaderHandle = target?.closest?.('[data-leader-handle]');
+      if (leaderHandle) {
+        const kind = leaderHandle.getAttribute('data-leader-handle') || 'text';
+        const elId = leaderHandle.getAttribute('data-leader-el-id') || '';
+        const nextKey = `leader-${kind}-${elId}`;
         if (hoveredHandleKey !== nextKey) setHoveredHandleKey(nextKey);
         if (hoveredElId !== null) setHoveredElId(null);
         if (hoverNode) setHoverNode(null);
@@ -3943,12 +4159,32 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
+    if (inter.mode === 'TAP_EXIT_LABEL_MOVE') {
+      if (
+        !inter.dragMoved &&
+        Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) > 6
+      ) {
+        inter.dragMoved = true;
+      }
+      return;
+    }
+
     // 10. 非線性圖塊兩段式引線：拖曳「中間折點」控制點
     if (inter.mode === 'DRAG_LEADER_ELBOW' && inter.resizeElId) {
       const el = st.elements.find((item) => item.id === inter.resizeElId);
       if (!el || el.locked) return;
+      if (
+        !inter.dragMoved &&
+        Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) < 2
+      ) {
+        return;
+      }
       const def = getDefById(el.defId, cBlocks);
-      const labelText = getElementLabelText(el, def, sc);
+      const labelText = getElementLabelText(el, def, sc, {
+        blockMetadata: bMeta,
+        blockGroups: libState.blockGroups,
+        customCategories: libState.customCategories,
+      });
       if (!inter.historyPushed) {
         st.pushHistory();
         inter.historyPushed = true;
@@ -3965,12 +4201,22 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       return;
     }
 
-    // 11. 非線性圖塊兩段式引線：拖曳「末端文字位置」控制點（自動左右翻轉水平延伸方向）
+    // 11. 非線性圖塊兩段式引線：拖曳「文字位置」（第 160 項只移文字＋第 95 項引線自動跟隨避開障礙物）
     if (inter.mode === 'DRAG_LEADER_TEXT' && inter.resizeElId) {
       const el = st.elements.find((item) => item.id === inter.resizeElId);
       if (!el || el.locked) return;
+      if (
+        !inter.dragMoved &&
+        Math.hypot(e.clientX - inter.startClient.x, e.clientY - inter.startClient.y) < 2
+      ) {
+        return;
+      }
       const def = getDefById(el.defId, cBlocks);
-      const labelText = getElementLabelText(el, def, sc);
+      const labelText = getElementLabelText(el, def, sc, {
+        blockMetadata: bMeta,
+        blockGroups: libState.blockGroups,
+        customCategories: libState.customCategories,
+      });
       if (!inter.historyPushed) {
         st.pushHistory();
         inter.historyPushed = true;
@@ -3979,7 +4225,11 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       if (!useUiStore.getState().isCanvasDraggingElement) {
         useUiStore.getState().setCanvasDraggingElement(true);
       }
-      const next = updateLeaderTextFromPointer(worldPt, el, labelText);
+      const next = updateLeaderTextFromPointer(worldPt, el, labelText, {
+        grabOffset: inter.leaderTextGrabOffset,
+        ownerBounds: inter.leaderOwnerBoundsCache,
+        obstacles: inter.leaderObstaclesCache,
+      });
       st.updateElementById(el.id, next);
       setHudText(
         next.labelLeaderText.x >= next.labelLeaderElbow.x
@@ -4126,6 +4376,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       }
     }
 
+    if (inter.mode === 'TAP_EXIT_LABEL_MOVE') {
+      if (!inter.dragMoved) {
+        applyLabelMoveElId(null);
+        st.clearSelection();
+        registerBlankDoubleTap(e);
+      } else {
+        blankDoubleTapRef.current = null;
+      }
+    }
+
     // A. 拖曳物件放開在右側圖塊區：復原位置並永久寫入右側圖塊庫
     if ((inter.mode === 'DRAG_EL' || inter.mode === 'DRAG_GROUP') && inter.overLibrary) {
       if (inter.historyPushed) {
@@ -4143,14 +4403,19 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
       onLibraryDragEnd();
       // 從空白處點一下未拖曳放開 → 取消選取並判定空白處雙擊全圖置中；或按住 Shift 點擊已選取物件但未拖曳 → 取消該物件選取
       if (inter.startedFromEmptySpace && !inter.dragMoved) {
+        applyLabelMoveElId(null);
         st.clearSelection();
         registerBlankDoubleTap(e);
       } else if (!inter.dragMoved && inter.pendingShiftDeselectId) {
         blankDoubleTapRef.current = null;
+        applyLabelMoveElId(null);
         st.setSelectedIds(
           st.selectedIds.filter((id) => id !== inter.pendingShiftDeselectId),
           false
         );
+      } else if (!inter.dragMoved && inter.pendingEnterLabelMoveElId) {
+        blankDoubleTapRef.current = null;
+        applyLabelMoveElId(inter.pendingEnterLabelMoveElId);
       } else if (inter.dragMoved && inter.origPositions.size > 0) {
         blankDoubleTapRef.current = null;
         const movedIds = Array.from(inter.origPositions.keys());
@@ -4495,6 +4760,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.mode = null;
     inter.dragPointerType = '';
     inter.pendingShiftDeselectId = null;
+    inter.pendingEnterLabelMoveElId = null;
+    inter.leaderObstaclesCache = [];
+    inter.leaderOwnerBoundsCache = undefined;
     inter.curveStage2Pressed = false;
     inter.tapTextElId = null;
     inter.lastEraserWorld = null;
@@ -4562,6 +4830,9 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
     inter.mode = null;
     inter.dragPointerType = '';
     inter.pendingShiftDeselectId = null;
+    inter.pendingEnterLabelMoveElId = null;
+    inter.leaderObstaclesCache = [];
+    inter.leaderOwnerBoundsCache = undefined;
     inter.curveStage2Pressed = false;
     inter.tapTextElId = null;
     inter.lastEraserWorld = null;
@@ -5095,17 +5366,23 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                 labelText && isNonLinearLeaderElement(el, def, blockMetadata)
               );
               const isSingleUnlocked = isSelected && selectedIds.length === 1 && !el.locked;
+              const isLabelMoveActive = isSingleUnlocked && labelMoveElId === el.id;
               const linearLayout =
                 labelText && !isNonLinearLeader
                   ? computeLinearLabelLayout(el, def, scaleCtx, blockMetadata)
                   : null;
               const leaderLayout =
-                labelText && isNonLinearLeader ? computeLeaderLabelLayout(el, labelText) : null;
+                labelText && isNonLinearLeader
+                  ? computeLeaderLabelLayout(el, labelText, {
+                      blockBounds: getElementWorldBounds(el, scaleCtx, customBlocks, blockMetadata),
+                    })
+                  : null;
 
               return (
-                <g key={el.id} data-el-id={el.id} className="canvas-el">
+                <g key={el.id} className="canvas-el">
                   <g
                     key={`svg-${el.id}-${renderVersion}`}
+                    data-el-id={el.id}
                     transform={getElementTransformAttr(el)}
                     style={
                       isInlineEditing
@@ -5119,41 +5396,86 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     dangerouslySetInnerHTML={{ __html: svgMarkup }}
                   />
                   {labelText && linearLayout && (() => {
-                    const estW = estimateLabelTextWidthPx(labelText, linearLayout.fontSize);
-                    const hitW = Math.max(48, estW + 18);
-                    const hitH = Math.max(24, linearLayout.fontSize + 10);
+                    const { frameW, frameH, hitW, hitH } = computeLinearLabelHitBox(
+                      labelText,
+                      linearLayout,
+                      { zoom, enforceMinTouch: true }
+                    );
                     const isLabelHovered = hoveredHandleKey === `linear-label-${el.id}`;
+                    const gripOffsetY =
+                      linearLayout.localCenterY +
+                      (linearLayout.labelSide === 1 ? frameH / 2 + 4.5 : -frameH / 2 - 4.5);
                     return (
                       <g
+                        data-label-move-active={isLabelMoveActive ? 'true' : undefined}
                         transform={`translate(${linearLayout.x.toFixed(1)}, ${linearLayout.y.toFixed(1)}) rotate(${linearLayout.angleDeg.toFixed(2)})`}
                       >
-                        <rect
-                          x={-hitW / 2}
-                          y={linearLayout.localCenterY - hitH / 2}
-                          width={hitW}
-                          height={hitH}
-                          rx={5}
-                          fill={
-                            isSingleUnlocked
-                              ? isLabelHovered
-                                ? 'rgba(37, 99, 235, 0.12)'
-                                : 'rgba(37, 99, 235, 0.04)'
-                              : 'transparent'
-                          }
-                          stroke={isSingleUnlocked ? '#2563eb' : 'none'}
-                          strokeWidth={isSingleUnlocked ? (isLabelHovered ? 1.15 : 0.85) : 0}
-                          strokeDasharray={isSingleUnlocked ? '3 2' : undefined}
-                          strokeOpacity={isSingleUnlocked ? (isLabelHovered ? 0.85 : 0.45) : 0}
-                          data-linear-label-drag={isSingleUnlocked ? el.id : undefined}
-                          data-text-edit-el-id={el.id}
-                          onContextMenu={(e) => e.preventDefault()}
-                          style={{
-                            WebkitTouchCallout: 'none',
-                            WebkitUserSelect: 'none',
-                            userSelect: 'none',
-                          }}
-                          className={isSingleUnlocked ? 'no-print cursor-move' : 'no-print'}
-                        />
+                        {isSingleUnlocked && (
+                          <>
+                            <rect
+                              x={-hitW / 2}
+                              y={linearLayout.localCenterY - hitH / 2}
+                              width={hitW}
+                              height={hitH}
+                              rx={6}
+                              fill="transparent"
+                              data-attached-label-el-id={el.id}
+                              data-attached-label-kind="linear"
+                              data-linear-label-drag={el.id}
+                              data-text-edit-el-id={el.id}
+                              onContextMenu={(e) => e.preventDefault()}
+                              style={{
+                                WebkitTouchCallout: 'none',
+                                WebkitUserSelect: 'none',
+                                userSelect: 'none',
+                              }}
+                              className={
+                                isLabelMoveActive
+                                  ? 'no-print cursor-move'
+                                  : 'no-print cursor-pointer'
+                              }
+                            />
+                            <rect
+                              x={-frameW / 2}
+                              y={linearLayout.localCenterY - frameH / 2}
+                              width={frameW}
+                              height={frameH}
+                              rx={5}
+                              fill={
+                                isLabelMoveActive
+                                  ? 'rgba(14, 165, 233, 0.14)'
+                                  : isLabelHovered
+                                    ? 'rgba(37, 99, 235, 0.1)'
+                                    : 'rgba(37, 99, 235, 0.03)'
+                              }
+                              stroke={isLabelMoveActive ? '#0284c7' : '#2563eb'}
+                              strokeWidth={isLabelMoveActive ? 1.6 : isLabelHovered ? 1.1 : 0.85}
+                              strokeDasharray={isLabelMoveActive ? undefined : '3 2'}
+                              strokeOpacity={
+                                isLabelMoveActive ? 0.95 : isLabelHovered ? 0.8 : 0.4
+                              }
+                              className="no-print pointer-events-none"
+                            />
+                            {isLabelMoveActive && (
+                              <g
+                                transform={`translate(0, ${gripOffsetY.toFixed(1)})`}
+                                className="no-print pointer-events-none"
+                              >
+                                <rect
+                                  x={-9}
+                                  y={-3}
+                                  width={18}
+                                  height={6}
+                                  rx={3}
+                                  fill="#0284c7"
+                                />
+                                <circle cx={-4.5} cy={0} r={1.1} fill="#ffffff" />
+                                <circle cx={0} cy={0} r={1.1} fill="#ffffff" />
+                                <circle cx={4.5} cy={0} r={1.1} fill="#ffffff" />
+                              </g>
+                            )}
+                          </>
+                        )}
                         <text
                           x={0}
                           y={linearLayout.baselineOffsetY}
@@ -5161,15 +5483,23 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                           fontSize={linearLayout.fontSize}
                           fill={labelColor}
                           fontWeight={600}
+                          data-attached-label-el-id={el.id}
+                          data-attached-label-kind="linear"
                           data-linear-label-drag={isSingleUnlocked ? el.id : undefined}
-                          data-text-edit-el-id={el.id}
+                          data-text-edit-el-id={isSingleUnlocked ? el.id : undefined}
                           onContextMenu={(e) => e.preventDefault()}
                           style={{
                             WebkitTouchCallout: 'none',
                             WebkitUserSelect: 'none',
                             userSelect: 'none',
                           }}
-                          className={isSingleUnlocked ? 'cursor-move select-none' : 'select-none'}
+                          className={
+                            isLabelMoveActive
+                              ? 'cursor-move select-none'
+                              : isSingleUnlocked
+                                ? 'cursor-pointer select-none'
+                                : 'select-none'
+                          }
                           dangerouslySetInnerHTML={{
                             __html: buildLabelSvgInnerHtml(labelText, 0, linearLayout.fontSize),
                           }}
@@ -5182,8 +5512,13 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                     const polyPts = `${leaderLayout.anchorWorld.x.toFixed(1)},${leaderLayout.anchorWorld.y.toFixed(1)} ${leaderLayout.elbowWorld.x.toFixed(1)},${leaderLayout.elbowWorld.y.toFixed(1)} ${leaderLayout.shelfEndWorld.x.toFixed(1)},${leaderLayout.shelfEndWorld.y.toFixed(1)}`;
                     const hElbow = hoveredHandleKey === `leader-elbow-${el.id}`;
                     const hText = hoveredHandleKey === `leader-text-${el.id}`;
+                    const touchRect = computeLeaderLabelTouchRect(leaderLayout, zoom, true);
+                    const handleTouchR = computeLeaderHandleTouchRadiusWorld(zoom);
                     return (
-                      <g className="el-label-leader">
+                      <g
+                        className="el-label-leader"
+                        data-label-move-active={isLabelMoveActive ? 'true' : undefined}
+                      >
                         <circle
                           cx={leaderLayout.anchorWorld.x}
                           cy={leaderLayout.anchorWorld.y}
@@ -5200,29 +5535,53 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                           strokeLinejoin="round"
                           className="pointer-events-none"
                         />
-                        <rect
-                          x={leaderLayout.textHitRect.x}
-                          y={leaderLayout.textHitRect.y}
-                          width={leaderLayout.textHitRect.width}
-                          height={leaderLayout.textHitRect.height}
-                          rx={4}
-                          fill={
-                            isSingleUnlocked && hText ? 'rgba(37, 99, 235, 0.1)' : 'transparent'
-                          }
-                          stroke={isSingleUnlocked && hText ? '#2563eb' : 'none'}
-                          strokeWidth={0.9}
-                          strokeDasharray="3 2"
-                          data-leader-handle={isSingleUnlocked ? 'text' : undefined}
-                          data-leader-el-id={isSingleUnlocked ? el.id : undefined}
-                          data-text-edit-el-id={el.id}
-                          onContextMenu={(e) => e.preventDefault()}
-                          style={{
-                            WebkitTouchCallout: 'none',
-                            WebkitUserSelect: 'none',
-                            userSelect: 'none',
-                          }}
-                          className={isSingleUnlocked ? 'no-print cursor-move' : 'no-print'}
-                        />
+                        {isSingleUnlocked && (
+                          <>
+                            <rect
+                              x={touchRect.x}
+                              y={touchRect.y}
+                              width={touchRect.width}
+                              height={touchRect.height}
+                              rx={6}
+                              fill="transparent"
+                              data-attached-label-el-id={el.id}
+                              data-attached-label-kind="leader-text"
+                              data-leader-handle="text"
+                              data-leader-el-id={el.id}
+                              data-text-edit-el-id={el.id}
+                              onContextMenu={(e) => e.preventDefault()}
+                              style={{
+                                WebkitTouchCallout: 'none',
+                                WebkitUserSelect: 'none',
+                                userSelect: 'none',
+                              }}
+                              className={
+                                isLabelMoveActive
+                                  ? 'no-print cursor-move'
+                                  : 'no-print cursor-pointer'
+                              }
+                            />
+                            <rect
+                              x={leaderLayout.textHitRect.x}
+                              y={leaderLayout.textHitRect.y}
+                              width={leaderLayout.textHitRect.width}
+                              height={leaderLayout.textHitRect.height}
+                              rx={4}
+                              fill={
+                                isLabelMoveActive
+                                  ? 'rgba(14, 165, 233, 0.14)'
+                                  : hText
+                                    ? 'rgba(37, 99, 235, 0.1)'
+                                    : 'rgba(37, 99, 235, 0.03)'
+                              }
+                              stroke={isLabelMoveActive ? '#0284c7' : '#2563eb'}
+                              strokeWidth={isLabelMoveActive ? 1.6 : 0.9}
+                              strokeDasharray={isLabelMoveActive ? undefined : '3 2'}
+                              strokeOpacity={isLabelMoveActive ? 0.95 : hText ? 0.8 : 0.4}
+                              className="no-print pointer-events-none"
+                            />
+                          </>
+                        )}
                         <text
                           x={leaderLayout.textX}
                           y={leaderLayout.textBaselineY}
@@ -5230,16 +5589,24 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                           fontSize={leaderLayout.fontSize}
                           fill={labelColor}
                           fontWeight={600}
+                          data-attached-label-el-id={el.id}
+                          data-attached-label-kind="leader-text"
                           data-leader-handle={isSingleUnlocked ? 'text' : undefined}
                           data-leader-el-id={isSingleUnlocked ? el.id : undefined}
-                          data-text-edit-el-id={el.id}
+                          data-text-edit-el-id={isSingleUnlocked ? el.id : undefined}
                           onContextMenu={(e) => e.preventDefault()}
                           style={{
                             WebkitTouchCallout: 'none',
                             WebkitUserSelect: 'none',
                             userSelect: 'none',
                           }}
-                          className={isSingleUnlocked ? 'cursor-move select-none' : 'select-none'}
+                          className={
+                            isLabelMoveActive
+                              ? 'cursor-move select-none'
+                              : isSingleUnlocked
+                                ? 'cursor-pointer select-none'
+                                : 'select-none'
+                          }
                           dangerouslySetInnerHTML={{
                             __html: buildLabelSvgInnerHtml(
                               labelText,
@@ -5248,14 +5615,16 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                             ),
                           }}
                         />
-                        {isSingleUnlocked && (
+                        {isLabelMoveActive && (
                           <g className="no-print">
                             {/* 控制點 1：中間折點（橘黃） */}
                             <circle
                               cx={leaderLayout.elbowWorld.x}
                               cy={leaderLayout.elbowWorld.y}
-                              r={13}
+                              r={handleTouchR}
                               fill="transparent"
+                              data-attached-label-el-id={el.id}
+                              data-attached-label-kind="leader-elbow"
                               data-leader-handle="elbow"
                               data-leader-el-id={el.id}
                               className="cursor-move"
@@ -5273,19 +5642,21 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                             <circle
                               cx={leaderLayout.elbowWorld.x}
                               cy={leaderLayout.elbowWorld.y}
-                              r={hElbow ? 4.8 : 3.8}
+                              r={hElbow ? 4.8 : 4.2}
                               fill={hElbow ? '#fef3c7' : '#ffffff'}
                               stroke="#d97706"
-                              strokeWidth={hElbow ? 1.6 : 1.3}
+                              strokeWidth={hElbow ? 1.8 : 1.5}
                               className="pointer-events-none"
                             />
 
-                            {/* 控制點 2：末端文字控制點（藍） */}
+                            {/* 控制點 2：末端文字移動把手（藍） */}
                             <circle
                               cx={leaderLayout.shelfEndWorld.x}
                               cy={leaderLayout.shelfEndWorld.y}
-                              r={13}
+                              r={handleTouchR}
                               fill="transparent"
+                              data-attached-label-el-id={el.id}
+                              data-attached-label-kind="leader-text"
                               data-leader-handle="text"
                               data-leader-el-id={el.id}
                               className="cursor-move"
@@ -5295,7 +5666,7 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                                 cx={leaderLayout.shelfEndWorld.x}
                                 cy={leaderLayout.shelfEndWorld.y}
                                 r={8}
-                                fill="#2563eb"
+                                fill="#0284c7"
                                 fillOpacity={0.26}
                                 className="pointer-events-none"
                               />
@@ -5303,10 +5674,10 @@ export const CanvasViewport = forwardRef<CanvasViewportHandle, CanvasViewportPro
                             <circle
                               cx={leaderLayout.shelfEndWorld.x}
                               cy={leaderLayout.shelfEndWorld.y}
-                              r={hText ? 4.8 : 3.8}
-                              fill={hText ? '#dbeafe' : '#ffffff'}
-                              stroke="#2563eb"
-                              strokeWidth={hText ? 1.6 : 1.3}
+                              r={hText ? 5.0 : 4.4}
+                              fill={hText ? '#e0f2fe' : '#0284c7'}
+                              stroke="#ffffff"
+                              strokeWidth={1.5}
                               className="pointer-events-none"
                             />
                           </g>

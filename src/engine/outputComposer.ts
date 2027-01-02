@@ -1028,7 +1028,13 @@ export function renderElementsToSvgString(
           ? { ...el, strokeColor: resolvedStrokeColor }
           : el;
       const inner = getBlockSvgContent(def, renderEl, false, scaleCtx, effectiveMetadata);
-      const labelSvg = renderElementLabelAndLeaderSvg(el, def, scaleCtx, effectiveMetadata);
+      const labelSvg = renderElementLabelAndLeaderSvg(
+        el,
+        def,
+        scaleCtx,
+        effectiveMetadata,
+        customBlocks
+      );
       return `<g transform="${getElementTransformAttr(el)}">${inner}</g>${labelSvg}`;
     })
     .join('\n');
